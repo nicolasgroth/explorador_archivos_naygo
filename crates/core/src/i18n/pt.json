@@ -988,7 +988,7 @@
   "slint.cfg.search": "Buscar opção…",
   "slint.pathbar.fav_tip": "Fixar/remover esta pasta dos favoritos",
   "slint.pathbar.copy_tip": "Copiar o caminho para a área de transferência",
-  "slint.pathbar.copied": "Caminho copiado",
+  "slint.pathbar.copied": "Caminho copiado para a área de transferência",
   "slint.drive.eject_tip": "Ejetar com segurança",
   "slint.drive.eject": "Ejetar",
   "slint.toolbar.refresh_drives": "Atualizar unidades",

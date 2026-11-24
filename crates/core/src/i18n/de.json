@@ -988,7 +988,7 @@
   "slint.cfg.search": "Einstellung suchen…",
   "slint.pathbar.fav_tip": "Diesen Ordner zu Favoriten anheften/davon entfernen",
   "slint.pathbar.copy_tip": "Pfad in die Zwischenablage kopieren",
-  "slint.pathbar.copied": "Pfad kopiert",
+  "slint.pathbar.copied": "Pfad in die Zwischenablage kopiert",
   "slint.drive.eject_tip": "Sicher auswerfen",
   "slint.drive.eject": "Auswerfen",
   "slint.toolbar.refresh_drives": "Laufwerke aktualisieren",

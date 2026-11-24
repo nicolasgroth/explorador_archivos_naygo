@@ -988,7 +988,7 @@
   "slint.cfg.search": "Cerca opzione…",
   "slint.pathbar.fav_tip": "Aggiungi/rimuovi questa cartella dai preferiti",
   "slint.pathbar.copy_tip": "Copia il percorso negli appunti",
-  "slint.pathbar.copied": "Percorso copiato",
+  "slint.pathbar.copied": "Percorso copiato negli appunti",
   "slint.drive.eject_tip": "Espelli in sicurezza",
   "slint.drive.eject": "Espelli",
   "slint.toolbar.refresh_drives": "Aggiorna unità",

@@ -988,7 +988,7 @@
   "slint.cfg.search": "Rechercher une option…",
   "slint.pathbar.fav_tip": "Épingler/retirer ce dossier des favoris",
   "slint.pathbar.copy_tip": "Copier le chemin dans le presse-papiers",
-  "slint.pathbar.copied": "Chemin copié",
+  "slint.pathbar.copied": "Chemin copié dans le presse-papiers",
   "slint.drive.eject_tip": "Éjecter en toute sécurité",
   "slint.drive.eject": "Éjecter",
   "slint.toolbar.refresh_drives": "Actualiser les lecteurs",

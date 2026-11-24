@@ -988,7 +988,7 @@
   "slint.cfg.search": "設定を検索…",
   "slint.pathbar.fav_tip": "このフォルダーをお気に入りにピン留め／解除",
   "slint.pathbar.copy_tip": "パスをクリップボードにコピー",
-  "slint.pathbar.copied": "パスをコピーしました",
+  "slint.pathbar.copied": "パスをクリップボードにコピーしました",
   "slint.drive.eject_tip": "安全に取り出す",
   "slint.drive.eject": "取り出し",
   "slint.toolbar.refresh_drives": "ドライブを更新",
