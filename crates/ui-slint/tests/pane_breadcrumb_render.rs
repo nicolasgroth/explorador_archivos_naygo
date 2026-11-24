@@ -1,7 +1,7 @@
 // Naygo — breadcrumb de la barra de ruta del panel: render angosto y ancho con rutas largas y de red.
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
-use naygo_ui_gen::{AppWindow, BreadcrumbFit, CrumbSeg, PaneVm, Theme, Tr};
+use naygo_ui_gen::{AppWindow, BreadcrumbFit, CrumbFitVm, CrumbSeg, PaneVm, Theme, Tr};
 use slint::{
     platform::{
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
@@ -106,8 +106,10 @@ fn breadcrumb_renders_narrow_and_wide_with_long_and_network_paths() {
     std::fs::create_dir_all(&out).unwrap();
     let stage = std::env::var("V4_STAGE").unwrap_or_else(|_| "after".into());
     for (name, path) in PATHS {
+        let narrow = pane(0, 0.0, 280.0, path);
+        let narrow_crumbs = narrow.segments.clone();
         ui.set_panes(ModelRc::new(VecModel::from(vec![
-            pane(0, 0.0, 280.0, path),
+            narrow,
             pane(1, 290.0, 900.0, path),
         ])));
         for theme_id in ["dark-blue", "isgroth-nieve"] {
@@ -118,12 +120,70 @@ fn breadcrumb_renders_narrow_and_wide_with_long_and_network_paths() {
             });
             let pixels = render(&window);
             save(&out.join(format!("{stage}-{name}-{theme_id}.png")), &pixels);
+            if stage == "after" {
+                let text = ui.global::<Theme>().get_text();
+                assert_root_and_current_visible(
+                    &pixels,
+                    &narrow_crumbs,
+                    text,
+                    &format!("{name}/{theme_id}"),
+                );
+            }
         }
     }
     if stage == "after" {
         interactions(&ui, &window, &out);
     }
     ui.hide().unwrap();
+}
+
+// Panel angosto (280 px): el breadcrumb empieza tras el borde, el relleno y ‹ › ↑ (20 px c/u).
+const NARROW_CRUMBS_X: f32 = 1.0 + 4.0 + 3.0 * 20.0;
+// Ancho del breadcrumb a 280 px: le quitan ‹ › ↑ (60), ✎ ⟳ (40), ☆ (24), copiar y profunda (52),
+// el relleno (4) y los bordes (2).
+const NARROW_CRUMBS_W: f32 = 280.0 - 2.0 - 4.0 - 60.0 - 40.0 - 24.0 - 52.0;
+// Ficha de raíz: relleno 6 px + ícono 13 px + 5 px antes del texto.
+const ROOT_TEXT_X: f32 = 6.0 + 13.0 + 5.0;
+
+/// Píxeles del color de texto del tema en la franja `[x0, x1)` de la barra de ruta.
+fn text_pixels(pixels: &[slint::Rgb8Pixel], text: slint::Color, x0: f32, x1: f32) -> usize {
+    (64..86)
+        .flat_map(|y| (x0.floor() as usize..x1.ceil() as usize).map(move |x| pixels[y * W + x]))
+        .filter(|p| {
+            u32::from(p.r.abs_diff(text.red()))
+                + u32::from(p.g.abs_diff(text.green()))
+                + u32::from(p.b.abs_diff(text.blue()))
+                < 90
+        })
+        .count()
+}
+
+/// A 280 px se ven a la vez el texto de la raíz («C:», o el servidor en una ruta de red) y el de
+/// la carpeta actual. La raíz va al inicio de la barra (tras su ícono); la actual es siempre la
+/// última ficha y termina en el borde derecho de la barra o justo antes.
+fn assert_root_and_current_visible(
+    pixels: &[slint::Rgb8Pixel],
+    crumbs: &ModelRc<CrumbSeg>,
+    text: slint::Color,
+    what: &str,
+) {
+    use slint::Model;
+    assert!(
+        crumbs.iter().all(|s| s.width > 0.0),
+        "{what}: todas las fichas deben estar medidas"
+    );
+    let root_x = NARROW_CRUMBS_X + ROOT_TEXT_X;
+    let root_ink = text_pixels(pixels, text, root_x, root_x + 12.0);
+    assert!(
+        root_ink >= 6,
+        "{what}: el texto de la raíz debe verse a 280 px ({root_ink} píxeles de texto)"
+    );
+    let end = NARROW_CRUMBS_X + NARROW_CRUMBS_W;
+    let current_ink = text_pixels(pixels, text, end - 24.0, end - 4.0);
+    assert!(
+        current_ink >= 6,
+        "{what}: el texto de la carpeta actual debe verse a 280 px ({current_ink} píxeles)"
+    );
 }
 
 fn click(window: &MinimalSoftwareWindow, x: f32, y: f32) {
@@ -144,7 +204,8 @@ fn click(window: &MinimalSoftwareWindow, x: f32, y: f32) {
 const BAR_Y: f32 = 74.0;
 const WIDE_USERS_X: f32 = 469.0;
 const WIDE_EMPTY_X: f32 = 1080.0;
-const NARROW_DOTS_X: f32 = 105.0;
+// Panel de 400 px: la ruta larga cabe como «C: › … › final»; «…» va tras la raíz y su «›».
+const MID_DOTS_X: f32 = NARROW_CRUMBS_X + 44.0 + 12.0 + 10.0;
 // Menú de «…» bajo la barra (y = 88): «Editar ruta» ocupa sus primeros 32 px.
 const POPUP_X: f32 = 120.0;
 const POPUP_EDIT_Y: f32 = 88.0 + 16.0;
@@ -176,10 +237,16 @@ fn interactions(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path:
     // Zona vacía a la derecha de «final»: abre el editor del panel.
     click(window, WIDE_EMPTY_X, BAR_Y);
     assert_eq!(*edits.borrow(), vec![1]);
-    // Panel angosto: «…» abre el menú de carpetas superiores.
-    click(window, NARROW_DOTS_X, BAR_Y);
+    // Panel de 400 px: «…» abre el menú de carpetas superiores. (A 280 px no hay sitio para «…»
+    // sin recortar la carpeta actual, así que allí se omite.)
+    ui.set_panes(ModelRc::new(VecModel::from(vec![pane(
+        0, 0.0, 400.0, long,
+    )])));
+    render(window);
+    save(&out.join("after-larga-400.png"), &render(window));
+    click(window, MID_DOTS_X, BAR_Y);
     assert_eq!(edits.borrow().len(), 1, "«…» no debe abrir el editor");
-    save(&out.join("after-larga-ancestros-280.png"), &render(window));
+    save(&out.join("after-larga-ancestros-400.png"), &render(window));
     // «Editar ruta», la primera entrada del menú, prueba que «…» lo abrió bajo la barra y que el
     // menú recibe clics. Las filas de carpetas van en un ListView: en este render sin ventanas el
     // clic simulado sobre ellas no llega (el Flickable demora la pulsación y la emergente se

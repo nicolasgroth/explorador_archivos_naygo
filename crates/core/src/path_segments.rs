@@ -6,7 +6,7 @@
 //! - `split_segments`: ruta → segmentos clicables con su ruta acumulada y el tipo
 //!   de raíz (unidad, recurso de red u otra).
 //! - `visible_tail`: con los anchos medidos por la interfaz, cuántas carpetas
-//!   finales caben junto a la raíz (el resto se colapsa en «…»).
+//!   finales caben junto a la raíz y si va la ficha «…» en lugar de las ocultas.
 //! - `split_edit_buffer`: texto en edición → (prefijo de carpeta padre, último
 //!   segmento tecleado), para saber QUÉ carpeta listar y QUÉ filtrar.
 //! - `filter_candidates`: filtra nombres por prefijo case-insensitive (el
@@ -140,28 +140,49 @@ pub fn split_segments(path: &Path) -> SplitPath {
     split
 }
 
-/// Cuántos segmentos finales (los que siguen a la raíz) caben en `available` px.
+/// Qué mostrar de las carpetas que siguen a la raíz: cuántas finales y si va la ficha «…».
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CrumbFit {
+    /// Carpetas finales visibles (la actual incluida); 0 si la ruta es solo la raíz.
+    pub tail: usize,
+    /// Si va la ficha «…» en lugar de las carpetas ocultas del medio.
+    pub ellipsis: bool,
+}
+
+/// Qué cabe en `available` px de las carpetas que siguen a la raíz.
 ///
 /// `widths` son los anchos medidos de cada ficha (raíz incluida); entre dos fichas visibles va
-/// un `separator` de ancho fijo. Si no cabe la ruta entera, los segmentos del medio se cambian
-/// por una ficha «…» de ancho `ellipsis` y se muestran tantas carpetas finales como quepan.
-/// La raíz y la carpeta actual se muestran siempre: si ni siquiera caben solas, devuelve 1 y la
-/// interfaz recorta el nombre actual con elipsis. Con anchos aún sin medir (0) cabe todo.
+/// un `separator` de ancho fijo. Prioridad cuando falta espacio: la raíz con su texto, luego la
+/// carpeta actual, luego la ficha «…» (de ancho `ellipsis`) y por último las demás carpetas
+/// finales. Es decir, primero se ocultan las del medio; si ni así cabe «…» junto a la raíz y la
+/// actual, se omite «…»; y si aun así no cabe la actual, la interfaz la recorta con elipsis.
+/// Con algún ancho aún sin medir (0) se muestra lo mínimo seguro: raíz, «…» y la actual.
 pub fn visible_tail(
     widths: &[f32],
     root_len: usize,
     available: f32,
     separator: f32,
     ellipsis: f32,
-) -> usize {
+) -> CrumbFit {
     let root_len = root_len.min(widths.len());
     let (root, tail) = widths.split_at(root_len);
     if tail.is_empty() {
-        return 0;
+        return CrumbFit {
+            tail: 0,
+            ellipsis: false,
+        };
     }
-    // Una ficha real nunca mide 0 (lleva relleno): si falta medir alguna, aún no se colapsa.
+    let only_current = CrumbFit {
+        tail: 1,
+        ellipsis: false,
+    };
+    // Una ficha real nunca mide 0 (lleva relleno): sin medir no se sabe qué cabe, y mostrar todo
+    // empujaría la carpeta actual fuera del borde derecho.
     if widths.iter().any(|w| *w <= 0.0) {
-        return tail.len();
+        return CrumbFit {
+            tail: 1,
+            ellipsis: tail.len() > 1,
+        };
     }
     // Ancho de una fila de fichas con sus separadores intermedios.
     let row = |items: &[f32]| -> f32 {
@@ -176,13 +197,22 @@ pub fn visible_tail(
     // Tolerancia de medio píxel lógico: los anchos medidos vienen redondeados.
     let fits = |needed: f32| needed <= available + 0.5;
     if fits(after_root + row(tail)) {
-        return tail.len();
+        return CrumbFit {
+            tail: tail.len(),
+            ellipsis: false,
+        };
+    }
+    if tail.len() == 1 {
+        return only_current;
     }
     let collapsed = after_root + ellipsis + separator;
     (1..tail.len())
         .rev()
         .find(|&k| fits(collapsed + row(&tail[tail.len() - k..])))
-        .unwrap_or(1)
+        .map_or(only_current, |k| CrumbFit {
+            tail: k,
+            ellipsis: true,
+        })
 }
 
 /// Divide el texto del editor de ruta en `(prefijo padre, último segmento)`.
@@ -297,81 +327,114 @@ mod tests {
         assert_eq!(split.root, None);
     }
 
-    // --- visible_tail: cuántas carpetas finales caben ---
+    // --- visible_tail: qué carpetas finales caben ---
     // Raíz «C:» de 40 px, separador de 14 px, ficha «…» de 22 px.
     const SEP: f32 = 14.0;
     const DOTS: f32 = 22.0;
+
+    fn fit(tail: usize, ellipsis: bool) -> CrumbFit {
+        CrumbFit { tail, ellipsis }
+    }
 
     #[test]
     fn tail_cabe_todo() {
         // 40 + 14 + 50 + 14 + 60 + 14 + 70 = 262.
         let widths = [40.0, 50.0, 60.0, 70.0];
-        assert_eq!(visible_tail(&widths, 1, 262.0, SEP, DOTS), 3);
-        assert_eq!(visible_tail(&widths, 1, 500.0, SEP, DOTS), 3);
+        assert_eq!(visible_tail(&widths, 1, 262.0, SEP, DOTS), fit(3, false));
+        assert_eq!(visible_tail(&widths, 1, 500.0, SEP, DOTS), fit(3, false));
     }
 
     #[test]
     fn tail_solo_raiz_y_actual() {
         // Raíz + … + actual = 40 + 14 + 22 + 14 + 70 = 160; con la penúltima serían 234.
         let widths = [40.0, 50.0, 60.0, 70.0];
-        assert_eq!(visible_tail(&widths, 1, 160.0, SEP, DOTS), 1);
-        assert_eq!(visible_tail(&widths, 1, 233.0, SEP, DOTS), 1);
+        assert_eq!(visible_tail(&widths, 1, 160.0, SEP, DOTS), fit(1, true));
+        assert_eq!(visible_tail(&widths, 1, 233.0, SEP, DOTS), fit(1, true));
     }
 
     #[test]
     fn tail_raiz_actual_y_n_mas() {
         // 40 + 14 + 22 + 14 + 60 + 14 + 70 = 234 → caben las dos últimas.
         let widths = [40.0, 50.0, 60.0, 70.0, 80.0, 60.0, 70.0];
-        assert_eq!(visible_tail(&widths, 1, 234.0, SEP, DOTS), 2);
+        assert_eq!(visible_tail(&widths, 1, 234.0, SEP, DOTS), fit(2, true));
         // Con 80 + 14 más (328) caben tres.
-        assert_eq!(visible_tail(&widths, 1, 328.0, SEP, DOTS), 3);
+        assert_eq!(visible_tail(&widths, 1, 328.0, SEP, DOTS), fit(3, true));
+    }
+
+    #[test]
+    fn tail_sin_sitio_para_la_elipsis_la_omite_antes_que_la_actual() {
+        // Raíz + actual = 40 + 14 + 70 = 124 cabe; con «…» (160) no: «…» se va primero.
+        let widths = [40.0, 50.0, 60.0, 70.0];
+        assert_eq!(visible_tail(&widths, 1, 124.0, SEP, DOTS), fit(1, false));
+        assert_eq!(visible_tail(&widths, 1, 159.0, SEP, DOTS), fit(1, false));
     }
 
     #[test]
     fn tail_raiz_y_actual_no_caben_ni_solas() {
-        // Aunque no quepa nada, la actual sigue visible (se recorta con elipsis al final).
+        // Aunque no quepa nada, la actual sigue visible (se recorta con elipsis al final) y «…»
+        // ya se fue antes que ella.
         let widths = [40.0, 50.0, 60.0, 300.0];
-        assert_eq!(visible_tail(&widths, 1, 100.0, SEP, DOTS), 1);
-        assert_eq!(visible_tail(&widths, 1, 0.0, SEP, DOTS), 1);
+        assert_eq!(visible_tail(&widths, 1, 100.0, SEP, DOTS), fit(1, false));
+        assert_eq!(visible_tail(&widths, 1, 0.0, SEP, DOTS), fit(1, false));
     }
 
     #[test]
     fn tail_una_sola_carpeta_que_no_cabe_no_pide_elipsis() {
-        assert_eq!(visible_tail(&[40.0, 300.0], 1, 100.0, SEP, DOTS), 1);
+        assert_eq!(
+            visible_tail(&[40.0, 300.0], 1, 100.0, SEP, DOTS),
+            fit(1, false)
+        );
     }
 
     #[test]
     fn tail_solo_raiz_no_tiene_carpetas_finales() {
-        assert_eq!(visible_tail(&[40.0], 1, 10.0, SEP, DOTS), 0);
-        assert_eq!(visible_tail(&[60.0, 70.0], 2, 500.0, SEP, DOTS), 0);
+        assert_eq!(visible_tail(&[40.0], 1, 10.0, SEP, DOTS), fit(0, false));
+        assert_eq!(
+            visible_tail(&[60.0, 70.0], 2, 500.0, SEP, DOTS),
+            fit(0, false)
+        );
     }
 
     #[test]
     fn tail_unc_cuenta_servidor_y_recurso_como_raiz() {
         // srv 60 + 14 + share 70 = 144 de raíz; + 14 + 22 + 14 + 80 = 274.
         let widths = [60.0, 70.0, 50.0, 50.0, 80.0];
-        assert_eq!(visible_tail(&widths, 2, 274.0, SEP, DOTS), 1);
+        assert_eq!(visible_tail(&widths, 2, 274.0, SEP, DOTS), fit(1, true));
         // Todo: 144 + 14 + 50 + 14 + 50 + 14 + 80 = 366.
-        assert_eq!(visible_tail(&widths, 2, 366.0, SEP, DOTS), 3);
+        assert_eq!(visible_tail(&widths, 2, 366.0, SEP, DOTS), fit(3, false));
     }
 
     #[test]
-    fn tail_sin_medir_se_muestra_completo() {
-        // Antes de que la interfaz mida, los anchos valen 0: no se colapsa nada.
-        assert_eq!(visible_tail(&[0.0, 0.0, 0.0], 1, 0.0, SEP, DOTS), 2);
+    fn tail_sin_medir_muestra_raiz_elipsis_y_actual() {
+        // Antes de que la interfaz mida, los anchos valen 0: lo seguro es raíz, «…» y la actual
+        // (mostrar todo empujaría la actual fuera del borde derecho).
+        assert_eq!(
+            visible_tail(&[0.0, 0.0, 0.0], 1, 500.0, SEP, DOTS),
+            fit(1, true)
+        );
+        // Basta con una ficha sin medir.
+        assert_eq!(
+            visible_tail(&[40.0, 50.0, 0.0], 1, 500.0, SEP, DOTS),
+            fit(1, true)
+        );
+        // Con una sola carpeta tras la raíz no hay nada que ocultar.
+        assert_eq!(
+            visible_tail(&[0.0, 0.0], 1, 500.0, SEP, DOTS),
+            fit(1, false)
+        );
     }
 
     #[test]
     fn tail_sin_raiz_tambien_colapsa_el_medio() {
         // Sin raíz no hay separador inicial: … + 14 + 70 = 106.
         let widths = [50.0, 60.0, 70.0];
-        assert_eq!(visible_tail(&widths, 0, 106.0, SEP, DOTS), 1);
-        assert_eq!(visible_tail(&widths, 0, 208.0, SEP, DOTS), 3);
+        assert_eq!(visible_tail(&widths, 0, 106.0, SEP, DOTS), fit(1, true));
+        assert_eq!(visible_tail(&widths, 0, 208.0, SEP, DOTS), fit(3, false));
     }
 
     #[test]
     fn tail_raiz_mas_larga_que_la_lista_no_revienta() {
-        assert_eq!(visible_tail(&[40.0], 2, 100.0, SEP, DOTS), 0);
+        assert_eq!(visible_tail(&[40.0], 2, 100.0, SEP, DOTS), fit(0, false));
     }
 
     #[test]

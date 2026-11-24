@@ -2,19 +2,20 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 import { Button, ListView } from "std-widgets.slint";
-import { CrumbSeg } from "types.slint";
+import { CrumbSeg, CrumbFitVm } from "types.slint";
 import { Theme } from "theme.slint";
 import { Tr } from "i18n.slint";
 
-// Cuántas carpetas finales caben lo decide Rust (`naygo_core::path_segments::visible_tail`) con
-// los anchos que cada ficha mide y guarda en su fila. En Slint no se puede: no hay forma de sumar
-// los anchos de las instancias de un `for`, y ocultar una ficha según su posición en el layout es
-// un bucle de bindings (la posición depende de lo que se oculta). Rust lee las filas con
-// seguimiento de cambios, así que el resultado se recalcula al medir y al cambiar el ancho.
-// Sin respaldo registrado devuelve 0: se ve la raíz, «…» y la carpeta actual.
+// Cuántas carpetas finales caben, y si va «…», lo decide Rust
+// (`naygo_core::path_segments::visible_tail`) con los anchos que cada ficha mide y guarda en su
+// fila. En Slint no se puede: no hay forma de sumar los anchos de las instancias de un `for`, y
+// ocultar una ficha según su posición en el layout es un bucle de bindings (la posición depende de
+// lo que se oculta). Rust lee las filas con seguimiento de cambios, así que el resultado se
+// recalcula al medir y al cambiar el ancho. Sin respaldo registrado devuelve {0, false}: se ve la
+// raíz y la carpeta actual.
 export global BreadcrumbFit {
     pure callback visible-tail(/* fichas */ [CrumbSeg], /* ancho disponible */ length,
-        /* separador */ length, /* ficha «…» */ length) -> int;
+        /* separador */ length, /* ficha «…» */ length) -> CrumbFitVm;
 }
 
 // Disco: caja baja con la tapa en trapecio (mismo dibujo que la propuesta visual).
@@ -52,12 +53,48 @@ export component BreadcrumbBar inherits Rectangle {
     property <length> icon-gap: 5px;
     property <length> chip-h: 22px;
     property <int> count: root.segments.length;
-    // Lo mínimo que ocupa la raíz encogida: el ícono de disco con un margen (en una ruta de red el
-    // recurso, con su separador, puede quedar en 0).
-    property <length> root-min: root.icon-w + 6px;
+    // Ruta de red: «servidor» y «recurso» son dos fichas de raíz.
+    property <bool> unc: root.count > 1 && root.segments[0].root && root.segments[1].root;
+    // Qué cabe tras la raíz: prioridad raíz > carpeta actual > «…» > demás carpetas finales.
+    property <CrumbFitVm> fit: BreadcrumbFit.visible-tail(root.segments, root.width, root.sep-w, root.dots-w);
     // Primera carpeta final visible. Las fichas de raíz se ven siempre; la actual también.
-    property <int> first-visible: root.count
-        - max(1, BreadcrumbFit.visible-tail(root.segments, root.width, root.sep-w, root.dots-w));
+    property <int> first-visible: root.count - max(1, root.fit.tail);
+
+    // --- Raíz y carpeta actual cuando ni las dos solas caben («apretado») ---
+    // Anchos naturales medidos (los escribe cada ficha en su fila; 0 = aún sin medir).
+    property <length> nat0: root.count > 0 && root.segments[0].root ? root.segments[0].width : 0px;
+    property <length> nat1: root.unc ? root.segments[1].width : 0px;
+    property <length> root-natural: root.nat0 + (root.unc ? root.sep-w + root.nat1 : 0px);
+    property <bool> has-current: root.count > 0 && !root.segments[root.count - 1].root;
+    property <length> cur-nat: root.has-current ? root.segments[root.count - 1].width : 0px;
+    property <bool> squeeze: root.nat0 > 0px && root.fit.tail <= 1
+        && root.root-natural + (root.has-current ? root.sep-w + root.cur-nat : 0px) > root.width + 0.5px;
+    // Lo mínimo de una ficha recortada: ícono (si lo lleva), dos caracteres y «…».
+    floor-probe := Text { x: 0px; y: 0px; visible: false; text: "00…"; }
+    property <length> floor0: min(root.nat0, 2 * root.pad + root.icon-w + root.icon-gap + floor-probe.preferred-width);
+    property <length> floor1: min(root.nat1, 2 * root.pad + floor-probe.preferred-width);
+    property <length> root-floor: root.floor0 + (root.unc ? root.sep-w + root.floor1 : 0px);
+    property <length> cur-floor: min(root.cur-nat, 2 * root.pad + floor-probe.preferred-width);
+    // Mínimo garantizado de la carpeta actual frente a la raíz.
+    property <length> cur-target: min(root.cur-nat, max(56px, root.width * 0.4));
+    // ¿Caben la raíz en su mínimo y la actual en el suyo? Si no (p. ej. una ruta de red en un
+    // panel de 280 px), último recurso: el recurso de red se pliega del todo (con su «›»), la
+    // actual baja a lo que deje el servidor en su mínimo y el servidor no baja de su ícono.
+    property <bool> roomy: !root.has-current || root.width - root.sep-w - root.root-floor >= root.cur-floor;
+    property <length> cur-w: !root.has-current ? 0px
+        : (root.roomy
+            ? min(root.cur-nat, max(root.width - root.sep-w - root.root-natural,
+                min(root.cur-target, max(root.cur-floor, root.width - root.sep-w - root.root-floor))))
+            : min(root.cur-floor, max(0px, root.width - root.sep-w - root.floor0)));
+    // La raíz se queda con el resto: primero se recorta el servidor (o la unidad) hasta su mínimo
+    // y después el recurso; el «›» entre ambos se conserva.
+    property <length> root-budget: root.width - (root.has-current ? root.sep-w + root.cur-w : 0px);
+    property <length> s0-step: max(root.floor0,
+        min(root.nat0, root.root-budget - (root.unc ? root.sep-w + root.nat1 : 0px)));
+    property <length> s0: root.roomy ? root.s0-step
+        : min(root.nat0, max(2 * root.pad + root.icon-w, root.root-budget));
+    property <length> share-w: root.unc && root.roomy
+        ? min(root.nat1, max(0px, root.root-budget - root.sep-w - root.s0-step)) : 0px;
 
     // Clic en la zona vacía a la derecha del último segmento: editar la ruta (como ✎ y Ctrl+L).
     // Va ANTES que las fichas: así sus TouchArea quedan encima y conservan sus clics.
@@ -83,28 +120,32 @@ export component BreadcrumbBar inherits Rectangle {
                 property <bool> shown: seg.root || i >= root.first-visible;
                 // Servidor y recurso forman una sola ficha de raíz.
                 property <bool> joins-prev: seg.root && i > 0 && root.segments[i - 1].root;
-                property <bool> joins-next: seg.root && i + 1 < root.count && root.segments[i + 1].root;
-                // «…» va delante de la primera carpeta visible si hay carpetas ocultas antes.
-                property <bool> dots: !seg.root && i == root.first-visible && i > 0 && !root.segments[i - 1].root;
+                property <bool> joins-next: seg.root && i + 1 < root.count && root.segments[i + 1].root
+                    && !(root.squeeze && root.share-w <= 0px);
+                // «…» va delante de la primera carpeta visible si hay carpetas ocultas antes y cabe
+                // (si no, se omite antes que recortar la carpeta actual).
+                property <bool> dots: root.fit.ellipsis && !seg.root && i == root.first-visible
+                    && i > 0 && !root.segments[i - 1].root;
                 property <bool> with-icon: seg.root && i == 0;
                 property <length> lead: (i > 0 ? root.sep-w : 0px) + (self.dots ? root.dots-w + root.sep-w : 0px);
                 property <length> text-x: root.pad + (self.with-icon ? root.icon-w + root.icon-gap : 0px);
                 property <length> natural: self.text-x + label.preferred-width + root.pad;
-                // Cuánto puede encogerse si ni la raíz y la actual caben (la actual se encoge
-                // primero por su stretch): la actual hasta unas letras con elipsis, dejando sitio a
-                // la raíz reducida a su ícono; después la raíz hasta quedar en ese ícono. Así la
-                // suma de mínimos cabe y nada se recorta por el borde.
-                property <length> min-chip: seg.root
-                    ? (self.with-icon ? root.icon-w + 6px : 0px)
-                    : (self.is-current
-                        ? min(self.natural, max(16px, min(40px, root.width - root.root-min - self.lead)))
-                        : self.natural);
+                // Ancho de la ficha. Apretado: el reparto de arriba (raíz y actual recortadas con
+                // elipsis al final; el resto oculto). Si no, su ancho natural; la actual (stretch 1)
+                // puede encogerse con elipsis mientras se mide, sin quitarle sitio a la raíz.
+                property <length> squeezed-w: i == 0 && seg.root ? root.s0
+                    : (seg.root ? (root.share-w > 0px ? root.sep-w + root.share-w : 0px)
+                        : (self.is-current ? root.sep-w + root.cur-w : 0px));
+                property <length> min-w: root.squeeze ? self.squeezed-w
+                    : (self.is-current && !seg.root
+                        ? self.lead + min(self.natural, max(0px, root.width - root.root-natural - self.lead))
+                        : self.lead + self.natural);
+                property <length> pref-w: root.squeeze ? self.squeezed-w : self.lead + self.natural;
                 visible: self.shown;
                 clip: true;
-                // El recurso de una ruta de red se encoge con su separador incluido.
-                min-width: !self.shown ? 0px : (self.joins-prev ? 0px : self.lead + self.min-chip);
-                preferred-width: self.shown ? self.lead + self.natural : 0px;
-                max-width: self.shown ? self.lead + self.natural : 0px;
+                min-width: self.shown ? self.min-w : 0px;
+                preferred-width: self.shown ? self.pref-w : 0px;
+                max-width: self.shown ? self.pref-w : 0px;
                 horizontal-stretch: self.is-current ? 1 : 0;
 
                 // Guarda el ancho natural en la fila para que Rust decida qué cabe. Diferido con
@@ -183,8 +224,7 @@ export component BreadcrumbBar inherits Rectangle {
                     accessible-label: seg.path;
                     accessible-action-default => { root.navigate(seg.path); }
                     if crumb.with-icon: DriveIcon {
-                        // Centrado cuando la raíz queda encogida a su ícono.
-                        x: max(0px, min(root.pad, (parent.width - self.width) / 2));
+                        x: root.pad;
                         width: root.icon-w;
                         height: root.icon-w;
                         y: (parent.height - self.height) / 2;
@@ -216,11 +256,15 @@ export component BreadcrumbBar inherits Rectangle {
         }
     }
 
+    // Menú de carpetas superiores. En una ruta de red se omite la fila del servidor: lleva a la
+    // misma carpeta que la del recurso.
+    property <int> popup-skip: root.unc ? 1 : 0;
+    property <int> popup-rows: max(0, root.count - root.popup-skip);
     ancestors := PopupWindow {
         x: 0;
         y: root.height;
         width: max(180px, root.width);
-        height: min(max(64px, root.available-height - 60px), min(320px, (root.segments.length + 1) * 32px));
+        height: min(max(64px, root.available-height - 60px), min(320px, (root.popup-rows + 1) * 32px));
         close-policy: close-on-click-outside;
         Rectangle {
             background: Theme.panel-bg;
@@ -235,14 +279,12 @@ export component BreadcrumbBar inherits Rectangle {
                 }
                 ListView {
                     min-height: 0px;
-                    // El servidor de una ruta de red lleva a la misma carpeta que su recurso: su
-                    // fila muestra «\\servidor» en vez de repetir la ruta del recurso. Alto fijo:
-                    // el ListView virtualiza con el alto de las filas.
-                    for seg[i] in root.segments: Button {
+                    // Alto fijo por fila: el ListView virtualiza con el alto de las filas.
+                    for n in root.popup-rows: Button {
+                        property <string> target: root.segments[n + root.popup-skip].path;
                         height: 32px;
-                        text: seg.root && i + 1 < root.count && root.segments[i + 1].root
-                            ? "\\\\" + seg.label : seg.path;
-                        clicked => { ancestors.close(); root.navigate(seg.path); }
+                        text: self.target;
+                        clicked => { ancestors.close(); root.navigate(self.target); }
                     }
                 }
             }

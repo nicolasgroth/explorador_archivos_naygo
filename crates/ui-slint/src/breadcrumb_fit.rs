@@ -8,25 +8,28 @@
 // módulo solo lee las filas. Las lee CON seguimiento (`row_data_tracked`): así el binding de
 // Slint se recalcula cuando una ficha termina de medirse, no solo cuando cambia el ancho.
 
-use crate::{AppWindow, BreadcrumbFit, CrumbSeg};
+use crate::{AppWindow, BreadcrumbFit, CrumbFitVm, CrumbSeg};
 use slint::{ComponentHandle, Model, ModelExt, ModelRc};
 
-/// Cuántas carpetas finales (después de la raíz) mostrar en `available` px lógicos.
+/// Qué mostrar tras la raíz en `available` px lógicos: carpetas finales y ficha «…».
 pub fn visible_tail(
     segments: &ModelRc<CrumbSeg>,
     available: f32,
     separator: f32,
     ellipsis: f32,
-) -> i32 {
+) -> CrumbFitVm {
     segments.model_tracker().track_row_count_changes();
     let rows: Vec<CrumbSeg> = (0..segments.row_count())
         .filter_map(|i| segments.row_data_tracked(i))
         .collect();
     let widths: Vec<f32> = rows.iter().map(|s| s.width).collect();
     let root_len = rows.iter().take_while(|s| s.root).count();
-    let tail =
+    let fit =
         naygo_core::path_segments::visible_tail(&widths, root_len, available, separator, ellipsis);
-    i32::try_from(tail).unwrap_or(i32::MAX)
+    CrumbFitVm {
+        tail: i32::try_from(fit.tail).unwrap_or(i32::MAX),
+        ellipsis: fit.ellipsis,
+    }
 }
 
 /// Liga el respaldo al global `BreadcrumbFit` de la ventana principal.

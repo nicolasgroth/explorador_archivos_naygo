@@ -23,6 +23,21 @@ pub(crate) fn crumb_seg((label, path, root): (String, String, bool)) -> CrumbSeg
     }
 }
 
+/// Modelo del breadcrumb de un panel al reconstruir la estructura (resize, paneles nuevos). Si
+/// la ruta no cambió reutiliza el modelo anterior, que conserva los anchos que las fichas ya
+/// midieron; si no, arma uno nuevo sin medir con `build`. Sin esto, cada tick de un resize
+/// volvía a los anchos 0 y el breadcrumb parpadeaba al estado «sin medir».
+pub(crate) fn crumbs_model(
+    previous: Option<&(SharedString, ModelRc<CrumbSeg>)>,
+    path: &str,
+    build: impl FnOnce() -> Vec<CrumbSeg>,
+) -> ModelRc<CrumbSeg> {
+    match previous {
+        Some((previous_path, model)) if previous_path.as_str() == path => model.clone(),
+        _ => ModelRc::from(Rc::new(VecModel::from(build()))),
+    }
+}
+
 /// Publica una sesión de rename en el orden correcto y fuerza a recrear el `LineEdit`.
 /// Cerrar primero invalida el editor anterior; su callback tardío lleva otra sesión y el
 /// controlador lo ignora. Los offsets ya vienen expresados en bytes UTF-8 para Slint.
@@ -883,6 +898,42 @@ mod tests {
     use super::*;
     use naygo_core::palette::{Command, CommandCategory, CommandMatch, CommandPayload};
     use std::path::PathBuf;
+
+    #[test]
+    fn crumbs_model_reutiliza_los_anchos_si_la_ruta_no_cambio() {
+        use slint::Model;
+        let measured = ModelRc::from(Rc::new(VecModel::from(vec![
+            CrumbSeg {
+                label: "C:".into(),
+                path: "C:\\".into(),
+                root: true,
+                width: 41.0,
+            },
+            CrumbSeg {
+                label: "Datos".into(),
+                path: "C:\\Datos".into(),
+                root: false,
+                width: 52.0,
+            },
+        ])));
+        let previous = (SharedString::from("C:\\Datos"), measured.clone());
+        let fresh = || {
+            vec![
+                crumb_seg(("C:".into(), "C:\\".into(), true)),
+                crumb_seg(("Datos".into(), "C:\\Datos".into(), false)),
+            ]
+        };
+        // Misma ruta (p. ej. un resize): el mismo modelo, con los anchos medidos intactos.
+        let kept = crumbs_model(Some(&previous), "C:\\Datos", fresh);
+        let widths: Vec<f32> = kept.iter().map(|s| s.width).collect();
+        assert_eq!(widths, vec![41.0, 52.0]);
+        // Otra ruta: modelo nuevo, sin medir.
+        let rebuilt = crumbs_model(Some(&previous), "C:\\Otra", fresh);
+        assert!(rebuilt.iter().all(|s| s.width == 0.0));
+        // Panel nuevo (sin modelo previo): también sin medir.
+        let new_pane = crumbs_model(None, "C:\\Datos", fresh);
+        assert!(new_pane.iter().all(|s| s.width == 0.0));
+    }
 
     fn detail_texts() -> OpDetailTexts {
         OpDetailTexts {

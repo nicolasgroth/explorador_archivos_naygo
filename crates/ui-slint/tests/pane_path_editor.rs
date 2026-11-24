@@ -249,12 +249,17 @@ fn pane_editor_preserves_draft_and_handles_suggestions_at_narrow_width() {
     )
     .unwrap();
 
-    // Enter confirma (el editor recupera el foco tras los clics) y el foco vuelve al listado.
-    ui.set_session(3);
-    pump(&window);
-    key(&ui, &window, "final".into());
+    // Sin reabrir el editor (ninguna sesión nueva), se sigue escribiendo justo después de los
+    // clics: el foco quedó en el campo y el texto se agrega al final del borrador.
+    key(&ui, &window, "X".into());
+    assert_eq!(
+        ui.get_value(),
+        "otraX",
+        "tras favorito y copiar el foco debe seguir en el editor"
+    );
+    // Enter confirma y el foco vuelve al listado.
     key(&ui, &window, Key::Return.into());
-    assert_eq!(commits.borrow().last().map(String::as_str), Some("final"));
+    assert_eq!(commits.borrow().last().map(String::as_str), Some("otraX"));
     ui.set_editing(false);
     pump(&window);
     assert!(

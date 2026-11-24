@@ -380,6 +380,9 @@ export component FilePanel inherits FocusScope {
     // Otros overlays de la ventana también poseen el teclado, sin alterar body-touch.
     in property <bool> focus-blocked: false;
     property <int> path-focus-revision: 0;
+    // Barra de ruta angosta: se pliegan los ⌄ de historial. Un único punto de decisión para
+    // plegar más controles en angosto si hace falta.
+    property <bool> narrow-bar: root.width <= 440px;
     changed focus-blocked => {
         if !root.focus-blocked { refocus-after-rename.running = true; }
     }
@@ -786,7 +789,7 @@ export component FilePanel inherits FocusScope {
                         history-menu(x) => { root.open-back-history(root.pane-id, x); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    if root.width > 440px: PanelNavButton {
+                    if !root.narrow-bar: PanelNavButton {
                         glyph: "⌄";
                         tip: Tr.nav-back-history-tip;
                         enabled: root.can-go-back;
@@ -801,7 +804,7 @@ export component FilePanel inherits FocusScope {
                         history-menu(x) => { root.open-forward-history(root.pane-id, x); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    if root.width > 440px: PanelNavButton {
+                    if !root.narrow-bar: PanelNavButton {
                         glyph: "⌄";
                         tip: Tr.nav-forward-history-tip;
                         enabled: root.can-go-forward;
@@ -956,13 +959,15 @@ export component FilePanel inherits FocusScope {
                         accept-suggestion() => { root.accept-suggestion(); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
+                    // Tras usarlos, el foco vuelve al campo (sin seleccionar ni tocar el borrador)
+                    // para seguir escribiendo.
                     PaneFavButton {
                         favorite: root.is-favorite;
-                        toggle => { root.fav-toggle(root.pane-id); }
+                        toggle => { root.fav-toggle(root.pane-id); root.path-focus-revision += 1; }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
                     PaneCopyButton {
-                        copy => { root.copy-path(root.pane-id); }
+                        copy => { root.copy-path(root.pane-id); root.path-focus-revision += 1; }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
                 }

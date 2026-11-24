@@ -1547,6 +1547,12 @@ pub(crate) fn build_sync(
 
             if structure_changed {
                 let active = ctrl.borrow().active_id();
+                // Breadcrumbs ya medidos por panel: se reutilizan si su ruta no cambió.
+                let previous_crumbs: HashMap<i32, (SharedString, ModelRc<CrumbSeg>)> = m
+                    .panes
+                    .iter()
+                    .map(|pv| (pv.id, (pv.path.clone(), pv.segments.clone())))
+                    .collect();
                 let panes: Vec<PaneVm> = visible
                     .iter()
                     .map(|(id, r)| {
@@ -1625,15 +1631,17 @@ pub(crate) fn build_sync(
                             // La mini-barra del filtro igual nace vacía (la llena sync_rows).
                             filter_label: SharedString::new(),
                             filter_hiding: false,
-                            segments: {
-                                let segs: Vec<CrumbSeg> = ctrl
-                                    .borrow()
-                                    .path_segments_of(*id)
-                                    .into_iter()
-                                    .map(crumb_seg)
-                                    .collect();
-                                ModelRc::from(Rc::new(VecModel::from(segs)))
-                            },
+                            segments: crumbs_model(
+                                previous_crumbs.get(&(id.0 as i32)),
+                                &ctrl.borrow().path_of(*id),
+                                || {
+                                    ctrl.borrow()
+                                        .path_segments_of(*id)
+                                        .into_iter()
+                                        .map(crumb_seg)
+                                        .collect()
+                                },
+                            ),
                             tree_rows: ModelRc::from(pm.tree.clone()),
                             favs: ModelRc::from(pm.favs.clone()),
                             recents: ModelRc::from(pm.recents.clone()),

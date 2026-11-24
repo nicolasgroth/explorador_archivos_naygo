@@ -169,6 +169,13 @@ export struct CrumbSeg {
     width: length,
 }
 
+// Qué mostrar del breadcrumb tras la raíz (lo calcula `naygo_core::path_segments::visible_tail`):
+// cuántas carpetas finales y si va la ficha «…» en lugar de las ocultas del medio.
+export struct CrumbFitVm {
+    tail: int,
+    ellipsis: bool,
+}
+
 // --- Operaciones de archivo (Fase 3) ---
 
 // Estado del modal de operaciones activo. `kind`: 0=ninguno 1=confirmar-borrado
