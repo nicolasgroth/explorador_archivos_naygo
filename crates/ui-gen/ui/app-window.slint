@@ -960,8 +960,12 @@ export component AppWindow inherits Window {
     // el contenido empieza en 0,0 dentro de `content`).
     out property <length> content-w: content.width;
     out property <length> content-h: content.height;
+    // Umbrales medidos en el render (tests/toolbar_render.rs): la barra amplia completa, con
+    // cuatro unidades (una extraíble) y el margen derecho, termina en 1468 px con etiquetas
+    // (español, «Espacios por tarea» completo) y en 926 px solo con íconos. Sin el campo de
+    // ruta ya no hay nada elástico que absorba la falta de espacio.
     function update-toolbar-compact() {
-        root.toolbar-compact = root.width < (root.settings-vm.icon-only ? 1060px : 1450px);
+        root.toolbar-compact = root.width < (root.settings-vm.icon-only ? 930px : 1470px);
         if !root.toolbar-compact { root.more-menu-open = false; }
     }
     // Avisa a Rust cuando cambia el tamaño del área de contenido (resize de ventana).

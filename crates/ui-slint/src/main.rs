@@ -1266,25 +1266,32 @@ mod responsive_toolbar_tests {
         ui.set_settings_vm(settings);
         ui.show().unwrap();
 
-        resize_and_render(&ui, &window, 1600);
+        // Umbrales de app-window.slint (1470 con etiquetas, 930 solo íconos), medidos en
+        // tests/toolbar_render.rs tras quitar el campo de ruta de la toolbar.
+        resize_and_render(&ui, &window, 1470);
         assert!(
             !ui.get_toolbar_compact(),
             "wide labeled toolbar stays expanded at {}px (icon_only={})",
             ui.window().size().width,
             ui.get_settings_vm().icon_only
         );
-        resize_and_render(&ui, &window, 1300);
+        resize_and_render(&ui, &window, 1469);
         assert!(ui.get_toolbar_compact(), "narrow labeled toolbar uses More");
 
         let mut settings = ui.get_settings_vm();
         settings.icon_only = true;
         ui.set_settings_vm(settings);
-        resize_and_render(&ui, &window, 1100);
+        resize_and_render(&ui, &window, 1000);
         assert!(
             !ui.get_toolbar_compact(),
             "icon-only toolbar uses its smaller breakpoint"
         );
-        resize_and_render(&ui, &window, 1000);
+        resize_and_render(&ui, &window, 930);
+        assert!(
+            !ui.get_toolbar_compact(),
+            "icon-only breakpoint is inclusive"
+        );
+        resize_and_render(&ui, &window, 929);
         assert!(
             ui.get_toolbar_compact(),
             "very narrow icon-only toolbar uses More"
