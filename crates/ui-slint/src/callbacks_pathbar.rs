@@ -89,27 +89,10 @@ pub(crate) fn wire_pathbar(ui: &AppWindow, ctx: &WireCtx) {
             ui.set_edit_text(path.clone().into());
             ui.set_edit_caret(-1);
             ui.set_edit_suggestions(ModelRc::default());
-            ui.set_edit_toolbar(false);
             ui.set_edit_pane(id);
             ctrl.borrow_mut()
                 .request_path_autocomplete(path, std::time::Instant::now());
             start_timer();
-        });
-    }
-    {
-        let ctrl = ctrl.clone();
-        let ui_weak = ui.as_weak();
-        ui.on_toolbar_path_start(move || {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            // Capturar ahora, no resolver active_id al confirmar ni al elegir sugerencias.
-            let Some(id) = ctrl.borrow().active_id() else {
-                return;
-            };
-            ui.invoke_path_edit_start(id.0 as i32);
-            if ui.get_edit_pane() == id.0 as i32 {
-                ui.set_edit_toolbar(true);
-                ui.set_toolbar_path_favorite(ctrl.borrow().is_pane_dir_favorite(id));
-            }
         });
     }
     {
@@ -262,14 +245,6 @@ pub(crate) fn wire_pathbar(ui: &AppWindow, ctx: &WireCtx) {
                 ctrl.borrow_mut().cancel_path_autocomplete();
                 ui.set_edit_revision(ui.get_edit_revision().wrapping_add(1));
                 ui.set_edit_pane(-1);
-                if ui.get_edit_toolbar() {
-                    ui.set_edit_toolbar(false);
-                    ui.set_path_refocus_revision(ui.get_path_refocus_revision().wrapping_add(1));
-                }
-                let c = ctrl.borrow();
-                ui.set_toolbar_path_favorite(
-                    c.active_id().is_some_and(|id| c.is_pane_dir_favorite(id)),
-                );
                 ui.set_edit_input_focused(false);
                 ui.set_edit_validating(false);
                 ui.set_edit_error(SharedString::new());

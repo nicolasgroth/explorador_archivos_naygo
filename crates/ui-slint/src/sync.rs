@@ -1022,19 +1022,6 @@ pub(crate) fn build_sync(
                     }
                 }
             }
-            if let Some(id) = active {
-                ui.set_active_path(SharedString::from(c.path_of(id).as_str()));
-                ui.set_active_path_pane(id.0 as i32);
-            } else {
-                ui.set_active_path("".into());
-                ui.set_active_path_pane(-1);
-            }
-            let path_target = if ui.get_edit_toolbar() && ui.get_edit_pane() >= 0 {
-                Some(PaneId(ui.get_edit_pane() as u64))
-            } else {
-                active
-            };
-            ui.set_toolbar_path_favorite(path_target.is_some_and(|id| c.is_pane_dir_favorite(id)));
             ui.set_status(SharedString::from(c.status_line().as_str()));
             // El asistente de sincronización trae hasta 5000 filas: se arman solo cuando cambia
             // su huella (plan, marcas o idioma) y se vuelcan en el modelo persistente, en vez de

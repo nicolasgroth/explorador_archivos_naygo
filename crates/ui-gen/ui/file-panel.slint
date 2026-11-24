@@ -465,11 +465,6 @@ export component FilePanel inherits FocusScope {
     in property <string> edit-error;
     in property <bool> edit-validating;
     callback path-focus-changed(bool);
-    in property <int> path-refocus-revision;
-    in property <bool> toolbar-path-editing;
-    changed path-refocus-revision => {
-        if root.active && !root.editing { refocus-after-rename.running = true; }
-    }
     in property <[string]> suggestions;      // autocompletado del editor
     // Offset UTF-8 a restaurar tras completar una sugerencia. -1 = no forzar el caret.
     in property <int> edit-caret: -1;
@@ -648,7 +643,7 @@ export component FilePanel inherits FocusScope {
         running: false;
         triggered => {
             self.running = false;
-            if root.active && !root.toolbar-path-editing && !root.new-folder-open && !root.modal-open && !root.focus-blocked {
+            if root.active && !root.new-folder-open && !root.modal-open && !root.focus-blocked {
                 if root.rename-pos != -1 { root.rename-resume-revision += 1; }
                 else if root.editing { root.path-focus-revision += 1; }
                 else { root.focus(); }
@@ -670,7 +665,7 @@ export component FilePanel inherits FocusScope {
     // Cuando este panel pasa a ser el activo, tomar el foco de teclado para que las teclas
     // lleguen sin necesidad de un clic previo (p. ej. tras Tab o al arrancar).
     changed active => {
-        if (root.active && !root.editing && !root.toolbar-path-editing && !root.new-folder-open && !root.modal-open && !root.focus-blocked) {
+        if (root.active && !root.editing && !root.new-folder-open && !root.modal-open && !root.focus-blocked) {
             if root.rename-pos != -1 { refocus-after-rename.running = true; }
             else { root.focus(); }
         }

@@ -5,7 +5,6 @@ import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
 import { RowData, PaneVm, SplitVm, PickVm, DestinationRadarRowVm, TabVm, OpDialogVm, OpRowVm, OpFileVm, OpFileContextVm, ResumeRowVm, ClipboardHistoryRowVm, ContextMenuVm, ColumnMenuVm, NavRow, LayoutRow, MessageVm, FavTreeRow, PathSeg } from "types.slint";
 import { TabBar } from "tab-bar.slint";
 import { PathBar } from "path-bar.slint";
-import { ToolbarPath } from "toolbar-path.slint";
 import { FilePanel } from "file-panel.slint";
 import { DestinationRadar } from "destination-radar.slint";
 import { DeliveryDialog, DeliveryResult } from "delivery-dialog.slint";
@@ -327,9 +326,6 @@ export component AppWindow inherits Window {
     max-width: 6000px;
     max-height: 4000px;
 
-    in property <string> active-path;
-    in property <int> active-path-pane: -1;
-    in property <bool> toolbar-path-favorite;
     in property <[PaneVm]> panes;
     in property <bool> has-favorites-pane;
     in property <bool> has-preview-pane;
@@ -492,9 +488,6 @@ export component AppWindow inherits Window {
     // El panel que está editando su ruta (-1 = ninguno), su texto y sus candidatos. Rust los
     // controla; el FilePanel correspondiente muestra el editor.
     in-out property <int> edit-pane: -1;
-    // Una sesión y un único editor visible: panel o barra superior, nunca ambos.
-    in-out property <bool> edit-toolbar: false;
-    in-out property <int> path-refocus-revision: 0;
     in-out property <int> edit-session: 0;
     in-out property <int> edit-revision: 0;
     in-out property <string> edit-error;
@@ -539,7 +532,6 @@ export component AppWindow inherits Window {
     callback filter-clear(int);             // (pane-id) limpiar el filtro visual (✕ de la mini-barra)
     callback filter-toggle-hide(int);       // alterna ocultar las no-coincidencias del filtro visual
     callback path-edit-start(int);
-    callback toolbar-path-start();
     callback path-edit-changed(int, string);
     callback path-edit-commit(int, string);
     callback path-edit-cancel(int);
@@ -1020,19 +1012,6 @@ export component AppWindow inherits Window {
                     icon-only: root.settings-vm.icon-only;
                     btn-width: root.settings-vm.icon-only ? 34px : 64px;
                     clicked => { root.go-up(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
-                }
-                ToolSep { }
-                // --- Ubicación ---
-                // La ruta es la continuación de la navegación: mantenerla junto a Atrás/Adelante
-                // facilita orientarse y deja los grupos de herramientas después de la ubicación.
-                ToolbarPath {
-                    confirmed: root.active-path;
-                    enabled: root.active-path-pane >= 0;
-                    favorite: root.toolbar-path-favorite;
-                    start => { root.toolbar-path-start(); }
-                    copy => { root.copy-path(root.active-path-pane); root.show-toast(Tr.pathbar-copied); }
-                    toggle-favorite => { root.fav-toggle(root.active-path-pane); }
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
                 }
                 ToolSep { }
@@ -1530,9 +1509,7 @@ export component AppWindow inherits Window {
                         nav-key: p.path;
                         restore-scroll-key: p.path + ":" + p.restore-scroll-row;
                         segments: p.segments;
-                        editing: root.edit-pane == p.id && !root.edit-toolbar;
-                        path-refocus-revision: root.path-refocus-revision;
-                        toolbar-path-editing: root.edit-toolbar;
+                        editing: root.edit-pane == p.id;
                         edit-text <=> root.edit-text;
                         suggestions: root.edit-pane == p.id ? root.edit-suggestions : [];
                         edit-caret: root.edit-pane == p.id ? root.edit-caret : -1;
@@ -1540,7 +1517,7 @@ export component AppWindow inherits Window {
                         edit-session: root.edit-session;
                         edit-error: root.edit-pane == p.id ? root.edit-error : "";
                         edit-validating: root.edit-validating;
-                        path-focus-changed(focused) => { if root.edit-pane == p.id && !root.edit-toolbar { root.edit-input-focused = focused; } }
+                        path-focus-changed(focused) => { if root.edit-pane == p.id { root.edit-input-focused = focused; } }
                         is-favorite: p.is-favorite;
                         no-matches: p.no-matches;
                         missing: p.missing;
@@ -1895,27 +1872,6 @@ export component AppWindow inherits Window {
                 x: 8px;
             }
         }
-    }
-
-    // La edición superior ocupa la franja completa: no compite con los botones/unidades.
-    // No cambia la geometría de los paneles. Los menús y modales siguen por delante.
-    if root.edit-toolbar && root.edit-pane >= 0: ToolbarPath {
-        x: 6px; y: 2px; width: max(0px, root.width - 12px); height: root.top-bar-h - 4px;
-        editing: true; confirmed: root.edit-base; favorite: root.toolbar-path-favorite;
-        focus-blocked: root.workspace-focus-blocked || root.new-folder-vm.active
-            || root.op-dialog.kind > 0 || root.message.kind > 0;
-        draft <=> root.edit-text; session: root.edit-session;
-        caret: root.edit-caret; caret-revision: root.edit-caret-revision;
-        suggestions: root.edit-suggestions; error: root.edit-error; validating: root.edit-validating;
-        dropdown-limit: max(0px, min(154px, root.height - root.top-bar-h - 24px));
-        changed input-focused => { root.edit-input-focused = self.input-focused; }
-        edited(value) => { root.path-edit-changed(root.edit-pane, value); }
-        commit(value) => { root.path-edit-commit(root.edit-pane, value); }
-        cancel => { root.path-edit-cancel(root.edit-pane); }
-        suggest(value) => { root.path-suggestion-clicked(root.edit-pane, value); }
-        copy => { root.copy-path(root.edit-pane); root.show-toast(Tr.pathbar-copied); }
-        toggle-favorite => { root.fav-toggle(root.edit-pane); }
-        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
     }
 
     // NOTA: los modales de operaciones (OpDialogs) y el aviso (MessageModal) se montan como los

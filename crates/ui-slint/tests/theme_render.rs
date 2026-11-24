@@ -12,7 +12,6 @@ use std::rc::Rc;
 
 slint::slint! {
     import { FilePanel } from "../../ui-gen/ui/file-panel.slint";
-    import { ToolbarPath } from "../../ui-gen/ui/toolbar-path.slint";
     import { OpButton } from "../../ui-gen/ui/ops-panel.slint";
     import { Theme } from "../../ui-gen/ui/theme.slint";
     export { Theme }
@@ -22,8 +21,6 @@ slint::slint! {
         in property <string> name;
         in property <image> sample-icon;
         Text { x: 8px; y: 5px; text: root.name; color: Theme.text; font-size: 18px; }
-        ToolbarPath { x: 8px; y: 32px; width: 784px; height: 30px;
-            confirmed: "D:\\Ejemplo\\Documentos"; favorite: true; }
         for is-active[i] in [true, false]: FilePanel {
             x: 8px + i * 396px; y: 76px; width: 388px; height: 250px;
             pane-id: i; active: is-active; is-favorite: true;
