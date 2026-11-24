@@ -158,6 +158,17 @@ export struct PathSeg {
     path: string,
 }
 
+// Un segmento del breadcrumb de la barra de ruta del panel. `root` marca las fichas de raíz
+// («C:», o «servidor» y «recurso» en rutas de red), que se ven siempre. `width` lo escribe la
+// propia ficha al medirse (0 = aún sin medir) y lo lee Rust para decidir cuántas carpetas finales
+// caben (`BreadcrumbFit`).
+export struct CrumbSeg {
+    label: string,
+    path: string,
+    root: bool,
+    width: length,
+}
+
 // --- Operaciones de archivo (Fase 3) ---
 
 // Estado del modal de operaciones activo. `kind`: 0=ninguno 1=confirmar-borrado
@@ -747,7 +758,7 @@ export struct PaneVm {
     filter-label: string,
     // El filtro visual dejó fuera de la vista las no-coincidencias.
     filter-hiding: bool,
-    segments: [PathSeg],      // Files: breadcrumbs de la barra de ruta
+    segments: [CrumbSeg],     // Files: breadcrumbs de la barra de ruta
     tree-rows: [TreeRow],     // Tree
     favs: [NavRow],           // Favorites (sección favoritos — sin usar; reemplazado por fav-tree)
     recents: [NavRow],        // Historial global de carpetas recientes

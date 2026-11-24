@@ -73,7 +73,11 @@ RP-2 añade `callbacks_pathbar_tests.rs` (cableado real, destino capturado, canc
 error y cierre de panel, con configuración temporal aislada) y una prueba de teclado, clics
 y render software del editor de ruta. Desde 0.5.7 la toolbar no tiene campo de ruta y esa
 prueba es `tests/pane_path_editor.rs`, sobre el editor del panel a 280 px (imagen en
-`target/agent-out/lote-visual/V3/pane-editor-280.png`). `tests/toolbar_render.rs` cubre los
+`target/agent-out/lote-visual/V3/pane-editor-280.png`); también cubre Ctrl+L, Esc y Enter con
+el foco de vuelta en el listado, y favorito/copiar con el editor abierto.
+`tests/pane_breadcrumb_render.rs` renderiza el breadcrumb a 280 y 900 px con una ruta larga,
+una de red y una `\\?\`, y prueba clic en segmento, en la zona vacía y en «…» (imágenes en
+`target/agent-out/lote-visual/V4/`). `tests/toolbar_render.rs` cubre los
 grupos de la toolbar y el paso a compacto con 4 y 6 unidades. No usan el portapapeles real
 ni archivos personales.
 

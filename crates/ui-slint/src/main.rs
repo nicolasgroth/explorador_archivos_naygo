@@ -21,6 +21,7 @@
 //     conservan su scroll. Inspector/Preview son structs sueltas en el PaneVm.
 // `sync_rows` (barato, en cada tick) actualiza el contenido. `sync_layout` (estructural)
 // reconcilia la lista de paneles y splitters.
+mod breadcrumb_fit;
 mod bridge;
 mod callbacks_config;
 mod callbacks_ctx;
@@ -257,6 +258,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let ui = AppWindow::new()?;
+    // Cuántas carpetas caben en el breadcrumb de cada panel (lo decide naygo-core).
+    breadcrumb_fit::install(&ui);
     metrics::init();
     // Título de la ventana limpio: solo "Naygo". El id de build (p. ej. "0.3.0+build.202607021614")
     // se muestra en el Acerca de (vía `set_app_version`) y en el splash de arranque, no en la barra

@@ -990,6 +990,7 @@
   "slint.pathbar.fav_tip": "이 폴더를 즐겨찾기에 고정/고정 해제",
   "slint.pathbar.copy_tip": "경로를 클립보드에 복사",
   "slint.pathbar.copied": "경로를 클립보드에 복사함",
+  "slint.pathbar.ancestors_tip": "경로의 폴더 표시",
   "slint.drive.eject_tip": "안전하게 꺼내기",
   "slint.drive.eject": "꺼내기",
   "slint.toolbar.refresh_drives": "드라이브 새로 고침",

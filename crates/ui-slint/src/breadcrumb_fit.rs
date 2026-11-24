@@ -1,0 +1,38 @@
+// Naygo — respaldo Rust del breadcrumb del panel: cuántas carpetas finales caben en la barra.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+//
+// Cada ficha del breadcrumb mide su ancho natural y lo escribe en su fila (`CrumbSeg.width`); el
+// global `BreadcrumbFit` de breadcrumb-bar.slint llama aquí desde un binding con el ancho
+// disponible. La decisión es la función pura `naygo_core::path_segments::visible_tail`; este
+// módulo solo lee las filas. Las lee CON seguimiento (`row_data_tracked`): así el binding de
+// Slint se recalcula cuando una ficha termina de medirse, no solo cuando cambia el ancho.
+
+use crate::{AppWindow, BreadcrumbFit, CrumbSeg};
+use slint::{ComponentHandle, Model, ModelExt, ModelRc};
+
+/// Cuántas carpetas finales (después de la raíz) mostrar en `available` px lógicos.
+pub fn visible_tail(
+    segments: &ModelRc<CrumbSeg>,
+    available: f32,
+    separator: f32,
+    ellipsis: f32,
+) -> i32 {
+    segments.model_tracker().track_row_count_changes();
+    let rows: Vec<CrumbSeg> = (0..segments.row_count())
+        .filter_map(|i| segments.row_data_tracked(i))
+        .collect();
+    let widths: Vec<f32> = rows.iter().map(|s| s.width).collect();
+    let root_len = rows.iter().take_while(|s| s.root).count();
+    let tail =
+        naygo_core::path_segments::visible_tail(&widths, root_len, available, separator, ellipsis);
+    i32::try_from(tail).unwrap_or(i32::MAX)
+}
+
+/// Liga el respaldo al global `BreadcrumbFit` de la ventana principal.
+pub fn install(ui: &AppWindow) {
+    ui.global::<BreadcrumbFit>()
+        .on_visible_tail(|segments, available, separator, ellipsis| {
+            visible_tail(&segments, available, separator, ellipsis)
+        });
+}

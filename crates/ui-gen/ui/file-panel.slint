@@ -7,7 +7,7 @@
 // sobre cuál actuar; el panel activo lleva borde de acento.
 import { ListView, LineEdit, ScrollView } from "std-widgets.slint";
 import { PathEditor } from "path-editor.slint";
-import { RowData, PathSeg, ColumnVm, ColumnToggleVm, DropViewport } from "types.slint";
+import { RowData, CrumbSeg, ColumnVm, ColumnToggleVm, DropViewport } from "types.slint";
 import { Tr } from "i18n.slint";
 import { Theme } from "theme.slint";
 import { BreadcrumbBar } from "breadcrumb-bar.slint";
@@ -246,6 +246,79 @@ component PanelNavButton inherits Rectangle {
     }
 }
 
+// ★ favorito (toggle) de la barra de ruta: lleno si la carpeta ya está anclada. Lo usan el modo
+// breadcrumb y el editor de ruta (que lo mantiene visible mientras se escribe).
+component PaneFavButton inherits Rectangle {
+    in property <bool> favorite;
+    callback toggle();
+    callback hover-tip(string, length, length);
+    width: 24px;
+    background: fav-touch.has-hover ? Theme.hover-bg : transparent;
+    border-radius: Theme.radius-sm;
+    accessible-role: button;
+    accessible-label: Tr.pathbar-fav-tip;
+    accessible-checked: root.favorite;
+    accessible-action-default => { root.toggle(); }
+    StarIcon {
+        width: 100%;
+        height: 100%;
+        filled: root.favorite;
+        tint: root.favorite ? Theme.icon-accent : Theme.text-dim;
+    }
+    fav-touch := TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
+                root.toggle();
+            }
+        }
+        changed has-hover => {
+            root.hover-tip(self.has-hover ? Tr.pathbar-fav-tip : "",
+                self.absolute-position.x + self.width / 2,
+                self.absolute-position.y + self.height);
+        }
+    }
+}
+
+// Copiar la ruta de la carpeta al portapapeles. Al copiar, el ícono cambia a ✓ por 1,2 s y vuelve
+// al original (feedback inmediato en el lugar del clic). Breadcrumb y editor comparten este botón.
+component PaneCopyButton inherits Rectangle {
+    callback copy();
+    callback hover-tip(string, length, length);
+    width: 26px;
+    background: copy-touch.has-hover ? Theme.hover-bg : transparent;
+    border-radius: Theme.radius-sm;
+    accessible-role: button;
+    accessible-label: Tr.pathbar-copy-tip;
+    accessible-action-default => { root.copy(); }
+    property <bool> flashed: false;
+    // ✓ al copiar, si no el ícono de copiar. Ambos dibujados con Path.
+    if root.flashed: CheckIcon { width: 100%; height: 100%; tint: Theme.icon-accent; }
+    if !root.flashed: CopyIcon { width: 100%; height: 100%; tint: Theme.text-dim; }
+    // Apaga el ✓ a los 1,2 s. SIN binding en `running`: asignarlo desde `triggered` lo rompería y
+    // el ✓ se quedaría pegado desde el 2.º clic. El clic reinicia el timer con
+    // `running = false; running = true;`.
+    flash-timer := Timer {
+        interval: 1200ms;
+        running: false;
+        triggered => { root.flashed = false; self.running = false; }
+    }
+    copy-touch := TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
+                root.copy();
+                root.flashed = true;
+                flash-timer.running = false;
+                flash-timer.running = true;
+            }
+        }
+        changed has-hover => {
+            root.hover-tip(self.has-hover ? Tr.pathbar-copy-tip : "",
+                self.absolute-position.x + self.width / 2,
+                self.absolute-position.y + self.height);
+        }
+    }
+}
+
 // Una opción del aviso "carpeta no encontrada" (reintentar / subir / elegir / cerrar).
 // Encapsula el recuadro con hover + texto + TouchArea para no duplicar el markup entre el
 // `for` de las opciones y el botón "subir" que va aparte (condicionado por missing-has-ancestor).
@@ -455,7 +528,7 @@ export component FilePanel inherits FocusScope {
         }
     }
     // --- Barra de ruta (breadcrumbs + edición + autocompletado) ---
-    in property <[PathSeg]> segments;        // breadcrumbs de la carpeta actual
+    in property <[CrumbSeg]> segments;       // breadcrumbs de la carpeta actual
     in property <bool> editing;              // este panel está editando su ruta
     // Flujo bidireccional: el LineEdit conserva su propio caret mientras se escribe y Rust
     // aún puede reemplazar el buffer al aceptar una sugerencia. Un binding de una sola vía
@@ -761,63 +834,14 @@ export component FilePanel inherits FocusScope {
                         clicked => { root.refresh-panel(root.pane-id); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    // ★ favorito (toggle): lleno si la carpeta ya está anclada.
-                    Rectangle {
-                        width: 24px;
-                        background: fav-touch.has-hover ? Theme.hover-bg : transparent;
-                        border-radius: Theme.radius-sm;
-                        StarIcon {
-                            width: 100%;
-                            height: 100%;
-                            filled: root.is-favorite;
-                            tint: root.is-favorite ? Theme.icon-accent : Theme.text-dim;
-                        }
-                        fav-touch := TouchArea {
-                            pointer-event(ev) => {
-                                if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
-                                    root.fav-toggle(root.pane-id);
-                                }
-                            }
-                            changed has-hover => {
-                                root.hover-tip(self.has-hover ? Tr.pathbar-fav-tip : "",
-                                    self.absolute-position.x + self.width / 2,
-                                    self.absolute-position.y + self.height);
-                            }
-                        }
+                    PaneFavButton {
+                        favorite: root.is-favorite;
+                        toggle => { root.fav-toggle(root.pane-id); }
+                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    // Copiar la ruta de la carpeta al portapapeles. Al copiar, el ícono cambia a ✓
-                    // por 1,2 s y vuelve al original (feedback inmediato en el lugar del clic).
-                    copy-box := Rectangle {
-                        width: 26px;
-                        background: copy-touch.has-hover ? Theme.hover-bg : transparent;
-                        border-radius: Theme.radius-sm;
-                        property <bool> flashed: false;
-                        // ✓ al copiar, si no el ícono de copiar. Ambos dibujados con Path.
-                        if copy-box.flashed: CheckIcon { width: 100%; height: 100%; tint: Theme.icon-accent; }
-                        if !copy-box.flashed: CopyIcon { width: 100%; height: 100%; tint: Theme.text-dim; }
-                        // Apaga el ✓ a los 1,2 s. SIN binding en `running`: asignarlo desde
-                        // `triggered` lo rompería y el ✓ se quedaría pegado desde el 2.º clic.
-                        // El clic reinicia el timer con `running = false; running = true;`.
-                        flash-timer := Timer {
-                            interval: 1200ms;
-                            running: false;
-                            triggered => { copy-box.flashed = false; self.running = false; }
-                        }
-                        copy-touch := TouchArea {
-                            pointer-event(ev) => {
-                                if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
-                                    root.copy-path(root.pane-id);
-                                    copy-box.flashed = true;
-                                    flash-timer.running = false;
-                                    flash-timer.running = true;
-                                }
-                            }
-                            changed has-hover => {
-                                root.hover-tip(self.has-hover ? Tr.pathbar-copy-tip : "",
-                                    self.absolute-position.x + self.width / 2,
-                                    self.absolute-position.y + self.height);
-                            }
-                        }
+                    PaneCopyButton {
+                        copy => { root.copy-path(root.pane-id); }
+                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
                     // Botón toggle de vista profunda: tres líneas escalonadas. Se pinta con
                     // fondo de acento cuando está activo o al pasar el cursor.
@@ -909,24 +933,38 @@ export component FilePanel inherits FocusScope {
                         }
                     }
                 // Editor compartido; no se cierra al perder foco transitoriamente.
-                if root.editing: PathEditor {
+                // Mientras se edita siguen a mano favorito y copiar (como en el antiguo campo de la
+                // toolbar); copiar copia la carpeta del panel, no el borrador.
+                if root.editing: HorizontalLayout {
                     width: parent.width;
                     height: parent.height;
-                    text <=> root.edit-text;
-                    session: root.edit-session;
-                    focus-revision: root.path-focus-revision;
-                    allow-refocus: root.active && !root.new-folder-open && !root.modal-open && !root.focus-blocked;
-                    caret: root.edit-caret;
-                    caret-revision: root.edit-caret-revision;
-                    suggestion-index: root.suggestion-index;
-                    error: root.edit-validating ? "" : root.edit-error;
-                    focus-changed(focused) => { root.path-focus-changed(focused); }
-                    edited(value) => { root.suggestion-index = -1; root.path-edit-changed(root.pane-id, value); }
-                    commit(value) => { root.path-edit-commit(root.pane-id, value); }
-                    cancel() => { root.path-edit-cancel(root.pane-id); }
-                    move-suggestion(delta) => { root.move-suggestion(delta); }
-                    accept-suggestion() => { root.accept-suggestion(); }
-                    hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
+                    spacing: 0px;
+                    PathEditor {
+                        text <=> root.edit-text;
+                        session: root.edit-session;
+                        focus-revision: root.path-focus-revision;
+                        allow-refocus: root.active && !root.new-folder-open && !root.modal-open && !root.focus-blocked;
+                        caret: root.edit-caret;
+                        caret-revision: root.edit-caret-revision;
+                        suggestion-index: root.suggestion-index;
+                        error: root.edit-validating ? "" : root.edit-error;
+                        focus-changed(focused) => { root.path-focus-changed(focused); }
+                        edited(value) => { root.suggestion-index = -1; root.path-edit-changed(root.pane-id, value); }
+                        commit(value) => { root.path-edit-commit(root.pane-id, value); }
+                        cancel() => { root.path-edit-cancel(root.pane-id); }
+                        move-suggestion(delta) => { root.move-suggestion(delta); }
+                        accept-suggestion() => { root.accept-suggestion(); }
+                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
+                    }
+                    PaneFavButton {
+                        favorite: root.is-favorite;
+                        toggle => { root.fav-toggle(root.pane-id); }
+                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
+                    }
+                    PaneCopyButton {
+                        copy => { root.copy-path(root.pane-id); }
+                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
+                    }
                 }
             }
             if root.editing && root.edit-error != "": Text {

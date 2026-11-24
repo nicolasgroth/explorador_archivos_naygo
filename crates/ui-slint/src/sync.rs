@@ -885,14 +885,8 @@ pub(crate) fn build_sync(
                         // Los breadcrumbs y el título dependen de la carpeta: hay que
                         // reconstruirlos al navegar (antes solo se armaban en sync_layout, así
                         // que el contenido cambiaba pero los segmentos quedaban viejos).
-                        let segs: Vec<PathSeg> = c
-                            .path_segments_of(id)
-                            .into_iter()
-                            .map(|(label, path)| PathSeg {
-                                label: SharedString::from(label.as_str()),
-                                path: SharedString::from(path.as_str()),
-                            })
-                            .collect();
+                        let segs: Vec<CrumbSeg> =
+                            c.path_segments_of(id).into_iter().map(crumb_seg).collect();
                         pv.segments = ModelRc::from(Rc::new(VecModel::from(segs)));
                         pv.title = SharedString::from(c.pane_label(id).as_str());
                         changed = true;
@@ -1632,14 +1626,11 @@ pub(crate) fn build_sync(
                             filter_label: SharedString::new(),
                             filter_hiding: false,
                             segments: {
-                                let segs: Vec<PathSeg> = ctrl
+                                let segs: Vec<CrumbSeg> = ctrl
                                     .borrow()
                                     .path_segments_of(*id)
                                     .into_iter()
-                                    .map(|(label, path)| PathSeg {
-                                        label: SharedString::from(label.as_str()),
-                                        path: SharedString::from(path.as_str()),
-                                    })
+                                    .map(crumb_seg)
                                     .collect();
                                 ModelRc::from(Rc::new(VecModel::from(segs)))
                             },

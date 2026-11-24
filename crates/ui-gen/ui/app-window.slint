@@ -53,6 +53,9 @@ export { Theme }
 // reexporta desde el archivo de entrada (igual que Tr/Theme) para que `include_modules!` genere su
 // tipo en Rust y i18n_keys.rs pueda ligar su callback.
 export { TextUtil }
+// BreadcrumbFit: Rust decide cuántas carpetas finales caben en el breadcrumb de cada panel
+// (breadcrumb_fit.rs liga su callback).
+export { BreadcrumbFit } from "breadcrumb-bar.slint";
 export { Splash }
 // La ventana de config es ahora una ventana nativa propia; se reexporta para que `include_modules!`
 // genere su tipo en Rust (su wiring vive en main.rs contra esa instancia).

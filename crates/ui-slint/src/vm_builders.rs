@@ -12,6 +12,17 @@ use slint::{ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// Fila del breadcrumb a partir de `WorkspaceCtrl::path_segments_of`. Nace sin medir (ancho 0):
+/// la ficha mide su ancho natural en Slint y lo escribe en la fila.
+pub(crate) fn crumb_seg((label, path, root): (String, String, bool)) -> CrumbSeg {
+    CrumbSeg {
+        label: SharedString::from(label),
+        path: SharedString::from(path),
+        root,
+        width: 0.0,
+    }
+}
+
 /// Publica una sesión de rename en el orden correcto y fuerza a recrear el `LineEdit`.
 /// Cerrar primero invalida el editor anterior; su callback tardío lleva otra sesión y el
 /// controlador lo ignora. Los offsets ya vienen expresados en bytes UTF-8 para Slint.

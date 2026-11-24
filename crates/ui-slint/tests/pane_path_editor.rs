@@ -24,14 +24,22 @@ slint::slint! {
         in property <int> session;
         in property <[string]> suggestions;
         in property <string> error;
+        // El foco de teclado está en el listado (el FocusScope del panel), no en el editor.
+        out property <bool> list-focused: panel.has-focus;
         callback changed-text(string);
         callback commit(string);
         callback cancel();
         callback suggest(string);
-        FilePanel {
+        callback copied();
+        callback fav();
+        callback key(string, bool);
+        panel := FilePanel {
             x: 0px; y: 0px; width: 280px; height: 220px;
             pane-id: 7; active: true;
-            segments: [{label:"C:\\",path:"C:\\"},{label:"carpeta",path:"C:\\carpeta"}];
+            segments: [{label:"C:",path:"C:\\",root:true},{label:"carpeta",path:"C:\\carpeta"}];
+            copy-path(id) => { root.copied(); }
+            fav-toggle(id) => { root.fav(); }
+            key(text, ctrl, shift, alt) => { root.key(text, ctrl); }
             editing: root.editing;
             edit-text <=> root.value;
             edit-session: root.session;
@@ -167,8 +175,111 @@ fn pane_editor_preserves_draft_and_handles_suggestions_at_narrow_width() {
     assert_eq!(*commits.borrow(), vec!["subcarpeta ñ"]);
     key(&ui, &window, Key::Escape.into());
     assert_eq!(*cancels.borrow(), 1);
+
+    // Al cerrar el editor (Rust baja `editing` tras Esc) el foco vuelve al listado.
+    ui.set_editing(false);
+    pump(&window);
+    assert!(
+        ui.get_list_focused(),
+        "tras Esc el foco debe volver al listado"
+    );
+
+    // Ctrl+L desde el listado llega a Rust como atajo (allí es «editar ruta»).
+    let keys = Rc::new(RefCell::new(Vec::new()));
+    ui.on_key({
+        let n = keys.clone();
+        move |text, ctrl| n.borrow_mut().push((text.to_string(), ctrl))
+    });
+    ctrl_key(&ui, &window, "l");
+    assert_eq!(
+        keys.borrow().last().cloned(),
+        Some(("l".to_string(), true)),
+        "Ctrl+L debe llegar a Rust desde el listado"
+    );
+    // Rust abre el editor: el listado suelta el foco.
+    ui.set_editing(true);
+    ui.set_session(2);
+    pump(&window);
+    assert!(
+        !ui.get_list_focused(),
+        "con el editor abierto el foco es del editor"
+    );
+
+    // Mientras se edita siguen visibles y operativos favorito y copiar, sin cerrar el editor.
+    let copies = Rc::new(RefCell::new(0));
+    let favs = Rc::new(RefCell::new(0));
+    ui.on_copied({
+        let n = copies.clone();
+        move || *n.borrow_mut() += 1
+    });
+    ui.on_fav({
+        let n = favs.clone();
+        move || *n.borrow_mut() += 1
+    });
+    key(&ui, &window, "otra".into());
+    click(&ui, &window, EDIT_FAV_X, BAR_Y);
+    click(&ui, &window, EDIT_COPY_X, BAR_Y);
+    assert_eq!(
+        *favs.borrow(),
+        1,
+        "favorito debe responder con el editor abierto"
+    );
+    assert_eq!(
+        *copies.borrow(),
+        1,
+        "copiar debe responder con el editor abierto"
+    );
+    assert_eq!(
+        ui.get_value(),
+        "otra",
+        "favorito y copiar no tocan el borrador"
+    );
+    // Evidencia: editor abierto con favorito y copiar a 280 px.
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/agent-out/lote-visual/V4");
+    std::fs::create_dir_all(&out).unwrap();
+    let pixels = render(&window);
+    let bytes: Vec<u8> = pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
+    image::save_buffer(
+        out.join("pane-editor-280-fav-copiar.png"),
+        &bytes,
+        W as u32,
+        H as u32,
+        image::ColorType::Rgb8,
+    )
+    .unwrap();
+
+    // Enter confirma (el editor recupera el foco tras los clics) y el foco vuelve al listado.
+    ui.set_session(3);
+    pump(&window);
+    key(&ui, &window, "final".into());
+    key(&ui, &window, Key::Return.into());
+    assert_eq!(commits.borrow().last().map(String::as_str), Some("final"));
+    ui.set_editing(false);
+    pump(&window);
+    assert!(
+        ui.get_list_focused(),
+        "tras Enter el foco debe volver al listado"
+    );
     ui.hide().unwrap();
 }
+
+fn ctrl_key(ui: &PaneEditorProbe, window: &MinimalSoftwareWindow, text: &str) {
+    let control: slint::SharedString = Key::Control.into();
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: control.clone(),
+    });
+    key(ui, window, text.into());
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: control });
+    pump(window);
+}
+
+// Barra de ruta del panel: 28 px de alto. En edición, a la derecha del campo van favorito
+// (24 px) y copiar (26 px), en ese orden.
+const BAR_Y: f32 = 14.0;
+const EDIT_COPY_X: f32 = 280.0 - 13.0;
+const EDIT_FAV_X: f32 = 280.0 - 26.0 - 12.0;
 
 // Centro de la segunda fila de sugerencias (barra de ruta 28 px + borde + una fila de 22 px).
 const SECOND_SUGGESTION_Y: f32 = 63.0;

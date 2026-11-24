@@ -990,6 +990,7 @@
   "slint.pathbar.fav_tip": "Pin/unpin this folder from favorites",
   "slint.pathbar.copy_tip": "Copy the path to the clipboard",
   "slint.pathbar.copied": "Path copied to the clipboard",
+  "slint.pathbar.ancestors_tip": "Show the folders in this path",
   "slint.drive.eject_tip": "Safely eject",
   "slint.drive.eject": "Eject",
   "slint.toolbar.refresh_drives": "Refresh drives",
