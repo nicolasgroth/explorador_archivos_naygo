@@ -75,6 +75,13 @@ component ToolBtn inherits Rectangle {
     in property <bool> enabled: true;
     // Si true, se oculta el texto y queda solo el ícono (Settings.icon_only).
     in property <bool> icon-only: false;
+    // Ícono vectorial propio (comandos SVG en una caja de 16×16) para acciones sin PNG en los
+    // sets: se pinta con Path en Theme.text, como los ▾ de la barra. Vacío = sin glifo.
+    in property <string> glyph;
+    in property <bool> glyph-filled: false;
+    // Con etiqueta visible, ensancha el botón hasta que quepa la etiqueta traducida (mínimo
+    // `btn-width`), para que un texto largo no se monte sobre el botón vecino.
+    in property <bool> fit-label: false;
     callback clicked();
     // Este control dibujado a medida debe conservar semántica de botón para UIA/AccessKit.
     // `tip` es la descripción localizada completa que también se muestra al apuntar con el mouse.
@@ -82,7 +89,9 @@ component ToolBtn inherits Rectangle {
     accessible-label: root.tip;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
-    width: root.btn-width;
+    width: root.fit-label && !root.icon-only
+        ? max(root.btn-width, content-row.preferred-width + 16px)
+        : root.btn-width;
     background: root.highlight
         ? Theme.pressed-bg
         : (touch.has-hover ? Theme.hover-bg : transparent);
@@ -104,7 +113,18 @@ component ToolBtn inherits Rectangle {
             // estado dinámico de runtime, así que va en Slint (el PNG no lo puede pre-hornear).
             opacity: root.enabled ? 1.0 : 0.4;
         }
-        if (!root.icon-only || root.icon.width == 0): Text {
+        if root.icon.width == 0 && root.glyph != "": Path {
+            width: 16px;
+            height: 16px;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: root.glyph;
+            stroke: root.glyph-filled ? transparent : Theme.text;
+            stroke-width: root.glyph-filled ? 0px : 1.3px;
+            fill: root.glyph-filled ? Theme.text : transparent;
+            opacity: root.enabled ? 1.0 : 0.4;
+        }
+        if (!root.icon-only || (root.icon.width == 0 && root.glyph == "")): Text {
             text: root.label;
             color: Theme.text;
             font-size: Theme.font-md;
@@ -1075,10 +1095,11 @@ export component AppWindow inherits Window {
                     }
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
                 }
+                ToolSep { }
+                // --- Grupo PANELES (dividir, panel, intercambiar, clonar, apilar, disposiciones,
+                // espacios) ---
                 if !root.toolbar-compact: HorizontalLayout {
                     spacing: 1px;
-                    ToolSep { }
-                    // --- Grupo PANELES ---
                     // En ancho amplio, las acciones de panel están a un clic; en compacto pasan a Más.
                     split-btn := ToolBtn {
                     // Dividir el panel en dos: nuevo panel de archivos. Ícono "panel partido"
@@ -1138,8 +1159,8 @@ export component AppWindow inherits Window {
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
                     }
                 }
-                // Las plantillas y los espacios son conceptos distintos: cada uno tiene acceso propio.
-                if !root.toolbar-compact: ToolSep { }
+                // Las plantillas y los espacios son conceptos distintos: cada uno tiene acceso propio,
+                // pero pertenecen al mismo grupo (organizan paneles) y quedan visibles en compacto.
                 layouts-btn := ToolBtn {
                     label: Tr.toolbar-layouts;
                     tip: Tr.toolbar-layouts-tip;
@@ -1155,20 +1176,22 @@ export component AppWindow inherits Window {
                     }
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
                 }
-                ToolSep { }
                 spaces-btn := ToolBtn {
                     label: Tr.spaces-title;
                     tip: Tr.spaces-title + (root.spaces-name == "" ? "" : "\n" + root.spaces-name);
-                    icon: root.tb-clone;
+                    // Capas apiladas: ícono propio (antes reutilizaba el de clonar).
+                    glyph: "M8 2 L14.5 5.2 L8 8.4 L1.5 5.2 Z M1.5 8.2 L8 11.4 L14.5 8.2 M1.5 11.2 L8 14.4 L14.5 11.2";
                     icon-only: root.settings-vm.icon-only;
                     btn-width: root.settings-vm.icon-only ? 34px : 92px;
+                    // «Espacios por tarea» no cabe en 92 px y tapaba el botón siguiente.
+                    fit-label: true;
                     clicked => { root.spaces-action(0, ""); }
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
                 }
                 if !root.toolbar-compact: HorizontalLayout {
                     spacing: 1px;
                     ToolSep { }
-                    // --- Grupo ACCIONES ---
+                    // --- Grupo CREAR ---
                     ToolBtn {
                     label: Tr.toolbar-new-folder;
                     tip: Tr.toolbar-new-folder-tip;
@@ -1193,6 +1216,7 @@ export component AppWindow inherits Window {
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
                     }
                     ToolSep { }
+                    // --- Grupo SISTEMA (refrescar, unidades, configuración) ---
                     ToolBtn {
                     icon: root.tb-refresh;
                     icon-only: true;
@@ -1219,7 +1243,6 @@ export component AppWindow inherits Window {
                     }
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
                     }
-                    ToolSep { }
                     ToolBtn {
                     label: Tr.cfg-title;
                     tip: Tr.toolbar-config-tip;
@@ -1231,10 +1254,13 @@ export component AppWindow inherits Window {
                     }
                 }
                 if root.toolbar-compact: ToolSep { }
+                // «Más opciones»: tres puntos dibujados; el texto queda en el tooltip.
                 if root.toolbar-compact: more-btn := ToolBtn {
-                    label: Tr.dlg-more-options;
                     tip: Tr.dlg-more-options;
-                    btn-width: 96px;
+                    glyph: "M2 8 A1.6 1.6 0 1 1 5.2 8 A1.6 1.6 0 1 1 2 8 Z M6.4 8 A1.6 1.6 0 1 1 9.6 8 A1.6 1.6 0 1 1 6.4 8 Z M10.8 8 A1.6 1.6 0 1 1 14 8 A1.6 1.6 0 1 1 10.8 8 Z";
+                    glyph-filled: true;
+                    icon-only: true;
+                    btn-width: 30px;
                     has-menu: true;
                     highlight: root.more-menu-open;
                     clicked => {
