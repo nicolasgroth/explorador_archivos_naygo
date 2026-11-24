@@ -1266,32 +1266,44 @@ mod responsive_toolbar_tests {
         ui.set_settings_vm(settings);
         ui.show().unwrap();
 
-        // Umbrales de app-window.slint (1470 con etiquetas, 930 solo íconos), medidos en
-        // tests/toolbar_render.rs tras quitar el campo de ruta de la toolbar.
-        resize_and_render(&ui, &window, 1470);
+        // El umbral sale del contenido (`toolbar-wide-need`), no de una constante: con etiquetas
+        // pide más ancho que solo con íconos, y la barra pasa a compacta un píxel por debajo.
+        resize_and_render(&ui, &window, 1600);
+        let labeled = ui.get_toolbar_wide_need().ceil() as u32;
+        assert!(
+            labeled > 600,
+            "the wide toolbar needs real width: {labeled}"
+        );
+        resize_and_render(&ui, &window, labeled);
         assert!(
             !ui.get_toolbar_compact(),
             "wide labeled toolbar stays expanded at {}px (icon_only={})",
             ui.window().size().width,
             ui.get_settings_vm().icon_only
         );
-        resize_and_render(&ui, &window, 1469);
+        resize_and_render(&ui, &window, labeled - 1);
         assert!(ui.get_toolbar_compact(), "narrow labeled toolbar uses More");
+        assert_eq!(
+            ui.get_toolbar_wide_need().ceil() as u32,
+            labeled,
+            "the wide need does not change when the toolbar folds"
+        );
 
         let mut settings = ui.get_settings_vm();
         settings.icon_only = true;
         ui.set_settings_vm(settings);
-        resize_and_render(&ui, &window, 1000);
+        resize_and_render(&ui, &window, labeled - 1);
+        let icons = ui.get_toolbar_wide_need().ceil() as u32;
         assert!(
-            !ui.get_toolbar_compact(),
+            icons < labeled,
             "icon-only toolbar uses its smaller breakpoint"
         );
-        resize_and_render(&ui, &window, 930);
+        resize_and_render(&ui, &window, icons);
         assert!(
             !ui.get_toolbar_compact(),
             "icon-only breakpoint is inclusive"
         );
-        resize_and_render(&ui, &window, 929);
+        resize_and_render(&ui, &window, icons - 1);
         assert!(
             ui.get_toolbar_compact(),
             "very narrow icon-only toolbar uses More"

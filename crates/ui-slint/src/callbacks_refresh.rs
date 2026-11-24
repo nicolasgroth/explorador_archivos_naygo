@@ -384,6 +384,13 @@ pub(crate) fn build_refresh_toolbar_icons(
 /// multicolor. Las filas de archivos/carpetas no pasan por aquí y conservan sus colores.
 pub(crate) fn refresh_toolbar_icons(c: &mut WorkspaceCtrl, ui: &AppWindow) {
     use naygo_core::icon_kind::{ActionIcon, IconKey};
+    // Los glifos dibujados (Espacios, «Más opciones») usan el mismo tono que los PNG teñidos:
+    // el color fijado por el usuario si existe; si no, Slint sigue a Theme.text en vivo.
+    let custom = c.config.settings.toolbar_glyph_color;
+    ui.set_toolbar_glyph_custom(custom.is_some());
+    if let Some(color) = custom {
+        ui.set_toolbar_glyph_rgb(slint::Color::from_rgb_u8(color.r, color.g, color.b));
+    }
     ui.set_tb_back(c.icons.get_toolbar(IconKey::Action(ActionIcon::Back)));
     ui.set_tb_forward(c.icons.get_toolbar(IconKey::Action(ActionIcon::Forward)));
     ui.set_tb_up(c.icons.get_toolbar(IconKey::Action(ActionIcon::Up)));

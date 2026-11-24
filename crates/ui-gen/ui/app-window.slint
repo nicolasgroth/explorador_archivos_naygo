@@ -76,12 +76,11 @@ component ToolBtn inherits Rectangle {
     // Si true, se oculta el texto y queda solo el ícono (Settings.icon_only).
     in property <bool> icon-only: false;
     // Ícono vectorial propio (comandos SVG en una caja de 16×16) para acciones sin PNG en los
-    // sets: se pinta con Path en Theme.text, como los ▾ de la barra. Vacío = sin glifo.
+    // sets: se pinta con Path en `glyph-color`, el mismo tono que los PNG teñidos de la toolbar.
+    // Vacío = sin glifo.
     in property <string> glyph;
     in property <bool> glyph-filled: false;
-    // Con etiqueta visible, ensancha el botón hasta que quepa la etiqueta traducida (mínimo
-    // `btn-width`), para que un texto largo no se monte sobre el botón vecino.
-    in property <bool> fit-label: false;
+    in property <color> glyph-color: Theme.text;
     callback clicked();
     // Este control dibujado a medida debe conservar semántica de botón para UIA/AccessKit.
     // `tip` es la descripción localizada completa que también se muestra al apuntar con el mouse.
@@ -89,8 +88,11 @@ component ToolBtn inherits Rectangle {
     accessible-label: root.tip;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
-    width: root.fit-label && !root.icon-only
-        ? max(root.btn-width, content-row.preferred-width + 16px)
+    // Con etiqueta visible el botón se ajusta a su contenido (ícono + etiqueta traducida, más
+    // aire para la marca ▾): ni huecos con etiquetas cortas ni textos largos montados sobre el
+    // vecino. Solo ícono: ancho fijo `btn-width`.
+    width: !root.icon-only && root.label != ""
+        ? content-row.preferred-width + (root.has-menu ? 22px : 16px)
         : root.btn-width;
     background: root.highlight
         ? Theme.pressed-bg
@@ -119,9 +121,9 @@ component ToolBtn inherits Rectangle {
             viewbox-width: 16;
             viewbox-height: 16;
             commands: root.glyph;
-            stroke: root.glyph-filled ? transparent : Theme.text;
+            stroke: root.glyph-filled ? transparent : root.glyph-color;
             stroke-width: root.glyph-filled ? 0px : 1.3px;
-            fill: root.glyph-filled ? Theme.text : transparent;
+            fill: root.glyph-filled ? root.glyph-color : transparent;
             opacity: root.enabled ? 1.0 : 0.4;
         }
         if (!root.icon-only || (root.icon.width == 0 && root.glyph == "")): Text {
@@ -933,6 +935,12 @@ export component AppWindow inherits Window {
     in property <image> tb-terminal;
     in property <image> tb-layouts;
     in property <image> tb-settings;
+    // Tono de los glifos dibujados de la toolbar: el mismo de los PNG teñidos (`theme_text_rgb`).
+    // Si el usuario fijó `toolbar_glyph_color`, Rust lo publica aquí; si no, sigue a Theme.text
+    // en vivo (cambiar de tema no necesita pasar por Rust).
+    in property <bool> toolbar-glyph-custom: false;
+    in property <color> toolbar-glyph-rgb;
+    property <color> toolbar-glyph: root.toolbar-glyph-custom ? root.toolbar-glyph-rgb : Theme.text;
 
     // Alto de la barra superior (path-bar + botones). El área de contenido es el resto.
     property <length> top-bar-h: 34px;
@@ -960,12 +968,16 @@ export component AppWindow inherits Window {
     // el contenido empieza en 0,0 dentro de `content`).
     out property <length> content-w: content.width;
     out property <length> content-h: content.height;
-    // Umbrales medidos en el render (tests/toolbar_render.rs): la barra amplia completa, con
-    // cuatro unidades (una extraíble) y el margen derecho, termina en 1468 px con etiquetas
-    // (español, «Espacios por tarea» completo) y en 926 px solo con íconos. Sin el campo de
-    // ruta ya no hay nada elástico que absorba la falta de espacio.
+    // Ancho que necesita la barra AMPLIA completa, derivado del contenido real (unidades
+    // conectadas, idioma de las etiquetas, solo íconos o no). Los grupos que se pliegan siguen
+    // instanciados con ancho 0 en compacto, así su `preferred-width` se puede medir siempre:
+    // se resta lo que ocupan ahora y se suma lo que ocuparían desplegados.
+    out property <length> toolbar-wide-need: toolbar-row.preferred-width
+        - panels-extra.width - wide-tail.width - more-group.width
+        + panels-row.preferred-width + tail-row.preferred-width;
+    changed toolbar-wide-need => { root.update-toolbar-compact(); }
     function update-toolbar-compact() {
-        root.toolbar-compact = root.width < (root.settings-vm.icon-only ? 930px : 1470px);
+        root.toolbar-compact = root.width < root.toolbar-wide-need;
         if !root.toolbar-compact { root.more-menu-open = false; }
     }
     // Avisa a Rust cuando cambia el tamaño del área de contenido (resize de ventana).
@@ -978,7 +990,7 @@ export component AppWindow inherits Window {
         Rectangle {
             height: root.top-bar-h;
             background: Theme.toolbar-bg;
-            HorizontalLayout {
+            toolbar-row := HorizontalLayout {
                 padding-left: 6px;
                 padding-right: 6px;
                 padding-top: 2px;
@@ -1102,9 +1114,15 @@ export component AppWindow inherits Window {
                 ToolSep { }
                 // --- Grupo PANELES (dividir, panel, intercambiar, clonar, apilar, disposiciones,
                 // espacios) ---
-                if !root.toolbar-compact: HorizontalLayout {
+                // En ancho amplio, las acciones de panel están a un clic; en compacto pasan a Más.
+                // Plegado = ancho 0 + recorte (oculto también para accesibilidad), no `if`, para
+                // poder medir el ancho desplegado (`toolbar-wide-need`).
+                panels-extra := Rectangle {
+                    visible: !root.toolbar-compact;
+                    clip: true;
+                    width: root.toolbar-compact ? 0px : panels-row.preferred-width;
+                    panels-row := HorizontalLayout {
                     spacing: 1px;
-                    // En ancho amplio, las acciones de panel están a un clic; en compacto pasan a Más.
                     split-btn := ToolBtn {
                     // Dividir el panel en dos: nuevo panel de archivos. Ícono "panel partido"
                     // del set activo (tb-split; antes era un "+" ambiguo que parecía "nuevo").
@@ -1162,6 +1180,7 @@ export component AppWindow inherits Window {
                     clicked => { root.stack-pane(); }
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
                     }
+                    }
                 }
                 // Las plantillas y los espacios son conceptos distintos: cada uno tiene acceso propio,
                 // pero pertenecen al mismo grupo (organizan paneles) y quedan visibles en compacto.
@@ -1185,14 +1204,17 @@ export component AppWindow inherits Window {
                     tip: Tr.spaces-title + (root.spaces-name == "" ? "" : "\n" + root.spaces-name);
                     // Capas apiladas: ícono propio (antes reutilizaba el de clonar).
                     glyph: "M8 2 L14.5 5.2 L8 8.4 L1.5 5.2 Z M1.5 8.2 L8 11.4 L14.5 8.2 M1.5 11.2 L8 14.4 L14.5 11.2";
+                    glyph-color: root.toolbar-glyph;
                     icon-only: root.settings-vm.icon-only;
-                    btn-width: root.settings-vm.icon-only ? 34px : 92px;
-                    // «Espacios por tarea» no cabe en 92 px y tapaba el botón siguiente.
-                    fit-label: true;
+                    btn-width: 34px;
                     clicked => { root.spaces-action(0, ""); }
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
                 }
-                if !root.toolbar-compact: HorizontalLayout {
+                wide-tail := Rectangle {
+                    visible: !root.toolbar-compact;
+                    clip: true;
+                    width: root.toolbar-compact ? 0px : tail-row.preferred-width;
+                    tail-row := HorizontalLayout {
                     spacing: 1px;
                     ToolSep { }
                     // --- Grupo CREAR ---
@@ -1256,11 +1278,19 @@ export component AppWindow inherits Window {
                     clicked => { root.open-config(); }
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
                     }
+                    }
                 }
-                if root.toolbar-compact: ToolSep { }
                 // «Más opciones»: tres puntos dibujados; el texto queda en el tooltip.
-                if root.toolbar-compact: more-btn := ToolBtn {
+                more-group := Rectangle {
+                    visible: root.toolbar-compact;
+                    clip: true;
+                    width: root.toolbar-compact ? more-row.preferred-width : 0px;
+                    more-row := HorizontalLayout {
+                    spacing: 1px;
+                    ToolSep { }
+                    more-btn := ToolBtn {
                     tip: Tr.dlg-more-options;
+                    glyph-color: root.toolbar-glyph;
                     glyph: "M2 8 A1.6 1.6 0 1 1 5.2 8 A1.6 1.6 0 1 1 2 8 Z M6.4 8 A1.6 1.6 0 1 1 9.6 8 A1.6 1.6 0 1 1 6.4 8 Z M10.8 8 A1.6 1.6 0 1 1 14 8 A1.6 1.6 0 1 1 10.8 8 Z";
                     glyph-filled: true;
                     icon-only: true;
@@ -1279,6 +1309,8 @@ export component AppWindow inherits Window {
                         root.more-menu-open = !root.more-menu-open;
                     }
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    }
+                    }
                 }
             }
             Rectangle {

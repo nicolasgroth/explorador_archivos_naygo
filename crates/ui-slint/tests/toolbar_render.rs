@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: MIT
 //! Pinta la `AppWindow` real a un ancho amplio y a uno compacto, en un tema oscuro y uno claro,
 //! con un set de íconos multicolor (`flat-color`) para que se note el tinte de un solo tono.
-//! Además mide el borde derecho del contenido de la toolbar para justificar los umbrales de
-//! `toolbar-compact`. `V3_STAGE=before` guarda el estado previo sin verificar nada.
+//! Verifica que el umbral de `toolbar-compact` sale del contenido real: con 4 y con 6 unidades,
+//! en el umbral la barra amplia se ve completa y un píxel por debajo pasa a compacta. Además,
+//! que los glifos dibujados usan el color de toolbar fijado por el usuario.
 use naygo_core::icon_kind::{ActionIcon, DriveKind, IconKey};
 use naygo_ui_gen::{AppWindow, NavRow, Theme, Tr};
 use slint::{
@@ -30,8 +31,16 @@ impl Platform for Headless {
 }
 
 const H: usize = 120;
-/// Unidades de muestra: tres fijas y una extraíble (con su ▾), un equipo típico.
-const DRIVES: [(&str, bool); 4] = [("C:", false), ("D:", false), ("E:", false), ("F:", true)];
+/// Unidades de muestra: las 4 primeras son un equipo típico (una extraíble, con su ▾); las 6
+/// simulan dos memorias USB más conectadas.
+const DRIVES: [(&str, bool); 6] = [
+    ("C:", false),
+    ("D:", false),
+    ("E:", false),
+    ("F:", true),
+    ("G:", true),
+    ("H:", false),
+];
 
 fn render(ui: &AppWindow, window: &MinimalSoftwareWindow, width: usize) -> Vec<slint::Rgb8Pixel> {
     window.set_size(slint::PhysicalSize::new(width as u32, H as u32));
@@ -73,15 +82,8 @@ fn content_right(ui: &AppWindow, pixels: &[slint::Rgb8Pixel], width: usize) -> u
     right
 }
 
-fn set_icons(ui: &AppWindow, cache: &mut icons::IconCache, before: bool) {
-    let mut get = |action| {
-        let key = IconKey::Action(action);
-        if before {
-            cache.get(key)
-        } else {
-            cache.get_toolbar(key)
-        }
-    };
+fn set_icons(ui: &AppWindow, cache: &mut icons::IconCache) {
+    let mut get = |action| cache.get_toolbar(IconKey::Action(action));
     use ActionIcon::*;
     ui.set_tb_back(get(Back));
     ui.set_tb_forward(get(Forward));
@@ -101,7 +103,10 @@ fn set_icons(ui: &AppWindow, cache: &mut icons::IconCache, before: bool) {
     ui.set_tb_terminal(get(Terminal));
     ui.set_tb_layouts(get(Layouts));
     ui.set_tb_settings(get(Settings));
-    let drives: Vec<NavRow> = DRIVES
+}
+
+fn set_drives(ui: &AppWindow, cache: &mut icons::IconCache, count: usize) {
+    let drives: Vec<NavRow> = DRIVES[..count]
         .iter()
         .map(|(label, removable)| NavRow {
             label: (*label).into(),
@@ -123,6 +128,20 @@ fn set_icon_only(ui: &AppWindow, icon_only: bool) {
     ui.set_settings_vm(settings);
 }
 
+/// Píxeles de la franja de la toolbar a menos de `tolerance` del color `rgb`.
+fn count_color(pixels: &[slint::Rgb8Pixel], width: usize, rgb: [u8; 3], tolerance: u32) -> usize {
+    (3..31)
+        .flat_map(|y| (0..width).map(move |x| y * width + x))
+        .filter(|&i| {
+            let p = pixels[i];
+            u32::from(p.r.abs_diff(rgb[0]))
+                + u32::from(p.g.abs_diff(rgb[1]))
+                + u32::from(p.b.abs_diff(rgb[2]))
+                <= tolerance
+        })
+        .count()
+}
+
 #[test]
 fn toolbar_groups_single_tone_and_compact_breakpoints() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
@@ -130,9 +149,6 @@ fn toolbar_groups_single_tone_and_compact_breakpoints() {
     let ui = AppWindow::new().unwrap();
     ui.show().unwrap();
     let stage = std::env::var("V3_STAGE").unwrap_or_else(|_| "after".into());
-    let before = stage == "before";
-    // `measure` solo imprime el borde del contenido (para fijar los umbrales), sin verificar.
-    let check = stage == "after";
     // Claves sin valor por defecto en i18n.slint (las llena i18n_keys): texto real en español.
     ui.global::<Tr>()
         .set_spaces_title("Espacios por tarea".into());
@@ -151,51 +167,78 @@ fn toolbar_groups_single_tone_and_compact_breakpoints() {
         theme_apply::apply(&ui, theme);
         // `flat-color` no es tintable: el set de filas conserva sus colores.
         cache.set_tint(false, (theme.text.r, theme.text.g, theme.text.b));
-        set_icons(&ui, &mut cache, before);
+        set_icons(&ui, &mut cache);
         for icon_only in [false, true] {
             set_icon_only(&ui, icon_only);
             let mode = if icon_only { "iconos" } else { "etiquetas" };
-            for width in [1500, 1000] {
-                let pixels = render(&ui, &window, width);
-                save(
-                    &out.join(format!("{stage}-{theme_id}-{mode}-{width}.png")),
-                    &pixels,
-                    width,
+            for drives in [4, 6] {
+                set_drives(&ui, &mut cache, drives);
+                if drives == 4 {
+                    for width in [1500, 1000] {
+                        let pixels = render(&ui, &window, width);
+                        save(
+                            &out.join(format!("{stage}-{theme_id}-{mode}-{width}.png")),
+                            &pixels,
+                            width,
+                        );
+                    }
+                }
+                // Contenido completo de la barra amplia en una ventana muy ancha.
+                let pixels = render(&ui, &window, 2400);
+                assert!(!ui.get_toolbar_compact());
+                let right = content_right(&ui, &pixels, 2400);
+                let need = ui.get_toolbar_wide_need().ceil() as usize;
+                println!(
+                    "{stage} {theme_id} {mode} {drives} unidades: contenido amplio termina en \
+                     x={right}, umbral calculado {need} px"
+                );
+                // Nada pinta en el margen derecho de 6 px: el umbral cubre todo el contenido.
+                assert!(
+                    right + 1 + 6 <= need,
+                    "{theme_id} {mode} {drives}: la barra amplia ({right}) no cabe en {need}"
+                );
+                let pixels = render(&ui, &window, need);
+                assert!(
+                    !ui.get_toolbar_compact(),
+                    "{theme_id} {mode} {drives}: amplia en {need}"
+                );
+                assert_eq!(
+                    content_right(&ui, &pixels, need),
+                    right,
+                    "{theme_id} {mode} {drives}: nada se recorta en el umbral"
+                );
+                if drives == 6 {
+                    save(
+                        &out.join(format!("{stage}-{theme_id}-{mode}-6unidades-{need}.png")),
+                        &pixels,
+                        need,
+                    );
+                }
+                render(&ui, &window, need - 1);
+                assert!(
+                    ui.get_toolbar_compact(),
+                    "{theme_id} {mode} {drives}: compacta bajo {need}"
                 );
             }
-            // Medición: contenido completo de la barra amplia en una ventana muy ancha.
-            let pixels = render(&ui, &window, 2400);
-            assert!(!ui.get_toolbar_compact());
-            let right = content_right(&ui, &pixels, 2400);
-            println!("{stage} {theme_id} {mode}: contenido amplio termina en x={right}");
-            let compact = render(&ui, &window, 900);
-            assert!(ui.get_toolbar_compact());
-            println!(
-                "{stage} {theme_id} {mode}: contenido compacto termina en x={}",
-                content_right(&ui, &compact, 900)
-            );
-            if !check {
-                continue;
-            }
-            // El umbral deja ver toda la barra amplia (6 px de margen derecho de la barra).
-            let breakpoint = if icon_only { BREAK_ICONS } else { BREAK_LABELS };
-            assert!(
-                right + 1 + 6 <= breakpoint,
-                "{theme_id} {mode}: la barra amplia ({right}) no cabe en {breakpoint}"
-            );
-            let pixels = render(&ui, &window, breakpoint);
-            assert!(!ui.get_toolbar_compact(), "{mode}: amplia en {breakpoint}");
-            assert_eq!(content_right(&ui, &pixels, breakpoint), right);
-            render(&ui, &window, breakpoint - 1);
-            assert!(
-                ui.get_toolbar_compact(),
-                "{mode}: compacta bajo {breakpoint}"
-            );
         }
     }
+    // Los glifos dibujados (Espacios, «Más opciones») siguen al color de toolbar del usuario.
+    set_icon_only(&ui, false);
+    let magenta = [255, 0, 255];
+    let before = count_color(&render(&ui, &window, 1000), 1000, magenta, 60);
+    assert!(ui.get_toolbar_compact());
+    ui.set_toolbar_glyph_rgb(slint::Color::from_rgb_u8(255, 0, 255));
+    ui.set_toolbar_glyph_custom(true);
+    let custom = render(&ui, &window, 1000);
+    save(
+        &out.join(format!("{stage}-glifos-color-toolbar.png")),
+        &custom,
+        1000,
+    );
+    let tinted = count_color(&custom, 1000, magenta, 60);
+    assert!(
+        tinted > before + 20,
+        "los glifos deben usar toolbar_glyph_color ({before} -> {tinted})"
+    );
     ui.hide().unwrap();
 }
-
-/// Umbrales de `update-toolbar-compact()` en app-window.slint (mantener sincronizados).
-const BREAK_LABELS: usize = 1470;
-const BREAK_ICONS: usize = 930;
