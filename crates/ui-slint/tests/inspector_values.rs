@@ -19,17 +19,20 @@ slint::slint! {
     import { InspectorPanel, PropRow } from "../../ui-gen/ui/inspector-panel.slint";
     import { TooltipOverlay } from "../../ui-gen/ui/tooltip-overlay.slint";
     import { InspectorVm } from "../../ui-gen/ui/types.slint";
-    export { Theme } from "../../ui-gen/ui/theme.slint";
+    import { Theme } from "../../ui-gen/ui/theme.slint";
+    export { Theme }
     export { Tr } from "../../ui-gen/ui/i18n.slint";
     export { InspectorVm } from "../../ui-gen/ui/types.slint";
     export component ValuesProbe inherits Window {
         width: 380px; height: 330px;
+        background: Theme.panel-bg;
         in property <InspectorVm> info;
         in-out property <string> tip;
         in-out property <length> tip-x;
         in-out property <length> tip-y;
         callback copied(string);
         callback focused();
+        out property <bool> path-expanded: panel.path-expanded;
         out property <bool> a-expanded: row-a.expanded;
         out property <bool> b-expanded: row-b.expanded;
         out property <bool> a-truncated: row-a.truncated;
@@ -39,23 +42,24 @@ slint::slint! {
         out property <length> tip-box-h: overlay.box-h;
         out property <length> tip-box-y: overlay.box-y;
         out property <length> tip-box-x: overlay.box-x;
-        InspectorPanel {
-            x: 0px; y: 0px; width: 380px; height: 160px;
+        panel := InspectorPanel {
+            x: 0px; y: 0px; width: 380px; height: 200px;
             info: root.info;
+            shown-tip: root.tip;
             copy-text(t) => { root.copied(t); }
             focus-pane() => { root.focused(); }
             hover-tip(t, x, y) => { root.tip = t; root.tip-x = x; root.tip-y = y; }
         }
         VerticalLayout {
-            x: 0px; y: 170px; width: 380px; height: 100px;
+            x: 0px; y: 210px; width: 380px; height: 100px; alignment: start;
             row-a := PropRow {
                 label: "A"; value: "C:\\Users\\alguien\\Documentos\\Proyectos\\Naygo\\carpeta-muy-larga\\otra-carpeta\\archivo-con-nombre-extenso-de-prueba.txt";
-                hover-tip(t, x, y) => { root.tip = t; root.tip-x = x; root.tip-y = y; }
+                hover-tip(o, t, x, y) => { root.tip = t; root.tip-x = x; root.tip-y = y; }
                 copy-text(t) => { root.copied(t); }
             }
             row-b := PropRow {
                 label: "B"; value: "C:\\Users\\alguien\\Documentos\\Proyectos\\Naygo\\carpeta-muy-larga\\otra-carpeta\\archivo-con-nombre-extenso-de-prueba.txt";
-                hover-tip(t, x, y) => { root.tip = t; root.tip-x = x; root.tip-y = y; }
+                hover-tip(o, t, x, y) => { root.tip = t; root.tip-x = x; root.tip-y = y; }
                 copy-text(t) => { root.copied(t); }
             }
         }
@@ -87,8 +91,11 @@ const H: usize = 330;
 // Centro vertical de la primera línea de las filas A y B, columna del valor y del ícono de copiar.
 const VALUE_X: f32 = 150.0;
 const COPY_X: f32 = 360.0;
-const ROW_A_Y: f32 = 180.0;
-const ROW_B_Y: f32 = 202.0;
+const ROW_A_Y: f32 = 220.0;
+const ROW_B_Y: f32 = 242.0;
+// Fila «Ruta» del panel real (la última de las fijas).
+const RUTA_Y: f32 = 117.0;
+const OTHER_PATH: &str = "D:\\Otra\\Ubicacion\\Totalmente\\Distinta\\Con\\Muchas\\Carpetas\\Anidadas\\Para\\Que\\No\\Quepa\\documento.docx";
 const LONG_PATH: &str = "C:\\Users\\alguien\\Documentos\\Proyectos\\Naygo\\carpeta-muy-larga\\otra-carpeta\\archivo-con-nombre-extenso-de-prueba.txt";
 
 fn render(window: &MinimalSoftwareWindow) -> Vec<slint::Rgb8Pixel> {
@@ -125,7 +132,7 @@ fn inspector_values_expand_tooltip_and_copy() {
         let focused = focused.clone();
         move || focused.set(focused.get() + 1)
     });
-    ui.set_info(InspectorVm {
+    let info = InspectorVm {
         present: true,
         name: "archivo-con-nombre-extenso-de-prueba.txt".into(),
         kind: "Documento de texto".into(),
@@ -138,7 +145,8 @@ fn inspector_values_expand_tooltip_and_copy() {
         meta: slint::ModelRc::default(),
         meta_loading: false,
         has_provenance: false,
-    });
+    };
+    ui.set_info(info.clone());
     ui.show().unwrap();
     window.set_size(slint::PhysicalSize::new(W as u32, H as u32));
 
@@ -271,6 +279,122 @@ fn inspector_values_expand_tooltip_and_copy() {
         click(VALUE_X, ROW_B_Y);
         assert!(!ui.get_b_expanded());
         hover(5.0, 320.0);
+
+        // ---- Fila «Ruta» REAL del panel: hover (ícono + tooltip), expandida y estados. ----
+        hover(5.0, 320.0);
+        let _ = render(&window);
+        hover(VALUE_X, RUTA_Y);
+        let ruta_hover = render(&window);
+        assert_eq!(ui.get_tip().as_str(), LONG_PATH, "tooltip de la Ruta real");
+        save(
+            &out.join(format!("{stage}-{theme_id}-5-ruta-real-hover.png")),
+            &ruta_hover,
+        );
+        click(VALUE_X, RUTA_Y);
+        assert!(ui.get_path_expanded(), "la Ruta real se expande");
+        assert_eq!(ui.get_tip().as_str(), "", "expandida: sin tooltip");
+        hover(5.0, 320.0);
+        save(
+            &out.join(format!("{stage}-{theme_id}-6-ruta-real-expandida.png")),
+            &render(&window),
+        );
+        // Cambiar de ítem reinicia la expansión (la fila no se destruye: sigue present).
+        let mut other = info.clone();
+        other.path = OTHER_PATH.into();
+        ui.set_info(other.clone());
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+        assert!(!ui.get_path_expanded(), "otro ítem no hereda la expansión");
+
+        // Tooltip actualizado/limpiado al cambiar el valor con el mouse quieto encima.
+        hover(VALUE_X, RUTA_Y);
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+        assert_eq!(ui.get_tip().as_str(), OTHER_PATH);
+        ui.set_info(info.clone());
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+        assert_eq!(
+            ui.get_tip().as_str(),
+            LONG_PATH,
+            "el tooltip sigue al valor nuevo"
+        );
+        let mut short = info.clone();
+        short.path = "C:\\a.txt".into();
+        ui.set_info(short);
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+        assert_eq!(
+            ui.get_tip().as_str(),
+            "",
+            "valor corto: sin tooltip huérfano"
+        );
+        ui.set_info(info.clone());
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+
+        // Una fila no borra el tooltip de OTRO dueño (p. ej. la toolbar que acaba de publicar).
+        hover(5.0, 320.0);
+        hover(VALUE_X, RUTA_Y);
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+        assert_eq!(ui.get_tip().as_str(), LONG_PATH);
+        ui.set_tip("Tooltip de la toolbar".into());
+        hover(5.0, 320.0);
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+        assert_eq!(
+            ui.get_tip().as_str(),
+            "Tooltip de la toolbar",
+            "el clear de la fila no pisa el tooltip ajeno"
+        );
+        // ...pero sí borra el suyo.
+        ui.set_tip("".into());
+        hover(VALUE_X, RUTA_Y);
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+        assert_eq!(ui.get_tip().as_str(), LONG_PATH);
+        hover(5.0, 320.0);
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+        assert_eq!(ui.get_tip().as_str(), "", "la fila borra su propio tooltip");
+
+        // ---- Overlay nuevo: Espacios multilínea y un tooltip corto de toolbar. ----
+        ui.set_tip_x(190.0);
+        ui.set_tip_y(30.0);
+        ui.set_tip(
+            "Espacios\nDocumentos de trabajo · Proyecto Naygo (carpeta de compilación y pruebas de la versión)"
+                .into(),
+        );
+        let espacios = render(&window);
+        assert!(ui.get_tip_box_h() > 40.0, "Espacios ocupa varias líneas");
+        assert!(ui.get_tip_box_w() <= 380.0 - 8.0 + 0.5);
+        save(
+            &out.join(format!("{stage}-{theme_id}-7-espacios-multilinea.png")),
+            &espacios,
+        );
+        ui.set_tip_x(60.0);
+        ui.set_tip_y(300.0);
+        ui.set_tip("Nueva carpeta".into());
+        let toolbar = render(&window);
+        assert!(
+            ui.get_tip_box_h() <= 22.5,
+            "un tooltip corto es de una línea"
+        );
+        save(
+            &out.join(format!("{stage}-{theme_id}-8-toolbar-corto.png")),
+            &toolbar,
+        );
+        ui.set_tip("".into());
     }
     ui.hide().unwrap();
 }

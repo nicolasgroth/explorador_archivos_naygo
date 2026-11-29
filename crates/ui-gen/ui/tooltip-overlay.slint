@@ -14,10 +14,10 @@ export component TooltipOverlay inherits Rectangle {
     in property <length> anchor-y;
     // Ancho máximo del cuadro (incluye el relleno).
     in property <length> max-box-w: 420px;
-    // Alto típico del elemento disparador; solo se usa al voltear, para librarlo.
-    property <length> src-h: 30px;
+    // Alto del elemento disparador; solo se usa al voltear, para librarlo.
+    in property <length> src-h: 30px;
     // Medidas del cuadro, expuestas para las pruebas.
-    out property <length> box-w: min(min(measure.preferred-width + 14px, root.max-box-w), max(40px, root.width - 8px));
+    out property <length> box-w: min(min(measure.preferred-width + 16px, root.max-box-w), max(40px, root.width - 8px));
     out property <length> box-h: max(22px, body.preferred-height + 8px);
     out property <length> box-x: min(max(root.anchor-x - self.box-w / 2, 4px), max(4px, root.width - self.box-w - 4px));
     property <bool> flip-up: root.anchor-y + 2px + self.box-h > root.height;
@@ -42,9 +42,9 @@ export component TooltipOverlay inherits Rectangle {
         border-width: 1px;
         border-radius: 4px;
         body := Text {
-            x: 7px;
+            x: 8px;
             y: 4px;
-            width: parent.width - 14px;
+            width: parent.width - 16px;
             text: root.text;
             color: Theme.text;
             font-size: 11px;

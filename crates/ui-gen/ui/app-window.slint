@@ -957,6 +957,8 @@ export component AppWindow inherits Window {
     // Y del borde inferior del elemento que disparó el tooltip (coords de ventana): el overlay se
     // dibuja justo debajo de ahí, de modo que el tooltip salga JUNTO al ícono y no en una Y fija.
     property <length> hovered-tip-y: 0;
+    // Alto del elemento que disparó el tooltip (para voltearlo arriba sin hueco de más).
+    property <length> hovered-tip-src-h: 30px;
     // Toast transitorio (aviso breve, p. ej. "Ruta copiada"). `show-toast(texto)` lo muestra y un
     // Timer lo apaga a los ~6 s (tiempo de leerlo con calma; antes 1.5 s y pasaba volando).
     property <string> toast-text: "";
@@ -1013,14 +1015,14 @@ export component AppWindow inherits Window {
                     tip: Tr.nav-back-tip;
                     btn-width: 34px;
                     clicked => { root.go-back(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 // ▾ del historial hacia atrás (lista las carpetas anteriores del panel activo).
                 HistoryCaret {
                     enabled: root.can-go-back;
                     tip: Tr.nav-back-history-tip;
                     clicked(x) => { root.open-back-history(x); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 ToolBtn {
                     icon: root.tb-forward;
@@ -1029,14 +1031,14 @@ export component AppWindow inherits Window {
                     tip: Tr.nav-forward-tip;
                     btn-width: 34px;
                     clicked => { root.go-forward(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 // ▾ del historial hacia adelante (lista las carpetas posteriores del panel activo).
                 HistoryCaret {
                     enabled: root.can-go-forward;
                     tip: Tr.nav-forward-history-tip;
                     clicked(x) => { root.open-forward-history(x); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 ToolBtn {
                     icon: root.tb-home;
@@ -1044,7 +1046,7 @@ export component AppWindow inherits Window {
                     tip: Tr.nav-home-tip;
                     btn-width: 34px;
                     clicked => { root.go-home(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 // Subir un nivel (carpeta padre). Ícono del set activo (tb-up).
                 ToolBtn {
@@ -1054,7 +1056,7 @@ export component AppWindow inherits Window {
                     icon-only: root.settings-vm.icon-only;
                     btn-width: root.settings-vm.icon-only ? 34px : 64px;
                     clicked => { root.go-up(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 ToolSep { }
                 // --- Grupo VISTA / BUSCAR ---
@@ -1068,7 +1070,7 @@ export component AppWindow inherits Window {
                     tip: Tr.search-tip;
                     btn-width: 34px;
                     clicked => { root.search-toggle(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 // Visibilidad: el ojo abre un menú flotante con 3 casillas (ocultos / sistema /
                 // dotfiles). Se ancla al botón (su x de centro). Estilo combobox: resalta abierto.
@@ -1082,7 +1084,7 @@ export component AppWindow inherits Window {
                     clicked => {
                         root.open-view-menu(view-btn.absolute-position.x + view-btn.width / 2);
                     }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 // Historial de carpetas recientes: ícono de reloj abre menú flotante.
                 history-btn := ToolBtn {
@@ -1095,7 +1097,7 @@ export component AppWindow inherits Window {
                     clicked => {
                         root.history-open(history-btn.absolute-position.x + history-btn.width / 2);
                     }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 // Favoritos: estrella ▾ abre menú flotante con el ÁRBOL de favoritos (solo navega).
                 fav-btn := ToolBtn {
@@ -1115,7 +1117,7 @@ export component AppWindow inherits Window {
                         root.fav-menu-x = fav-btn.absolute-position.x + fav-btn.width / 2;
                         root.fav-menu-open = !root.fav-menu-open;
                     }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 ToolSep { }
                 // --- Grupo PANELES (dividir, panel, intercambiar, clonar, apilar, disposiciones,
@@ -1143,7 +1145,7 @@ export component AppWindow inherits Window {
                         root.dir-menu-x = split-btn.absolute-position.x + split-btn.width / 2;
                         root.dir-menu-open = !root.dir-menu-open;
                     }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     panel-btn := ToolBtn {
                     label: Tr.toolbar-panel;
@@ -1157,7 +1159,7 @@ export component AppWindow inherits Window {
                         root.add-menu-x = panel-btn.absolute-position.x + panel-btn.width / 2;
                         root.add-menu-open = !root.add-menu-open;
                     }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     ToolBtn {
                     label: Tr.toolbar-swap;
@@ -1166,7 +1168,7 @@ export component AppWindow inherits Window {
                     icon-only: root.settings-vm.icon-only;
                     btn-width: root.settings-vm.icon-only ? 34px : 68px;
                     clicked => { root.swap-panes(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     ToolBtn {
                     label: Tr.toolbar-clone;
@@ -1175,7 +1177,7 @@ export component AppWindow inherits Window {
                     icon-only: root.settings-vm.icon-only;
                     btn-width: root.settings-vm.icon-only ? 34px : 72px;
                     clicked => { root.clone-pane(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     ToolBtn {
                     label: Tr.toolbar-tabs;
@@ -1184,7 +1186,7 @@ export component AppWindow inherits Window {
                     icon-only: root.settings-vm.icon-only;
                     btn-width: root.settings-vm.icon-only ? 34px : 68px;
                     clicked => { root.stack-pane(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     }
                 }
@@ -1203,7 +1205,7 @@ export component AppWindow inherits Window {
                         root.layout-menu-x = layouts-btn.absolute-position.x + layouts-btn.width / 2;
                         root.layout-menu-open = !root.layout-menu-open;
                     }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 spaces-btn := ToolBtn {
                     label: Tr.spaces-title;
@@ -1214,7 +1216,7 @@ export component AppWindow inherits Window {
                     icon-only: root.settings-vm.icon-only;
                     btn-width: 34px;
                     clicked => { root.spaces-action(0, ""); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 wide-tail := Rectangle {
                     visible: !root.toolbar-compact;
@@ -1231,7 +1233,7 @@ export component AppWindow inherits Window {
                     icon-only: root.settings-vm.icon-only;
                     btn-width: root.settings-vm.icon-only ? 34px : 110px;
                     clicked => { root.new-folder-toolbar(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     term-btn := ToolBtn {
                     label: Tr.toolbar-terminal;
@@ -1245,7 +1247,7 @@ export component AppWindow inherits Window {
                         root.term-menu-x = term-btn.absolute-position.x + term-btn.width / 2;
                         root.term-menu-open = !root.term-menu-open;
                     }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     ToolSep { }
                     // --- Grupo SISTEMA (refrescar, unidades, configuración) ---
@@ -1255,7 +1257,7 @@ export component AppWindow inherits Window {
                     tip: Tr.refresh-all;
                     btn-width: 30px;
                     clicked => { root.refresh-all(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     for d in root.drives: DriveBtn {
                     label: d.label;
@@ -1273,7 +1275,7 @@ export component AppWindow inherits Window {
                         root.drive-menu-path = d.path;
                         root.drive-menu-x = x;
                     }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     ToolBtn {
                     label: Tr.cfg-title;
@@ -1282,7 +1284,7 @@ export component AppWindow inherits Window {
                     icon-only: root.settings-vm.icon-only;
                     btn-width: root.settings-vm.icon-only ? 34px : 94px;
                     clicked => { root.open-config(); }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     }
                 }
@@ -1314,7 +1316,7 @@ export component AppWindow inherits Window {
                         root.more-menu-x = more-btn.absolute-position.x + more-btn.width / 2;
                         root.more-menu-open = !root.more-menu-open;
                     }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     }
                 }
@@ -1378,7 +1380,7 @@ export component AppWindow inherits Window {
                     changed over-grip => {
                         root.hovered-tip = self.over-grip ? Tr.pane-drag-tip : "";
                         root.hovered-tip-x = self.absolute-position.x + 15px;
-                        root.hovered-tip-y = self.absolute-position.y + self.height;
+                        root.hovered-tip-src-h = 30px; root.hovered-tip-y = self.absolute-position.y + self.height;
                     }
                     HorizontalLayout {
                         padding-left: 6px;
@@ -1460,7 +1462,7 @@ export component AppWindow inherits Window {
                             changed has-hover => {
                                 root.hovered-tip = self.has-hover ? Tr.pane-close-tip : "";
                                 root.hovered-tip-x = self.absolute-position.x + self.width / 2;
-                                root.hovered-tip-y = self.absolute-position.y + self.height;
+                                root.hovered-tip-src-h = 30px; root.hovered-tip-y = self.absolute-position.y + self.height;
                             }
                         }
                         close-pane-focus := FocusScope {
@@ -1524,7 +1526,7 @@ export component AppWindow inherits Window {
                         changed has-hover => {
                             root.hovered-tip = self.has-hover ? Tr.pane-maximize : "";
                             root.hovered-tip-x = self.absolute-position.x + self.width / 2;
-                            root.hovered-tip-y = self.absolute-position.y + self.height;
+                            root.hovered-tip-src-h = 30px; root.hovered-tip-y = self.absolute-position.y + self.height;
                         }
                     }
                     maximize-pane-focus := FocusScope {
@@ -1608,7 +1610,7 @@ export component AppWindow inherits Window {
                         missing-close(id) => { root.missing-close-pane(id); }
                         fav-toggle(id) => { root.fav-toggle(id); }
                         copy-path(id) => { root.copy-path(id); root.show-toast(Tr.pathbar-copied); }
-                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                         rename-pos: root.rename-pane == p.id ? root.rename-pos : -1;
                         rename-text: root.rename-pane == p.id ? root.rename-text : "";
                         rename-draft <=> root.rename-draft;
@@ -1684,7 +1686,7 @@ export component AppWindow inherits Window {
                         navigate(path) => { root.tree-navigate(p.id, path); }
                         context(path, x, y) => { root.tree-context(p.id, path, x, y); }
                         toggle-link() => { root.tree-link-toggle(p.id); }
-                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                         tree-key(k) => { root.tree-key(p.id, k); }
                         shortcut(t, c, s, a) => { root.tree-shortcut(p.id, t, c, s, a) }
                         key(t, c, s, a) => { root.key(t, c, s, a); }
@@ -1695,12 +1697,13 @@ export component AppWindow inherits Window {
                         height: 100%;
                         active: p.active;
                         info: p.inspector;
+                        shown-tip: root.hovered-tip;
                         focus-pane() => { root.activate(p.id); }
                         calc-size() => { root.calc-size(); }
                         copy-provenance() => { root.copy-provenance(); }
                         unblock-provenance() => { root.unblock-provenance(); }
                         copy-text(text) => { root.preview-copy-text(text); root.show-toast(Tr.copied-clipboard); }
-                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 18px; root.hovered-tip-y = y; }
                     }
                     if p.purpose == 3: HistoryPanel {
                         width: 100%;
@@ -1754,7 +1757,7 @@ export component AppWindow inherits Window {
                         retry-preview() => { root.preview-retry(); }
                         toggle-animation() => { root.preview-toggle-animation(); }
                         copy-text(text) => { root.preview-copy-text(text); }
-                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     // Panel rico de operaciones montado como pane (Panel ▾ → Operaciones).
                     // Reusa el modelo de filas y los recuentos de nivel-ventana.
@@ -1807,7 +1810,7 @@ export component AppWindow inherits Window {
                         delete-files() => { root.basket-delete(); }
                         save-list() => { root.basket-save-list(); }
                         open-list() => { root.basket-open-list(); }
-                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
+                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     if p.purpose == 8: SearchPanel {
                         width: 100%;
@@ -1961,6 +1964,7 @@ export component AppWindow inherits Window {
         text: root.hovered-tip;
         anchor-x: root.hovered-tip-x;
         anchor-y: root.hovered-tip-y;
+        src-h: root.hovered-tip-src-h;
     }
 
     // Toast transitorio (aviso breve, p. ej. "Ruta copiada"): centrado en la ventana, sobre
