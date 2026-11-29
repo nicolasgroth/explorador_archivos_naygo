@@ -698,12 +698,14 @@ impl ConfigCtrl {
         self.save();
     }
 
-    /// Título de la ventana: 0 = solo app, 1 = app + ruta del panel activo, 2 = solo ruta.
+    /// Título de la ventana: 0 = solo app, 1 = app + ruta del panel activo, 2 = solo ruta,
+    /// 3 = carpeta del panel activo + app (el default; un índice desconocido cae aquí).
     pub fn set_window_title_mode(&mut self, mode: i32) {
         self.settings.window_title_mode = match mode {
+            0 => naygo_core::WindowTitleMode::AppOnly,
             1 => naygo_core::WindowTitleMode::AppAndPath,
             2 => naygo_core::WindowTitleMode::PathOnly,
-            _ => naygo_core::WindowTitleMode::AppOnly,
+            _ => naygo_core::WindowTitleMode::FolderAndApp,
         };
         self.save();
     }

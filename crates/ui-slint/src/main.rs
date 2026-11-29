@@ -60,6 +60,7 @@ mod rows_model;
 mod shell_exec;
 mod startup_load;
 mod sync;
+mod taskbar_progress;
 mod theme_apply;
 mod tick;
 mod tray;

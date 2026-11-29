@@ -129,8 +129,11 @@ impl TaskSpace {
         Ok(revision(&normalized.to_bytes()?))
     }
     pub fn validate(&self) -> Result<(), SpaceError> {
+        // La disposición guardada se acepta en cualquier versión de config HASTA la actual (como
+        // `load_workspace_flagged`): exigir igualdad dejaba inservibles los espacios guardados
+        // cada vez que una migración de settings subía `CONFIG_VERSION`.
         if !matches!(self.version, LEGACY_VERSION | VERSION)
-            || self.workspace.version != CONFIG_VERSION
+            || !(1..=CONFIG_VERSION).contains(&self.workspace.version)
         {
             return Err(SpaceError::Version);
         }

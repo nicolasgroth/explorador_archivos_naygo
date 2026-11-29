@@ -123,6 +123,17 @@ fn expiry_wait(next: Option<std::time::Duration>) -> std::time::Duration {
     })
 }
 
+/// El vencimiento más cercano entre dos opcionales (`None` = sin vencimiento de ese lado).
+fn earliest(
+    a: Option<std::time::Duration>,
+    b: Option<std::time::Duration>,
+) -> Option<std::time::Duration> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// Margen tras el vencimiento de un resaltado para que el tick lo encuentre ya vencido.
 const FRESH_EXPIRY_MARGIN: std::time::Duration = std::time::Duration::from_millis(10);
 
@@ -178,7 +189,13 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
     // el bloque de `on_wake` (mismo one-shot compartido).
     #[cfg(windows)]
     let geometry_restored = geometry_restored.clone();
+    // Progreso sobre el ícono de la barra de tareas: máquina de estados + `ITaskbarList3`
+    // perezoso. Vive aquí (hilo de UI) y sobrevive a cada re-arranque del timer.
+    let taskbar = Rc::new(RefCell::new(
+        crate::taskbar_progress::TaskbarDriver::default(),
+    ));
     Rc::new(move || {
+        let taskbar = taskbar.clone();
         let start_animation_timer = start_animation_timer.clone();
         let ctrl = ctrl.clone();
         let sync_rows = sync_rows.clone();
@@ -980,6 +997,18 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             // Re-leer el estado de la metadata DESPUÉS de sync_rows: puede haber lanzado un
             // job nuevo (al enfocar otro archivo). Si sigue leyendo, el timer no debe dormir.
             let meta_done = !ctrl.borrow().meta_loading();
+            // Progreso global en la barra de tareas (el título ya lo puso `sync_rows`). Solo llama
+            // al SO si cambió el porcentaje entero o el estado; sin ops no hace nada.
+            {
+                let (global, failed) = {
+                    let c = ctrl.borrow();
+                    (c.ops.global_progress(), c.ops.failed_op_ids())
+                };
+                let hwnd = ui_weak.upgrade().and_then(|ui| naygo_hwnd(&ui));
+                taskbar
+                    .borrow_mut()
+                    .drive(&global, &failed, now, hwnd, preview_window_visible);
+            }
             // Persistir la sesión si cambió (agregar/cerrar/navegar paneles). Barato
             // si no cambió. Antes de parar el timer, así el último cambio se guarda.
             ctrl.borrow_mut().maybe_persist_session();
@@ -1027,17 +1056,20 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 && search_done
                 && !deep_changed
                 && !modal_open;
-            if idle && !fresh_pending {
+            // La barra roja de «terminó con fallos» (3 s) puede ser lo único pendiente: el tick
+            // duerme hasta su vencimiento (como los resaltados) y no más allá.
+            let taskbar_wait = taskbar.borrow().wake_after(std::time::Instant::now());
+            if idle && !fresh_pending && taskbar_wait.is_none() {
                 timer2.stop();
             } else if idle {
-                // Solo queda apagar resaltados: en vez de seguir a 30 ms los segundos que
-                // dura, el tick duerme hasta el próximo vencimiento (la firma de filas ya no
-                // cambia entre medio). Cualquier `start_timer` (entrada, watcher, worker)
-                // vuelve a 30 ms porque re-arranca el timer.
-                let next = ctrl
+                // Solo queda apagar resaltados o la barra roja: en vez de seguir a 30 ms los
+                // segundos que duran, el tick duerme hasta el próximo vencimiento (la firma de
+                // filas ya no cambia entre medio). Cualquier `start_timer` (entrada, watcher,
+                // worker) vuelve a 30 ms porque re-arranca el timer.
+                let highlight = ctrl
                     .borrow()
                     .next_new_expiry(hl_secs, std::time::Instant::now());
-                timer2.set_interval(expiry_wait(next));
+                timer2.set_interval(expiry_wait(earliest(highlight, taskbar_wait)));
             } else if timer2.interval() != TICK_INTERVAL {
                 timer2.set_interval(TICK_INTERVAL);
             }
@@ -1057,6 +1089,15 @@ mod expiry_wait_tests {
         assert!(wait > TICK_INTERVAL * 100, "no despierta cada tick");
         assert_eq!(expiry_wait(Some(Duration::ZERO)), TICK_INTERVAL);
         assert_eq!(expiry_wait(None), TICK_INTERVAL);
+    }
+
+    #[test]
+    fn la_barra_roja_y_los_resaltados_comparten_el_proximo_vencimiento() {
+        let s = Duration::from_secs;
+        assert_eq!(earliest(Some(s(290)), Some(s(3))), Some(s(3)));
+        assert_eq!(earliest(None, Some(s(3))), Some(s(3)));
+        assert_eq!(earliest(Some(s(2)), None), Some(s(2)));
+        assert_eq!(earliest(None, None), None);
     }
 }
 

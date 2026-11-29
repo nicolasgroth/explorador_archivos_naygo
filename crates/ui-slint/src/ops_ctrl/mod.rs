@@ -1026,6 +1026,48 @@ impl OpsCtrl {
         })
     }
 
+    /// Muestras de las operaciones ACTIVAS para el progreso global (título y barra de tareas).
+    /// Se excluyen las terminadas (historial) y las que esperan turno en la cola. Las que
+    /// recorren el árbol o esperan la decisión de carpetas cuentan como «planificando».
+    fn progress_samples(&self) -> impl Iterator<Item = crate::taskbar_progress::OpSample> + '_ {
+        use crate::taskbar_progress::{OpPhase, OpSample};
+        self.active_ops
+            .iter()
+            .filter(|o| o.summary.is_none() && o.started)
+            .filter_map(|o| {
+                let phase = if o.is_planning() || o.awaiting_folders.is_some() {
+                    OpPhase::Planning
+                } else if o.rx.is_some() {
+                    OpPhase::Transferring
+                } else {
+                    return None;
+                };
+                let p = o.progress.as_ref();
+                Some(OpSample {
+                    phase,
+                    paused: o.token.is_paused(),
+                    bytes_done: p.map_or(0, |p| p.bytes_done),
+                    bytes_total: p.map_or(0, |p| p.bytes_total),
+                    files_done: p.map_or(0, |p| p.files_done as u64),
+                    files_total: p.map_or(0, |p| p.files_total as u64),
+                })
+            })
+    }
+
+    /// Progreso global de las operaciones activas (sin I/O; se recalcula por tick).
+    pub(crate) fn global_progress(&self) -> crate::taskbar_progress::GlobalProgress {
+        crate::taskbar_progress::aggregate(self.progress_samples())
+    }
+
+    /// Ids de las operaciones del historial que terminaron con algún fallo.
+    pub(crate) fn failed_op_ids(&self) -> Vec<u64> {
+        self.active_ops
+            .iter()
+            .filter(|o| o.summary.as_ref().is_some_and(|s| s.count_failed() > 0))
+            .map(|o| o.id)
+            .collect()
+    }
+
     /// Drena el canal de planificación (`spawn_plan`) de cada op en fase "Calculando…".
     /// `Progress` actualiza los contadores de escaneo del VM; `Done(plan)` decide conflicto/cola
     /// y arranca el motor (o deja la op en cola); `Cancelled`/`Failed` cierran la op a historial.
@@ -3680,6 +3722,70 @@ mod tests {
             staging_guards: Vec::new(),
             finished: Default::default(),
         }
+    }
+
+    fn with_progress(mut op: ActiveOp, done: u64, total: u64) -> ActiveOp {
+        op.progress = Some(OpProgress {
+            bytes_done: done,
+            bytes_total: total,
+            files_done: 0,
+            files_total: 1,
+            current: PathBuf::from("x"),
+        });
+        op
+    }
+
+    #[test]
+    fn progreso_global_mezcla_en_curso_pausada_planificando_cola_e_historial() {
+        let mut c = OpsCtrl::new(std::env::temp_dir());
+        assert_eq!(
+            c.global_progress(),
+            crate::taskbar_progress::GlobalProgress::default()
+        );
+        // En curso: 10 de 100. Pausada: 70 de 900. Total 80 de 1000 → 8 %.
+        c.active_ops.push(with_progress(fake_active_op(1), 10, 100));
+        let paused = with_progress(fake_active_op(2), 70, 900);
+        paused.token.pause();
+        c.active_ops.push(paused);
+        // Planificando: no aporta bytes.
+        let mut planning = fake_active_op(3);
+        planning.rx = None;
+        let (_plan_tx, plan_rx) = std::sync::mpsc::channel::<PlanMsg>();
+        planning.plan_rx = Some(plan_rx);
+        c.active_ops.push(planning);
+        // En cola (aún no arrancó) e historial terminado: fuera del cálculo.
+        let mut queued = with_progress(fake_active_op(4), 0, 5_000);
+        queued.started = false;
+        c.active_ops.push(queued);
+        let mut finished = with_progress(fake_active_op(5), 0, 5_000);
+        finished.rx = None;
+        finished.summary = Some(OpSummary {
+            items: vec![OpItem {
+                dest: PathBuf::from("dest/a"),
+                src: Some(PathBuf::from("src/a")),
+                outcome: OpOutcome::Failed("acceso denegado".into()),
+            }],
+            ..Default::default()
+        });
+        c.active_ops.push(finished);
+
+        let g = c.global_progress();
+        assert!(g.active);
+        assert_eq!(g.percent, Some(8));
+        assert!(!g.all_paused, "solo una de las activas está pausada");
+        assert_eq!(c.failed_op_ids(), vec![5]);
+
+        // Con todas las activas en pausa (también la que planifica), la pausa es global.
+        for op in &c.active_ops {
+            op.token.pause();
+        }
+        assert!(c.global_progress().all_paused);
+
+        // Solo planificando → indeterminada (sin porcentaje).
+        c.active_ops.retain(|o| o.id == 3);
+        let g = c.global_progress();
+        assert!(g.active);
+        assert_eq!(g.percent, None);
     }
 
     #[test]

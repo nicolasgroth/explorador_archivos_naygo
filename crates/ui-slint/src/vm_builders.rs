@@ -297,6 +297,7 @@ pub(crate) fn build_settings_vm(c: &config_ctrl::ConfigCtrl) -> SettingsVm {
             naygo_core::WindowTitleMode::AppOnly => 0,
             naygo_core::WindowTitleMode::AppAndPath => 1,
             naygo_core::WindowTitleMode::PathOnly => 2,
+            naygo_core::WindowTitleMode::FolderAndApp => 3,
         },
         confirm_trash: s.confirm_trash,
         confirm_drop_between_panes: s.confirm_drop_between_panes,

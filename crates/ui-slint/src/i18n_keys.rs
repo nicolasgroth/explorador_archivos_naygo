@@ -677,6 +677,7 @@ where
     tr.set_cfg_title_app(c.t("slint.cfg.title_app").into());
     tr.set_cfg_title_app_path(c.t("slint.cfg.title_app_path").into());
     tr.set_cfg_title_path(c.t("slint.cfg.title_path").into());
+    tr.set_cfg_title_folder_app(c.t("slint.cfg.title_folder_app").into());
     tr.set_cfg_confirm_trash(c.t("slint.cfg.confirm_trash").into());
     tr.set_cfg_confirm_drop(c.t("slint.cfg.confirm_drop").into());
     tr.set_cfg_confirm_external_drop(c.t("slint.cfg.confirm_external_drop").into());

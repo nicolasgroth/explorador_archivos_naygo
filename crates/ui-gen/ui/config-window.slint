@@ -656,7 +656,7 @@ export component ConfigWindow inherits Window {
                                     tip: Tr.cfg-tip-window-title;
                                     ThemeCombo {
                                         width: root.ctl-w;
-                                        model: [Tr.cfg-title-app, Tr.cfg-title-app-path, Tr.cfg-title-path];
+                                        model: [Tr.cfg-title-app, Tr.cfg-title-app-path, Tr.cfg-title-path, Tr.cfg-title-folder-app];
                                         current-index: root.vm.window-title-mode;
                                         selected => { root.set-window-title-mode(self.current-index); }
                                     }

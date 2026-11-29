@@ -329,9 +329,11 @@ pub(crate) fn build_sync(
                     .and_then(|path| c.basket.items().iter().position(|p| p == path))
                     .map_or(-1, |i| i as i32),
             );
-            // Título de la ventana según el modo configurado (solo app / app+ruta / solo ruta).
-            // Se recalcula en cada sync pero solo se escribe si cambió (navegación, cambio de
-            // panel activo o de la opción en Configuración).
+            // Título de la ventana según el modo configurado (carpeta+app / solo app / app+ruta /
+            // solo ruta), con el porcentaje global delante mientras hay operaciones. Se recalcula
+            // en cada sync pero solo se escribe si cambió (navegación, panel activo, opción en
+            // Configuración o un punto más de porcentaje). Sin ops no despierta nada: el sync
+            // solo corre cuando ya hay otro motivo.
             let title = c.window_title();
             if ui.get_window_title() != title {
                 ui.set_window_title(title.into());

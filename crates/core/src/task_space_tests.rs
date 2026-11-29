@@ -213,6 +213,22 @@ fn rejects_traversal_unknown_version_and_oversize_basket() {
 }
 
 #[test]
+fn space_saved_with_older_config_version_stays_valid_and_future_is_rejected() {
+    // Subir CONFIG_VERSION (p. ej. 6 → 7 por una migración de settings) no debe dejar
+    // inservibles los espacios guardados con la disposición de una versión anterior.
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = sample(dir.path());
+    s.workspace.version = CONFIG_VERSION - 1;
+    assert!(s.validate().is_ok());
+    s.workspace.version = 1;
+    assert!(s.validate().is_ok());
+    s.workspace.version = CONFIG_VERSION + 1;
+    assert!(matches!(s.validate(), Err(SpaceError::Version)));
+    s.workspace.version = 0;
+    assert!(matches!(s.validate(), Err(SpaceError::Version)));
+}
+
+#[test]
 fn malformed_pane_relationships_never_restore_partial_space() {
     let dir = tempfile::tempdir().unwrap();
     let s = sample(dir.path());
