@@ -115,7 +115,6 @@ fn format_destination_for_confirmation(path: &std::path::Path) -> String {
 
 /// Período del tick mientras hay trabajo.
 const TICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
-/// Margen tras el vencimiento de un resaltado para que el tick lo encuentre ya vencido.
 /// Cuánto duerme el tick cuando solo queda apagar íconos de «nuevo»: hasta el próximo
 /// vencimiento (más un margen), nunca menos que un tick.
 fn expiry_wait(next: Option<std::time::Duration>) -> std::time::Duration {
@@ -124,6 +123,7 @@ fn expiry_wait(next: Option<std::time::Duration>) -> std::time::Duration {
     })
 }
 
+/// Margen tras el vencimiento de un resaltado para que el tick lo encuentre ya vencido.
 const FRESH_EXPIRY_MARGIN: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Construye `start_timer`: la factory que (re)arranca el timer de 30 ms con el tick completo.

@@ -388,6 +388,7 @@ export component FilePanel inherits FocusScope {
     }
     // Operaciones/avisos toman foco real; recuperarlo solo cuando ya no quede otro modal.
     changed modal-open => {
+        root.clear-new-tip();
         if !root.modal-open { refocus-after-rename.running = true; }
     }
     // Hay un arrastre OLE EN CURSO (DoDragDrop corriendo su bucle modal de Windows). Rust lo pone
@@ -447,9 +448,13 @@ export component FilePanel inherits FocusScope {
     function update-new-tip(mx: length, my: length, ax: length, ay: length) {
         let row = floor((my - list.viewport-y) / root.row-h);
         let live = row >= 0 && row < root.rows.length;
+        // Borde izquierdo del punto: padding de fila + columna Name + sangría + 10 px (esquina
+        // superior derecha del ícono de 16 px). Debe coincidir con el `Path` de la celda Name.
         let bx = 6px + root.name-col-x
-            + ((live && root.rows[row].depth > 0) ? root.rows[row].depth * 14px + 6px : 0px) + 9px;
-        let over = live && root.rows[row].highlight && mx >= bx - 2px && mx <= bx + 11px;
+            + ((live && root.rows[row].depth > 0) ? root.rows[row].depth * 14px + 6px : 0px) + 10px;
+        let local-y = (my - list.viewport-y) - row * root.row-h;
+        let over = live && root.rows[row].highlight
+            && mx >= bx - 2px && mx <= bx + 11px && local-y <= 12px;
         let want = over ? row : -1;
         if (want != root.new-tip-row) {
             root.new-tip-row = want;
@@ -500,9 +505,13 @@ export component FilePanel inherits FocusScope {
     // Al NAVEGAR (cambia la carpeta del panel), el viewport vuelve arriba y el próximo foco se
     // revela otra vez: si no, la carpeta nueva heredaría el offset de la anterior.
     changed nav-key => {
+        root.clear-new-tip();
         list.viewport-y = 0px;
         root.revealed-focus-row = -1;
     }
+    // El tooltip del ícono de «nuevo» está atado a una posición de fila: si el foco se mueve por
+    // teclado (clave escalar, NO `changed rows`) el contenido bajo el cursor puede haber cambiado.
+    changed focused-row => { root.clear-new-tip(); }
     // NOTA (medido en vivo): un `changed rows` aquí NO dispara con `set_vec` (mutar el
     // contenido del VecModel no cambia el valor de la propiedad-modelo), así que el reset del
     // scroll debe colgarse de `nav-key` (arriba) y NO de `rows` — el reset-en-rows que había
@@ -741,6 +750,7 @@ export component FilePanel inherits FocusScope {
     // propiedades/layout paniquea con "Recursion detected").
     changed rename-pos => {
         root.hover-row = -1;
+        root.clear-new-tip();
         // La selección pertenece a la sesión, no al componente: al cambiar de pestaña el
         // FilePanel puede desmontarse y volver sin que haya comenzado una sesión nueva.
         if (root.rename-pos == -1) {
@@ -769,7 +779,7 @@ export component FilePanel inherits FocusScope {
     // → un resaltado fantasma pegado. Lo limpiamos al entrar Y al salir del arrastre (al salir, el
     // cursor pudo terminar sobre otro panel: este no debe mostrar hover hasta que el TouchArea
     // re-montado reciba un `moved` real).
-    changed drag-in-progress => { root.hover-row = -1; }
+    changed drag-in-progress => { root.hover-row = -1; root.clear-new-tip(); }
 
     // Cuando este panel pasa a ser el activo, tomar el foco de teclado para que las teclas
     // lleguen sin necesidad de un clic previo (p. ej. tras Tab o al arrancar).
@@ -1351,19 +1361,26 @@ export component FilePanel inherits FocusScope {
                                 overflow: elide;
                             }
                             }
-                            // Ícono de «nuevo»: destello de 9 px sobre la esquina del ícono de tipo,
-                            // fuera del layout (no mueve el nombre al marcarse o vencer). Solo
+                            // Ícono de «nuevo»: punto de 9 px en la esquina superior derecha del
+                            // ícono de tipo (asoma hacia afuera), fuera del layout (no mueve el nombre al marcarse o vencer). Solo
                             // visual: el tooltip lo resuelve `body-touch` por geometría, para no
                             // robar clics ni arrastres de la fila.
                             if col.kind == 0 && row.highlight: Path {
-                                x: (row.depth > 0 ? row.depth * 14px + 6px : 0px) + 9px;
+                                // Halo del color de fondo ACTUAL de la fila: separa el punto de
+                                // cualquier ícono, en cualquier tema.
+                                property <color> halo: row.selected
+                                    ? (root.active ? Theme.selection-bg : Theme.selection-inactive-bg)
+                                    : (i == root.hover-row ? Theme.hover-bg : Theme.row-bg);
+                                x: (row.depth > 0 ? row.depth * 14px + 6px : 0px) + 10px;
                                 y: max(0px, (root.row-h - 16px) / 2 - 3px);
                                 width: 9px;
                                 height: 9px;
                                 viewbox-width: 10;
                                 viewbox-height: 10;
-                                commands: "M5 0 L6.2 3.8 L10 5 L6.2 6.2 L5 10 L3.8 6.2 L0 5 L3.8 3.8 Z";
+                                commands: "M5 0 A5 5 0 1 1 5 10 A5 5 0 1 1 5 0 Z";
                                 fill: Theme.icon-accent;
+                                stroke: self.halo;
+                                stroke-width: 1.5px;
                             }
                         }
                     }
@@ -1409,7 +1426,8 @@ export component FilePanel inherits FocusScope {
                     moved => {
                         root.hover-row = (self.has-hover && self.cur-row >= 0 && self.cur-row < root.rows.length)
                             ? self.cur-row : -1;
-                        root.update-new-tip(self.mouse-x, self.mouse-y, self.absolute-position.x, self.absolute-position.y);
+                        // Con el botón abajo el tooltip del ícono de «nuevo» no tiene sentido: se cierra.
+                        root.clear-new-tip();
                         // Inicio de ARRASTRE OLE: botón abajo, movimiento > umbral, con el press sobre
                         // una FILA REAL (esté o no seleccionada) → sacar lo elegido. Así arrastrar un
                         // archivo de un tirón (clic + arrastre en un solo gesto) funciona, como en el
@@ -1445,6 +1463,22 @@ export component FilePanel inherits FocusScope {
                         }
                     }
                     pointer-event(ev) => {
+                        // `moved` solo dispara con el puntero AGARRADO (botón abajo); el movimiento
+                        // libre llega únicamente como `PointerEventKind.move`. De ahí salen el hover
+                        // de fila y el tooltip del ícono de «nuevo».
+                        if (ev.kind == PointerEventKind.move) {
+                            root.hover-row = (self.cur-row >= 0 && self.cur-row < root.rows.length)
+                                ? self.cur-row : -1;
+                            if (self.pressed-here || self.dragging) {
+                                root.clear-new-tip();
+                            } else {
+                                root.update-new-tip(self.mouse-x, self.mouse-y, self.absolute-position.x, self.absolute-position.y);
+                            }
+                        }
+                        if (ev.kind == PointerEventKind.down) { root.clear-new-tip(); }
+                        // El gesto termina al soltar: sin esto `dragging` quedaba pegado y el tooltip del
+                        // ícono de «nuevo» no volvía hasta el siguiente press.
+                        if (ev.kind == PointerEventKind.up) { self.dragging = false; }
                         if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
                             self.pressed-here = true;
                             self.dragging = false;

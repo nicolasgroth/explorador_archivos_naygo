@@ -1282,5 +1282,5 @@
   "rownew.tip_arrived": "Nouveau · arrivé {when}",
   "rownew.ago_now": "il y a moins d'1 min",
   "rownew.ago_min": "il y a {n} min",
-  "rownew.tip_visit": "Nouveau ou modifié depuis ta dernière visite"
+  "rownew.tip_visit": "Nouveau ou modifié depuis la dernière visite"
 }
