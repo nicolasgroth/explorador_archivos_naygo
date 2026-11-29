@@ -46,23 +46,27 @@ pub fn header_bg(row_bg: ThemeColor) -> ThemeColor {
     ThemeColor::new(ch(row_bg.r), ch(row_bg.g), ch(row_bg.b))
 }
 
+/// Objetivo de la búsqueda de `control_border`: un pequeño margen sobre el mínimo 3:1, para que el
+/// redondeo a u8 que hace Slint en `darker()` (encabezado) no baje un tema por debajo de 3:1.
+const CONTROL_SEARCH_TARGET: f64 = 3.05;
+
 /// Color del borde de controles: `text_dim` mezclado con el fondo de fila en la MENOR proporción
-/// que alcance 3:1 contra `row_bg` y contra el encabezado. Si ni `text_dim` puro alcanza, se
-/// devuelve `text_dim` (el mejor posible).
-pub fn control_border(text_dim: ThemeColor, row_bg: ThemeColor) -> ThemeColor {
+/// que alcance ~3:1 (con margen, ver `CONTROL_SEARCH_TARGET`) contra `row_bg` y contra el
+/// encabezado. Si ninguna mezcla lo logra (p. ej. `text_dim` igual al fondo), cae a `text`.
+pub fn control_border(text_dim: ThemeColor, text: ThemeColor, row_bg: ThemeColor) -> ThemeColor {
     let header = header_bg(row_bg);
     (0..=100)
         .map(|step| mix(row_bg, text_dim, f64::from(step) / 100.0))
         .find(|c| {
-            contrast_ratio(*c, row_bg) >= CONTROL_MIN_CONTRAST
-                && contrast_ratio(*c, header) >= CONTROL_MIN_CONTRAST
+            contrast_ratio(*c, row_bg) >= CONTROL_SEARCH_TARGET
+                && contrast_ratio(*c, header) >= CONTROL_SEARCH_TARGET
         })
-        .unwrap_or(text_dim)
+        .unwrap_or(text)
 }
 
-/// Variante de `theme` con el borde de control calculado (atajo para la UI).
+/// Borde de control del tema `theme` (atajo de `control_border` para la UI).
 pub fn control_border_of(theme: &Theme) -> ThemeColor {
-    control_border(theme.text_dim, theme.row_bg)
+    control_border(theme.text_dim, theme.text, theme.row_bg)
 }
 
 #[cfg(test)]
@@ -82,6 +86,13 @@ mod tests {
         assert_eq!(mix(a, b, 0.0), a);
         assert_eq!(mix(a, b, 1.0), b);
         assert_eq!(mix(a, b, 0.5), ThemeColor::new(100, 50, 25));
+    }
+
+    #[test]
+    fn sin_mezcla_posible_cae_a_text() {
+        let bg = ThemeColor::new(30, 30, 30);
+        let text = ThemeColor::new(230, 230, 230);
+        assert_eq!(control_border(bg, text, bg), text);
     }
 
     #[test]
