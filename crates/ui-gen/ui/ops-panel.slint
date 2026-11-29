@@ -322,6 +322,23 @@ export component OpButton inherits Rectangle {
     in property <bool> show-cancel: false;
     // Versión baja (22 px) para la cabecera de la tarjeta en curso.
     in property <bool> compact: false;
+    // Tooltip al pasar el mouse (útil en los botones de solo ícono). Vacío: no publica nada.
+    in property <string> tip;
+    callback show-tip(string, length, length);
+    function publish-tip() {
+        if root.tip != "" {
+            root.show-tip(
+                btn-touch.has-hover ? root.tip : "",
+                root.absolute-position.x + root.width / 2,
+                root.absolute-position.y + root.height);
+        }
+    }
+    // Pausar ↔ Reanudar cambia el texto con el mouse encima: se republica.
+    changed tip => {
+        if btn-touch.has-hover {
+            root.publish-tip();
+        }
+    }
 
     // Los chips dibujados a mano deben conservar semántica de botón, nombre y activación
     // por UI Automation/teclado. Los controles sólo con icono usan la etiqueta localizada.
@@ -394,6 +411,7 @@ export component OpButton inherits Rectangle {
     }
     btn-touch := TouchArea {
         mouse-cursor: pointer;
+        changed has-hover => { root.publish-tip(); }
         clicked => { root.activate(); }
     }
 }
@@ -538,6 +556,7 @@ component OpCard inherits Rectangle {
     callback pause(int);
     callback resume(int);
     callback cancel(int);
+    callback show-tip(string, length, length);
 
     background: Theme.row-bg;
     border-radius: 8px;
@@ -583,6 +602,8 @@ component OpCard inherits Rectangle {
                 compact: true;
                 icon-size: 11px;
                 label: root.op.paused ? Tr.ops-resume : Tr.ops-pause;
+                tip: self.label;
+                show-tip(t, x, y) => { root.show-tip(t, x, y); }
                 show-pause: !root.op.paused;
                 show-play: root.op.paused;
                 pressed => {
@@ -603,6 +624,8 @@ component OpCard inherits Rectangle {
                 icon-size: 11px;
                 danger: true;
                 show-cancel: true;
+                tip: Tr.ops-cancel;
+                show-tip(t, x, y) => { root.show-tip(t, x, y); }
                 pressed => { root.cancel(root.op.index); }
             }
         }
@@ -779,6 +802,7 @@ component PlanningCard inherits Rectangle {
     in property <bool> focus-blocked;
     callback focus-owner();
     callback cancel(int);
+    callback show-tip(string, length, length);
 
     background: Theme.row-bg;
     border-radius: 8px;
@@ -825,6 +849,8 @@ component PlanningCard inherits Rectangle {
             icon-size: 11px;
             danger: true;
             show-cancel: true;
+            tip: Tr.ops-cancel;
+            show-tip(t, x, y) => { root.show-tip(t, x, y); }
             pressed => { root.cancel(root.op.index); }
         }
     }
@@ -837,6 +863,7 @@ component QueuedRow inherits Rectangle {
     in property <bool> focus-blocked;
     callback focus-owner();
     callback cancel(int);
+    callback show-tip(string, length, length);
     height: 30px;
     background: Theme.row-bg;
     border-radius: 8px;
@@ -874,6 +901,8 @@ component QueuedRow inherits Rectangle {
             icon-size: 11px;
             danger: true;
             show-cancel: true;
+            tip: Tr.ops-cancel;
+            show-tip(t, x, y) => { root.show-tip(t, x, y); }
             pressed => { root.cancel(root.op.index); }
         }
     }
@@ -1053,7 +1082,7 @@ component FoldChevron inherits Rectangle {
 // lector de pantalla lo activa por su acción por defecto.
 component HistoryToggle inherits Rectangle {
     in property <bool> folded;
-    in property <int> count;
+    in property <string> title;
     callback toggle();
     callback tip(string, length, length);
     accessible-role: button;
@@ -1085,7 +1114,7 @@ component HistoryToggle inherits Rectangle {
             FoldChevron { folded: root.folded; }
         }
         Text {
-            text: Tr.ops-history + " (" + root.count + ")";
+            text: root.title;
             color: Theme.text-dim;
             font-size: 11px;
             font-weight: 700;
@@ -1143,14 +1172,23 @@ export component OpsPanel inherits Rectangle {
     callback hover-tip(string, length, length);
     in property <string> shown-tip;
 
+    // Título del encabezado plegable del historial: «Historial reciente (N)».
+    out property <string> history-title: Tr.ops-history + " (" + root.history-count + ")";
+
     // Disposición de la tarjeta en curso según el ancho del panel (ver OpCard.mode).
     property <int> layout-mode: root.width >= 520px ? 0 : root.width >= 320px ? 1 : 2;
     property <int> active-count: root.planning-count + root.running-count + root.queued-count;
     // Mínimo que conserva cada zona cuando el alto no alcanza para las dos. El historial guarda
-    // ~3 filas; la zona activa se queda con todo lo demás (lo que el usuario está mirando), sin
-    // bajar de 110 px. 180 px ≈ márgenes + encabezados + espaciados + `history-min`.
-    property <length> history-min: 84px;
-    property <length> active-min: max(110px, root.height - 180px);
+    // ~3 filas (84 px) y, en paneles bajos, al menos una (44 px); la zona activa se queda con el
+    // resto (lo que el usuario está mirando), sin bajar de 60 px. `reserved` suma lo que no es
+    // zona activa: márgenes (2×8), encabezado del panel, 4 espaciados de 6 px, encabezado del
+    // historial y su mínimo. Así, hasta ~200 px de alto siguen a la vista el encabezado del
+    // historial y una fila (o la sombra que avisa del scroll).
+    property <length> history-header-h: 28px;
+    property <length> history-min: max(44px, min(84px, (root.height - 100px) / 3));
+    property <length> reserved: 16px + panel-header.preferred-height + 24px + root.history-header-h
+        + root.history-min;
+    property <length> active-min: max(60px, root.height - root.reserved);
 
     // Arbitraje del tooltip propio: publicar siempre; borrar solo si lo mostrado sigue siendo el
     // nuestro (nunca borra el de otro elemento que acaba de publicar el suyo).
@@ -1170,6 +1208,9 @@ export component OpsPanel inherits Rectangle {
             root.publish-tip("", 0px, 0px);
         }
     }
+    // Una tarjeta puede desaparecer con el mouse sobre su botón (la op terminó): se borra el
+    // tooltip propio al cambiar las ops activas; reaparece al volver a pasar el mouse.
+    changed active-count => { root.publish-tip("", 0px, 0px); }
 
     background: Theme.active-panel-bg;
 
@@ -1178,7 +1219,7 @@ export component OpsPanel inherits Rectangle {
         spacing: 6px;
 
         // Encabezado del panel: título + chip-contador con el resumen + X "cancelar todo".
-        HorizontalLayout {
+        panel-header := HorizontalLayout {
             spacing: 8px;
             Text {
                 text: Tr.ops-title;
@@ -1217,6 +1258,8 @@ export component OpsPanel inherits Rectangle {
                 variant: 2;
                 danger: true;
                 show-cancel: true;
+                tip: Tr.ops-cancel-all;
+                show-tip(t, x, y) => { root.publish-tip(t, x, y); }
                 pressed => { root.cancel-all(); }
             }
         }
@@ -1242,6 +1285,7 @@ export component OpsPanel inherits Rectangle {
                         focus-blocked: root.focus-blocked;
                         focus-owner => { root.focus-pane(); }
                         cancel(i) => { root.cancel(i); }
+                        show-tip(t, x, y) => { root.publish-tip(t, x, y); }
                     }
 
                     // ZONA EN CURSO.
@@ -1256,6 +1300,7 @@ export component OpsPanel inherits Rectangle {
                         pause(i) => { root.pause(i); }
                         resume(i) => { root.resume(i); }
                         cancel(i) => { root.cancel(i); }
+                        show-tip(t, x, y) => { root.publish-tip(t, x, y); }
                     }
 
                     // ZONA EN COLA.
@@ -1266,6 +1311,7 @@ export component OpsPanel inherits Rectangle {
                         focus-blocked: root.focus-blocked;
                         focus-owner => { root.focus-pane(); }
                         cancel(i) => { root.cancel(i); }
+                        show-tip(t, x, y) => { root.publish-tip(t, x, y); }
                     }
                 }
             }
@@ -1279,9 +1325,10 @@ export component OpsPanel inherits Rectangle {
         // HISTORIAL: encabezado plegable «Historial reciente (N)» + filtro de fallidos.
         if root.history-count > 0: HorizontalLayout {
             spacing: 6px;
+            height: root.history-header-h;
             HistoryToggle {
                 folded: root.history-folded;
-                count: root.history-count;
+                title: root.history-title;
                 toggle => { root.history-folded = !root.history-folded; }
                 tip(text, x, y) => { root.publish-tip(text, x, y); }
             }

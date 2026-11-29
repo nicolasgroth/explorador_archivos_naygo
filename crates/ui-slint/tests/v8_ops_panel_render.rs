@@ -181,6 +181,38 @@ fn renders_ops_panel_evidence() {
             300,
             &out.join(format!("{label}-{id}-420-short.png")),
         );
+        // Muy poco alto (200 px): el encabezado del historial y su primera fila siguen a la vista.
+        // La primera fila se marca con errores: su «!» (color `error`, a la izquierda) es la
+        // prueba de que la fila se pinta dentro de la ventana.
+        let first = history.row_data(0).unwrap();
+        history.set_row_data(
+            0,
+            OpRowVm {
+                has_errors: true,
+                ..first.clone()
+            },
+        );
+        let pixels = render(&ui, &window, 420, 200);
+        save(
+            &pixels,
+            420,
+            200,
+            &out.join(format!("{label}-{id}-420-200.png")),
+        );
+        let error = ui.global::<Theme>().get_error();
+        let near_error = |p: &slint::Rgb8Pixel| {
+            (p.r as i32 - error.red() as i32).abs()
+                + (p.g as i32 - error.green() as i32).abs()
+                + (p.b as i32 - error.blue() as i32).abs()
+                <= 60
+        };
+        let row_visible =
+            (0..200usize).any(|y| pixels[y * 420 + 8..y * 420 + 40].iter().any(near_error));
+        assert!(
+            row_visible,
+            "{id}: a 420×200 la primera fila del historial debe verse"
+        );
+        history.set_row_data(0, first);
     }
 
     // Medición: la tarjeta en curso a 600 px de ancho, con historial debajo (alto natural).

@@ -33,6 +33,11 @@ pub struct FinishedFiles {
     current: Option<String>,
     /// Claves de los terminados, la más reciente primero, sin repetidos, a lo sumo `RECENT_FINISHED_CAP`.
     recent: VecDeque<String>,
+    /// Cuántos archivos terminaron en total (con cualquier resultado: hecho, saltado o fallido),
+    /// con las mismas reglas que la lista (sin el vaivén destino/origen ni las carpetas que se
+    /// recorren). El `files_done` del motor solo cuenta los HECHOS: con «Saltar» o fallos se
+    /// quedaría quieto, así que «Archivo N de M» usa el mayor de los dos.
+    finished_count: u64,
 }
 
 impl FinishedFiles {
@@ -50,6 +55,7 @@ impl FinishedFiles {
         }
         if let Some(previous) = self.current.take() {
             if !is_container_of(&previous, &key) {
+                self.finished_count += 1;
                 self.recent.retain(|k| k != &previous);
                 self.recent.push_front(previous);
                 self.recent.truncate(RECENT_FINISHED_CAP);
@@ -58,6 +64,12 @@ impl FinishedFiles {
         // Si el motor vuelve a un archivo (p. ej. reintento), deja de figurar como terminado.
         self.recent.retain(|k| k != &key);
         self.current = Some(key);
+    }
+
+    /// Archivos terminados hasta ahora (cualquier resultado). Puede pasar del total si el motor
+    /// vuelve a un archivo; quien lo muestra lo acota (ver `file_position_n`).
+    pub fn finished_count(&self) -> u64 {
+        self.finished_count
     }
 
     /// Nombres de los últimos terminados, el más reciente primero.
@@ -183,6 +195,29 @@ mod tests {
         assert_eq!(finished.current_folder(), "fotos/2024");
         finished.note_current(Path::new("dst/fotos/2024/b.jpg"), Some(&request));
         assert_eq!(finished.recent_names(), vec!["a.jpg"]);
+    }
+
+    #[test]
+    fn el_conteo_avanza_con_cualquier_resultado_y_sin_doble_conteo() {
+        let request = copy_request("src", "dst", &["a", "b", "c"]);
+        let mut finished = FinishedFiles::default();
+        for name in ["a", "b", "c"] {
+            // Vaivén destino → origen → origen del mismo archivo: cuenta una sola vez.
+            finished.note_current(&Path::new("dst").join(name), Some(&request));
+            finished.note_current(&Path::new("src").join(name), Some(&request));
+            finished.note_current(&Path::new("src").join(name), Some(&request));
+        }
+        assert_eq!(
+            finished.finished_count(),
+            2,
+            "a y b terminaron; c sigue en curso"
+        );
+        // La carpeta que se recorre antes de su hijo no cuenta.
+        let tree = copy_request("src", "dst", &["fotos"]);
+        let mut finished = FinishedFiles::default();
+        finished.note_current(Path::new("dst/fotos"), Some(&tree));
+        finished.note_current(Path::new("dst/fotos/1.jpg"), Some(&tree));
+        assert_eq!(finished.finished_count(), 0);
     }
 
     #[test]

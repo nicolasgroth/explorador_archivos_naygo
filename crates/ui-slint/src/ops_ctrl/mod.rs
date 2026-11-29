@@ -2025,6 +2025,12 @@ impl OpsCtrl {
                     } else {
                         Vec::new()
                     },
+                    file_position_n: file_position_n(
+                        files_done,
+                        o.finished.finished_count(),
+                        files_total,
+                        o.summary.is_some(),
+                    ),
                 }
             })
             .collect();
@@ -2649,6 +2655,26 @@ pub struct OpRowData {
     /// Últimos archivos terminados (más reciente primero, máx. 3) de la op en curso. "Terminados",
     /// no "copiados": el resultado por archivo se conoce recién en el resumen final.
     pub recent_finished: Vec<String>,
+    /// N de «Archivo N de M» (ver `file_position_n`); 0 si la op no conoce su total.
+    pub file_position_n: i32,
+}
+
+/// N de «Archivo N de M»: el archivo que se procesa ahora. El `files_done` del motor solo cuenta
+/// los archivos HECHOS (saltados y fallidos no lo mueven), así que se toma el mayor entre él y los
+/// terminados que deriva la UI de los cambios de `current` (cualquier resultado), más uno, sin
+/// pasar del total. Al terminar la op es M. 0 si no hay total.
+pub fn file_position_n(files_done: i32, finished_count: u64, files_total: i32, ended: bool) -> i32 {
+    if files_total <= 0 {
+        return 0;
+    }
+    if ended {
+        return files_total;
+    }
+    let finished = i32::try_from(finished_count).unwrap_or(i32::MAX);
+    files_done
+        .max(finished)
+        .saturating_add(1)
+        .clamp(1, files_total)
 }
 
 /// Convierte el resultado del worker de zip (`ArchiveOpItem` por entrada) en un `OpSummary` para
@@ -3759,6 +3785,69 @@ mod tests {
             files_total: 4,
             current: PathBuf::from(current),
         })
+    }
+
+    /// Progreso con contadores explícitos (para «Archivo N de M»).
+    fn progress_with(current: &str, files_done: usize, files_total: usize) -> OpMsg {
+        OpMsg::Progress(OpProgress {
+            bytes_done: 0,
+            bytes_total: 10,
+            files_done,
+            files_total,
+            current: PathBuf::from(current),
+        })
+    }
+
+    #[test]
+    fn file_position_advances_with_skips_and_never_exceeds_total() {
+        let mut controller = OpsCtrl::new(std::env::temp_dir());
+        let mut op = fake_active_op(61);
+        let (tx, rx) = std::sync::mpsc::channel();
+        op.rx = Some(rx);
+        op.request = Some(OpRequest {
+            kind: OpKind::Copy,
+            sources: ["a", "b", "c", "d"]
+                .iter()
+                .map(|name| PathBuf::from("src").join(name))
+                .collect(),
+            dest_dir: Some(PathBuf::from("dst")),
+            conflict: ConflictPolicy::Skip,
+        });
+        controller.active_ops.push(op);
+        let position = |controller: &OpsCtrl| {
+            controller.op_rows(naygo_core::format::DateFormat::default())[0].file_position_n
+        };
+        // Todo se salta: el motor deja `files_done` en 0, pero N avanza archivo a archivo.
+        // El vaivén destino/origen del mismo archivo no cuenta dos veces.
+        for (i, name) in ["a", "b", "c", "d"].iter().enumerate() {
+            tx.send(progress_with(&format!("dst/{name}"), 0, 4))
+                .unwrap();
+            tx.send(progress_with(&format!("src/{name}"), 0, 4))
+                .unwrap();
+            controller.pump_ops();
+            assert_eq!(position(&controller), i as i32 + 1, "archivo {name}");
+        }
+        // Volver a archivos ya vistos no lleva N más allá de M.
+        for name in ["a", "b", "c"] {
+            tx.send(progress_with(&format!("dst/{name}"), 0, 4))
+                .unwrap();
+        }
+        controller.pump_ops();
+        assert_eq!(position(&controller), 4);
+        drop(tx);
+    }
+
+    #[test]
+    fn file_position_n_rules() {
+        assert_eq!(file_position_n(0, 0, 0, false), 0, "sin total");
+        assert_eq!(file_position_n(37, 0, 120, false), 38);
+        assert_eq!(file_position_n(0, 37, 120, false), 38, "saltados/fallidos");
+        assert_eq!(
+            file_position_n(120, 500, 120, false),
+            120,
+            "nunca pasa de M"
+        );
+        assert_eq!(file_position_n(3, 3, 120, true), 120, "al terminar es M");
     }
 
     #[test]
