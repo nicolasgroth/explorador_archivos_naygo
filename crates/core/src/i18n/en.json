@@ -1289,5 +1289,8 @@
   "rownew.tip_arrived": "New · arrived {when}",
   "rownew.ago_now": "less than 1 min ago",
   "rownew.ago_min": "{n} min ago",
-  "rownew.tip_visit": "New or modified since your last visit"
+  "rownew.tip_visit": "New or modified since your last visit",
+  "ops.failed.source_kept_cancelled": "The new tree is already at the destination, but the operation was cancelled before the source was removed; the source was kept: {path}",
+  "ops.failed.source_kept_incomplete": "The new tree is already at the destination, but this source could not be removed; it was kept: {path}",
+  "ops.failed.source_kept_journal": "The new tree is already at the destination, but the resume record could not be saved; the source was kept for safety: {path} ({reason})"
 }

@@ -349,6 +349,9 @@ mod failure_message_tests {
             link_not_moved: String::new(),
             publish_failed: String::new(),
             identity_unknown: String::new(),
+            source_kept_cancelled: String::new(),
+            source_kept_incomplete: String::new(),
+            source_kept_journal: String::new(),
         };
         let summary = naygo_core::ops::OpSummary {
             items: vec![naygo_core::ops::OpItem {

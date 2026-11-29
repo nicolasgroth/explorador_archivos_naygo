@@ -1289,5 +1289,8 @@
   "rownew.tip_arrived": "新增 · {when}到达",
   "rownew.ago_now": "不到 1 分钟前",
   "rownew.ago_min": "{n} 分钟前",
-  "rownew.tip_visit": "自上次访问以来新增或修改"
+  "rownew.tip_visit": "自上次访问以来新增或修改",
+  "ops.failed.source_kept_cancelled": "新的目录树已在目标位置，但在移除源之前操作已取消；源已保留：{path}",
+  "ops.failed.source_kept_incomplete": "新的目录树已在目标位置，但无法移除此源；已保留：{path}",
+  "ops.failed.source_kept_journal": "新的目录树已在目标位置，但无法保存恢复记录；为安全起见已保留源：{path}（{reason}）"
 }

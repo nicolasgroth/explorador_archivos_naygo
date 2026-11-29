@@ -1289,5 +1289,8 @@
   "rownew.tip_arrived": "새 항목 · {when} 도착",
   "rownew.ago_now": "1분 미만 전",
   "rownew.ago_min": "{n}분 전",
-  "rownew.tip_visit": "마지막 방문 이후 새로 생기거나 수정됨"
+  "rownew.tip_visit": "마지막 방문 이후 새로 생기거나 수정됨",
+  "ops.failed.source_kept_cancelled": "새 트리는 이미 대상에 있지만 원본을 제거하기 전에 작업이 취소되어 원본을 그대로 두었습니다: {path}",
+  "ops.failed.source_kept_incomplete": "새 트리는 이미 대상에 있지만 이 원본을 제거할 수 없어 그대로 두었습니다: {path}",
+  "ops.failed.source_kept_journal": "새 트리는 이미 대상에 있지만 재개 기록을 저장할 수 없어 안전을 위해 원본을 그대로 두었습니다: {path} ({reason})"
 }

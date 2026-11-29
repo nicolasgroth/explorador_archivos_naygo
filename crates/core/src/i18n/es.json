@@ -1289,5 +1289,8 @@
   "rownew.tip_arrived": "Nuevo · llegó {when}",
   "rownew.ago_now": "hace menos de 1 min",
   "rownew.ago_min": "hace {n} min",
-  "rownew.tip_visit": "Nuevo o modificado desde tu última visita"
+  "rownew.tip_visit": "Nuevo o modificado desde tu última visita",
+  "ops.failed.source_kept_cancelled": "El árbol nuevo ya está en el destino, pero se canceló antes de retirar el origen; el origen se conserva: {path}",
+  "ops.failed.source_kept_incomplete": "El árbol nuevo ya está en el destino, pero no se pudo retirar este origen; se conserva: {path}",
+  "ops.failed.source_kept_journal": "El árbol nuevo ya está en el destino, pero no se pudo guardar el registro para retomar; por seguridad el origen se conserva: {path} ({reason})"
 }

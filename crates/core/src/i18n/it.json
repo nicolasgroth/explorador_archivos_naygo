@@ -1289,5 +1289,8 @@
   "rownew.tip_arrived": "Nuovo · arrivato {when}",
   "rownew.ago_now": "meno di 1 min fa",
   "rownew.ago_min": "{n} min fa",
-  "rownew.tip_visit": "Nuovo o modificato dalla tua ultima visita"
+  "rownew.tip_visit": "Nuovo o modificato dalla tua ultima visita",
+  "ops.failed.source_kept_cancelled": "Il nuovo albero è già nella destinazione, ma l'operazione è stata annullata prima di rimuovere l'origine; l'origine viene conservata: {path}",
+  "ops.failed.source_kept_incomplete": "Il nuovo albero è già nella destinazione, ma non è stato possibile rimuovere questa origine; viene conservata: {path}",
+  "ops.failed.source_kept_journal": "Il nuovo albero è già nella destinazione, ma non è stato possibile salvare il registro di ripresa; per sicurezza l'origine viene conservata: {path} ({reason})"
 }

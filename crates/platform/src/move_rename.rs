@@ -26,6 +26,16 @@ impl naygo_core::ops::NoReplaceRename for PlatformNoReplaceRename {
         }
     }
 
+    /// Windows: mismo `MoveFileExW` sin reemplazo ni copia entre volúmenes, más
+    /// `MOVEFILE_WRITE_THROUGH`: no vuelve hasta que el rename está en disco. Lo usa la
+    /// publicación del árbol de un Move con reemplazo, antes de borrar los orígenes. Fuera de
+    /// Windows rige el default de `core` (rename + fsync de las carpetas).
+    #[cfg(windows)]
+    fn rename_noreplace_durable(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        use windows::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH;
+        move_file_noreplace_windows(from, to, MOVEFILE_WRITE_THROUGH)
+    }
+
     /// Windows: `CopyFile2` preserva fechas, atributos y flujos alternativos (incluida la marca
     /// de la web) y aprovecha el offload de copia en SMB. Fuera de Windows rige la copia por
     /// defecto de `core`.
@@ -45,9 +55,27 @@ impl naygo_core::ops::NoReplaceRename for PlatformNoReplaceRename {
 
 #[cfg(windows)]
 fn rename_noreplace_windows(from: &Path, to: &Path) -> std::io::Result<()> {
+    use windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS;
+    move_file_noreplace_windows(from, to, MOVE_FILE_FLAGS(0))
+}
+
+/// `MoveFileExW` que nunca reemplaza ni copia entre volúmenes; `extra` solo admite flags que no
+/// cambian eso (p. ej. `MOVEFILE_WRITE_THROUGH`).
+#[cfg(windows)]
+fn move_file_noreplace_windows(
+    from: &Path,
+    to: &Path,
+    extra: windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS,
+) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
-    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+    use windows::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_COPY_ALLOWED, MOVEFILE_REPLACE_EXISTING,
+    };
+    debug_assert!(
+        extra.0 & (MOVEFILE_REPLACE_EXISTING.0 | MOVEFILE_COPY_ALLOWED.0) == 0,
+        "el rename sin reemplazo no admite REPLACE_EXISTING ni COPY_ALLOWED"
+    );
 
     // Prefijo `\\?\` para que rutas de más de MAX_PATH funcionen aunque `LongPathsEnabled` esté apagado.
     let from = crate::long_path::to_verbatim(from);
@@ -55,23 +83,18 @@ fn rename_noreplace_windows(from: &Path, to: &Path) -> std::io::Result<()> {
     let from_wide: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
     let to_wide: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
 
-    // Flags 0 omite MOVEFILE_REPLACE_EXISTING (no pisa un destino concurrente) y
-    // MOVEFILE_COPY_ALLOWED (ERROR_NOT_SAME_DEVICE permite el fallback cancelable del core).
+    // Sin MOVEFILE_REPLACE_EXISTING (no pisa un destino concurrente) ni MOVEFILE_COPY_ALLOWED
+    // (ERROR_NOT_SAME_DEVICE permite el fallback cancelable del core).
     // SAFETY: ambas rutas son wide strings terminadas en NUL y permanecen vivas durante la llamada.
-    unsafe {
-        MoveFileExW(
-            PCWSTR(from_wide.as_ptr()),
-            PCWSTR(to_wide.as_ptr()),
-            MOVE_FILE_FLAGS(0),
-        )
-    }
-    .map_err(|error| {
-        let error = windows_error_to_io(error);
-        std::io::Error::new(
-            error.kind(),
-            format!("no se pudo renombrar sin reemplazar: {error}"),
-        )
-    })?;
+    unsafe { MoveFileExW(PCWSTR(from_wide.as_ptr()), PCWSTR(to_wide.as_ptr()), extra) }.map_err(
+        |error| {
+            let error = windows_error_to_io(error);
+            std::io::Error::new(
+                error.kind(),
+                format!("no se pudo renombrar sin reemplazar: {error}"),
+            )
+        },
+    )?;
 
     Ok(())
 }
@@ -122,6 +145,34 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&source).unwrap(), b"source");
         assert_eq!(fs::read(&destination).unwrap(), b"existing");
+    }
+
+    #[test]
+    fn rename_durable_rechaza_destino_existente_y_mueve_carpeta_libre() {
+        // El rename write-through de la publicación de árboles conserva el contrato sin
+        // reemplazo: una carpeta ocupada no se pisa y una libre se mueve con su contenido.
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path().join("staging");
+        let occupied = dir.path().join("occupied");
+        let free = dir.path().join("free");
+        fs::create_dir(&staging).unwrap();
+        fs::write(staging.join("new.txt"), b"new").unwrap();
+        fs::create_dir(&occupied).unwrap();
+        fs::write(occupied.join("old.txt"), b"old").unwrap();
+
+        let error = PlatformNoReplaceRename
+            .rename_noreplace_durable(&staging, &occupied)
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(staging.join("new.txt")).unwrap(), b"new");
+        assert_eq!(fs::read(occupied.join("old.txt")).unwrap(), b"old");
+        assert!(!occupied.join("new.txt").exists());
+
+        PlatformNoReplaceRename
+            .rename_noreplace_durable(&staging, &free)
+            .unwrap();
+        assert!(!staging.exists());
+        assert_eq!(fs::read(free.join("new.txt")).unwrap(), b"new");
     }
 
     #[test]

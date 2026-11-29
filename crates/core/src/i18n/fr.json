@@ -1289,5 +1289,8 @@
   "rownew.tip_arrived": "Nouveau · arrivé {when}",
   "rownew.ago_now": "il y a moins d'1 min",
   "rownew.ago_min": "il y a {n} min",
-  "rownew.tip_visit": "Nouveau ou modifié depuis la dernière visite"
+  "rownew.tip_visit": "Nouveau ou modifié depuis la dernière visite",
+  "ops.failed.source_kept_cancelled": "La nouvelle arborescence est déjà à la destination, mais l'opération a été annulée avant de retirer la source ; la source est conservée : {path}",
+  "ops.failed.source_kept_incomplete": "La nouvelle arborescence est déjà à la destination, mais cette source n'a pas pu être retirée ; elle est conservée : {path}",
+  "ops.failed.source_kept_journal": "La nouvelle arborescence est déjà à la destination, mais l'enregistrement de reprise n'a pas pu être sauvegardé ; par sécurité, la source est conservée : {path} ({reason})"
 }

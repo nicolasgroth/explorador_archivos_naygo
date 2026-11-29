@@ -1289,5 +1289,8 @@
   "rownew.tip_arrived": "新規 · {when}に到着",
   "rownew.ago_now": "1分以内",
   "rownew.ago_min": "{n}分前",
-  "rownew.tip_visit": "前回の表示以降に新規または変更"
+  "rownew.tip_visit": "前回の表示以降に新規または変更",
+  "ops.failed.source_kept_cancelled": "新しいツリーはすでにコピー先にありますが、元の場所を削除する前に操作がキャンセルされました。元の場所は保持されています: {path}",
+  "ops.failed.source_kept_incomplete": "新しいツリーはすでにコピー先にありますが、この元の場所を削除できませんでした。保持されています: {path}",
+  "ops.failed.source_kept_journal": "新しいツリーはすでにコピー先にありますが、再開用の記録を保存できませんでした。安全のため元の場所は保持されています: {path}（{reason}）"
 }

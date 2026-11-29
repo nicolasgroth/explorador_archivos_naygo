@@ -1289,5 +1289,8 @@
   "rownew.tip_arrived": "Neu · eingetroffen {when}",
   "rownew.ago_now": "vor weniger als 1 Min.",
   "rownew.ago_min": "vor {n} Min.",
-  "rownew.tip_visit": "Neu oder geändert seit deinem letzten Besuch"
+  "rownew.tip_visit": "Neu oder geändert seit deinem letzten Besuch",
+  "ops.failed.source_kept_cancelled": "Der neue Ordnerbaum ist bereits am Ziel, aber der Vorgang wurde abgebrochen, bevor die Quelle entfernt wurde; die Quelle bleibt erhalten: {path}",
+  "ops.failed.source_kept_incomplete": "Der neue Ordnerbaum ist bereits am Ziel, aber diese Quelle konnte nicht entfernt werden; sie bleibt erhalten: {path}",
+  "ops.failed.source_kept_journal": "Der neue Ordnerbaum ist bereits am Ziel, aber der Wiederaufnahme-Eintrag konnte nicht gespeichert werden; die Quelle bleibt sicherheitshalber erhalten: {path} ({reason})"
 }

@@ -115,6 +115,18 @@ pub const PUBLISH_FAILED_FAILURE: &str = "naygo:publish-failed";
 /// alias de ruta): el paso falla sin sobrescribir ni mover. Campo: error del sistema.
 pub const IDENTITY_UNKNOWN_FAILURE: &str = "naygo:identity-unknown";
 
+/// Move con reemplazo de árbol: el árbol nuevo ya está publicado en el destino, pero la op se
+/// canceló antes de retirar este origen, que se conserva. Campo: ruta del origen.
+pub const SOURCE_KEPT_CANCELLED_FAILURE: &str = "naygo:source-kept-cancelled";
+
+/// Move con reemplazo de árbol: el árbol nuevo ya está publicado, pero este origen no se pudo
+/// retirar (cambió, siguió con contenido o se interrumpió el retiro) y se conserva. Campo: ruta.
+pub const SOURCE_KEPT_INCOMPLETE_FAILURE: &str = "naygo:source-kept-incomplete";
+
+/// Move con reemplazo de árbol: el árbol nuevo ya está publicado, pero no se pudo escribir el
+/// registro para retomar; por seguridad el origen se conserva. Campos: ruta y error del sistema.
+pub const SOURCE_KEPT_JOURNAL_FAILURE: &str = "naygo:source-kept-journal";
+
 /// Prefijos de los textos previos (journals y resúmenes 0.5.x sin código), que se siguen
 /// reconociendo como fallos de enlace para excluirlos de "Reintentar".
 const LEGACY_LINK_NOT_COPIED: &str = "enlace no copiado: ";
@@ -129,6 +141,9 @@ pub enum OpFailure<'a> {
     LinkNotMoved { path: &'a str, reason: &'a str },
     PublishFailed { reason: &'a str },
     IdentityUnknown { reason: &'a str },
+    SourceKeptCancelled { path: &'a str },
+    SourceKeptIncomplete { path: &'a str },
+    SourceKeptJournal { path: &'a str, reason: &'a str },
 }
 
 impl OpFailure<'_> {
@@ -169,6 +184,30 @@ pub fn identity_unknown_failure(reason: &str) -> String {
 /// Fallo estructurado de la publicación de una copia (el temporal se descarta).
 pub fn publish_failed_failure(reason: &str) -> String {
     coded_failure(PUBLISH_FAILED_FAILURE, &[reason])
+}
+
+/// Fallo estructurado: árbol publicado, origen conservado porque la op se canceló.
+pub fn source_kept_cancelled_failure(path: &Path) -> String {
+    coded_failure(
+        SOURCE_KEPT_CANCELLED_FAILURE,
+        &[&path.display().to_string()],
+    )
+}
+
+/// Fallo estructurado: árbol publicado, origen conservado porque no se pudo retirar.
+pub fn source_kept_incomplete_failure(path: &Path) -> String {
+    coded_failure(
+        SOURCE_KEPT_INCOMPLETE_FAILURE,
+        &[&path.display().to_string()],
+    )
+}
+
+/// Fallo estructurado: árbol publicado, origen conservado porque el journal no se escribió.
+pub fn source_kept_journal_failure(path: &Path, reason: &str) -> String {
+    coded_failure(
+        SOURCE_KEPT_JOURNAL_FAILURE,
+        &[&path.display().to_string(), reason],
+    )
 }
 
 /// ¿`a` y `b` son el mismo archivo (hard link, `\\?\`, unidad mapeada vs UNC, nombre 8.3)?
@@ -249,6 +288,12 @@ pub fn parse_failure(detail: &str) -> Option<OpFailure<'_>> {
         }
         PUBLISH_FAILED_FAILURE => Some(OpFailure::PublishFailed { reason: rest }),
         IDENTITY_UNKNOWN_FAILURE => Some(OpFailure::IdentityUnknown { reason: rest }),
+        SOURCE_KEPT_CANCELLED_FAILURE => Some(OpFailure::SourceKeptCancelled { path: rest }),
+        SOURCE_KEPT_INCOMPLETE_FAILURE => Some(OpFailure::SourceKeptIncomplete { path: rest }),
+        SOURCE_KEPT_JOURNAL_FAILURE => {
+            let (path, reason) = rest.split_once(PLANNED_FAILURE_SEPARATOR)?;
+            Some(OpFailure::SourceKeptJournal { path, reason })
+        }
         _ => None,
     }
 }
@@ -277,6 +322,15 @@ pub fn plain_failure_text(detail: &str) -> std::borrow::Cow<'_, str> {
         }
         Some(OpFailure::IdentityUnknown { reason }) => Cow::Owned(format!(
             "no se pudo comprobar si origen y destino son el mismo archivo: {reason}"
+        )),
+        Some(OpFailure::SourceKeptCancelled { path }) => Cow::Owned(format!(
+            "árbol publicado en el destino; se canceló antes de retirar el origen, que se conserva: {path}"
+        )),
+        Some(OpFailure::SourceKeptIncomplete { path }) => Cow::Owned(format!(
+            "árbol publicado en el destino; no se pudo retirar el origen, que se conserva: {path}"
+        )),
+        Some(OpFailure::SourceKeptJournal { path, reason }) => Cow::Owned(format!(
+            "árbol publicado en el destino; no se pudo guardar el registro para retomar y el origen se conserva: {path} ({reason})"
         )),
         None => Cow::Borrowed(detail),
     }
