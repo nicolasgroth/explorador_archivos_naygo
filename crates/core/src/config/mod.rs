@@ -27,6 +27,13 @@ pub use settings_writer::SaveTicket;
 /// versión hasta la actual, así que subirla no borra la disposición de paneles del usuario.
 pub const CONFIG_VERSION: u32 = 7;
 
+/// Versión de config en la que se incorporaron por última vez reglas de preview de fábrica
+/// (STL/3MF, SIF… llegaron con la v6). Al cargar una config ANTERIOR se agregan las reglas de
+/// fábrica que falten; subir `CONFIG_VERSION` por otro motivo (p. ej. la v7, modo de título) NO
+/// debe re-agregar las que el usuario borró a propósito. Quien agregue reglas nuevas a
+/// `preview::default_preview_rules` sube esta constante a la `CONFIG_VERSION` de ese momento.
+const PREVIEW_RULES_REVISION: u32 = 6;
+
 /// Dónde se ancla la barra de íconos.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BarPosition {
@@ -858,7 +865,7 @@ fn load_settings_flagged_with_catalog_resolution(
             }
             if s.preview_rules.is_empty() {
                 s.preview_rules = crate::preview::default_preview_rules();
-            } else if loaded_version < CONFIG_VERSION {
+            } else if loaded_version < PREVIEW_RULES_REVISION {
                 // Las reglas se persisten completas. Por eso una instalación actualizada desde
                 // una versión anterior no recibe automáticamente extensiones incorporadas más
                 // tarde (por ejemplo STL/3MF o SIF): no hay campo ausente para que actúe serde(default).
@@ -1234,6 +1241,31 @@ mod tests {
             .preview_rules
             .iter()
             .any(|rule| rule.ext == "3mf" && rule.enabled));
+    }
+
+    #[test]
+    fn subir_a_v7_no_reagrega_reglas_de_fabrica_borradas_en_v6() {
+        // En v6 las reglas de fábrica ya estaban sembradas: si el usuario borró una (STL), la
+        // subida a v7 (modo de título) no debe devolverla.
+        let dir = tempfile::tempdir().unwrap();
+        let rules: Vec<_> = crate::preview::default_preview_rules()
+            .into_iter()
+            .filter(|rule| rule.ext != "stl")
+            .collect();
+        assert!(!rules.is_empty());
+        let settings = Settings {
+            version: 6,
+            preview_rules: rules.clone(),
+            ..Settings::default()
+        };
+        save_settings(dir.path(), &settings);
+        let loaded = load_settings(dir.path());
+        assert_eq!(loaded.version, CONFIG_VERSION);
+        assert!(
+            !loaded.preview_rules.iter().any(|rule| rule.ext == "stl"),
+            "la regla borrada sigue borrada"
+        );
+        assert_eq!(loaded.preview_rules, rules);
     }
 
     #[test]

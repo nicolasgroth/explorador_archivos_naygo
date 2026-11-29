@@ -20,6 +20,12 @@ use std::time::{Duration, Instant};
 /// Cuánto dura la barra roja cuando una operación termina con fallos.
 pub(crate) const ERROR_FLASH: Duration = Duration::from_secs(3);
 
+/// Re-aplicación extra tras volver a mostrarse la ventana. Explorer crea el botón de la barra de
+/// tareas de forma asíncrona (avisa con el mensaje registrado `TaskbarButtonCreated`, que winit no
+/// expone sin subclasificar la ventana); una llamada hecha antes puede «tener éxito» sin efecto.
+/// En vez de escuchar ese mensaje se programa UN despertar ~1 s después del flanco de visibilidad.
+pub(crate) const REAPPLY_AFTER_SHOW: Duration = Duration::from_secs(1);
+
 /// Fase de una operación activa, vista desde el progreso global.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpPhase {
@@ -103,6 +109,12 @@ pub(crate) struct TaskbarProgressCtrl {
     error_until: Option<Instant>,
     /// Ids de operaciones terminadas con fallos ya vistas, para avisar solo una vez por cada una.
     failed_seen: Vec<u64>,
+    /// ¿Se veía la ventana en la vuelta anterior? (para detectar el flanco «vuelve a mostrarse»).
+    was_visible: bool,
+    /// Re-aplicación única pendiente tras volver a mostrarse (ver [`REAPPLY_AFTER_SHOW`]).
+    reapply_at: Option<Instant>,
+    /// ¿Había operaciones activas en la vuelta anterior? (flanco «empieza una operación»).
+    was_active: bool,
 }
 
 impl Default for TaskbarProgressCtrl {
@@ -113,6 +125,9 @@ impl Default for TaskbarProgressCtrl {
             applied: Some(TaskbarProgressState::NoProgress),
             error_until: None,
             failed_seen: Vec::new(),
+            was_visible: false,
+            reapply_at: None,
+            was_active: false,
         }
     }
 }
@@ -127,6 +142,33 @@ impl TaskbarProgressCtrl {
         }
         self.failed_seen.clear();
         self.failed_seen.extend_from_slice(failed_ids);
+    }
+
+    /// Registra si hay operaciones activas. `true` en el flanco «no había → hay» (empieza una
+    /// operación): el único momento en que se reintenta crear el objeto COM si falló antes.
+    pub fn note_activity(&mut self, global: &GlobalProgress) -> bool {
+        let started = global.active && !self.was_active;
+        self.was_active = global.active;
+        started
+    }
+
+    /// Registra la visibilidad de la ventana principal. Al volver a mostrarse (desde la bandeja o
+    /// tras un arranque `--tray`) Windows recrea el botón y pierde el progreso: si hay algo que
+    /// mostrar se re-aplica ya y UNA vez más a [`REAPPLY_AFTER_SHOW`]. En reposo no hace nada
+    /// (no crea COM ni programa despertares).
+    pub fn note_visibility(&mut self, visible: bool, global: &GlobalProgress, now: Instant) {
+        let showing = self.desired(global, now) != TaskbarProgressState::NoProgress;
+        if visible && !self.was_visible && showing {
+            self.invalidate();
+            self.reapply_at = Some(now + REAPPLY_AFTER_SHOW);
+        }
+        self.was_visible = visible;
+        if self.reapply_at.is_some_and(|at| now >= at) {
+            self.reapply_at = None;
+            if showing {
+                self.invalidate();
+            }
+        }
     }
 
     /// Estado que debería verse ahora. La barra roja manda durante sus 3 s; después, el estado
@@ -179,23 +221,24 @@ impl TaskbarProgressCtrl {
         desired
     }
 
-    /// Cuánto falta para que venza la barra roja (para dormir el tick hasta ese instante en vez
-    /// de seguir a 30 ms). `None` sin barra roja vigente: entonces la barra de tareas no tiene
-    /// motivo para despertar el tick.
+    /// Cuánto falta para el próximo vencimiento propio (fin de la barra roja o la re-aplicación
+    /// única tras mostrarse), para dormir el tick hasta ese instante en vez de seguir a 30 ms.
+    /// `None` sin nada pendiente: entonces la barra de tareas no tiene motivo para despertarlo.
     pub fn wake_after(&self, now: Instant) -> Option<Duration> {
-        self.error_until
-            .filter(|until| now < *until)
-            .map(|until| until - now)
+        [self.error_until, self.reapply_at]
+            .into_iter()
+            .flatten()
+            .filter(|at| now < *at)
+            .map(|at| at - now)
+            .min()
     }
 }
 
-/// Lo que el tick mantiene entre vueltas: la máquina de estados, el objeto COM perezoso y si la
-/// ventana se veía en la vuelta anterior.
+/// Lo que el tick mantiene entre vueltas: la máquina de estados y el objeto COM perezoso.
 #[derive(Default)]
 pub(crate) struct TaskbarDriver {
     state: TaskbarProgressCtrl,
     com: ComTaskbar,
-    was_visible: bool,
 }
 
 impl TaskbarDriver {
@@ -212,15 +255,10 @@ impl TaskbarDriver {
         visible: bool,
     ) {
         self.state.note_failed(failed_ids, now);
-        // Al volver a mostrarse (desde la bandeja) Windows recrea el botón y pierde el progreso:
-        // se re-aplica. Solo si hay algo que mostrar, para no crear COM en reposo.
-        if visible
-            && !self.was_visible
-            && self.state.desired(global, now) != TaskbarProgressState::NoProgress
-        {
-            self.state.invalidate();
+        if self.state.note_activity(global) {
+            self.com.allow_retry();
         }
-        self.was_visible = visible;
+        self.state.note_visibility(visible, global, now);
         if !self.state.needs_apply(global, now) {
             // Nada que mandar al SO; igual se purga una barra roja ya vencida.
             self.state.update(global, now, None);
@@ -241,14 +279,29 @@ impl TaskbarDriver {
 }
 
 /// Sumidero real (Windows): `ITaskbarList3` creado una sola vez, la primera vez que hace falta,
-/// en el hilo de UI. Si la creación falla no se reintenta (se registra una vez).
+/// en el hilo de UI. Si la creación falla no se reintenta en cada tick (se registra una vez):
+/// solo al empezar la próxima operación ([`ComTaskbar::allow_retry`]).
 #[derive(Default)]
 pub(crate) struct ComTaskbar {
     list: Option<naygo_platform::window::TaskbarList>,
     failed: bool,
+    /// La última llamada al SO falló (botón aún sin crear, o Explorer reiniciado y el objeto
+    /// quedó desconectado).
+    apply_failed: bool,
 }
 
 impl ComTaskbar {
+    /// Al empezar una operación: si la creación falló o la última llamada falló, se descarta el
+    /// objeto para crearlo de nuevo (recupera un `HrInit` fallido o un Explorer reiniciado). Una
+    /// vez por operación, nunca por tick.
+    pub fn allow_retry(&mut self) {
+        if self.failed || self.apply_failed {
+            self.list = None;
+            self.failed = false;
+            self.apply_failed = false;
+        }
+    }
+
     /// Sumidero sobre `hwnd`, creando el objeto COM si aún no existe. `None` si no se pudo crear.
     pub fn sink(&mut self, hwnd: isize) -> Option<ComSink<'_>> {
         if self.list.is_none() && !self.failed {
@@ -262,7 +315,12 @@ impl ComTaskbar {
                 }
             }
         }
-        self.list.as_ref().map(|list| ComSink { list, hwnd })
+        let list = self.list.as_ref()?;
+        Some(ComSink {
+            list,
+            hwnd,
+            apply_failed: &mut self.apply_failed,
+        })
     }
 }
 
@@ -270,13 +328,16 @@ impl ComTaskbar {
 pub(crate) struct ComSink<'a> {
     list: &'a naygo_platform::window::TaskbarList,
     hwnd: isize,
+    apply_failed: &'a mut bool,
 }
 
 impl TaskbarSink for ComSink<'_> {
     fn apply(&mut self, state: TaskbarProgressState) -> bool {
         // Un fallo es normal mientras el botón no existe (arranque, ventana en la bandeja): no se
         // registra para no llenar el log en cada tick; la máquina reintenta.
-        self.list.set(self.hwnd, state).is_ok()
+        let ok = self.list.set(self.hwnd, state).is_ok();
+        *self.apply_failed = !ok;
+        ok
     }
 }
 
@@ -534,6 +595,65 @@ mod tests {
         let much_later = later + ERROR_FLASH * 2;
         ctrl.note_failed(&[9], much_later);
         assert_eq!(ctrl.wake_after(much_later), None);
+    }
+
+    #[test]
+    fn al_mostrarse_reaplica_ya_y_una_vez_mas_al_segundo() {
+        let mut ctrl = TaskbarProgressCtrl::default();
+        let mut sink = Recorder::default();
+        let t0 = Instant::now();
+        let g = active(Some(30), true);
+        // Ventana escondida en la bandeja (arranque --tray) con una op pausada.
+        ctrl.note_visibility(false, &g, t0);
+        ctrl.update(&g, t0, Some(&mut sink));
+        assert_eq!(sink.calls, vec![TaskbarProgressState::Paused(30)]);
+        // Se muestra: re-aplica en esta vuelta y programa UN despertar a 1 s.
+        let t1 = t0 + Duration::from_secs(5);
+        ctrl.note_visibility(true, &g, t1);
+        ctrl.update(&g, t1, Some(&mut sink));
+        assert_eq!(sink.calls.len(), 2);
+        assert_eq!(ctrl.wake_after(t1), Some(REAPPLY_AFTER_SHOW));
+        // Vueltas intermedias: nada nuevo.
+        let t2 = t1 + Duration::from_millis(500);
+        ctrl.note_visibility(true, &g, t2);
+        ctrl.update(&g, t2, Some(&mut sink));
+        assert_eq!(sink.calls.len(), 2);
+        // Al segundo: una re-aplicación más y ningún despertar adicional.
+        let t3 = t1 + REAPPLY_AFTER_SHOW;
+        ctrl.note_visibility(true, &g, t3);
+        ctrl.update(&g, t3, Some(&mut sink));
+        assert_eq!(sink.calls.len(), 3);
+        assert_eq!(sink.calls[2], TaskbarProgressState::Paused(30));
+        assert_eq!(ctrl.wake_after(t3), None);
+        let t4 = t3 + REAPPLY_AFTER_SHOW;
+        ctrl.note_visibility(true, &g, t4);
+        ctrl.update(&g, t4, Some(&mut sink));
+        assert_eq!(sink.calls.len(), 3, "no es periódico");
+    }
+
+    #[test]
+    fn mostrarse_en_reposo_no_toca_el_so_ni_despierta() {
+        let mut ctrl = TaskbarProgressCtrl::default();
+        let mut sink = Recorder::default();
+        let t0 = Instant::now();
+        let idle = GlobalProgress::default();
+        ctrl.note_visibility(false, &idle, t0);
+        ctrl.note_visibility(true, &idle, t0);
+        ctrl.update(&idle, t0, Some(&mut sink));
+        assert!(sink.calls.is_empty());
+        assert_eq!(ctrl.wake_after(t0), None);
+    }
+
+    #[test]
+    fn flanco_de_actividad_solo_al_empezar_una_operacion() {
+        let mut ctrl = TaskbarProgressCtrl::default();
+        let idle = GlobalProgress::default();
+        let busy = active(Some(1), false);
+        assert!(!ctrl.note_activity(&idle));
+        assert!(ctrl.note_activity(&busy), "empieza una operación");
+        assert!(!ctrl.note_activity(&busy), "sigue: no es flanco");
+        assert!(!ctrl.note_activity(&idle));
+        assert!(ctrl.note_activity(&busy), "otra operación nueva");
     }
 
     #[test]

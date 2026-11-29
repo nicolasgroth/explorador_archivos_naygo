@@ -126,6 +126,11 @@ impl TaskSpace {
         normalized.workspace.files.sort_by_key(|(id, _)| *id);
         normalized.workspace.tree_links.sort_unstable();
         normalized.visual_filters.sort_by_key(|(id, _)| *id);
+        // Las versiones no son contenido: un espacio guardado con una config anterior (v6) y
+        // la sesión actual (estampada con `CONFIG_VERSION`) describen lo mismo. Sin esto, todo
+        // espacio previo a una subida de versión quedaba «con cambios sin guardar» al abrirlo.
+        normalized.workspace.version = CONFIG_VERSION;
+        normalized.version = VERSION;
         Ok(revision(&normalized.to_bytes()?))
     }
     pub fn validate(&self) -> Result<(), SpaceError> {

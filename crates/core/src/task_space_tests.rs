@@ -229,6 +229,26 @@ fn space_saved_with_older_config_version_stays_valid_and_future_is_rejected() {
 }
 
 #[test]
+fn space_saved_with_older_config_version_is_not_dirty_under_current_one() {
+    // Un espacio guardado en v6 y la sesión actual (estampada con CONFIG_VERSION) describen lo
+    // mismo: la firma no debe diferir, o el gestor lo marcaría «con cambios sin guardar» y el
+    // cambio rápido dejaría de aplicarse directo.
+    let dir = tempfile::tempdir().unwrap();
+    let current = sample(dir.path());
+    let mut saved_v6 = current.clone();
+    saved_v6.workspace.version = CONFIG_VERSION - 1;
+    assert_eq!(saved_v6.signature().unwrap(), current.signature().unwrap());
+    // Lo mismo con un espacio heredado v1 normalizado en memoria.
+    let mut legacy = current.clone();
+    legacy.version = LEGACY_VERSION;
+    assert_eq!(legacy.signature().unwrap(), current.signature().unwrap());
+    // Un cambio real sí cambia la firma.
+    let mut changed = current.clone();
+    changed.typeahead = "abc".into();
+    assert_ne!(changed.signature().unwrap(), current.signature().unwrap());
+}
+
+#[test]
 fn malformed_pane_relationships_never_restore_partial_space() {
     let dir = tempfile::tempdir().unwrap();
     let s = sample(dir.path());

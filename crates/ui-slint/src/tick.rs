@@ -819,7 +819,7 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             let tree_done = ctrl
                 .borrow_mut()
                 .pump_tree_with_budget(&mut listing_budget, &mut tree_allowance);
-            let preview_window_visible = ui_weak.upgrade().is_some_and(|ui| {
+            let main_window_visible = ui_weak.upgrade().is_some_and(|ui| {
                 #[cfg(windows)]
                 {
                     naygo_hwnd(&ui).is_some_and(naygo_platform::window::content_visible)
@@ -831,7 +831,7 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             });
             let preview_busy = ctrl
                 .borrow_mut()
-                .drive_preview_visible(now, preview_window_visible);
+                .drive_preview_visible(now, main_window_visible);
             let preview_ready = ctrl.borrow_mut().preview.poll().is_some();
             start_animation_timer();
             let _ = preview_ready;
@@ -1005,9 +1005,11 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                     (c.ops.global_progress(), c.ops.failed_op_ids())
                 };
                 let hwnd = ui_weak.upgrade().and_then(|ui| naygo_hwnd(&ui));
-                taskbar
-                    .borrow_mut()
-                    .drive(&global, &failed, now, hwnd, preview_window_visible);
+                // `try_borrow_mut`, como el guard de `ctrl`: si una llamada COM re-entrara el
+                // timer (bucle modal), se salta esta vuelta en vez de paniquear.
+                if let Ok(mut taskbar) = taskbar.try_borrow_mut() {
+                    taskbar.drive(&global, &failed, now, hwnd, main_window_visible);
+                }
             }
             // Persistir la sesión si cambió (agregar/cerrar/navegar paneles). Barato
             // si no cambió. Antes de parar el timer, así el último cambio se guarda.
@@ -1058,7 +1060,10 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 && !modal_open;
             // La barra roja de «terminó con fallos» (3 s) puede ser lo único pendiente: el tick
             // duerme hasta su vencimiento (como los resaltados) y no más allá.
-            let taskbar_wait = taskbar.borrow().wake_after(std::time::Instant::now());
+            let taskbar_wait = taskbar
+                .try_borrow()
+                .ok()
+                .and_then(|taskbar| taskbar.wake_after(std::time::Instant::now()));
             if idle && !fresh_pending && taskbar_wait.is_none() {
                 timer2.stop();
             } else if idle {
