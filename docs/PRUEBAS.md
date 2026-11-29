@@ -81,6 +81,31 @@ una de red y una `\\?\`, y prueba clic en segmento, en la zona vacía y en «…
 grupos de la toolbar y el paso a compacto con 4 y 6 unidades. No usan el portapapeles real
 ni archivos personales.
 
+El lote visual 0.5.7 añade estos tests de integración en `crates/ui-slint/tests/` (renderizan el
+componente real con el renderer por software; las imágenes quedan en
+`target/agent-out/lote-visual/<tarea>/`):
+
+| Archivo | Qué comprueba |
+|---------|---------------|
+| `pane_copy_path.rs` | El ✓ de copiar ruta se apaga en cada clic y vuelve el ícono original. |
+| `pane_header_render.rs` | Asa de arrastre, botón de maximizar dibujado y tooltips del encabezado. |
+| `pane_path_editor.rs` | Editor de ruta del panel a 280 px: Ctrl+L, Esc, Enter, foco y favorito/copiar. |
+| `pane_breadcrumb_render.rs` | Breadcrumb a 280 y 900 px (ruta larga, de red y `\\?\`), «…», «⋯» y clic en la zona vacía. |
+| `toolbar_render.rs` | Cinco grupos de la toolbar, íconos de un solo tono y paso a compacto con 4 y 6 unidades. |
+| `new_row_badge_render.rs` | Punto de «nuevo» junto al nombre y su tooltip. |
+| `v7_contrast_render.rs` | Texto de fila seleccionada y borde de controles en temas claros y oscuros. |
+| `inspector_values.rs` | Propiedades: expandir un valor, tooltip multilínea y copiar, sin tooltips huérfanos. |
+| `v8_ops_panel_render.rs` | Tarjeta de operación a distintos anchos y su altura máxima (≤ mitad de la anterior). |
+| `ops_history_toggle.rs` | Plegado y desplegado del historial del panel de Operaciones. |
+| `v9_title_mode_render.rs` | Selector del modo de título de la ventana en Configuración. |
+
+La lógica pura va en tests de módulo: `core/src/window_title.rs` (títulos y migración de
+configuración 6 → 7 en `config`), `core/src/path_segments.rs` (tipo de raíz y cuántas carpetas
+caben), `ui-slint/src/taskbar_progress.rs` (estados de la barra de tareas con un registrador en
+lugar del Shell) y `ui-slint/src/ops_ctrl/finished.rs` (últimos archivos terminados). El progreso
+real de la barra de tareas y el clic en el menú «⋯» requieren la validación manual del
+[backlog](BACKLOG.md).
+
 RP-3 añade `core/src/theme/rp3_tests.rs` (seis paletas, contraste numérico de texto/énfasis,
 compatibilidad y colores Unicode inválidos), una prueba de guardado/restauración independiente
 en `config_ctrl.rs` y `tests/theme_render.rs`. Esta última renderiza quince temas con paneles,

@@ -68,6 +68,78 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   al guardar o borrar un tema o crear un ZIP de packs, la Papelera no disponible, el elemento
   restaurado con otro nombre y la carpeta ilegible.
 
+### Apariencia y barra de ruta (lote visual 0.5.7)
+- **Copiar ruta:** el botón de la barra de ruta tiene un ícono de copiar (dos hojas). Tras copiar
+  muestra un ✓ durante 1,2 s y vuelve al ícono original, también en el segundo y los siguientes
+  clics (antes se quedaba en verde). Un aviso confirma que la ruta quedó en el portapapeles, y solo
+  aparece si la copia se hizo de verdad.
+- **Asa de arrastre:** en el encabezado de cada panel, el texto «mover» se reemplazó por un asa de
+  seis puntos. Se arrastra desde todo el encabezado, como antes. El botón de maximizar dibuja su
+  ícono y todos los botones del encabezado tienen tooltip (el de maximizar con su atajo).
+- **Toolbar agrupada y de un solo tono:** cinco grupos con separadores (navegar; buscar y ver;
+  paneles; crear; sistema), iguales en modo ancho y compacto. Los íconos de la toolbar se tiñen con
+  el color de la barra aunque el set de íconos sea multicolor; los íconos de archivos y carpetas no
+  cambian. «Más opciones» pasó a tres puntos y Espacios tiene ícono propio. Atrás, adelante,
+  inicio y subir se quedan en la toolbar.
+- **Una sola barra de ruta:** se quitó el campo de ruta de la toolbar. La ruta se edita en la barra
+  del panel (lápiz, **Ctrl+L**, **F4** o clic en la zona vacía a la derecha de la ruta) y mantiene
+  favorito y copiar mientras escribes. **Esc** cancela, **Enter** navega y el foco vuelve al listado.
+- **Breadcrumb sin huecos:** los segmentos se separan con un «›» de ancho fijo, la raíz es una ficha
+  con ícono de disco («D:», o «servidor › recurso» en rutas de red) y la carpeta actual va en
+  negrita. Cuando no cabe todo, se agrupan las carpetas del medio en una ficha «…» que abre el menú
+  de carpetas superiores. Siempre se ven la raíz y la carpeta actual, y ningún nombre se corta a
+  media letra. Las rutas `\?\` se muestran sin el prefijo.
+- **Panel angosto:** a unos 280 px, refrescar, vista profunda y editar se pliegan en un menú «⋯».
+  El menú muestra si la vista profunda está activa.
+- **Ícono de «nuevo»:** los archivos nuevos ya no pintan toda la fila. Un punto pequeño junto al
+  nombre indica que el archivo es nuevo; al pasar el mouse un tooltip dice cuánto hace que llegó
+  («Nuevo · llegó hace 2 min») o que es nuevo o modificado desde tu última visita. Dura 5 minutos
+  para todos los orígenes (antes eran 8 segundos). **Archivos nuevos al final del listado** conserva
+  su funcionamiento. El color «Fondo de archivos recién añadidos» ya no pinta nada, por eso se
+  quitó del editor de temas (los temas que lo traen siguen cargando sin problema).
+- **Contraste:** en las filas seleccionadas el texto secundario usa el color de texto principal, y
+  los bordes de botones, campos y fichas se calculan por tema para llegar a contraste 3:1. Vale para
+  los 15 temas de fábrica.
+- **Propiedades:** un valor cortado se expande con un clic (hasta 6 líneas; un segundo clic lo
+  vuelve a una línea) y al pasar el mouse muestra un tooltip con el valor completo. Al pasar por una
+  fila aparece un ícono de copiar que copia el valor y avisa «Copiado al portapapeles». Los
+  tooltips ahora admiten varias líneas (también el de Espacios).
+- **Panel de operaciones compacto:** la tarjeta de una operación en curso mide menos de la mitad
+  que antes (de 236 a 102 px a 600 px de ancho). Cada dato va en una línea («Copiado  8,2 GB /
+  100 GB»), se reparte según el ancho del panel (una fila, dos columnas o lista) y muestra «Archivo
+  N de M» con la carpeta actual y los últimos tres archivos terminados. El historial se pliega con
+  un encabezado «Historial reciente (N)» y siempre deja visibles al menos unas filas. Pausar y
+  Cancelar son botones de ícono con tooltip. El botón «Saltar» se ocultó porque todavía no hace
+  nada; vuelve cuando el motor sepa saltar el archivo en curso.
+- **Título de la ventana y barra de tareas:** el título por defecto pasó a «Carpeta — Naygo»
+  (carpeta del panel activo, como «Documentos — Naygo»; en la raíz de un disco, «D:\ — Naygo»).
+  Mientras se copia o mueve, el título lleva delante el porcentaje total («42 % · Documentos —
+  Naygo») y el botón de Naygo en la barra de tareas de Windows muestra el progreso: verde mientras
+  avanza, amarillo si todas las operaciones están en pausa, indeterminado mientras se planifica
+  y rojo durante 3 s si una operación termina con fallos. El título tiene una opción nueva en
+  *Configuración → Avanzado → Título de la ventana*.
+
+### Actualización y regreso a versiones anteriores
+- Los ajustes pasan a la versión de configuración 7. Para quien tenía el título «Naygo» (el valor
+  anterior por defecto) el título cambia una sola vez a «Carpeta — Naygo». Quien lo eligió a
+  propósito deberá volver a elegirlo en *Configuración → Avanzado*. Los demás modos de título se
+  respetan. La disposición de paneles y los espacios de trabajo guardados se conservan.
+- Volver a la 0.5.6 o anterior después de actualizar: esa versión no reconoce la configuración 7 y
+  arranca con los ajustes y la disposición de paneles por defecto. Los espacios de trabajo guardados
+  se rechazan, pero no se borran: al volver a 0.5.7 siguen ahí. Conviene exportar la configuración
+  (*Configuración → Importar/Exportar*) antes de bajar de versión.
+- Tras actualizar, las reglas de preview por defecto que falten se agregan una vez; no se borra nada.
+
+### Correcciones (lote visual 0.5.7)
+- Expulsar un USB con éxito ya no cierra Naygo de golpe. El mismo error caía al fallar un pegado
+  o una orden al Shell (abrir, terminal, Explorador).
+- Un error al leer el portapapeles o al comprobar el pegado ya no cierra la aplicación.
+- Los avisos de «copiado» (ruta, valor de Propiedades) solo aparecen si la copia salió bien.
+- Con muchos archivos nuevos llegando a una carpeta (miles seguidos) el vigilante ya no consume CPU
+  de más: la búsqueda de archivos recientes dejó de depender de cuántos hay.
+- El progreso en la barra de tareas se vuelve a aplicar cuando la ventana reaparece desde la bandeja.
+- Los espacios de trabajo guardados con la versión anterior no aparecen como «sin guardar».
+
 ### Rendimiento
 - Un cambio en una carpeta abierta ya no repinta la ventana entera durante el resaltado.
   Con la ventana en reposo, el CPU por cada 20 s pasó de 5,33 · 2,14 · 1,86 · 0 · 4,47 s a
