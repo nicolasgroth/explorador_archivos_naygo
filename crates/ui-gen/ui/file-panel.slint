@@ -332,7 +332,7 @@ component MissingOpButton inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     forward-focus: button-focus;
     border-width: 1px;
-    border-color: opt-touch.has-hover ? Theme.active-pane-border : Theme.divider;
+    border-color: opt-touch.has-hover ? Theme.active-pane-border : Theme.control-border;
     background: opt-touch.has-hover ? Theme.hover-bg : Theme.surface-raised;
     Text {
         text: root.label;
@@ -1146,7 +1146,7 @@ export component FilePanel inherits FocusScope {
                     width: 24px;
                     background: colbtn-touch.has-hover ? Theme.hover-bg : Theme.header-bg;
                     border-width: 1px;
-                    border-color: Theme.divider;
+                    border-color: Theme.control-border;
                     Text { text: "≡"; color: Theme.text-dim; horizontal-alignment: center; vertical-alignment: center; }
                     colbtn-touch := TouchArea {
                         clicked => { root.col-menu-open = !root.col-menu-open; }
@@ -1427,7 +1427,7 @@ export component FilePanel inherits FocusScope {
                                 font-family: Theme.listings-font;
                                 color: col.kind == 0
                                     ? (row.is-dir ? Theme.folder-text : Theme.text)
-                                    : Theme.text-dim;
+                                    : (row.selected ? Theme.text : Theme.text-dim);
                                 vertical-alignment: center;
                                 horizontal-alignment: col.align-right ? right : left;
                                 horizontal-stretch: 1;

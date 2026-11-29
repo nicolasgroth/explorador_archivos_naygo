@@ -172,6 +172,9 @@ export component BreadcrumbBar inherits Rectangle {
                     height: root.chip-h;
                     y: (parent.height - self.height) / 2;
                     background: Theme.surface-raised;
+                    // Sin borde en la raíz UNC (servidor+recurso unidos): evita una costura.
+                    border-width: crumb.joins-prev || crumb.joins-next ? 0px : 1px;
+                    border-color: Theme.control-border;
                     border-top-left-radius: crumb.joins-prev ? 0px : Theme.radius-sm;
                     border-bottom-left-radius: crumb.joins-prev ? 0px : Theme.radius-sm;
                     border-top-right-radius: crumb.joins-next ? 0px : Theme.radius-sm;
@@ -194,6 +197,8 @@ export component BreadcrumbBar inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     border-radius: Theme.radius-sm;
                     background: dots-touch.has-hover ? Theme.hover-bg : Theme.surface-raised;
+                    border-width: 1px;
+                    border-color: Theme.control-border;
                     accessible-role: button;
                     accessible-label: Tr.pathbar-ancestors-tip;
                     accessible-action-default => { ancestors.show(); }

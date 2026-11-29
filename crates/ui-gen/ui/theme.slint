@@ -48,6 +48,10 @@ export global Theme {
     in property <color> active-pane-bg: accent.with-alpha(0.20);
     in property <color> active-pane-border: accent.with-alpha(0.92);
     in property <color> divider: border.with-alpha(0.78);
+    // Borde de CONTROLES (botones, campos, fichas): lo calcula Rust por tema (`text-dim` mezclado
+    // con el fondo de fila hasta 3:1 contra la fila y el encabezado). `divider` queda para
+    // separadores decorativos.
+    in property <color> control-border: border;
     // Las carpetas deben distinguirse sin competir con selección/errores. `highlight` queda
     // reservado para ítems recién aparecidos y otros avisos temporales.
     in property <color> folder-text: text;

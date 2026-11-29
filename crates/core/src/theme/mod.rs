@@ -7,6 +7,7 @@
 //! campos faltantes, y se aplican en caliente. Puro y testeable; la traducción a
 //! Slint vive en `ui-slint/src/theme_apply.rs`.
 
+pub mod contrast;
 pub mod pack;
 #[cfg(test)]
 mod rp3_tests;
