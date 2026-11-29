@@ -90,6 +90,7 @@ fn breadcrumb_renders_narrow_and_wide_with_long_and_network_paths() {
     slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
     let ui = AppWindow::new().unwrap();
     breadcrumb_fit::install(&ui);
+    let fits = log_fits(&ui);
     ui.global::<Tr>()
         .set_pane_maximize("Maximizar/restaurar panel (Ctrl+Shift+M)".into());
     // Sin valor por defecto en Tr (la rellena i18n_keys): para que el menú de «…» se lea.
@@ -108,6 +109,7 @@ fn breadcrumb_renders_narrow_and_wide_with_long_and_network_paths() {
     for (name, path) in PATHS {
         let narrow = pane(0, 0.0, 280.0, path);
         let narrow_crumbs = narrow.segments.clone();
+        fits.borrow_mut().clear();
         ui.set_panes(ModelRc::new(VecModel::from(vec![
             narrow,
             pane(1, 290.0, 900.0, path),
@@ -122,22 +124,16 @@ fn breadcrumb_renders_narrow_and_wide_with_long_and_network_paths() {
             save(&out.join(format!("{stage}-{name}-{theme_id}.png")), &pixels);
             if stage == "after" {
                 let text = ui.global::<Theme>().get_text();
+                // A 280 px la ruta larga y la de red conservan «…» entre la raíz y la actual.
+                if name != "verbatim" {
+                    assert_dots_used(&fits, &format!("{name}/{theme_id}"));
+                }
                 assert_root_and_current_visible(
                     &pixels,
                     &narrow_crumbs,
                     text,
                     &format!("{name}/{theme_id}"),
                 );
-                // A 280 px la ruta larga y la de red conservan «…» entre la raíz y la actual.
-                if name != "verbatim" {
-                    assert_dots_visible(
-                        &pixels,
-                        &narrow_crumbs,
-                        text,
-                        name == "unc",
-                        &format!("{name}/{theme_id}"),
-                    );
-                }
             }
         }
     }
@@ -196,43 +192,35 @@ fn assert_root_and_current_visible(
     );
 }
 
-/// «…» entre la raíz y la carpeta actual a 280 px. Las fichas van pegadas a la izquierda: «…»
-/// empieza tras la raíz y su «›». En una ruta de red apretada el servidor cede (con elipsis) lo
-/// que no necesitan «…» y la actual, y el recurso se pliega.
-fn assert_dots_visible(
-    pixels: &[slint::Rgb8Pixel],
-    crumbs: &ModelRc<CrumbSeg>,
-    text: slint::Color,
-    unc: bool,
-    what: &str,
-) {
-    use slint::Model;
-    let nat0 = crumbs.row_data(0).unwrap().width;
-    let current = crumbs.row_data(crumbs.row_count() - 1).unwrap().width;
-    let root_w = if unc {
-        // 12 px de separador, 20 px de «…», otro separador y la actual a su ancho natural.
-        nat0.min(NARROW_CRUMBS_W - 12.0 - 32.0 - current)
-    } else {
-        nat0
-    };
-    let dots_x = NARROW_CRUMBS_X + root_w + 12.0;
-    // Los puntos de «…» son finos y el suavizado no llega al color de texto: se cuentan los
-    // píxeles que se apartan claramente del fondo de la ficha (muestra a 3 px sobre el texto).
-    let _ = text;
-    let (x0, x1) = ((dots_x + 5.0) as usize, (dots_x + 15.0) as usize);
-    let ink = (68..80)
-        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
-        .filter(|&(x, y)| {
-            let (p, bg) = (pixels[y * W + x], pixels[66 * W + x]);
-            u32::from(p.r.abs_diff(bg.r))
-                + u32::from(p.g.abs_diff(bg.g))
-                + u32::from(p.b.abs_diff(bg.b))
-                > 100
-        })
-        .count();
-    assert!(
-        ink >= 3,
-        "{what}: «…» debe verse entre la raíz y la actual a 280 px ({ink} píxeles de texto)"
+/// Lo que decidió el breadcrumb: `(ancho disponible, ¿va «…»?)` de cada consulta de `visible-tail`.
+type FitLog = Rc<RefCell<Vec<(f32, bool)>>>;
+
+/// Envuelve el respaldo de `BreadcrumbFit` para registrar lo que el breadcrumb realmente usó.
+/// Se comprueba el estado (no los píxeles): en el hueco de «…» la ficha actual también pinta
+/// texto, así que una aserción por píxeles no distingue su ausencia.
+fn log_fits(ui: &AppWindow) -> FitLog {
+    let log: FitLog = Rc::default();
+    ui.global::<BreadcrumbFit>().on_visible_tail({
+        let log = log.clone();
+        move |segments, available, separator, ellipsis, root_min| {
+            let fit =
+                breadcrumb_fit::visible_tail(&segments, available, separator, ellipsis, root_min);
+            log.borrow_mut().push((available, fit.ellipsis));
+            fit
+        }
+    });
+    log
+}
+
+/// A 280 px (breadcrumb de ~144 px) la ruta larga y la de red usan «…» entre la raíz y la actual:
+/// la última decisión tomada para el panel angosto debe llevar `ellipsis`.
+fn assert_dots_used(log: &FitLog, what: &str) {
+    let log = log.borrow();
+    let last = log.iter().rev().find(|(available, _)| *available < 250.0);
+    assert_eq!(
+        last.map(|(_, ellipsis)| *ellipsis),
+        Some(true),
+        "{what}: a 280 px el breadcrumb debe mostrar «…» (consultas: {log:?})"
     );
 }
 
