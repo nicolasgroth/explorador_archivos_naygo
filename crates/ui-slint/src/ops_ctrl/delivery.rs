@@ -48,6 +48,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards: Vec::new(),
+            finished: Default::default(),
         });
     }
 
@@ -100,6 +101,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
+            finished: Default::default(),
         });
         std::thread::spawn(move || {
             let start = std::time::Instant::now();

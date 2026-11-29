@@ -5,9 +5,9 @@
 // Columnas repartidas con `horizontal-stretch` (50/15/15/20) para evitar bucles de
 // binding. Cada panel emite sus callbacks con su `pane-id` para que el controller sepa
 // sobre cuál actuar; el panel activo lleva borde de acento.
-import { ListView, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, ListView, LineEdit, ScrollView } from "std-widgets.slint";
 import { PathEditor } from "path-editor.slint";
-import { RowData, PathSeg, ColumnVm, ColumnToggleVm, DropViewport } from "types.slint";
+import { RowData, CrumbSeg, ColumnVm, ColumnToggleVm, DropViewport } from "types.slint";
 import { Tr } from "i18n.slint";
 import { Theme } from "theme.slint";
 import { BreadcrumbBar } from "breadcrumb-bar.slint";
@@ -45,9 +45,9 @@ component StarIcon inherits Rectangle {
     }
 }
 
-// Portapapeles (copiar): hoja con una pestañita arriba.
-component ClipboardIcon inherits Rectangle {
-    in property <color> tint: Theme.text;
+// Copiar: dos hojas superpuestas (la de atrás asoma por arriba a la izquierda).
+export component CopyIcon inherits Rectangle {
+    in property <color> tint: Theme.text-dim;
     in property <length> size: 14px;
     Path {
         width: root.size;
@@ -59,18 +59,18 @@ component ClipboardIcon inherits Rectangle {
         fill: transparent;
         viewbox-width: 16;
         viewbox-height: 16;
-        // Hoja.
-        MoveTo { x: 3; y: 3; }
-        LineTo { x: 13; y: 3; }
-        LineTo { x: 13; y: 15; }
-        LineTo { x: 3; y: 15; }
+        // Hoja de adelante.
+        MoveTo { x: 6; y: 6; }
+        LineTo { x: 14; y: 6; }
+        LineTo { x: 14; y: 14.5; }
+        LineTo { x: 6; y: 14.5; }
         Close { }
-        // Pestaña superior.
-        MoveTo { x: 6; y: 1.5; }
+        // Hoja de atrás (solo el borde que asoma).
+        MoveTo { x: 3.5; y: 10.5; }
+        LineTo { x: 2; y: 10.5; }
+        LineTo { x: 2; y: 1.5; }
         LineTo { x: 10; y: 1.5; }
-        LineTo { x: 10; y: 4; }
-        LineTo { x: 6; y: 4; }
-        Close { }
+        LineTo { x: 10; y: 3.5; }
     }
 }
 
@@ -246,6 +246,79 @@ component PanelNavButton inherits Rectangle {
     }
 }
 
+// ★ favorito (toggle) de la barra de ruta: lleno si la carpeta ya está anclada. Lo usan el modo
+// breadcrumb y el editor de ruta (que lo mantiene visible mientras se escribe).
+component PaneFavButton inherits Rectangle {
+    in property <bool> favorite;
+    callback toggle();
+    callback hover-tip(string, length, length);
+    width: 24px;
+    background: fav-touch.has-hover ? Theme.hover-bg : transparent;
+    border-radius: Theme.radius-sm;
+    accessible-role: button;
+    accessible-label: Tr.pathbar-fav-tip;
+    accessible-checked: root.favorite;
+    accessible-action-default => { root.toggle(); }
+    StarIcon {
+        width: 100%;
+        height: 100%;
+        filled: root.favorite;
+        tint: root.favorite ? Theme.icon-accent : Theme.text-dim;
+    }
+    fav-touch := TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
+                root.toggle();
+            }
+        }
+        changed has-hover => {
+            root.hover-tip(self.has-hover ? Tr.pathbar-fav-tip : "",
+                self.absolute-position.x + self.width / 2,
+                self.absolute-position.y + self.height);
+        }
+    }
+}
+
+// Copiar la ruta de la carpeta al portapapeles. Al copiar, el ícono cambia a ✓ por 1,2 s y vuelve
+// al original (feedback inmediato en el lugar del clic). Breadcrumb y editor comparten este botón.
+component PaneCopyButton inherits Rectangle {
+    callback copy();
+    callback hover-tip(string, length, length);
+    width: 26px;
+    background: copy-touch.has-hover ? Theme.hover-bg : transparent;
+    border-radius: Theme.radius-sm;
+    accessible-role: button;
+    accessible-label: Tr.pathbar-copy-tip;
+    accessible-action-default => { root.copy(); }
+    property <bool> flashed: false;
+    // ✓ al copiar, si no el ícono de copiar. Ambos dibujados con Path.
+    if root.flashed: CheckIcon { width: 100%; height: 100%; tint: Theme.icon-accent; }
+    if !root.flashed: CopyIcon { width: 100%; height: 100%; tint: Theme.text-dim; }
+    // Apaga el ✓ a los 1,2 s. SIN binding en `running`: asignarlo desde `triggered` lo rompería y
+    // el ✓ se quedaría pegado desde el 2.º clic. El clic reinicia el timer con
+    // `running = false; running = true;`.
+    flash-timer := Timer {
+        interval: 1200ms;
+        running: false;
+        triggered => { root.flashed = false; self.running = false; }
+    }
+    copy-touch := TouchArea {
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
+                root.copy();
+                root.flashed = true;
+                flash-timer.running = false;
+                flash-timer.running = true;
+            }
+        }
+        changed has-hover => {
+            root.hover-tip(self.has-hover ? Tr.pathbar-copy-tip : "",
+                self.absolute-position.x + self.width / 2,
+                self.absolute-position.y + self.height);
+        }
+    }
+}
+
 // Una opción del aviso "carpeta no encontrada" (reintentar / subir / elegir / cerrar).
 // Encapsula el recuadro con hover + texto + TouchArea para no duplicar el markup entre el
 // `for` de las opciones y el botón "subir" que va aparte (condicionado por missing-has-ancestor).
@@ -259,7 +332,7 @@ component MissingOpButton inherits Rectangle {
     accessible-action-default => { root.clicked(); }
     forward-focus: button-focus;
     border-width: 1px;
-    border-color: opt-touch.has-hover ? Theme.active-pane-border : Theme.divider;
+    border-color: opt-touch.has-hover ? Theme.active-pane-border : Theme.control-border;
     background: opt-touch.has-hover ? Theme.hover-bg : Theme.surface-raised;
     Text {
         text: root.label;
@@ -307,11 +380,15 @@ export component FilePanel inherits FocusScope {
     // Otros overlays de la ventana también poseen el teclado, sin alterar body-touch.
     in property <bool> focus-blocked: false;
     property <int> path-focus-revision: 0;
+    // Barra de ruta angosta: se pliegan los ⌄ de historial. Un único punto de decisión para
+    // plegar más controles en angosto si hace falta.
+    property <bool> narrow-bar: root.width <= 440px;
     changed focus-blocked => {
         if !root.focus-blocked { refocus-after-rename.running = true; }
     }
     // Operaciones/avisos toman foco real; recuperarlo solo cuando ya no quede otro modal.
     changed modal-open => {
+        root.clear-new-tip();
         if !root.modal-open { refocus-after-rename.running = true; }
     }
     // Hay un arrastre OLE EN CURSO (DoDragDrop corriendo su bucle modal de Windows). Rust lo pone
@@ -356,6 +433,41 @@ export component FilePanel inherits FocusScope {
     // Fila bajo el cursor según el TouchArea exterior (-1 = ninguna/zona vacía). La pinta el
     // fondo de cada fila para el efecto hover (antes lo daba el `has-hover` del row-touch).
     property <int> hover-row: -1;
+    // Fila cuyo ícono de «nuevo» tiene el tooltip abierto (-1 = ninguno).
+    property <int> new-tip-row: -1;
+    // Desplazamiento X de la columna Name dentro de la fila (hay ≤ 5 columnas, una por tipo).
+    property <length> name-col-x:
+        root.columns.length > 0 && root.columns[0].kind == 0 ? root.columns[0].x
+        : (root.columns.length > 1 && root.columns[1].kind == 0 ? root.columns[1].x
+        : (root.columns.length > 2 && root.columns[2].kind == 0 ? root.columns[2].x
+        : (root.columns.length > 3 && root.columns[3].kind == 0 ? root.columns[3].x
+        : (root.columns.length > 4 && root.columns[4].kind == 0 ? root.columns[4].x : 0px))));
+    // Tooltip del ícono de «nuevo»: `mx`/`my` son las coordenadas del puntero en el cuerpo y
+    // `ax`/`ay` la posición absoluta del cuerpo. El texto lo calcula Rust solo al ENTRAR al ícono
+    // (no hay repintado periódico); salir del ícono o cambiar de fila lo cierra o lo reabre.
+    function update-new-tip(mx: length, my: length, ax: length, ay: length) {
+        let row = floor((my - list.viewport-y) / root.row-h);
+        let live = row >= 0 && row < root.rows.length;
+        // Borde izquierdo del punto: padding de fila + columna Name + sangría + 10 px (esquina
+        // superior derecha del ícono de 16 px). Debe coincidir con el `Path` de la celda Name.
+        let bx = 6px + root.name-col-x
+            + ((live && root.rows[row].depth > 0) ? root.rows[row].depth * 14px + 6px : 0px) + 10px;
+        let local-y = (my - list.viewport-y) - row * root.row-h;
+        let over = live && root.rows[row].highlight
+            && mx >= bx - 2px && mx <= bx + 11px && local-y <= 12px;
+        let want = over ? row : -1;
+        if (want != root.new-tip-row) {
+            root.new-tip-row = want;
+            root.hover-tip(over ? root.new-row-tip(root.pane-id, row) : "",
+                ax + bx + 4.5px, ay + (row + 1) * root.row-h + list.viewport-y);
+        }
+    }
+    function clear-new-tip() {
+        if (root.new-tip-row != -1) {
+            root.new-tip-row = -1;
+            root.hover-tip("", 0px, 0px);
+        }
+    }
     // Hit-test para D-1. `absolute-position` y `drag-client-y` comparten el sistema de
     // coordenadas lógico de cliente; `viewport-y` es negativo al bajar, igual que en body-touch.
     // Se ejecuta con cada DragOver que Rust recibe de OLE, no durante el listado ni en el UI thread
@@ -393,9 +505,18 @@ export component FilePanel inherits FocusScope {
     // Al NAVEGAR (cambia la carpeta del panel), el viewport vuelve arriba y el próximo foco se
     // revela otra vez: si no, la carpeta nueva heredaría el offset de la anterior.
     changed nav-key => {
+        root.clear-new-tip();
         list.viewport-y = 0px;
         root.revealed-focus-row = -1;
     }
+    // El tooltip del ícono de «nuevo» está atado a una posición de fila: si el foco se mueve por
+    // teclado (clave escalar, NO `changed rows`) el contenido bajo el cursor puede haber cambiado.
+    changed focused-row => { root.clear-new-tip(); }
+    // Igual si cambia el conjunto fresco o la cantidad de filas (vence el ícono a los 5 min, o el
+    // vigilante inserta filas encima): el texto abierto podría ser de otra fila o de un ícono que
+    // ya no está. Clave escalar desde Rust: `changed rows` no dispara con set_vec.
+    in property <int> new-tip-key;
+    changed new-tip-key => { root.clear-new-tip(); }
     // NOTA (medido en vivo): un `changed rows` aquí NO dispara con `set_vec` (mutar el
     // contenido del VecModel no cambia el valor de la propiedad-modelo), así que el reset del
     // scroll debe colgarse de `nav-key` (arriba) y NO de `rows` — el reset-en-rows que había
@@ -455,7 +576,7 @@ export component FilePanel inherits FocusScope {
         }
     }
     // --- Barra de ruta (breadcrumbs + edición + autocompletado) ---
-    in property <[PathSeg]> segments;        // breadcrumbs de la carpeta actual
+    in property <[CrumbSeg]> segments;       // breadcrumbs de la carpeta actual
     in property <bool> editing;              // este panel está editando su ruta
     // Flujo bidireccional: el LineEdit conserva su propio caret mientras se escribe y Rust
     // aún puede reemplazar el buffer al aceptar una sugerencia. Un binding de una sola vía
@@ -465,11 +586,6 @@ export component FilePanel inherits FocusScope {
     in property <string> edit-error;
     in property <bool> edit-validating;
     callback path-focus-changed(bool);
-    in property <int> path-refocus-revision;
-    in property <bool> toolbar-path-editing;
-    changed path-refocus-revision => {
-        if root.active && !root.editing { refocus-after-rename.running = true; }
-    }
     in property <[string]> suggestions;      // autocompletado del editor
     // Offset UTF-8 a restaurar tras completar una sugerencia. -1 = no forzar el caret.
     in property <int> edit-caret: -1;
@@ -532,6 +648,8 @@ export component FilePanel inherits FocusScope {
     callback row-clicked(int, int, bool, bool);  // (pane-id, pos, ctrl, shift) — modificadores del clic
     callback row-double-clicked(int, int, bool, bool); // (pane-id, pos, ctrl, shift) del gesto actual
     callback row-middle-clicked(int, int);   // (pane-id, pos) — clic-medio: abrir carpeta en panel nuevo
+    // Tooltip del ícono de «nuevo» de la fila `pos`: lo calcula Rust AL PASAR el mouse.
+    callback new-row-tip(int, int) -> string;  // (pane-id, pos)
     callback row-drag-out(int);              // (pane-id) inicia el arrastre OLE de lo selecto
     callback scroll-position-changed(int, int); // (pane-id, primera fila visible)
     callback rubber-band(int, int, int);     // (pane-id, from-pos, to-pos) selección por rectángulo
@@ -547,6 +665,8 @@ export component FilePanel inherits FocusScope {
     callback column-context(int, int, length, length); // (pane-id, kind, x, y) clic derecho en header (F2)
     // Menú de columnas abierto (clic en "Columnas…"): muestra los toggles.
     property <bool> col-menu-open: false;
+    // Posición (x, relativa a la barra de ruta) del menú «⋯» del modo angosto.
+    property <length> more-menu-x: 0px;
     callback activate(int);                  // (pane-id) al interactuar
     callback key(string, bool, bool, bool);
     // Soltado de tecla: reporta el estado REAL de los modificadores tras el release, para que
@@ -581,6 +701,12 @@ export component FilePanel inherits FocusScope {
     callback filter-clear(int);              // (pane-id) clic en la ✕ de la mini-barra de filtro
     in property <bool> filter-hiding;
     callback filter-toggle-hide(int);        // alterna marcar/ocultar no-coincidencias
+
+    // Abre el menú «⋯» alineado a la derecha del botón (x absoluto de su borde derecho).
+    function open-more-menu(right: length) {
+        root.more-menu-x = max(0px, right - pathbar.absolute-position.x - 190px);
+        more-menu.show();
+    }
 
     function move-suggestion(delta: int) {
         if (root.suggestions.length == 0) { return; }
@@ -637,6 +763,7 @@ export component FilePanel inherits FocusScope {
     // propiedades/layout paniquea con "Recursion detected").
     changed rename-pos => {
         root.hover-row = -1;
+        root.clear-new-tip();
         // La selección pertenece a la sesión, no al componente: al cambiar de pestaña el
         // FilePanel puede desmontarse y volver sin que haya comenzado una sesión nueva.
         if (root.rename-pos == -1) {
@@ -648,7 +775,7 @@ export component FilePanel inherits FocusScope {
         running: false;
         triggered => {
             self.running = false;
-            if root.active && !root.toolbar-path-editing && !root.new-folder-open && !root.modal-open && !root.focus-blocked {
+            if root.active && !root.new-folder-open && !root.modal-open && !root.focus-blocked {
                 if root.rename-pos != -1 { root.rename-resume-revision += 1; }
                 else if root.editing { root.path-focus-revision += 1; }
                 else { root.focus(); }
@@ -665,12 +792,12 @@ export component FilePanel inherits FocusScope {
     // → un resaltado fantasma pegado. Lo limpiamos al entrar Y al salir del arrastre (al salir, el
     // cursor pudo terminar sobre otro panel: este no debe mostrar hover hasta que el TouchArea
     // re-montado reciba un `moved` real).
-    changed drag-in-progress => { root.hover-row = -1; }
+    changed drag-in-progress => { root.hover-row = -1; root.clear-new-tip(); }
 
     // Cuando este panel pasa a ser el activo, tomar el foco de teclado para que las teclas
     // lleguen sin necesidad de un clic previo (p. ej. tras Tab o al arrancar).
     changed active => {
-        if (root.active && !root.editing && !root.toolbar-path-editing && !root.new-folder-open && !root.modal-open && !root.focus-blocked) {
+        if (root.active && !root.editing && !root.new-folder-open && !root.modal-open && !root.focus-blocked) {
             if root.rename-pos != -1 { refocus-after-rename.running = true; }
             else { root.focus(); }
         }
@@ -687,7 +814,7 @@ export component FilePanel inherits FocusScope {
         background: root.active ? Theme.active-panel-bg : Theme.inactive-panel-bg;
         VerticalLayout {
             // --- Barra de ruta: breadcrumbs (modo normal) o editor con autocompletado. ---
-            Rectangle {
+            pathbar := Rectangle {
                 height: !root.editing && root.width < 480px && (root.comparison-active || root.comparison-link-available) ? 54px : 28px;
                 // Cuando el panel está activo, la path-bar lleva un fondo de acento tenue para
                 // resaltar dónde está el foco. Al arrastrar encima (drag-over) se remarca más fuerte
@@ -718,7 +845,7 @@ export component FilePanel inherits FocusScope {
                         history-menu(x) => { root.open-back-history(root.pane-id, x); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    if root.width > 440px: PanelNavButton {
+                    if !root.narrow-bar: PanelNavButton {
                         glyph: "⌄";
                         tip: Tr.nav-back-history-tip;
                         enabled: root.can-go-back;
@@ -733,7 +860,7 @@ export component FilePanel inherits FocusScope {
                         history-menu(x) => { root.open-forward-history(root.pane-id, x); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    if root.width > 440px: PanelNavButton {
+                    if !root.narrow-bar: PanelNavButton {
                         glyph: "⌄";
                         tip: Tr.nav-forward-history-tip;
                         enabled: root.can-go-forward;
@@ -754,75 +881,66 @@ export component FilePanel inherits FocusScope {
                         edit() => { root.activate(root.pane-id); root.path-edit-start(root.pane-id); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    PanelNavButton {
+                    if !root.narrow-bar: PanelNavButton {
                         glyph: "✎";
                         tip: Tr.edit-path-tip;
                         clicked => { root.activate(root.pane-id); root.path-edit-start(root.pane-id); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    PanelNavButton {
+                    if !root.narrow-bar: PanelNavButton {
                         glyph: "⟳";
                         tip: Tr.refresh-panel;
                         clicked => { root.refresh-panel(root.pane-id); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    // ★ favorito (toggle): lleno si la carpeta ya está anclada.
-                    Rectangle {
-                        width: 24px;
-                        background: fav-touch.has-hover ? Theme.hover-bg : transparent;
+                    // Panel angosto: refrescar, vista profunda y editar ruta se pliegan aquí para
+                    // devolverle el ancho al breadcrumb. Cada entrada ejecuta el mismo callback
+                    // que el botón que reemplaza.
+                    // Tres puntos dibujados (no dependen de que la fuente tenga «⋯»).
+                    if root.narrow-bar: Rectangle {
+                        width: 20px;
+                        height: 22px;
                         border-radius: Theme.radius-sm;
-                        StarIcon {
-                            width: 100%;
-                            height: 100%;
-                            filled: root.is-favorite;
-                            tint: root.is-favorite ? Theme.icon-accent : Theme.text-dim;
+                        // Mismo fondo «activo» que tenía el botón de vista profunda en la barra.
+                        background: root.deep-active
+                            ? Theme.pressed-bg
+                            : (more-touch.has-hover ? Theme.hover-bg : transparent);
+                        accessible-role: button;
+                        accessible-label: Tr.pathbar-more-tip;
+                        accessible-action-default => { root.open-more-menu(self.absolute-position.x + self.width); }
+                        for k in 3: Rectangle {
+                            x: 4px + k * 5px;
+                            y: 10px;
+                            width: 3px;
+                            height: 3px;
+                            border-radius: 1.5px;
+                            // Theme.text, no `white`: es el glifo que los demás botones presionados
+                            // (ToolBtn resaltado, enlace ↔) pintan sobre pressed-bg, y contrasta
+                            // también en temas claros.
+                            background: Theme.text;
                         }
-                        fav-touch := TouchArea {
-                            pointer-event(ev) => {
-                                if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
-                                    root.fav-toggle(root.pane-id);
-                                }
-                            }
+                        more-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-more-menu(self.absolute-position.x + self.width); }
                             changed has-hover => {
-                                root.hover-tip(self.has-hover ? Tr.pathbar-fav-tip : "",
+                                root.hover-tip(self.has-hover ? Tr.pathbar-more-tip : "",
                                     self.absolute-position.x + self.width / 2,
                                     self.absolute-position.y + self.height);
                             }
                         }
                     }
-                    // 📋 copiar la ruta de la carpeta al portapapeles. Al copiar, el ícono cambia
-                    // a ✓ por ~1s (feedback inmediato en el lugar del clic).
-                    copy-box := Rectangle {
-                        width: 26px;
-                        background: copy-touch.has-hover ? Theme.hover-bg : transparent;
-                        border-radius: Theme.radius-sm;
-                        property <bool> flashed: false;
-                        // ✓ al copiar, si no el portapapeles. Ambos dibujados con Path.
-                        if copy-box.flashed: CheckIcon { width: 100%; height: 100%; tint: Theme.icon-accent; }
-                        if !copy-box.flashed: ClipboardIcon { width: 100%; height: 100%; tint: Theme.text; }
-                        // Apaga el ✓ tras ~1s.
-                        flash-timer := Timer {
-                            interval: 1s;
-                            running: copy-box.flashed;
-                            triggered => { copy-box.flashed = false; self.running = false; }
-                        }
-                        copy-touch := TouchArea {
-                            pointer-event(ev) => {
-                                if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
-                                    root.copy-path(root.pane-id);
-                                    copy-box.flashed = true;
-                                }
-                            }
-                            changed has-hover => {
-                                root.hover-tip(self.has-hover ? Tr.pathbar-copy-tip : "",
-                                    self.absolute-position.x + self.width / 2,
-                                    self.absolute-position.y + self.height);
-                            }
-                        }
+                    PaneFavButton {
+                        favorite: root.is-favorite;
+                        toggle => { root.fav-toggle(root.pane-id); }
+                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
+                    }
+                    PaneCopyButton {
+                        copy => { root.copy-path(root.pane-id); }
+                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
                     // Botón toggle de vista profunda: tres líneas escalonadas. Se pinta con
                     // fondo de acento cuando está activo o al pasar el cursor.
-                    Rectangle {
+                    if !root.narrow-bar: Rectangle {
                         width: 26px;
                         height: 22px;
                         border-radius: Theme.radius-sm;
@@ -909,25 +1027,73 @@ export component FilePanel inherits FocusScope {
                             }
                         }
                     }
+                // Menú «⋯» del modo angosto. Esc lo cierra (PopupWindow) y al elegir devuelve el
+                // foco al listado; «Editar ruta» lo deja al editor, que lo toma por su cuenta.
+                more-menu := PopupWindow {
+                    x: root.more-menu-x;
+                    y: 28px;
+                    width: 190px;
+                    height: 3 * 32px;
+                    close-policy: close-on-click-outside;
+                    Rectangle {
+                        background: Theme.panel-bg;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        VerticalLayout {
+                            spacing: 0px;
+                            Button {
+                                text: Tr.refresh-panel;
+                                height: 32px;
+                                clicked => { more-menu.close(); root.refresh-panel(root.pane-id); root.focus(); }
+                            }
+                            Button {
+                                text: (root.deep-active ? "✓ " : "") + Tr.deep-view-tip;
+                                height: 32px;
+                                clicked => { more-menu.close(); root.toggle-deep(root.pane-id); root.focus(); }
+                            }
+                            Button {
+                                text: Tr.edit-path-tip;
+                                height: 32px;
+                                clicked => { more-menu.close(); root.activate(root.pane-id); root.path-edit-start(root.pane-id); }
+                            }
+                        }
+                    }
+                }
                 // Editor compartido; no se cierra al perder foco transitoriamente.
-                if root.editing: PathEditor {
+                // Mientras se edita siguen a mano favorito y copiar (como en el antiguo campo de la
+                // toolbar); copiar copia la carpeta del panel, no el borrador.
+                if root.editing: HorizontalLayout {
                     width: parent.width;
                     height: parent.height;
-                    text <=> root.edit-text;
-                    session: root.edit-session;
-                    focus-revision: root.path-focus-revision;
-                    allow-refocus: root.active && !root.new-folder-open && !root.modal-open && !root.focus-blocked;
-                    caret: root.edit-caret;
-                    caret-revision: root.edit-caret-revision;
-                    suggestion-index: root.suggestion-index;
-                    error: root.edit-validating ? "" : root.edit-error;
-                    focus-changed(focused) => { root.path-focus-changed(focused); }
-                    edited(value) => { root.suggestion-index = -1; root.path-edit-changed(root.pane-id, value); }
-                    commit(value) => { root.path-edit-commit(root.pane-id, value); }
-                    cancel() => { root.path-edit-cancel(root.pane-id); }
-                    move-suggestion(delta) => { root.move-suggestion(delta); }
-                    accept-suggestion() => { root.accept-suggestion(); }
-                    hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
+                    spacing: 0px;
+                    PathEditor {
+                        text <=> root.edit-text;
+                        session: root.edit-session;
+                        focus-revision: root.path-focus-revision;
+                        allow-refocus: root.active && !root.new-folder-open && !root.modal-open && !root.focus-blocked;
+                        caret: root.edit-caret;
+                        caret-revision: root.edit-caret-revision;
+                        suggestion-index: root.suggestion-index;
+                        error: root.edit-validating ? "" : root.edit-error;
+                        focus-changed(focused) => { root.path-focus-changed(focused); }
+                        edited(value) => { root.suggestion-index = -1; root.path-edit-changed(root.pane-id, value); }
+                        commit(value) => { root.path-edit-commit(root.pane-id, value); }
+                        cancel() => { root.path-edit-cancel(root.pane-id); }
+                        move-suggestion(delta) => { root.move-suggestion(delta); }
+                        accept-suggestion() => { root.accept-suggestion(); }
+                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
+                    }
+                    // Tras usarlos, el foco vuelve al campo (sin seleccionar ni tocar el borrador)
+                    // para seguir escribiendo.
+                    PaneFavButton {
+                        favorite: root.is-favorite;
+                        toggle => { root.fav-toggle(root.pane-id); root.path-focus-revision += 1; }
+                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
+                    }
+                    PaneCopyButton {
+                        copy => { root.copy-path(root.pane-id); root.path-focus-revision += 1; }
+                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
+                    }
                 }
             }
             if root.editing && root.edit-error != "": Text {
@@ -988,7 +1154,7 @@ export component FilePanel inherits FocusScope {
                     width: 24px;
                     background: colbtn-touch.has-hover ? Theme.hover-bg : Theme.header-bg;
                     border-width: 1px;
-                    border-color: Theme.divider;
+                    border-color: Theme.control-border;
                     Text { text: "≡"; color: Theme.text-dim; horizontal-alignment: center; vertical-alignment: center; }
                     colbtn-touch := TouchArea {
                         clicked => { root.col-menu-open = !root.col-menu-open; }
@@ -1057,7 +1223,8 @@ export component FilePanel inherits FocusScope {
                             ? Theme.row-inactive-bg
                             : (mod(i, 2) == 1 ? Theme.row-alt-bg.with-alpha(0.22) : Theme.row-inactive-bg))
                         : (mod(i, 2) == 1 ? Theme.row-alt-bg.with-alpha(0.22) : transparent);
-                    // Fondo: selección > filtro > comparación > resaltado reciente > hover.
+                    // Fondo: selección > filtro > comparación > hover. Lo «nuevo» ya no pinta la fila: lleva un
+                    // ícono junto al nombre.
                     // > cebra de base. La selección, el filtro, el resaltado y el hover MANDAN por
                     // encima de activo/inactivo. La cebra de base depende de si el panel está
                     // activo: activo = cebra clásica (par transparente sobre el panel); inactivo =
@@ -1071,13 +1238,11 @@ export component FilePanel inherits FocusScope {
                                 ? #d97706aa.with-alpha(0.30)
                                 : (row.compare-state == 1
                                     ? #dc2626aa.with-alpha(0.24)
-                                    : (row.highlight
-                                        ? Theme.highlight.with-alpha(0.22)
-                                        : (i == root.hover-row
-                                            ? Theme.hover-bg
-                                            : (root.active
-                                                ? (mod(i, 2) == 1 ? Theme.row-alt-bg.with-alpha(0.22) : transparent)
-                                                : self.inactive-zebra))))));
+                                    : (i == root.hover-row
+                                        ? Theme.hover-bg
+                                        : (root.active
+                                            ? (mod(i, 2) == 1 ? Theme.row-alt-bg.with-alpha(0.22) : transparent)
+                                            : self.inactive-zebra)))));
                     border-width: row.focused ? 1px : 0px;
                     border-color: root.active ? Theme.active-pane-border : Theme.text-dim;
                     border-radius: Theme.radius-sm;
@@ -1092,7 +1257,7 @@ export component FilePanel inherits FocusScope {
                             width: col.width;
                             // El orden es una pista secundaria, nunca tapa selección o alertas.
                             background: root.active && col.sort-dir != 0 && !row.selected
-                                && !row.filter-match && row.compare-state == 0 && !row.highlight
+                                && !row.filter-match && row.compare-state == 0
                                 && i != root.hover-row ? Theme.accent.with-alpha(0.08) : transparent;
                             HorizontalLayout {
                             // Las columnas numéricas/fechas necesitan aire propio; no tocar el
@@ -1270,12 +1435,33 @@ export component FilePanel inherits FocusScope {
                                 font-family: Theme.listings-font;
                                 color: col.kind == 0
                                     ? (row.is-dir ? Theme.folder-text : Theme.text)
-                                    : Theme.text-dim;
+                                    : (row.selected ? Theme.text : Theme.text-dim);
                                 vertical-alignment: center;
                                 horizontal-alignment: col.align-right ? right : left;
                                 horizontal-stretch: 1;
                                 overflow: elide;
                             }
+                            }
+                            // Ícono de «nuevo»: punto de 9 px en la esquina superior derecha del
+                            // ícono de tipo (asoma hacia afuera), fuera del layout (no mueve el nombre al marcarse o vencer). Solo
+                            // visual: el tooltip lo resuelve `body-touch` por geometría, para no
+                            // robar clics ni arrastres de la fila.
+                            if col.kind == 0 && row.highlight: Path {
+                                // Halo del color de fondo ACTUAL de la fila: separa el punto de
+                                // cualquier ícono, en cualquier tema.
+                                property <color> halo: row.selected
+                                    ? (root.active ? Theme.selection-bg : Theme.selection-inactive-bg)
+                                    : (i == root.hover-row ? Theme.hover-bg : Theme.row-bg);
+                                x: (row.depth > 0 ? row.depth * 14px + 6px : 0px) + 10px;
+                                y: max(0px, (root.row-h - 16px) / 2 - 3px);
+                                width: 9px;
+                                height: 9px;
+                                viewbox-width: 10;
+                                viewbox-height: 10;
+                                commands: "M5 0 A5 5 0 1 1 5 10 A5 5 0 1 1 5 0 Z";
+                                fill: Theme.icon-accent;
+                                stroke: self.halo;
+                                stroke-width: 1.5px;
                             }
                         }
                     }
@@ -1316,10 +1502,13 @@ export component FilePanel inherits FocusScope {
                     changed has-hover => {
                         root.hover-row = (self.has-hover && self.cur-row >= 0 && self.cur-row < root.rows.length)
                             ? self.cur-row : -1;
+                        if (!self.has-hover) { root.clear-new-tip(); }
                     }
                     moved => {
                         root.hover-row = (self.has-hover && self.cur-row >= 0 && self.cur-row < root.rows.length)
                             ? self.cur-row : -1;
+                        // Con el botón abajo el tooltip del ícono de «nuevo» no tiene sentido: se cierra.
+                        root.clear-new-tip();
                         // Inicio de ARRASTRE OLE: botón abajo, movimiento > umbral, con el press sobre
                         // una FILA REAL (esté o no seleccionada) → sacar lo elegido. Así arrastrar un
                         // archivo de un tirón (clic + arrastre en un solo gesto) funciona, como en el
@@ -1355,6 +1544,22 @@ export component FilePanel inherits FocusScope {
                         }
                     }
                     pointer-event(ev) => {
+                        // `moved` solo dispara con el puntero AGARRADO (botón abajo); el movimiento
+                        // libre llega únicamente como `PointerEventKind.move`. De ahí salen el hover
+                        // de fila y el tooltip del ícono de «nuevo».
+                        if (ev.kind == PointerEventKind.move) {
+                            root.hover-row = (self.cur-row >= 0 && self.cur-row < root.rows.length)
+                                ? self.cur-row : -1;
+                            if (self.pressed-here || self.dragging) {
+                                root.clear-new-tip();
+                            } else {
+                                root.update-new-tip(self.mouse-x, self.mouse-y, self.absolute-position.x, self.absolute-position.y);
+                            }
+                        }
+                        if (ev.kind == PointerEventKind.down) { root.clear-new-tip(); }
+                        // El gesto termina al soltar: sin esto `dragging` quedaba pegado y el tooltip del
+                        // ícono de «nuevo» no volvía hasta el siguiente press.
+                        if (ev.kind == PointerEventKind.up) { self.dragging = false; }
                         if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
                             self.pressed-here = true;
                             self.dragging = false;
@@ -1432,6 +1637,7 @@ export component FilePanel inherits FocusScope {
                     // hacia abajo, así que sumarlo BAJA el viewport. Si el contenido cabe entero,
                     // el clamp deja el valor en 0.
                     scroll-event(ev) => {
+                        root.clear-new-tip();
                         list.viewport-y = clamp(
                             list.viewport-y + ev.delta-y,
                             -max(0px, root.rows.length * root.row-h - list.visible-height),

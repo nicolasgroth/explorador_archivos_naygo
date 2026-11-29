@@ -2,11 +2,14 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 //
-// Gestor de transferencias (estilo Directory Opus): tres zonas apiladas en un ScrollView.
-//   - EN CURSO (kind==0): archivo actual, barra de progreso, bytes/velocidad/tiempos y los
-//     botones Pausar/Reanudar + Saltar + Cancelar (cada uno emite su callback con el index).
-//   - EN COLA (kind==1): fila compacta "etiqueta — en espera" + cancelar.
-//   - HISTORIAL (kind==2): fila con el `status` ya formateado ("hecho: N copiados, …").
+// Gestor de transferencias (estilo Directory Opus), compacto y adaptable al ancho del panel:
+//   - ZONA ACTIVA (desplazable): Calculando… / EN CURSO (kind==0) / EN COLA (kind==1).
+//     La tarjeta en curso va en una línea de cabecera (ícono, verbo, archivo, %, Pausar/Reanudar,
+//     Cancelar), «Archivo N de M · carpeta», la barra, las cinco métricas «etiqueta  valor» (una
+//     fila de fichas ≥ 520 px, dos columnas entre 320 y 520 px, lista de líneas < 320 px) y los
+//     últimos archivos terminados. «Saltar» no se muestra mientras el motor no lo soporte.
+//   - HISTORIAL (kind==2), plegable y con su recuento. Con poco alto, ambas zonas comparten el
+//     espacio (cada una conserva un mínimo) y una sombra inferior avisa si queda contenido abajo.
 // Íconos dibujados con Path (NO glifos de fuente: el render por software puede no pintarlos).
 // Todo el texto pasa por Tr (i18n) y los colores por Theme.
 import { ScrollView, CheckBox } from "std-widgets.slint";
@@ -317,6 +320,25 @@ export component OpButton inherits Rectangle {
     in property <bool> show-play: false;
     in property <bool> show-skip: false;
     in property <bool> show-cancel: false;
+    // Versión baja (22 px) para la cabecera de la tarjeta en curso.
+    in property <bool> compact: false;
+    // Tooltip al pasar el mouse (útil en los botones de solo ícono). Vacío: no publica nada.
+    in property <string> tip;
+    callback show-tip(string, length, length);
+    function publish-tip() {
+        if root.tip != "" {
+            root.show-tip(
+                btn-touch.has-hover ? root.tip : "",
+                root.absolute-position.x + root.width / 2,
+                root.absolute-position.y + root.height);
+        }
+    }
+    // Pausar ↔ Reanudar cambia el texto con el mouse encima: se republica.
+    changed tip => {
+        if btn-touch.has-hover {
+            root.publish-tip();
+        }
+    }
 
     // Los chips dibujados a mano deben conservar semántica de botón, nombre y activación
     // por UI Automation/teclado. Los controles sólo con icono usan la etiqueta localizada.
@@ -339,8 +361,8 @@ export component OpButton inherits Rectangle {
     }
     forward-focus: button-focus;
 
-    height: 30px;
-    border-radius: 8px;
+    height: root.compact ? 22px : 30px;
+    border-radius: root.compact ? 6px : 8px;
     // El botón se ajusta a su CONTENIDO (ícono + texto), no se estira: dentro de un
     // HorizontalLayout, un Rectangle se estiraría por defecto y "Pausar"/"Saltar" saldrían anchos
     // y descuadrados. `horizontal-stretch: 0` lo evita; el ancho lo fija el layout interno.
@@ -353,8 +375,8 @@ export component OpButton inherits Rectangle {
         : (btn-touch.has-hover ? Theme.selection-bg : transparent);
 
     content-layout := HorizontalLayout {
-        padding-left: root.variant == 2 ? 6px : 12px;
-        padding-right: root.variant == 2 ? 6px : 12px;
+        padding-left: root.variant == 2 ? (root.compact ? 5px : 6px) : 12px;
+        padding-right: root.variant == 2 ? (root.compact ? 5px : 6px) : 12px;
         spacing: 6px;
         alignment: center;
         // El layout estira la caja; el dibujo se centra dentro de ella en ambos ejes.
@@ -389,6 +411,7 @@ export component OpButton inherits Rectangle {
     }
     btn-touch := TouchArea {
         mouse-cursor: pointer;
+        changed has-hover => { root.publish-tip(); }
         clicked => { root.activate(); }
     }
 }
@@ -412,7 +435,8 @@ component ProgressBar inherits Rectangle {
     in property <float> percent;
     in property <color> fill: Theme.accent;
     in property <bool> glow: false;
-    height: 6px;
+    in property <length> bar-height: 6px;
+    height: root.bar-height;
     background: Theme.inactive-panel-bg;
     border-radius: self.height / 2;
     clip: true;
@@ -458,158 +482,128 @@ component ProgressBar inherits Rectangle {
     }
 }
 
-// Mini-tarjeta de un dato: etiqueta arriba-izquierda (tenue) + valor abajo-derecha (destacado). La
-// unidad va en `unit` (tenue, inline tras el valor). Fondo derivado del panel para separarse de la
-// tarjeta contenedora.
+// Un dato en UNA línea: etiqueta a la izquierda (tenue) y valor a la derecha («Copiado  8,2 GB /
+// 100 GB»). `unit` va tenue tras el valor. `boxed` la pinta como ficha (fondo del panel, ~23 px);
+// sin `boxed` es una línea simple de lista (modo angosto). La etiqueta se recorta antes que el valor.
 component DataCell inherits Rectangle {
     in property <string> caption;
     in property <string> value;
     in property <string> unit;
-    background: Theme.panel-bg;
-    border-radius: 8px;
-    VerticalLayout {
-        padding: 8px;
-        spacing: 3px;
+    in property <bool> boxed: true;
+    background: root.boxed ? Theme.panel-bg : transparent;
+    border-radius: 6px;
+    HorizontalLayout {
+        padding-left: root.boxed ? 6px : 0px;
+        padding-right: root.boxed ? 6px : 0px;
+        padding-top: root.boxed ? 4px : 1px;
+        padding-bottom: root.boxed ? 4px : 1px;
+        spacing: 6px;
         Text {
             text: root.caption;
             color: Theme.text-dim;
             font-size: 11px;
+            vertical-alignment: center;
             overflow: elide;
         }
+        Rectangle { horizontal-stretch: 1; }
+        // Valor + unidad juntos (sin el espaciado de la fila).
         HorizontalLayout {
-            Rectangle { horizontal-stretch: 1; }
+            spacing: 0px;
+            horizontal-stretch: 0;
             Text {
                 text: root.value;
                 color: Theme.text;
-                font-size: 13px;
+                font-size: 12px;
                 font-weight: 500;
                 vertical-alignment: center;
+                // El valor nunca se recorta: si falta ancho, cede la etiqueta (que se elide).
+                min-width: self.preferred-width;
             }
+            // El espacio inicial va dentro del texto (como antes de V8): la barra «/» tiene un
+            // apoyo izquierdo negativo y el renderer la recortaba contra el borde de su caja.
             if root.unit != "": Text {
                 text: " " + root.unit;
                 color: Theme.text-dim;
                 font-size: 11px;
                 vertical-alignment: center;
+                min-width: self.preferred-width;
             }
         }
     }
 }
 
-// Tarjeta de una operación EN CURSO.
+// Verbo en gerundio de la tarjeta según `op-kind` (0=copiar 1=mover 2=borrar 3=comprimir 4=extraer).
+component OpVerb inherits Text {
+    in property <int> op-kind;
+    text: root.op-kind == 0 ? Tr.ops-verb-copy : root.op-kind == 1 ? Tr.ops-verb-move : root.op-kind == 2 ? Tr.ops-verb-delete : root.op-kind == 3 ? Tr.ops-verb-compress : root.op-kind == 4 ? Tr.ops-verb-extract : Tr.ops-verb-other;
+    color: Theme.text;
+    font-size: 12px;
+    font-weight: 600;
+    vertical-alignment: center;
+    horizontal-stretch: 0;
+}
+
+// Tarjeta de una operación EN CURSO, compacta. `mode` sale del ancho del panel:
+// 0 = ancho (≥ 520 px), 1 = medio (320–520 px), 2 = angosto (< 320 px). Sin alturas fijas: el
+// alto es el de su contenido.
 component OpCard inherits Rectangle {
     in property <OpRowVm> op;
+    in property <int> mode: 0;
     in property <bool> animations-enabled: false;
     in property <bool> owner-active;
     in property <bool> focus-blocked;
     callback focus-owner();
     callback pause(int);
     callback resume(int);
-    callback skip(int);
     callback cancel(int);
+    callback show-tip(string, length, length);
 
     background: Theme.row-bg;
-    border-radius: 12px;
+    border-radius: 8px;
 
     VerticalLayout {
-        padding: 14px;
-        spacing: 12px;
+        padding-left: 8px;
+        padding-right: 6px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 4px;
 
-        // Cabecera: chip de tipo + verbo/archivo + % grande.
+        // Cabecera en una línea: ícono · verbo · archivo actual (se recorta) · % · controles.
         HorizontalLayout {
-            spacing: 9px;
-            OpKindChip {
+            spacing: 6px;
+            if root.mode != 2: OpKindChip {
                 op-kind: root.op.op-kind;
-                y: (parent.height - self.height) / 2;
+                box: 22px;
             }
-            VerticalLayout {
+            OpVerb { op-kind: root.op.op-kind; }
+            Text {
+                text: root.op.current-file;
+                color: Theme.text-dim;
+                font-size: 12px;
+                vertical-alignment: center;
                 horizontal-stretch: 1;
-                spacing: 1px;
-                Text {
-                    text: root.op.op-kind == 0 ? Tr.ops-verb-copy : root.op.op-kind == 1 ? Tr.ops-verb-move : root.op.op-kind == 2 ? Tr.ops-verb-delete : root.op.op-kind == 3 ? Tr.ops-verb-compress : root.op.op-kind == 4 ? Tr.ops-verb-extract : Tr.ops-verb-other;
-                    color: Theme.text;
-                    font-size: 13px;
-                    font-weight: 500;
-                    overflow: elide;
-                }
-                if root.op.current-file != "": Text {
-                    text: root.op.current-file;
-                    color: Theme.text-dim;
-                    font-size: 12px;
-                    overflow: elide;
-                }
+                overflow: elide;
             }
-            HorizontalLayout {
-                spacing: 1px;
-                y: (parent.height - self.height) / 2;
-                Text {
-                    text: round(root.op.percent);
-                    color: Theme.text;
-                    font-size: 20px;
-                    font-weight: 500;
-                    vertical-alignment: center;
-                }
-                Text {
-                    text: "%";
-                    color: Theme.text-dim;
-                    font-size: 13px;
-                    vertical-alignment: bottom;
-                }
+            Text {
+                text: round(root.op.percent) + "%";
+                color: Theme.text;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
             }
-        }
-
-        // Barra de progreso (amarilla si pausada, acento si avanza). `glow` solo si el usuario activó
-        // animaciones (brillo continuo — Task 7) y la op no está pausada.
-        ProgressBar {
-            percent: root.op.percent;
-            fill: root.op.paused ? Theme.icon-accent : Theme.accent;
-            glow: root.animations-enabled && !root.op.paused;
-        }
-
-        // Datos en grilla 3+2. Fila de 3: transferido · velocidad · pico.
-        HorizontalLayout {
-            spacing: 8px;
-            DataCell {
-                horizontal-stretch: 1;
-                caption: Tr.ops-copied;
-                value: root.op.bytes-done;
-                unit: "/ " + root.op.bytes-total;
-            }
-            DataCell {
-                horizontal-stretch: 1;
-                caption: Tr.ops-speed;
-                value: root.op.speed != "" ? root.op.speed : "—";
-            }
-            DataCell {
-                horizontal-stretch: 1;
-                caption: Tr.ops-peak;
-                value: root.op.speed-peak != "" ? root.op.speed-peak : "—";
-            }
-        }
-        // Fila de 2: transcurrido · restante.
-        HorizontalLayout {
-            spacing: 8px;
-            DataCell {
-                horizontal-stretch: 1;
-                caption: Tr.ops-elapsed;
-                value: root.op.elapsed != "" ? root.op.elapsed : "—";
-            }
-            DataCell {
-                horizontal-stretch: 1;
-                caption: Tr.ops-remaining;
-                value: root.op.eta != "" ? root.op.eta : "—";
-            }
-        }
-
-        // Controles: Pausar (chip) · Saltar (texto) · espaciador · X cancelar (solo ícono).
-        HorizontalLayout {
-            spacing: 8px;
+            // Pausar / Reanudar (solo ícono; el nombre accesible es la etiqueta).
             OpButton {
                 owner-active: root.owner-active;
                 focus-blocked: root.focus-blocked;
                 operation-id: root.op.index;
                 focus-owner => { root.focus-owner(); }
-                variant: 0;
+                variant: 2;
+                compact: true;
+                icon-size: 11px;
                 label: root.op.paused ? Tr.ops-resume : Tr.ops-pause;
+                tip: self.label;
+                show-tip(t, x, y) => { root.show-tip(t, x, y); }
                 show-pause: !root.op.paused;
                 show-play: root.op.paused;
                 pressed => {
@@ -625,98 +619,239 @@ component OpCard inherits Rectangle {
                 focus-blocked: root.focus-blocked;
                 operation-id: root.op.index;
                 focus-owner => { root.focus-owner(); }
-                variant: 1;
-                label: Tr.ops-skip;
-                show-skip: true;
-                pressed => { root.skip(root.op.index); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            cancel-btn := OpButton {
-                owner-active: root.owner-active;
-                focus-blocked: root.focus-blocked;
-                operation-id: root.op.index;
-                focus-owner => { root.focus-owner(); }
                 variant: 2;
+                compact: true;
+                icon-size: 11px;
                 danger: true;
                 show-cancel: true;
+                tip: Tr.ops-cancel;
+                show-tip(t, x, y) => { root.show-tip(t, x, y); }
                 pressed => { root.cancel(root.op.index); }
+            }
+        }
+
+        // «Archivo N de M · carpeta relativa del archivo actual».
+        if root.op.file-position != "" || root.op.current-folder != "": Text {
+            text: root.op.file-position
+                + (root.op.file-position != "" && root.op.current-folder != "" ? "  ·  " : "")
+                + root.op.current-folder;
+            color: Theme.text-dim;
+            font-size: 11px;
+            overflow: elide;
+        }
+
+        // Barra (amarilla si pausada, acento si avanza). `glow` solo con animaciones activadas.
+        ProgressBar {
+            bar-height: 4px;
+            percent: root.op.percent;
+            fill: root.op.paused ? Theme.icon-accent : Theme.accent;
+            glow: root.animations-enabled && !root.op.paused;
+        }
+
+        // Métricas — ancho: una fila de cinco fichas.
+        if root.mode == 0: HorizontalLayout {
+            spacing: 4px;
+            DataCell {
+                horizontal-stretch: 2;
+                caption: Tr.ops-copied;
+                value: root.op.bytes-done;
+                unit: "/ " + root.op.bytes-total;
+            }
+            DataCell {
+                horizontal-stretch: 1;
+                caption: Tr.ops-speed;
+                value: root.op.speed != "" ? root.op.speed : "—";
+            }
+            DataCell {
+                horizontal-stretch: 1;
+                caption: Tr.ops-peak;
+                value: root.op.speed-peak != "" ? root.op.speed-peak : "—";
+            }
+            DataCell {
+                horizontal-stretch: 1;
+                caption: Tr.ops-elapsed;
+                value: root.op.elapsed != "" ? root.op.elapsed : "—";
+            }
+            DataCell {
+                horizontal-stretch: 1;
+                caption: Tr.ops-remaining;
+                value: root.op.eta != "" ? root.op.eta : "—";
+            }
+        }
+        // Medio: dos columnas (copiado a lo ancho, luego velocidad·pico y transcurrido·restante).
+        if root.mode == 1: VerticalLayout {
+            spacing: 3px;
+            DataCell {
+                caption: Tr.ops-copied;
+                value: root.op.bytes-done;
+                unit: "/ " + root.op.bytes-total;
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                DataCell {
+                    horizontal-stretch: 1;
+                    caption: Tr.ops-speed;
+                    value: root.op.speed != "" ? root.op.speed : "—";
+                }
+                DataCell {
+                    horizontal-stretch: 1;
+                    caption: Tr.ops-peak;
+                    value: root.op.speed-peak != "" ? root.op.speed-peak : "—";
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                DataCell {
+                    horizontal-stretch: 1;
+                    caption: Tr.ops-elapsed;
+                    value: root.op.elapsed != "" ? root.op.elapsed : "—";
+                }
+                DataCell {
+                    horizontal-stretch: 1;
+                    caption: Tr.ops-remaining;
+                    value: root.op.eta != "" ? root.op.eta : "—";
+                }
+            }
+        }
+        // Angosto: una lista de líneas, sin fichas.
+        if root.mode == 2: VerticalLayout {
+            spacing: 0px;
+            DataCell {
+                boxed: false;
+                caption: Tr.ops-copied;
+                value: root.op.bytes-done;
+                unit: "/ " + root.op.bytes-total;
+            }
+            DataCell {
+                boxed: false;
+                caption: Tr.ops-speed;
+                value: root.op.speed != "" ? root.op.speed : "—";
+            }
+            DataCell {
+                boxed: false;
+                caption: Tr.ops-peak;
+                value: root.op.speed-peak != "" ? root.op.speed-peak : "—";
+            }
+            DataCell {
+                boxed: false;
+                caption: Tr.ops-elapsed;
+                value: root.op.elapsed != "" ? root.op.elapsed : "—";
+            }
+            DataCell {
+                boxed: false;
+                caption: Tr.ops-remaining;
+                value: root.op.eta != "" ? root.op.eta : "—";
+            }
+        }
+
+        // Últimos archivos terminados (más reciente primero). "Terminados", no "copiados": el
+        // resultado por archivo se conoce al final. Ancho: una línea; medio/angosto: uno por línea.
+        if root.op.finished-1 != "" && root.mode == 0: HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: Tr.ops-finished-recent;
+                color: Theme.text-dim;
+                font-size: 11px;
+                horizontal-stretch: 0;
+            }
+            Text {
+                text: root.op.finished-1
+                    + (root.op.finished-2 != "" ? "  ·  " + root.op.finished-2 : "")
+                    + (root.op.finished-3 != "" ? "  ·  " + root.op.finished-3 : "");
+                color: Theme.text;
+                font-size: 11px;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+        if root.op.finished-1 != "" && root.mode != 0: VerticalLayout {
+            spacing: 0px;
+            Text {
+                text: Tr.ops-finished-recent;
+                color: Theme.text-dim;
+                font-size: 11px;
+            }
+            Text {
+                text: root.op.finished-1;
+                color: Theme.text;
+                font-size: 11px;
+                overflow: elide;
+            }
+            if root.op.finished-2 != "": Text {
+                text: root.op.finished-2;
+                color: Theme.text;
+                font-size: 11px;
+                overflow: elide;
+            }
+            if root.op.finished-3 != "": Text {
+                text: root.op.finished-3;
+                color: Theme.text;
+                font-size: 11px;
+                overflow: elide;
             }
         }
     }
 }
 
-// Tarjeta de una operación en fase "Calculando…" (escaneo del plan en segundo plano). No hay
-// barra de % (aún no se conoce el total); el avance lo dan los contadores en vivo (op.status,
-// p. ej. "1.234 archivos · 5,6 GB"). Lleva el botón Cancelar para abortar el ESCANEO.
+// Tarjeta de una operación en fase "Calculando…" (escaneo del plan en segundo plano), en una
+// línea: ícono · verbo · contadores en vivo (op.status, p. ej. "1.234 archivos · 5,6 GB") · punto
+// + "Calculando…" · Cancelar (aborta el ESCANEO). No hay barra: aún no se conoce el total.
 component PlanningCard inherits Rectangle {
     in property <OpRowVm> op;
     in property <bool> owner-active;
     in property <bool> focus-blocked;
     callback focus-owner();
     callback cancel(int);
+    callback show-tip(string, length, length);
 
     background: Theme.row-bg;
-    border-radius: 12px;
+    border-radius: 8px;
 
-    VerticalLayout {
-        padding: 14px;
-        spacing: 12px;
-
-        // Cabecera: chip de tipo + verbo + a la derecha el punto de escaneo + "Calculando…".
-        HorizontalLayout {
-            spacing: 9px;
-            OpKindChip {
-                op-kind: root.op.op-kind;
-                y: (parent.height - self.height) / 2;
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 1px;
-                Text {
-                    text: root.op.op-kind == 0 ? Tr.ops-verb-copy : root.op.op-kind == 1 ? Tr.ops-verb-move : root.op.op-kind == 2 ? Tr.ops-verb-delete : root.op.op-kind == 3 ? Tr.ops-verb-compress : root.op.op-kind == 4 ? Tr.ops-verb-extract : Tr.ops-verb-other;
-                    color: Theme.text;
-                    font-size: 13px;
-                    font-weight: 500;
-                    overflow: elide;
-                }
-                // Contadores del escaneo (suben en vivo). Si aún no llegó el primer Progress, "—".
-                Text {
-                    text: root.op.status != "" ? root.op.status : "—";
-                    color: Theme.text-dim;
-                    font-size: 12px;
-                    overflow: elide;
-                }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                y: (parent.height - self.height) / 2;
-                ScanDot {
-                    y: (parent.height - self.height) / 2;
-                }
-                Text {
-                    text: Tr.ops-calculating;
-                    color: Theme.accent;
-                    font-size: 13px;
-                    font-weight: 500;
-                    vertical-alignment: center;
-                }
-            }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 6px;
+        OpKindChip {
+            op-kind: root.op.op-kind;
+            box: 22px;
         }
-
-        // Controles: espaciador + X cancelar (aborta el escaneo; el worker ve el token y corta).
-        HorizontalLayout {
-            spacing: 8px;
-            Rectangle { horizontal-stretch: 1; }
-            OpButton {
-                owner-active: root.owner-active;
-                focus-blocked: root.focus-blocked;
-                operation-id: root.op.index;
-                focus-owner => { root.focus-owner(); }
-                variant: 2;
-                danger: true;
-                show-cancel: true;
-                pressed => { root.cancel(root.op.index); }
-            }
+        OpVerb { op-kind: root.op.op-kind; }
+        // Contadores del escaneo (suben en vivo). Si aún no llegó el primer Progress, "—".
+        Text {
+            text: root.op.status != "" ? root.op.status : "—";
+            color: Theme.text-dim;
+            font-size: 11px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            ScanDot { dot: 7px; }
+        }
+        Text {
+            text: Tr.ops-calculating;
+            color: Theme.accent;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+        OpButton {
+            owner-active: root.owner-active;
+            focus-blocked: root.focus-blocked;
+            operation-id: root.op.index;
+            focus-owner => { root.focus-owner(); }
+            variant: 2;
+            compact: true;
+            icon-size: 11px;
+            danger: true;
+            show-cancel: true;
+            tip: Tr.ops-cancel;
+            show-tip(t, x, y) => { root.show-tip(t, x, y); }
+            pressed => { root.cancel(root.op.index); }
         }
     }
 }
@@ -728,7 +863,8 @@ component QueuedRow inherits Rectangle {
     in property <bool> focus-blocked;
     callback focus-owner();
     callback cancel(int);
-    height: 34px;
+    callback show-tip(string, length, length);
+    height: 30px;
     background: Theme.row-bg;
     border-radius: 8px;
 
@@ -761,8 +897,12 @@ component QueuedRow inherits Rectangle {
             operation-id: root.op.index;
             focus-owner => { root.focus-owner(); }
             variant: 2;
+            compact: true;
+            icon-size: 11px;
             danger: true;
             show-cancel: true;
+            tip: Tr.ops-cancel;
+            show-tip(t, x, y) => { root.show-tip(t, x, y); }
             pressed => { root.cancel(root.op.index); }
         }
     }
@@ -911,7 +1051,7 @@ component HistoryRow inherits Rectangle {
     }
 }
 
-// Encabezado de zona ("EN CURSO", "EN COLA", "HISTORIAL").
+// Encabezado de zona ("EN CURSO", "EN COLA", "CALCULANDO…").
 component SectionHeader inherits Text {
     color: Theme.text-dim;
     font-size: 10px;
@@ -919,11 +1059,89 @@ component SectionHeader inherits Text {
     // letter-spacing no está en todas las versiones de Slint; se omite a propósito.
 }
 
+// Flecha del encabezado plegable: ▾ desplegado, ▸ plegado (Path, sin glifos).
+component FoldChevron inherits Rectangle {
+    in property <bool> folded;
+    in property <color> tint: Theme.text-dim;
+    width: 10px;
+    height: 10px;
+    Path {
+        width: 100%;
+        height: 100%;
+        stroke: root.tint;
+        stroke-width: 1.5px;
+        fill: transparent;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        commands: root.folded ? "M 3.5 2 L 7 5 L 3.5 8" : "M 2 3.5 L 5 7 L 8 3.5";
+    }
+}
+
+// Encabezado «Historial reciente (N)» que pliega/despliega el historial. Publica su tooltip
+// (plegar / desplegar) en el overlay compartido de la ventana. No toma foco de teclado: el
+// lector de pantalla lo activa por su acción por defecto.
+component HistoryToggle inherits Rectangle {
+    in property <bool> folded;
+    in property <string> title;
+    callback toggle();
+    callback tip(string, length, length);
+    accessible-role: button;
+    accessible-label: root.folded ? Tr.ops-history-unfold : Tr.ops-history-fold;
+    accessible-action-default => { root.toggle(); }
+    height: 22px;
+    horizontal-stretch: 0;
+    width: toggle-row.preferred-width;
+    border-radius: 6px;
+    background: toggle-touch.has-hover ? Theme.selection-bg : transparent;
+    function publish-tip() {
+        root.tip(
+            toggle-touch.has-hover ? (root.folded ? Tr.ops-history-unfold : Tr.ops-history-fold) : "",
+            root.absolute-position.x + root.width / 2,
+            root.absolute-position.y + root.height);
+    }
+    // Al plegar/desplegar con el mouse encima, el texto del tooltip cambia (plegar ↔ desplegar).
+    changed folded => {
+        if toggle-touch.has-hover {
+            root.publish-tip();
+        }
+    }
+    toggle-row := HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 6px;
+        spacing: 5px;
+        VerticalLayout {
+            alignment: center;
+            FoldChevron { folded: root.folded; }
+        }
+        Text {
+            text: root.title;
+            color: Theme.text-dim;
+            font-size: 11px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+    toggle-touch := TouchArea {
+        mouse-cursor: pointer;
+        changed has-hover => { root.publish-tip(); }
+        clicked => { root.toggle(); }
+    }
+}
+
+// Sombra inferior de una zona desplazable: aparece SOLO si queda contenido por debajo, para que
+// el scroll se note aunque la barra sea fina. No tiene TouchArea: no roba clics ni la rueda.
+component ScrollFade inherits Rectangle {
+    height: 16px;
+    background: @linear-gradient(180deg, Theme.active-panel-bg.with-alpha(0) 0%, Theme.active-panel-bg 100%);
+}
+
 export component OpsPanel inherits Rectangle {
     in property <bool> active: false;
     in property <bool> focus-blocked: false;
     callback focus-pane();
     property <bool> failures-only: false;
+    // Historial plegado por el usuario (encabezado «Historial reciente (N)»).
+    in-out property <bool> history-folded: false;
     // Tres modelos ya separados por zona en Rust (evita filas-fantasma y espaciados sobrantes):
     // EN CURSO (kind==0), EN COLA (kind==1) e HISTORIAL (kind==2).
     in property <[OpRowVm]> running-rows;
@@ -941,6 +1159,8 @@ export component OpsPanel inherits Rectangle {
     in property <bool> animations-enabled: false;
     callback pause(int);
     callback resume(int);
+    // «Saltar» no se muestra mientras el motor no lo soporte (`skip_op` es un no-op). El callback
+    // se conserva para no tocar el cableado de la ventana cuando vuelva.
     callback skip(int);
     callback cancel(int);
     // Cancelar TODAS las operaciones en curso de un golpe (botón del header). La UI abre primero un
@@ -948,6 +1168,49 @@ export component OpsPanel inherits Rectangle {
     callback cancel-all();
     // El enlace "Ver N archivos" de una fila de historial pide abrir el popup con la lista.
     callback show-files(int);
+    // Tooltip flotante → AppWindow (overlay compartido) y el texto que muestra ahora.
+    callback hover-tip(string, length, length);
+    in property <string> shown-tip;
+
+    // Título del encabezado plegable del historial: «Historial reciente (N)».
+    out property <string> history-title: Tr.ops-history + " (" + root.history-count + ")";
+
+    // Disposición de la tarjeta en curso según el ancho del panel (ver OpCard.mode).
+    property <int> layout-mode: root.width >= 520px ? 0 : root.width >= 320px ? 1 : 2;
+    property <int> active-count: root.planning-count + root.running-count + root.queued-count;
+    // Mínimo que conserva cada zona cuando el alto no alcanza para las dos. El historial guarda
+    // ~3 filas (84 px) y, en paneles bajos, al menos una (44 px); la zona activa se queda con el
+    // resto (lo que el usuario está mirando), sin bajar de 60 px. `reserved` suma lo que no es
+    // zona activa: márgenes (2×8), encabezado del panel, 4 espaciados de 6 px, encabezado del
+    // historial y su mínimo. Así, hasta ~200 px de alto siguen a la vista el encabezado del
+    // historial y una fila (o la sombra que avisa del scroll).
+    property <length> history-header-h: 28px;
+    property <length> history-min: max(44px, min(84px, (root.height - 100px) / 3));
+    property <length> reserved: 16px + panel-header.preferred-height + 24px + root.history-header-h
+        + root.history-min;
+    property <length> active-min: max(60px, root.height - root.reserved);
+
+    // Arbitraje del tooltip propio: publicar siempre; borrar solo si lo mostrado sigue siendo el
+    // nuestro (nunca borra el de otro elemento que acaba de publicar el suyo).
+    property <string> own-tip;
+    function publish-tip(text: string, x: length, y: length) {
+        if text != "" {
+            root.own-tip = text;
+            root.hover-tip(text, x, y);
+        } else if root.own-tip != "" && root.shown-tip == root.own-tip {
+            root.own-tip = "";
+            root.hover-tip("", 0px, 0px);
+        }
+    }
+    // Si el encabezado desaparece con el mouse encima (se vació el historial), no deja huérfano.
+    changed history-count => {
+        if root.history-count == 0 {
+            root.publish-tip("", 0px, 0px);
+        }
+    }
+    // Una tarjeta puede desaparecer con el mouse sobre su botón (la op terminó): se borra el
+    // tooltip propio al cambiar las ops activas; reaparece al volver a pasar el mouse.
+    changed active-count => { root.publish-tip("", 0px, 0px); }
 
     background: Theme.active-panel-bg;
 
@@ -956,7 +1219,7 @@ export component OpsPanel inherits Rectangle {
         spacing: 6px;
 
         // Encabezado del panel: título + chip-contador con el resumen + X "cancelar todo".
-        HorizontalLayout {
+        panel-header := HorizontalLayout {
             spacing: 8px;
             Text {
                 text: Tr.ops-title;
@@ -981,82 +1244,132 @@ export component OpsPanel inherits Rectangle {
                         color: Theme.text-dim;
                         font-size: 11px;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
             }
             Rectangle { horizontal-stretch: 1; }
             // "Cancelar todo": visible solo cuando hay ALGO activo (calculando / en curso / en cola).
             // La confirmación la abre Rust (modal MessageModal de 2 botones) antes de cancelar.
-            if (root.planning-count + root.running-count + root.queued-count) > 0: OpButton {
+            if root.active-count > 0: OpButton {
                 owner-active: root.active;
                 focus-blocked: root.focus-blocked;
                 focus-owner => { root.focus-pane(); }
                 variant: 2;
                 danger: true;
                 show-cancel: true;
+                tip: Tr.ops-cancel-all;
+                show-tip(t, x, y) => { root.publish-tip(t, x, y); }
                 pressed => { root.cancel-all(); }
             }
         }
 
-        // Cuerpo desplazable: las zonas (Calculando… / en curso / en cola / historial).
-        ScrollView {
-            VerticalLayout {
-                spacing: 8px;
+        // ZONA ACTIVA (calculando / en curso / en cola), desplazable. Mide lo que su contenido y,
+        // si el alto no alcanza, comparte el espacio con el historial sin bajar de `active-min`.
+        if root.active-count > 0: Rectangle {
+            vertical-stretch: 1;
+            min-height: min(active-list.preferred-height, root.active-min);
+            preferred-height: active-list.preferred-height;
+            max-height: active-list.preferred-height;
+            active-scroll := ScrollView {
+                width: 100%;
+                height: 100%;
+                active-list := VerticalLayout {
+                    spacing: 6px;
 
-                // ZONA CALCULANDO… (escaneo del plan en segundo plano, antes de copiar).
-                if root.planning-count > 0: SectionHeader { text: Tr.ops-calculating; }
-                for r in root.planning-rows: PlanningCard {
-                    op: r;
-                    owner-active: root.active;
-                    focus-blocked: root.focus-blocked;
-                    focus-owner => { root.focus-pane(); }
-                    cancel(i) => { root.cancel(i); }
-                }
+                    // ZONA CALCULANDO… (escaneo del plan en segundo plano, antes de copiar).
+                    if root.planning-count > 0: SectionHeader { text: Tr.ops-calculating; }
+                    for r in root.planning-rows: PlanningCard {
+                        op: r;
+                        owner-active: root.active;
+                        focus-blocked: root.focus-blocked;
+                        focus-owner => { root.focus-pane(); }
+                        cancel(i) => { root.cancel(i); }
+                        show-tip(t, x, y) => { root.publish-tip(t, x, y); }
+                    }
 
-                // ZONA EN CURSO.
-                if root.running-count > 0: SectionHeader { text: Tr.ops-in-progress; }
-                for r in root.running-rows: OpCard {
-                    op: r;
-                    owner-active: root.active;
-                    focus-blocked: root.focus-blocked;
-                    focus-owner => { root.focus-pane(); }
-                    animations-enabled: root.animations-enabled;
-                    pause(i) => { root.pause(i); }
-                    resume(i) => { root.resume(i); }
-                    skip(i) => { root.skip(i); }
-                    cancel(i) => { root.cancel(i); }
-                }
+                    // ZONA EN CURSO.
+                    if root.running-count > 0: SectionHeader { text: Tr.ops-in-progress; }
+                    for r in root.running-rows: OpCard {
+                        op: r;
+                        mode: root.layout-mode;
+                        owner-active: root.active;
+                        focus-blocked: root.focus-blocked;
+                        focus-owner => { root.focus-pane(); }
+                        animations-enabled: root.animations-enabled;
+                        pause(i) => { root.pause(i); }
+                        resume(i) => { root.resume(i); }
+                        cancel(i) => { root.cancel(i); }
+                        show-tip(t, x, y) => { root.publish-tip(t, x, y); }
+                    }
 
-                // ZONA EN COLA.
-                if root.queued-count > 0: SectionHeader { text: Tr.ops-queued; }
-                for r in root.queued-rows: QueuedRow {
-                    op: r;
-                    owner-active: root.active;
-                    focus-blocked: root.focus-blocked;
-                    focus-owner => { root.focus-pane(); }
-                    cancel(i) => { root.cancel(i); }
-                }
-
-                // ZONA HISTORIAL.
-                if root.history-count > 0: SectionHeader { text: Tr.ops-history; }
-                if root.history-count > 0: CheckBox { text: Tr.retry-filter; checked <=> root.failures-only; }
-                VerticalLayout {
-                spacing: 0px;
-                for r in root.history-rows: Rectangle {
-                    height: !root.failures-only || r.has-errors ? history-row.height : 0px;
-                    visible: !root.failures-only || r.has-errors;
-                    history-row := HistoryRow {
-                        width: parent.width; op: r;
-                        owner-active: root.active; focus-blocked: root.focus-blocked;
-                        focus-pane => { root.focus-pane(); }
-                        show-files(i) => { root.show-files(i); }
+                    // ZONA EN COLA.
+                    if root.queued-count > 0: SectionHeader { text: Tr.ops-queued; }
+                    for r in root.queued-rows: QueuedRow {
+                        op: r;
+                        owner-active: root.active;
+                        focus-blocked: root.focus-blocked;
+                        focus-owner => { root.focus-pane(); }
+                        cancel(i) => { root.cancel(i); }
+                        show-tip(t, x, y) => { root.publish-tip(t, x, y); }
                     }
                 }
-                }
-
-                // Espaciador para empujar el contenido hacia arriba.
-                Rectangle { vertical-stretch: 1; }
+            }
+            if active-scroll.viewport-y + active-scroll.viewport-height > active-scroll.visible-height + 1px: ScrollFade {
+                x: 0;
+                y: parent.height - self.height;
+                width: parent.width;
             }
         }
+
+        // HISTORIAL: encabezado plegable «Historial reciente (N)» + filtro de fallidos.
+        if root.history-count > 0: HorizontalLayout {
+            spacing: 6px;
+            height: root.history-header-h;
+            HistoryToggle {
+                folded: root.history-folded;
+                title: root.history-title;
+                toggle => { root.history-folded = !root.history-folded; }
+                tip(text, x, y) => { root.publish-tip(text, x, y); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if !root.history-folded: CheckBox {
+                text: Tr.retry-filter;
+                checked <=> root.failures-only;
+            }
+        }
+        if root.history-count > 0 && !root.history-folded: Rectangle {
+            vertical-stretch: 1;
+            min-height: min(history-list.preferred-height, root.history-min);
+            preferred-height: history-list.preferred-height;
+            max-height: history-list.preferred-height;
+            history-scroll := ScrollView {
+                width: 100%;
+                height: 100%;
+                history-list := VerticalLayout {
+                    spacing: 0px;
+                    for r in root.history-rows: Rectangle {
+                        height: !root.failures-only || r.has-errors ? history-row.height : 0px;
+                        visible: !root.failures-only || r.has-errors;
+                        history-row := HistoryRow {
+                            width: parent.width;
+                            op: r;
+                            owner-active: root.active;
+                            focus-blocked: root.focus-blocked;
+                            focus-pane => { root.focus-pane(); }
+                            show-files(i) => { root.show-files(i); }
+                        }
+                    }
+                }
+            }
+            if history-scroll.viewport-y + history-scroll.viewport-height > history-scroll.visible-height + 1px: ScrollFade {
+                x: 0;
+                y: parent.height - self.height;
+                width: parent.width;
+            }
+        }
+
+        // Lo que sobra de alto queda abajo (las zonas no se estiran más que su contenido).
+        Rectangle { vertical-stretch: 1; }
     }
 }

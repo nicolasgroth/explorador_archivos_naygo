@@ -1,4 +1,4 @@
-// Naygo — helpers de ventana Win32 (conversión de coordenadas). Aislado en platform.
+// Naygo — helpers de ventana Win32 (coordenadas, foco, barra de tareas). Aislado en platform.
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 
@@ -256,6 +256,108 @@ pub fn set_taskbar_visible(hwnd: isize, visible: bool) {
 #[cfg(not(windows))]
 pub fn set_taskbar_visible(_hwnd: isize, _visible: bool) {}
 
+/// Estado del progreso sobre el botón de la ventana en la barra de tareas. Los porcentajes van
+/// de 0 a 100. Es un valor plano (sin COM) para que la capa UI decida y compare estados sin
+/// tocar Windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskbarProgressState {
+    /// Sin progreso (el botón normal).
+    NoProgress,
+    /// Barra animada sin porcentaje (se está planificando).
+    Indeterminate,
+    /// Barra verde con el porcentaje.
+    Normal(u8),
+    /// Barra amarilla con el porcentaje (todas las operaciones en pausa).
+    Paused(u8),
+    /// Barra roja con el porcentaje (una operación terminó con fallos).
+    Error(u8),
+}
+
+/// Envoltorio de `ITaskbarList3` para el progreso en el botón de la barra de tareas. Se crea UNA
+/// vez en el hilo de UI (el objeto COM es de apartamento: no es `Send` y no debe cruzar hilos).
+/// Cada llamada es barata, pero todas devuelven `Result`: si el botón aún no existe (ventana
+/// recién creada o escondida en la bandeja) la llamada falla y el llamador reintenta después.
+#[cfg(windows)]
+pub struct TaskbarList {
+    list: windows::Win32::UI::Shell::ITaskbarList3,
+}
+
+#[cfg(windows)]
+impl TaskbarList {
+    /// Crea el objeto COM. Asegura COM en el hilo llamador (apartamento STA): el hilo de UI ya
+    /// viene OLE-inicializado por winit, así que `CoInitializeEx` devuelve `S_FALSE` y solo suma
+    /// una referencia que se conserva toda la vida del proceso (no se llama `CoUninitialize`: el
+    /// objeto vive hasta el cierre). Si el hilo estuviera en MTA (`RPC_E_CHANGED_MODE`), COM
+    /// igual está disponible y se sigue. Nunca paniquea: cualquier fallo vuelve como `Err`.
+    pub fn new() -> Result<Self, String> {
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
+        // SAFETY: inicialización COM estándar en el hilo actual; el resultado solo se registra.
+        let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        if init.is_err() {
+            tracing::debug!("barra de tareas: CoInitializeEx devolvió {init:?}; se sigue");
+        }
+        // SAFETY: CLSID/IID oficiales de la barra de tareas; COM ya está disponible en el hilo.
+        let list: ITaskbarList3 =
+            unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER) }
+                .map_err(|e| format!("CoCreateInstance(TaskbarList): {e}"))?;
+        // SAFETY: `HrInit` es obligatorio antes de usar la interfaz.
+        unsafe { list.HrInit() }.map_err(|e| format!("ITaskbarList::HrInit: {e}"))?;
+        Ok(TaskbarList { list })
+    }
+
+    /// Aplica `state` sobre el botón de `hwnd`. `hwnd` nulo → `Err` sin tocar el SO.
+    pub fn set(&self, hwnd: isize, state: TaskbarProgressState) -> Result<(), String> {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::Shell::{
+            TBPF_ERROR, TBPF_INDETERMINATE, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED,
+        };
+        if hwnd == 0 {
+            return Err("HWND nulo".into());
+        }
+        let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+        let (flag, value) = match state {
+            TaskbarProgressState::NoProgress => (TBPF_NOPROGRESS, None),
+            TaskbarProgressState::Indeterminate => (TBPF_INDETERMINATE, None),
+            TaskbarProgressState::Normal(p) => (TBPF_NORMAL, Some(p)),
+            TaskbarProgressState::Paused(p) => (TBPF_PAUSED, Some(p)),
+            TaskbarProgressState::Error(p) => (TBPF_ERROR, Some(p)),
+        };
+        // SAFETY: interfaz inicializada en `new`, en este mismo hilo; HWND de nuestra ventana.
+        unsafe {
+            // El valor primero: desde «sin progreso»/«indeterminado» `SetProgressValue` pasa a
+            // normal; luego el estado fija el color definitivo (pausa amarilla, error rojo).
+            if let Some(p) = value {
+                self.list
+                    .SetProgressValue(hwnd, u64::from(p.min(100)), 100)
+                    .map_err(|e| format!("SetProgressValue: {e}"))?;
+            }
+            self.list
+                .SetProgressState(hwnd, flag)
+                .map_err(|e| format!("SetProgressState: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
+/// Stub no-Windows: no hay barra de tareas con progreso; crear el envoltorio siempre falla y la
+/// UI simplemente no muestra progreso fuera del título.
+#[cfg(not(windows))]
+pub struct TaskbarList;
+
+#[cfg(not(windows))]
+impl TaskbarList {
+    pub fn new() -> Result<Self, String> {
+        Err("barra de tareas no disponible fuera de Windows".into())
+    }
+
+    pub fn set(&self, _hwnd: isize, _state: TaskbarProgressState) -> Result<(), String> {
+        Err("barra de tareas no disponible fuera de Windows".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +366,16 @@ mod tests {
     #[test]
     fn screen_to_client_hwnd_nulo_es_none() {
         assert_eq!(screen_to_client(0, 100, 200), None);
+    }
+
+    /// HWND nulo → `Err` sin llamar al SO (el envoltorio nunca pasa un handle inválido).
+    #[cfg(windows)]
+    #[test]
+    fn barra_de_tareas_con_hwnd_nulo_es_error() {
+        // En un hilo de test sin ventana igual se puede crear el objeto COM; si el entorno no lo
+        // permite (sesión sin shell), basta con que `new` devuelva `Err` sin paniquear.
+        if let Ok(list) = TaskbarList::new() {
+            assert!(list.set(0, TaskbarProgressState::Normal(50)).is_err());
+        }
     }
 }

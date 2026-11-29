@@ -1677,6 +1677,23 @@ mod tests {
         assert!(!s.is_highlighted(&p("D:/x/b")));
     }
 
+    /// I-1: con 5.000 llegadas la pasada consulta el predicado UNA vez por ruta resaltada
+    /// (O(|highlighted|)); el costo de cada consulta lo fija el índice del watcher (O(1)).
+    #[test]
+    fn sync_highlighted_consulta_una_vez_por_ruta() {
+        let mut s = FilePaneState::new(p("D:/x"));
+        for i in 0..5_000 {
+            s.highlighted.insert(p(&format!("D:/x/f{i:05}")));
+        }
+        let calls = std::cell::Cell::new(0usize);
+        s.sync_highlighted(|path| {
+            calls.set(calls.get() + 1);
+            !path.to_string_lossy().ends_with('7')
+        });
+        assert_eq!(calls.get(), 5_000);
+        assert_eq!(s.highlighted.len(), 4_500);
+    }
+
     #[test]
     fn view_indices_sin_filtro_es_identidad() {
         use crate::fs_model::{Entry, EntryKind};

@@ -380,26 +380,35 @@ pub(crate) fn build_refresh_toolbar_icons(
     })
 }
 
+/// Íconos de la toolbar: siempre de un solo tono (color de toolbar), aunque el set sea
+/// multicolor. Las filas de archivos/carpetas no pasan por aquí y conservan sus colores.
 pub(crate) fn refresh_toolbar_icons(c: &mut WorkspaceCtrl, ui: &AppWindow) {
     use naygo_core::icon_kind::{ActionIcon, IconKey};
-    ui.set_tb_back(c.icons.get(IconKey::Action(ActionIcon::Back)));
-    ui.set_tb_forward(c.icons.get(IconKey::Action(ActionIcon::Forward)));
-    ui.set_tb_up(c.icons.get(IconKey::Action(ActionIcon::Up)));
-    ui.set_tb_refresh(c.icons.get(IconKey::Action(ActionIcon::Refresh)));
-    ui.set_tb_home(c.icons.get(IconKey::Action(ActionIcon::Home)));
-    ui.set_tb_search(c.icons.get(IconKey::Action(ActionIcon::Search)));
-    ui.set_tb_show_hidden(c.icons.get(IconKey::Action(ActionIcon::ShowHidden)));
-    ui.set_tb_history(c.icons.get(IconKey::Action(ActionIcon::History)));
-    ui.set_tb_favorites(c.icons.get(IconKey::Action(ActionIcon::Favorites)));
-    ui.set_tb_split(c.icons.get(IconKey::Action(ActionIcon::Split)));
-    ui.set_tb_panel(c.icons.get(IconKey::Action(ActionIcon::Panel)));
-    ui.set_tb_tabs(c.icons.get(IconKey::Action(ActionIcon::Tabs)));
-    ui.set_tb_swap(c.icons.get(IconKey::Action(ActionIcon::SwapPanes)));
-    ui.set_tb_clone(c.icons.get(IconKey::Action(ActionIcon::ClonePath)));
-    ui.set_tb_new_folder(c.icons.get(IconKey::Action(ActionIcon::NewFolder)));
-    ui.set_tb_terminal(c.icons.get(IconKey::Action(ActionIcon::Terminal)));
-    ui.set_tb_layouts(c.icons.get(IconKey::Action(ActionIcon::Layouts)));
-    ui.set_tb_settings(c.icons.get(IconKey::Action(ActionIcon::Settings)));
+    // Los glifos dibujados (Espacios, «Más opciones») usan el mismo tono que los PNG teñidos:
+    // el color fijado por el usuario si existe; si no, Slint sigue a Theme.text en vivo.
+    let custom = c.config.settings.toolbar_glyph_color;
+    ui.set_toolbar_glyph_custom(custom.is_some());
+    if let Some(color) = custom {
+        ui.set_toolbar_glyph_rgb(slint::Color::from_rgb_u8(color.r, color.g, color.b));
+    }
+    ui.set_tb_back(c.icons.get_toolbar(IconKey::Action(ActionIcon::Back)));
+    ui.set_tb_forward(c.icons.get_toolbar(IconKey::Action(ActionIcon::Forward)));
+    ui.set_tb_up(c.icons.get_toolbar(IconKey::Action(ActionIcon::Up)));
+    ui.set_tb_refresh(c.icons.get_toolbar(IconKey::Action(ActionIcon::Refresh)));
+    ui.set_tb_home(c.icons.get_toolbar(IconKey::Action(ActionIcon::Home)));
+    ui.set_tb_search(c.icons.get_toolbar(IconKey::Action(ActionIcon::Search)));
+    ui.set_tb_show_hidden(c.icons.get_toolbar(IconKey::Action(ActionIcon::ShowHidden)));
+    ui.set_tb_history(c.icons.get_toolbar(IconKey::Action(ActionIcon::History)));
+    ui.set_tb_favorites(c.icons.get_toolbar(IconKey::Action(ActionIcon::Favorites)));
+    ui.set_tb_split(c.icons.get_toolbar(IconKey::Action(ActionIcon::Split)));
+    ui.set_tb_panel(c.icons.get_toolbar(IconKey::Action(ActionIcon::Panel)));
+    ui.set_tb_tabs(c.icons.get_toolbar(IconKey::Action(ActionIcon::Tabs)));
+    ui.set_tb_swap(c.icons.get_toolbar(IconKey::Action(ActionIcon::SwapPanes)));
+    ui.set_tb_clone(c.icons.get_toolbar(IconKey::Action(ActionIcon::ClonePath)));
+    ui.set_tb_new_folder(c.icons.get_toolbar(IconKey::Action(ActionIcon::NewFolder)));
+    ui.set_tb_terminal(c.icons.get_toolbar(IconKey::Action(ActionIcon::Terminal)));
+    ui.set_tb_layouts(c.icons.get_toolbar(IconKey::Action(ActionIcon::Layouts)));
+    ui.set_tb_settings(c.icons.get_toolbar(IconKey::Action(ActionIcon::Settings)));
 }
 
 // Vuelca la tira de unidades de disco a la toolbar. Se llama al arrancar, al cambiar el set

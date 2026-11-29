@@ -31,7 +31,6 @@ slint::slint! {
     import { ComparisonPointsDialog } from "../../ui-gen/ui/comparison-points-dialog.slint";
     import { DeliveryDialog } from "../../ui-gen/ui/delivery-dialog.slint";
     import { OpFileListModal } from "../../ui-gen/ui/op-file-list-modal.slint";
-    import { ToolbarPath } from "../../ui-gen/ui/toolbar-path.slint";
     import { ListingExportDialog } from "../../ui-gen/ui/listing-export-dialog.slint";
     export component FolderFocusProbe inherits Window {
         width: 800px; height: 600px;
@@ -46,9 +45,7 @@ slint::slint! {
         in property <bool> retry-open;
         in property <bool> palette-open;
         in property <bool> path-editing;
-        in property <bool> toolbar-editing;
         callback path-edited(string);
-        callback toolbar-edited(string);
         in property <int> extra-kind;
         callback extra-close();
         callback retry-close();
@@ -66,7 +63,6 @@ slint::slint! {
             modal-open: root.op-kind > 0 || root.message-kind > 0;
             focus-blocked: root.retry-open || root.palette-open || root.extra-kind > 0 || root.export-open;
             editing: root.path-editing;
-            toolbar-path-editing: root.toolbar-editing;
             path-edit-changed(id, value) => { root.path-edited(value); }
             visible: !root.tree-mode;
             key(text, c, s, a) => { root.panel-key(text); }
@@ -79,12 +75,6 @@ slint::slint! {
             focus-blocked: root.retry-open || root.palette-open || root.extra-kind > 0;
             tree-key(key) => { root.tree-key(key); }
             shortcut(text, ctrl, shift, alt) => { root.tree-shortcut(text, ctrl) }
-        }
-        if root.toolbar-editing: ToolbarPath {
-            x: 0; y: 0; width: 600px; height: 35px; editing: true;
-            focus-blocked: root.retry-open || root.palette-open || root.extra-kind > 0
-                || root.folder-open || root.op-kind > 0 || root.message-kind > 0;
-            edited(value) => { root.toolbar-edited(value); }
         }
         NewFolder {
             width: 100%; height: 100%;
@@ -551,39 +541,22 @@ fn closing_folder_modal_restores_keyboard_to_active_file_panel() {
         "el editor de ruta recupera foco, texto y posición del cursor"
     );
 
+    // Salir del editor del panel (Esc o Enter lo cierran desde Rust) devuelve el teclado al
+    // listado: es el único editor de ruta desde que la toolbar no tiene campo propio.
+    let listing_keys = Rc::new(Cell::new(0));
+    ui.on_panel_key({
+        let listing_keys = listing_keys.clone();
+        move |_| listing_keys.set(listing_keys.get() + 1)
+    });
     ui.set_path_editing(false);
-    ui.set_toolbar_editing(true);
-    let toolbar_changes = Rc::new(RefCell::new(String::new()));
-    ui.on_toolbar_edited({
-        let toolbar_changes = toolbar_changes.clone();
-        move |value| *toolbar_changes.borrow_mut() = value.to_string()
-    });
-    pump(&window);
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: "x".into() });
-    pump(&window);
-    assert_eq!(
-        toolbar_changes.borrow().as_str(),
-        "x",
-        "el editor superior recibe texto"
-    );
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: "z".into() });
-    ui.window().dispatch_event(WindowEvent::KeyPressed {
-        text: Key::LeftArrow.into(),
-    });
-    ui.set_palette_open(true);
     pump(&window);
     ui.window().dispatch_event(WindowEvent::KeyPressed {
-        text: Key::Escape.into(),
+        text: Key::DownArrow.into(),
     });
     pump(&window);
-    ui.window()
-        .dispatch_event(WindowEvent::KeyPressed { text: "y".into() });
-    pump(&window);
     assert_eq!(
-        toolbar_changes.borrow().as_str(),
-        "xyz",
-        "el editor superior recupera foco, texto y posición del cursor"
+        listing_keys.get(),
+        1,
+        "al cerrar el editor de ruta el listado recupera el teclado"
     );
 }

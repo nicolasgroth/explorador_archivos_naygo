@@ -126,11 +126,19 @@ impl TaskSpace {
         normalized.workspace.files.sort_by_key(|(id, _)| *id);
         normalized.workspace.tree_links.sort_unstable();
         normalized.visual_filters.sort_by_key(|(id, _)| *id);
+        // Las versiones no son contenido: un espacio guardado con una config anterior (v6) y
+        // la sesión actual (estampada con `CONFIG_VERSION`) describen lo mismo. Sin esto, todo
+        // espacio previo a una subida de versión quedaba «con cambios sin guardar» al abrirlo.
+        normalized.workspace.version = CONFIG_VERSION;
+        normalized.version = VERSION;
         Ok(revision(&normalized.to_bytes()?))
     }
     pub fn validate(&self) -> Result<(), SpaceError> {
+        // La disposición guardada se acepta en cualquier versión de config HASTA la actual (como
+        // `load_workspace_flagged`): exigir igualdad dejaba inservibles los espacios guardados
+        // cada vez que una migración de settings subía `CONFIG_VERSION`.
         if !matches!(self.version, LEGACY_VERSION | VERSION)
-            || self.workspace.version != CONFIG_VERSION
+            || !(1..=CONFIG_VERSION).contains(&self.workspace.version)
         {
             return Err(SpaceError::Version);
         }

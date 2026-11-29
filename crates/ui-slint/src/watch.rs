@@ -10,14 +10,167 @@
 use naygo_core::fs_model::Entry;
 use naygo_core::listing::DirEvent;
 use naygo_platform::dir_watch::{self, Waker};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// ¿Sigue vigente una marca hecha en `at`? Criterio único de todo el índice: vigente mientras
+/// `now - at` (en segundos enteros) sea menor que `secs`. Una marca "del futuro" (at > now) tiene
+/// antigüedad 0 y vale si `secs > 0`.
+fn mark_is_live(at: Instant, secs: u64, now: Instant) -> bool {
+    now.duration_since(at).as_secs() < secs
+}
+
+/// Hash estable de una ruta para la firma del conjunto (mismo criterio de igualdad que `PathBuf`).
+fn path_hash(path: &Path) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    h.finish()
+}
+
+/// Recorrido de `FreshIndex::by_time` (instante + desempate → ruta).
+type MarkIter<'a> = Box<dyn Iterator<Item = (&'a (Instant, u64), &'a PathBuf)> + 'a>;
+
+/// La marca vigente (la más reciente) de una ruta fresca.
+struct FreshMark {
+    at: Instant,
+    /// Desempate en `by_time` entre marcas del mismo instante (un lote entero comparte `now`).
+    seq: u64,
+    hash: u64,
+}
+
+/// Rutas frescas de UN panel, indexadas por ruta (consulta O(1)) y por instante (vencimientos en
+/// orden). Cada ruta guarda solo su marca más reciente: es la que decide si sigue fresca, su
+/// antigüedad y cuándo vence. Con la ventana de 5 min y miles de llegadas (copiar una carpeta
+/// grande) el trabajo por tick ya no crece con el cuadrado de la ventana.
+#[derive(Default)]
+struct FreshIndex {
+    by_path: HashMap<PathBuf, FreshMark>,
+    /// (instante, seq) → ruta, en orden de llegada. Las vencidas forman siempre un PREFIJO.
+    by_time: BTreeMap<(Instant, u64), PathBuf>,
+    next_seq: u64,
+    /// XOR de `hash` de TODAS las rutas de `by_path` (incluidas las vencidas aún sin podar).
+    /// Mantenerlo al insertar/podar evita ordenar las rutas en cada tick para firmar el conjunto.
+    xor: u64,
+}
+
+impl FreshIndex {
+    /// Registra `path` como recién aparecida en `now`. Si ya estaba, gana la marca más reciente.
+    fn mark(&mut self, path: PathBuf, now: Instant) {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        if let Some(mark) = self.by_path.get_mut(&path) {
+            if now < mark.at {
+                return; // una marca más vieja no pisa la vigente
+            }
+            self.by_time.remove(&(mark.at, mark.seq));
+            mark.at = now;
+            mark.seq = seq;
+            self.by_time.insert((now, seq), path);
+            return;
+        }
+        let hash = path_hash(&path);
+        self.xor ^= hash;
+        self.by_time.insert((now, seq), path.clone());
+        self.by_path.insert(path, FreshMark { at: now, seq, hash });
+    }
+
+    fn get_live(&self, path: &Path, secs: u64, now: Instant) -> Option<&FreshMark> {
+        self.by_path
+            .get(path)
+            .filter(|mark| mark_is_live(mark.at, secs, now))
+    }
+
+    /// Límite de vigencia: una marca está vigente sii su instante es MAYOR que el límite. `None`
+    /// = todas vigentes (el límite cae antes del origen de `Instant`). Equivale a `mark_is_live`
+    /// para `secs > 0` (`as_secs() < secs` ⇔ `now - at < secs` ⇔ `at > now - secs`).
+    fn cutoff(secs: u64, now: Instant) -> Option<Instant> {
+        now.checked_sub(Duration::from_secs(secs))
+    }
+
+    /// Marcas vencidas en `now` (prefijo de `by_time`). Con `secs == 0` todas lo están.
+    fn expired(&self, secs: u64, now: Instant) -> MarkIter<'_> {
+        if secs == 0 {
+            return Box::new(self.by_time.iter());
+        }
+        match Self::cutoff(secs, now) {
+            Some(cut) => Box::new(
+                self.by_time
+                    .range((Bound::Unbounded, Bound::Included((cut, u64::MAX)))),
+            ),
+            None => Box::new(std::iter::empty()),
+        }
+    }
+
+    /// Marcas vigentes en `now`, de la más antigua a la más reciente.
+    fn live(&self, secs: u64, now: Instant) -> MarkIter<'_> {
+        if secs == 0 {
+            return Box::new(std::iter::empty());
+        }
+        match Self::cutoff(secs, now) {
+            Some(cut) => Box::new(
+                self.by_time
+                    .range((Bound::Excluded((cut, u64::MAX)), Bound::Unbounded)),
+            ),
+            None => Box::new(self.by_time.iter()),
+        }
+    }
+
+    /// Quita las marcas vencidas. O(vencidas · log k): solo toca el prefijo vencido.
+    fn prune(&mut self, secs: u64, now: Instant) {
+        while let Some((&(at, _), _)) = self.by_time.first_key_value() {
+            if secs > 0 && mark_is_live(at, secs, now) {
+                break;
+            }
+            let Some((_, path)) = self.by_time.pop_first() else {
+                break;
+            };
+            if let Some(mark) = self.by_path.remove(&path) {
+                self.xor ^= mark.hash;
+            }
+        }
+    }
+
+    /// Firma del conjunto vigente: 0 si está vacío. Tras `prune` (lo hace el tick antes de firmar)
+    /// no hay vencidas y es O(1); sin podar descuenta el prefijo vencido, así que el resultado es
+    /// el mismo con o sin poda.
+    fn signature(&self, secs: u64, now: Instant) -> u64 {
+        use std::hash::{Hash, Hasher};
+        if secs == 0 {
+            return 0;
+        }
+        let mut xor = self.xor;
+        let mut expired = 0usize;
+        for (_, path) in self.expired(secs, now) {
+            if let Some(mark) = self.by_path.get(path) {
+                xor ^= mark.hash;
+                expired += 1;
+            }
+        }
+        let live = self.by_path.len() - expired;
+        if live == 0 {
+            return 0;
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        live.hash(&mut h);
+        xor.hash(&mut h);
+        h.finish() | 1
+    }
+
+    /// Instante en que vence la próxima marca vigente (la más antigua de las vigentes).
+    fn next_expiry(&self, secs: u64, now: Instant) -> Option<Instant> {
+        self.live(secs, now)
+            .next()
+            .map(|(&(at, _), _)| at + Duration::from_secs(secs))
+    }
+}
 
 /// Un lote de eventos del watcher con la metadata YA resuelta en el hilo relay: la UI aplica
 /// los cambios sin tocar el disco. Antes el tick hacía un `fs::metadata` por archivo cambiado,
@@ -92,8 +245,8 @@ pub struct Watchers {
     handles: HashMap<u64, RelayHandle>, // clave: PaneId.0
     tx: Sender<(u64, WatchBatch)>,
     rx: Receiver<(u64, WatchBatch)>,
-    /// Rutas resaltadas (recién aparecidas) con el instante de aparición, por panel.
-    fresh: HashMap<u64, Vec<(PathBuf, Instant)>>,
+    /// Rutas resaltadas (recién aparecidas) con su marca más reciente, por panel.
+    fresh: HashMap<u64, FreshIndex>,
     /// La carpeta que vigila cada panel (para no re-vigilar la misma y detectar cambios).
     watched_dir: HashMap<u64, PathBuf>,
     generations: HashMap<u64, u64>,
@@ -193,52 +346,47 @@ impl Watchers {
         if paths.is_empty() {
             return;
         }
-        let v = self.fresh.entry(pane).or_default();
+        let index = self.fresh.entry(pane).or_default();
         for p in paths {
-            v.push((p, now));
+            index.mark(p, now);
         }
     }
 
-    /// ¿La ruta está resaltada (apareció hace menos de `secs`)? Solo lectura (no limpia): la
-    /// usa `rows_of` que es `&self`. La limpieza de vencidas la hace el tick vía `prune`.
+    /// ¿La ruta está resaltada (su marca más reciente tiene menos de `secs`)? Solo lectura (no
+    /// limpia): la usa `rows_of` que es `&self`. La limpieza de vencidas la hace el tick vía
+    /// `prune`. O(1): el tick la llama una vez por ruta de `highlighted`.
     pub fn is_fresh_ro(&self, pane: u64, path: &Path, secs: u64, now: Instant) -> bool {
         self.fresh
             .get(&pane)
-            .map(|v| {
-                v.iter()
-                    .any(|(p, t)| p == path && now.duration_since(*t).as_secs() < secs)
-            })
-            .unwrap_or(false)
+            .is_some_and(|index| index.get_live(path, secs, now).is_some())
     }
 
-    /// Limpia las rutas resaltadas vencidas de todos los paneles (la llama el tick).
+    /// Antigüedad de la marca vigente MÁS RECIENTE de `path` en el panel `pane` (la ruta puede
+    /// marcarse más de una vez). `None` si no está marcada o la marca ya venció. O(1).
+    pub fn fresh_age(&self, pane: u64, path: &Path, secs: u64, now: Instant) -> Option<Duration> {
+        self.fresh
+            .get(&pane)?
+            .get_live(path, secs, now)
+            .map(|mark| now.saturating_duration_since(mark.at))
+    }
+
+    /// Limpia las rutas resaltadas vencidas de todos los paneles (la llama el tick). Solo toca
+    /// las que vencen: sin vencimientos es O(paneles).
     pub fn prune(&mut self, secs: u64, now: Instant) {
-        for v in self.fresh.values_mut() {
-            v.retain(|(_, t)| now.duration_since(*t).as_secs() < secs);
+        for index in self.fresh.values_mut() {
+            index.prune(secs, now);
         }
     }
 
-    /// ¿Hay alguna ruta resaltada todavía vigente? (para mantener el timer vivo mientras dure
-    /// el resaltado, y que la UI lo apague al vencer).
-    pub fn any_fresh(&self, secs: u64, now: Instant) -> bool {
-        self.fresh.values().any(|v| {
-            v.iter()
-                .any(|(_, t)| now.duration_since(*t).as_secs() < secs)
-        })
-    }
-
-    /// Rutas del panel `pane` con resaltado vigente (puede repetir una ruta marcada dos veces).
-    /// Es O(k) con k = rutas frescas del panel; no recorre el listado.
+    /// Rutas del panel `pane` con resaltado vigente (cada ruta una vez). Es O(k) con k = rutas
+    /// frescas del panel; no recorre el listado. Se usa al construir filas, no en cada tick.
     pub fn fresh_paths(&self, pane: u64, secs: u64, now: Instant) -> Vec<&Path> {
-        if secs == 0 {
-            return Vec::new();
-        }
         self.fresh
             .get(&pane)
-            .map(|v| {
-                v.iter()
-                    .filter(|(_, t)| now.duration_since(*t).as_secs() < secs)
-                    .map(|(p, _)| p.as_path())
+            .map(|index| {
+                index
+                    .live(secs, now)
+                    .map(|(_, path)| path.as_path())
                     .collect()
             })
             .unwrap_or_default()
@@ -246,38 +394,25 @@ impl Watchers {
 
     /// Firma del CONJUNTO de rutas frescas vigentes del panel. Solo cambia cuando empieza o vence
     /// un resaltado, así que `rows_signature` puede cachear mientras dura (antes devolvía `None`
-    /// y cada tick reconstruía todas las filas). Independiente del orden y de duplicados.
+    /// y cada tick reconstruía todas las filas). Independiente del orden y de re-marcas. Se
+    /// mantiene incremental (XOR de hashes al marcar/podar): no ordena las rutas en cada tick.
     pub fn fresh_signature(&self, pane: u64, secs: u64, now: Instant) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut paths = self.fresh_paths(pane, secs, now);
-        if paths.is_empty() {
-            return 0;
-        }
-        paths.sort_unstable();
-        paths.dedup();
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        paths.len().hash(&mut h);
-        for p in paths {
-            p.hash(&mut h);
-        }
-        h.finish() | 1
+        self.fresh
+            .get(&pane)
+            .map_or(0, |index| index.signature(secs, now))
     }
 
     /// Tiempo hasta que vence el próximo resaltado vigente (de cualquier panel). Permite que el
     /// tick duerma hasta ese instante en vez de seguir a 30 ms solo para apagar el resaltado.
-    pub fn next_fresh_expiry(&self, secs: u64, now: Instant) -> Option<std::time::Duration> {
-        if secs == 0 {
-            return None;
-        }
+    /// Vence la marca más reciente de cada ruta: una re-marca posterpone su vencimiento.
+    pub fn next_fresh_expiry(&self, secs: u64, now: Instant) -> Option<Duration> {
         // `is_fresh_ro` usa segundos enteros: vence cuando `elapsed.as_secs() >= secs`, es decir
         // exactamente en `t + secs`.
-        let life = std::time::Duration::from_secs(secs);
         self.fresh
             .values()
-            .flatten()
-            .filter(|(_, t)| now.duration_since(*t).as_secs() < secs)
-            .map(|(_, t)| (*t + life).saturating_duration_since(now))
+            .filter_map(|index| index.next_expiry(secs, now))
             .min()
+            .map(|at| at.saturating_duration_since(now))
     }
 }
 
@@ -373,7 +508,7 @@ mod tests {
         assert!(!w.is_fresh_ro(1, Path::new("C:/a.txt"), 3, later));
         // prune limpia las vencidas.
         w.prune(3, later);
-        assert!(!w.any_fresh(3, later));
+        assert!(w.fresh_paths(1, 3, later).is_empty());
     }
 
     #[test]
@@ -407,6 +542,156 @@ mod tests {
         assert_eq!(w.fresh_paths(1, 8, t9), vec![Path::new("C:/b.txt")]);
         assert_ne!(w.fresh_signature(1, 8, t9), s2);
         assert_eq!(w.fresh_signature(1, 0, t2), 0, "sin resaltado configurado");
+    }
+
+    #[test]
+    fn fresh_age_da_la_marca_mas_reciente_y_vence_a_los_300_s() {
+        let mut w = Watchers::new();
+        let t0 = Instant::now();
+        let p = PathBuf::from("C:/a.txt");
+        w.mark_fresh(1, vec![p.clone()], t0);
+        w.mark_fresh(1, vec![p.clone()], t0 + Duration::from_secs(60));
+        let now = t0 + Duration::from_secs(120);
+        assert_eq!(w.fresh_age(1, &p, 300, now), Some(Duration::from_secs(60)));
+        assert_eq!(w.fresh_age(2, &p, 300, now), None);
+        assert_eq!(w.fresh_age(1, &p, 300, t0 + Duration::from_secs(361)), None);
+        // Vence la marca MÁS RECIENTE (t0+60 → t0+360): la de t0 ya no despierta el tick en
+        // t0+300 para no cambiar nada (la ruta sigue fresca por la re-marca).
+        assert_eq!(
+            w.next_fresh_expiry(300, now),
+            Some(Duration::from_secs(240)),
+            "el tick duerme hasta el vencimiento de 5 min"
+        );
+    }
+
+    /// Índice por ruta: insertar, re-marcar (gana la más reciente; una más vieja no la pisa) y
+    /// vencer en el instante exacto de la marca vigente.
+    #[test]
+    fn indice_fresco_insertar_re_marcar_y_vencer() {
+        let mut w = Watchers::new();
+        let t0 = Instant::now();
+        let a = PathBuf::from("C:/x/a.txt");
+        let b = PathBuf::from("C:/x/b.txt");
+        w.mark_fresh(1, vec![a.clone()], t0 + Duration::from_secs(10));
+        assert!(w.is_fresh_ro(1, &a, 300, t0 + Duration::from_secs(10)));
+        assert!(!w.is_fresh_ro(1, &b, 300, t0 + Duration::from_secs(10)));
+        // Una marca más vieja que la vigente no la reemplaza.
+        w.mark_fresh(1, vec![a.clone()], t0);
+        assert_eq!(
+            w.fresh_age(1, &a, 300, t0 + Duration::from_secs(20)),
+            Some(Duration::from_secs(10))
+        );
+        // Re-marcar más tarde corre el vencimiento.
+        w.mark_fresh(1, vec![a.clone()], t0 + Duration::from_secs(100));
+        assert!(w.is_fresh_ro(1, &a, 300, t0 + Duration::from_secs(399)));
+        assert!(!w.is_fresh_ro(1, &a, 300, t0 + Duration::from_secs(400)));
+        assert_eq!(
+            w.fresh_paths(1, 300, t0 + Duration::from_secs(120)).len(),
+            1
+        );
+        // Vence exactamente en marca + secs (segundos enteros, igual que antes).
+        assert!(w.is_fresh_ro(
+            1,
+            &a,
+            300,
+            t0 + Duration::from_secs(399) + Duration::from_millis(999)
+        ));
+        // Poda: en t0+400 a.txt sale del índice; b.txt (marcada después) queda.
+        w.mark_fresh(1, vec![b.clone()], t0 + Duration::from_secs(200));
+        w.prune(300, t0 + Duration::from_secs(400));
+        assert_eq!(
+            w.fresh_paths(1, 300, t0 + Duration::from_secs(400)),
+            vec![b.as_path()]
+        );
+        assert_eq!(
+            w.next_fresh_expiry(300, t0 + Duration::from_secs(400)),
+            Some(Duration::from_secs(100))
+        );
+        // secs = 0 (prune(0) del re-listado) vacía todo.
+        w.prune(0, t0);
+        assert!(w.fresh_paths(1, 300, t0).is_empty());
+        assert_eq!(w.fresh_signature(1, 300, t0), 0);
+        assert_eq!(w.next_fresh_expiry(300, t0), None);
+    }
+
+    /// La firma solo cambia cuando cambia el conjunto vigente: re-marcar no la mueve, una ruta
+    /// nueva o un vencimiento sí, y da lo mismo con o sin `prune` previo.
+    #[test]
+    fn firma_incremental_solo_cambia_con_el_conjunto() {
+        let mut w = Watchers::new();
+        let t0 = Instant::now();
+        let a = PathBuf::from("C:/x/a.txt");
+        let b = PathBuf::from("C:/x/b.txt");
+        w.mark_fresh(1, vec![a.clone()], t0);
+        let s_a = w.fresh_signature(1, 300, t0);
+        assert_ne!(s_a, 0);
+        w.mark_fresh(1, vec![a.clone()], t0 + Duration::from_secs(5));
+        assert_eq!(w.fresh_signature(1, 300, t0 + Duration::from_secs(5)), s_a);
+        w.mark_fresh(1, vec![b.clone()], t0 + Duration::from_secs(10));
+        let s_ab = w.fresh_signature(1, 300, t0 + Duration::from_secs(10));
+        assert_ne!(s_ab, s_a);
+        // El orden de llegada no importa: otro panel con b y luego a firma igual.
+        w.mark_fresh(2, vec![b.clone(), a.clone()], t0 + Duration::from_secs(10));
+        assert_eq!(
+            w.fresh_signature(2, 300, t0 + Duration::from_secs(10)),
+            s_ab
+        );
+        // Vence a.txt (marca t0+5 → t0+305): sin podar, la firma ya es la de {b}.
+        let t305 = t0 + Duration::from_secs(305);
+        let sin_podar = w.fresh_signature(1, 300, t305);
+        assert_ne!(sin_podar, s_ab);
+        w.prune(300, t305);
+        assert_eq!(w.fresh_signature(1, 300, t305), sin_podar);
+        let mut solo_b = Watchers::new();
+        solo_b.mark_fresh(1, vec![b.clone()], t0);
+        assert_eq!(solo_b.fresh_signature(1, 300, t0), sin_podar);
+        // Vence todo: 0.
+        assert_eq!(w.fresh_signature(1, 300, t0 + Duration::from_secs(310)), 0);
+    }
+
+    /// I-1: 5.000 llegadas (copiar una carpeta plana de archivos chicos) dentro de la ventana de
+    /// 5 min. Una pasada del tick (prune + `is_fresh_ro` por cada ruta de `highlighted` + firma +
+    /// próximo vencimiento) es O(k): antes `is_fresh_ro` recorría todas las frescas (≈25 M
+    /// comparaciones de rutas por pasada) y la firma ordenaba las 5.000 rutas. El tope de tiempo
+    /// es holgado (debug, CI cargado); la versión cuadrática tarda órdenes de magnitud más.
+    #[test]
+    fn cinco_mil_llegadas_no_vuelven_cuadratica_la_pasada_del_tick() {
+        let mut w = Watchers::new();
+        let t0 = Instant::now();
+        let paths: Vec<PathBuf> = (0..5_000)
+            .map(|i| PathBuf::from(format!("C:/destino/archivo_{i:05}.txt")))
+            .collect();
+        // Lotes de 50 cada 300 ms, como los entrega el watcher.
+        for (n, chunk) in paths.chunks(50).enumerate() {
+            w.mark_fresh(
+                1,
+                chunk.to_vec(),
+                t0 + Duration::from_millis(300 * n as u64),
+            );
+        }
+        let now = t0 + Duration::from_secs(60);
+        let start = Instant::now();
+        let mut sigs = std::collections::HashSet::new();
+        for _ in 0..20 {
+            w.prune(300, now);
+            assert!(paths.iter().all(|p| w.is_fresh_ro(1, p, 300, now)));
+            sigs.insert(w.fresh_signature(1, 300, now));
+            assert!(w.next_fresh_expiry(300, now).is_some());
+        }
+        let elapsed = start.elapsed();
+        assert_eq!(sigs.len(), 1, "el conjunto no cambió: firma estable");
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "20 pasadas con 5.000 frescas tardaron {elapsed:?}"
+        );
+        // Pasado el primer lote (t0 + 300 s) vencen exactamente esas 50 rutas.
+        let t = t0 + Duration::from_secs(300);
+        w.prune(300, t);
+        assert_eq!(w.fresh_paths(1, 300, t).len(), 4_950);
+        assert_eq!(
+            w.next_fresh_expiry(300, t),
+            Some(Duration::from_millis(300))
+        );
     }
 
     #[test]

@@ -71,6 +71,7 @@ pub mod text_match;
 pub mod text_transform;
 pub mod theme;
 pub mod tree;
+pub mod window_title;
 pub mod workspace;
 
 pub use cancel::CancellationToken;

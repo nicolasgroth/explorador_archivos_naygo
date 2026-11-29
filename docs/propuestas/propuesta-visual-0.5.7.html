@@ -49,6 +49,8 @@ th.n { text-align: right; min-width: 6.5rem; }
 .pill.opt { background: var(--warn-bg); color: var(--warn); }
 .decide { border-left: 3px solid var(--accent); padding: .2rem 0 .2rem 1rem; }
 .decide p { max-width: 64ch; }
+.status { border-left: 3px solid var(--ok); padding: .2rem 0 .2rem 1rem; }
+.status p { max-width: 64ch; }
 .shot { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; }
 
 /* ---- Maquetas: usan los colores reales del tema dark-blue de Naygo, fijos en ambos temas ---- */
@@ -161,7 +163,7 @@ th.n { text-align: right; min-width: 6.5rem; }
 <header class="stack">
   <h3>Naygo · lote 0.5.7 · fase 5 · 24 de noviembre de 2026</h3>
   <h1>Propuesta visual: seis cambios para aprobar, ajustar o descartar</h1>
-  <p class="lede">Nada de esto está implementado. Cada punto muestra cómo es hoy la interfaz según el código, cómo quedaría, qué cuesta y qué decisión necesito de ti. Las maquetas usan los colores reales del tema <code>dark-blue</code>.</p>
+  <p class="lede"><strong>Estado (lote 0.5.7 terminado):</strong> los seis puntos se implementaron; cada uno lleva abajo una nota de estado. El resto del texto se conserva tal como se escribió el 24 de noviembre, antes de implementar. Cada punto muestra cómo es hoy la interfaz según el código, cómo quedaría, qué cuesta y qué decisión necesito de ti. Las maquetas usan los colores reales del tema <code>dark-blue</code>.</p>
   <div class="scroll">
   <table>
     <thead><tr><th>#</th><th>Cambio</th><th>Mi recomendación</th><th>Tamaño</th><th>Qué toca</th></tr></thead>
@@ -252,6 +254,10 @@ th.n { text-align: right; min-width: 6.5rem; }
     <h3>Decisión que necesito</h3>
     <p>¿Apruebas los cinco grupos? Y aparte: con un set de íconos multicolor, ¿la toolbar debe quedar de un solo tono (mi recomendación) o conservar el color del set?</p>
   </div>
+  <div class="status stack-s">
+    <h3>Estado</h3>
+    <p><span class="pill yes">Hecho</span> Implementado en 0.5.7. La toolbar quedó en cinco grupos y de un solo tono aunque el set de íconos sea multicolor; «Más opciones» pasó a tres puntos y Espacios tiene ícono propio. Atrás, adelante, inicio y subir se quedan en la toolbar.</p>
+  </div>
 </section>
 
 <!-- ============ 2 ============ -->
@@ -290,6 +296,10 @@ th.n { text-align: right; min-width: 6.5rem; }
   <div class="decide stack-s">
     <h3>Decisión que necesito</h3>
     <p>¿Apruebas el asa a la izquierda? La alternativa es dejarla a la derecha, donde hoy está el texto.</p>
+  </div>
+  <div class="status stack-s">
+    <h3>Estado</h3>
+    <p><span class="pill yes">Hecho</span> Implementado en 0.5.7. El texto «mover» se reemplazó por un asa de seis puntos; el maximizar dibuja su ícono y todos los botones del encabezado tienen tooltip.</p>
   </div>
 </section>
 
@@ -358,6 +368,10 @@ th.n { text-align: right; min-width: 6.5rem; }
     <h3>Decisión que necesito</h3>
     <p>Tres caminos. <strong>A</strong>, el que recomiendo: lo descrito arriba. <strong>B</strong>: quitar el campo de la toolbar pero conservar las flechas en cada panel. <strong>C</strong>: dejar las dos barras y agregar una opción en Configuración para ocultar el campo de la toolbar, apagada de fábrica.</p>
   </div>
+  <div class="status stack-s">
+    <h3>Estado</h3>
+    <p><span class="pill yes">Hecho</span> Implementado en 0.5.7, con el camino que pediste. Se quitó el campo de ruta de la toolbar: la barra del panel es el único editor (lápiz, Ctrl+L, F4 o clic en la zona vacía), sigue siendo clicable por segmentos y conserva favorito y copiar, con un ícono de copiar nuevo y un ✓ que vuelve al ícono original.</p>
+  </div>
 </section>
 
 <!-- ============ 4 ============ -->
@@ -397,6 +411,10 @@ th.n { text-align: right; min-width: 6.5rem; }
   <div class="decide stack-s">
     <h3>Decisión que necesito</h3>
     <p>¿Apruebas ocultar los segmentos del medio y dejar siempre visible la raíz? Hoy se ocultan los del principio.</p>
+  </div>
+  <div class="status stack-s">
+    <h3>Estado</h3>
+    <p><span class="pill yes">Hecho</span> Implementado en 0.5.7. Separador de ancho fijo, raíz como ficha, «…» en el medio, la carpeta actual siempre visible y, en paneles angostos, un menú «⋯» para refrescar, vista profunda y editar.</p>
   </div>
 </section>
 
@@ -461,6 +479,10 @@ th.n { text-align: right; min-width: 6.5rem; }
     <h3>Decisión que necesito</h3>
     <p>¿Apruebas la versión acotada? El cambio de bordes es el único que se nota a simple vista en todos los temas; si prefieres verlo antes en la app, lo dejo detrás de una opción experimental.</p>
   </div>
+  <div class="status stack-s">
+    <h3>Estado</h3>
+    <p><span class="pill yes">Hecho</span> Implementado en 0.5.7 en la versión acotada: texto principal en filas seleccionadas y un color de borde de controles calculado por tema (3:1). Un test recorre los 15 temas de fábrica.</p>
+  </div>
 </section>
 
 <!-- ============ 6 ============ -->
@@ -514,11 +536,16 @@ th.n { text-align: right; min-width: 6.5rem; }
     <h3>Decisión que necesito</h3>
     <p>¿Apruebas el ajuste de línea como comportamiento de fábrica? La alternativa más conservadora es dejar una línea y agregar solo el tooltip y el clic para copiar.</p>
   </div>
+  <div class="status stack-s">
+    <h3>Estado</h3>
+    <p><span class="pill yes">Hecho</span> Implementado en 0.5.7. Un clic expande el valor (hasta 6 líneas), un tooltip lo muestra completo y un ícono de copiar lo lleva al portapapeles.</p>
+  </div>
 </section>
 
 <!-- ============ extras ============ -->
 <section class="stack">
   <h2>Lo que encontré de paso</h2>
+  <p class="cap">Estado: ninguno de estos hallazgos se tocó en el lote 0.5.7; siguen en el backlog.</p>
   <p>No son parte de la propuesta. Los dejo anotados porque salieron al levantar el estado actual, y cada uno necesita confirmación antes de tocarlo.</p>
   <ul>
     <li>Dos de los cuatro paquetes de tema e íconos, «Dark Teal» y «Light», apuntan a temas que no existen entre los 15 de fábrica (<code>dark-teal</code> y <code>light</code>). Según el código, en ese caso se aplica <code>dark-blue</code>. No verifiqué si esos paquetes se ofrecen en la interfaz.</li>
@@ -527,6 +554,11 @@ th.n { text-align: right; min-width: 6.5rem; }
     <li>Los colores por defecto escritos en <code>theme.slint</code> ya no coinciden con <code>dark-blue.json</code>. No se ven porque el arranque los reemplaza.</li>
     <li>No existe un color propio para el texto de una fila seleccionada; por eso el punto 5 lo resuelve cambiando qué color se usa y no agregando uno.</li>
   </ul>
+</section>
+
+<section class="stack">
+  <h2>Además, en el mismo lote</h2>
+  <p>Con tus respuestas del 24 de noviembre se agregaron tres cambios que no estaban en esta propuesta: un punto de «nuevo» junto al nombre en vez de pintar la fila (dura 5 minutos y tiene tooltip), un panel de operaciones compacto y adaptable al ancho (con «Archivo N de M», los últimos archivos terminados y el historial plegable) y el título «Carpeta — Naygo» con el porcentaje de la operación y el progreso en la barra de tareas de Windows.</p>
 </section>
 
 <section class="stack">

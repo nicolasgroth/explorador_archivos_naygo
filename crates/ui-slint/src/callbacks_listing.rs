@@ -139,6 +139,26 @@ pub(crate) fn wire_listing(ui: &AppWindow, ctx: &WireCtx) {
         });
     }
     {
+        // Tooltip del ícono de «nuevo»: se calcula al pasar el mouse, sin repintado periódico.
+        // `try_borrow`: un tooltip nunca debe paniquear si el controlador está en uso.
+        let ctrl = ctrl.clone();
+        ui.on_new_row_tip({
+            move |id, pos| {
+                let Ok(c) = ctrl.try_borrow() else {
+                    return slint::SharedString::new();
+                };
+                let secs = c.highlight_secs();
+                c.new_row_tip(
+                    PaneId(id as u64),
+                    pos.max(0) as usize,
+                    secs,
+                    std::time::Instant::now(),
+                )
+                .into()
+            }
+        });
+    }
+    {
         // Clic-medio (rueda) sobre una fila-carpeta: abre SIEMPRE en un panel nuevo (split).
         // Sobre un archivo no hace nada (on_row_middle_clicked devuelve false).
         let ctrl = ctrl.clone();

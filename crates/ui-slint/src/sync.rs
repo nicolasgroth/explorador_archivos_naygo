@@ -329,9 +329,11 @@ pub(crate) fn build_sync(
                     .and_then(|path| c.basket.items().iter().position(|p| p == path))
                     .map_or(-1, |i| i as i32),
             );
-            // Título de la ventana según el modo configurado (solo app / app+ruta / solo ruta).
-            // Se recalcula en cada sync pero solo se escribe si cambió (navegación, cambio de
-            // panel activo o de la opción en Configuración).
+            // Título de la ventana según el modo configurado (carpeta+app / solo app / app+ruta /
+            // solo ruta), con el porcentaje global delante mientras hay operaciones. Se recalcula
+            // en cada sync pero solo se escribe si cambió (navegación, panel activo, opción en
+            // Configuración o un punto más de porcentaje). Sin ops no despierta nada: el sync
+            // solo corre cuando ya hay otro motivo.
             let title = c.window_title();
             if ui.get_window_title() != title {
                 ui.set_window_title(title.into());
@@ -885,14 +887,8 @@ pub(crate) fn build_sync(
                         // Los breadcrumbs y el título dependen de la carpeta: hay que
                         // reconstruirlos al navegar (antes solo se armaban en sync_layout, así
                         // que el contenido cambiaba pero los segmentos quedaban viejos).
-                        let segs: Vec<PathSeg> = c
-                            .path_segments_of(id)
-                            .into_iter()
-                            .map(|(label, path)| PathSeg {
-                                label: SharedString::from(label.as_str()),
-                                path: SharedString::from(path.as_str()),
-                            })
-                            .collect();
+                        let segs: Vec<CrumbSeg> =
+                            c.path_segments_of(id).into_iter().map(crumb_seg).collect();
                         pv.segments = ModelRc::from(Rc::new(VecModel::from(segs)));
                         pv.title = SharedString::from(c.pane_label(id).as_str());
                         changed = true;
@@ -961,6 +957,15 @@ pub(crate) fn build_sync(
                             pv.focused_row = focused;
                             changed = true;
                         }
+                        // Tooltip del ícono de «nuevo» (V5): la clave cambia al empezar o vencer
+                        // un resaltado o al entrar/salir filas; el panel cierra entonces el
+                        // tooltip para no dejar texto viejo bajo un puntero quieto (sin Timer y
+                        // sin `changed rows`, que no dispara con set_vec).
+                        let new_tip_key = c.new_tip_key(id, hl_secs, hl_now);
+                        if pv.new_tip_key != new_tip_key {
+                            pv.new_tip_key = new_tip_key;
+                            changed = true;
+                        }
                         let restored_scroll = c.restored_scroll_row_of(id);
                         if pv.restore_scroll_row != restored_scroll {
                             pv.restore_scroll_row = restored_scroll;
@@ -1022,19 +1027,6 @@ pub(crate) fn build_sync(
                     }
                 }
             }
-            if let Some(id) = active {
-                ui.set_active_path(SharedString::from(c.path_of(id).as_str()));
-                ui.set_active_path_pane(id.0 as i32);
-            } else {
-                ui.set_active_path("".into());
-                ui.set_active_path_pane(-1);
-            }
-            let path_target = if ui.get_edit_toolbar() && ui.get_edit_pane() >= 0 {
-                Some(PaneId(ui.get_edit_pane() as u64))
-            } else {
-                active
-            };
-            ui.set_toolbar_path_favorite(path_target.is_some_and(|id| c.is_pane_dir_favorite(id)));
             ui.set_status(SharedString::from(c.status_line().as_str()));
             // El asistente de sincronización trae hasta 5000 filas: se arman solo cuando cambia
             // su huella (plan, marcas o idioma) y se vuelcan en el modelo persistente, en vez de
@@ -1174,11 +1166,12 @@ pub(crate) fn build_sync(
             ui.set_hide_dotfiles(c.config.settings.hide_dotfiles);
             // Operaciones de archivo (F3): modal activo + filas de progreso + retomar.
             ui.set_op_dialog(to_op_dialog_vm(c.ops.dialog_vm()));
+            let file_position_template = c.config.t("ops.file_position");
             let op_rows: Vec<OpRowVm> = c
                 .ops
                 .op_rows(c.config.settings.date_format)
                 .into_iter()
-                .map(to_op_row_vm)
+                .map(|row| to_op_row_vm(row, &file_position_template))
                 .collect();
             // El panel rico de operaciones consume modelos separados por zona (kind: 0=en curso
             // 1=en cola 2=historial 3=calculando). Separarlos en Rust evita filas-fantasma en Slint.
@@ -1566,6 +1559,12 @@ pub(crate) fn build_sync(
 
             if structure_changed {
                 let active = ctrl.borrow().active_id();
+                // Breadcrumbs ya medidos por panel: se reutilizan si su ruta no cambió.
+                let previous_crumbs: HashMap<i32, (SharedString, ModelRc<CrumbSeg>)> = m
+                    .panes
+                    .iter()
+                    .map(|pv| (pv.id, (pv.path.clone(), pv.segments.clone())))
+                    .collect();
                 let panes: Vec<PaneVm> = visible
                     .iter()
                     .map(|(id, r)| {
@@ -1634,6 +1633,8 @@ pub(crate) fn build_sync(
                             // Fila enfocada (índice de vista) para el auto-scroll por teclado (C1).
                             focused_row: ctrl.borrow().focused_view_of(*id),
                             restore_scroll_row: ctrl.borrow().restored_scroll_row_of(*id),
+                            // La clave del tooltip de «nuevo» la fija el primer `sync_rows`.
+                            new_tip_key: 0,
                             deep_active: ctrl.borrow().is_deep_active(*id),
                             // El footer se llena en el primer `sync_rows` (necesita `&mut` por la
                             // caché de disco). Aquí nace vacío.
@@ -1644,18 +1645,17 @@ pub(crate) fn build_sync(
                             // La mini-barra del filtro igual nace vacía (la llena sync_rows).
                             filter_label: SharedString::new(),
                             filter_hiding: false,
-                            segments: {
-                                let segs: Vec<PathSeg> = ctrl
-                                    .borrow()
-                                    .path_segments_of(*id)
-                                    .into_iter()
-                                    .map(|(label, path)| PathSeg {
-                                        label: SharedString::from(label.as_str()),
-                                        path: SharedString::from(path.as_str()),
-                                    })
-                                    .collect();
-                                ModelRc::from(Rc::new(VecModel::from(segs)))
-                            },
+                            segments: crumbs_model(
+                                previous_crumbs.get(&(id.0 as i32)),
+                                &ctrl.borrow().path_of(*id),
+                                || {
+                                    ctrl.borrow()
+                                        .path_segments_of(*id)
+                                        .into_iter()
+                                        .map(crumb_seg)
+                                        .collect()
+                                },
+                            ),
                             tree_rows: ModelRc::from(pm.tree.clone()),
                             favs: ModelRc::from(pm.favs.clone()),
                             recents: ModelRc::from(pm.recents.clone()),
@@ -3288,7 +3288,7 @@ mod tests {
         // Disposición clásica: árbol + dos Files + Propiedades + Vista previa (los paneles que
         // antes se re-asignaban en cada tick).
         ctrl.borrow_mut().apply_first_run_layout();
-        // El resaltado "fresco" vence por reloj (8 s por defecto): bajo carga el test podía
+        // El resaltado "fresco" vence por reloj (5 min por defecto): bajo carga el test podía
         // cruzar ese umbral entre dos syncs y repintar la fila. Con una duración enorme el
         // vencimiento deja de ser una variable del test.
         ctrl.borrow_mut().config.settings.highlight_duration =

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::Theme;
+use naygo_core::theme::contrast::control_border_of;
 use naygo_core::theme::{Theme as CoreTheme, ThemeColor};
 use slint::{Color, ComponentHandle, Global};
 
@@ -38,6 +39,8 @@ where
     theme.set_highlight(col(t.highlight));
     theme.set_icon_accent(col(t.icon_accent));
     theme.set_border(col(t.border));
+    // Calculado por tema (no es un campo del JSON): sirve también a temas importados.
+    theme.set_control_border(col(control_border_of(t)));
     theme.set_flat_inactive_panels(t.flat_inactive_panels);
     theme.set_use_inactive_row_color(t.use_inactive_row_color);
 }

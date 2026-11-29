@@ -21,7 +21,18 @@ pub use settings_writer::SaveTicket;
 /// quien escribe un `WorkspacePersist` (la capa UI) estampe la MISMA versión que el loader
 /// exige (`load_workspace_flagged` descarta un workspace.json con versión distinta). Antes la
 /// UI hardcodeaba `version: 1` y, al subir esta constante, la sesión dejaba de restaurarse.
-pub const CONFIG_VERSION: u32 = 6;
+///
+/// Historial de subidas con migración de settings: v2 (cerrar a bandeja), v3 (atajo global),
+/// v7 (modo de título por defecto). El workspace.json y los espacios de tarea aceptan cualquier
+/// versión hasta la actual, así que subirla no borra la disposición de paneles del usuario.
+pub const CONFIG_VERSION: u32 = 7;
+
+/// Versión de config en la que se incorporaron por última vez reglas de preview de fábrica
+/// (STL/3MF, SIF… llegaron con la v6). Al cargar una config ANTERIOR se agregan las reglas de
+/// fábrica que falten; subir `CONFIG_VERSION` por otro motivo (p. ej. la v7, modo de título) NO
+/// debe re-agregar las que el usuario borró a propósito. Quien agregue reglas nuevas a
+/// `preview::default_preview_rules` sube esta constante a la `CONFIG_VERSION` de ese momento.
+const PREVIEW_RULES_REVISION: u32 = 6;
 
 /// Dónde se ancla la barra de íconos.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,13 +84,17 @@ pub enum OpsMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowTitleMode {
-    /// Solo "Naygo" (default histórico).
-    #[default]
+    /// Solo "Naygo" (default hasta la versión 6 de la config).
     AppOnly,
     /// "Naygo — <ruta del panel activo>".
     AppAndPath,
     /// Solo la ruta del panel activo (el nombre de la app se esconde).
     PathOnly,
+    /// "<carpeta del panel activo> — Naygo" (la raíz se muestra como «D:\»). Default desde la
+    /// versión 7: las configs v6 o anteriores con `AppOnly` migran aquí una vez (ver
+    /// `migrate_default_title_mode`).
+    #[default]
+    FolderAndApp,
 }
 
 /// Cómo se muestra el progreso de operaciones.
@@ -208,8 +223,9 @@ pub struct Settings {
     /// Modo de ejecución de operaciones múltiples. `#[serde(default)]` por retro-compat.
     #[serde(default = "default_ops_mode")]
     pub ops_mode: OpsMode,
-    /// Qué muestra el título de la ventana (solo app / app + ruta del panel / solo ruta).
-    /// `#[serde(default)]` por retro-compat (configs viejas sin la clave → solo app).
+    /// Qué muestra el título de la ventana (carpeta + app / solo app / app + ruta del panel /
+    /// solo ruta). `#[serde(default)]` por retro-compat (configs viejas sin la clave → carpeta
+    /// + app, el default actual).
     #[serde(default)]
     pub window_title_mode: WindowTitleMode,
     /// Cómo se muestra el progreso de operaciones. `#[serde(default)]` por retro-compat.
@@ -614,6 +630,19 @@ fn migrate_legacy_hotkey(s: &mut Settings) -> bool {
     false
 }
 
+/// Migra el modo de título del default viejo al nuevo: hasta la versión 6 el default era
+/// `AppOnly` («Naygo») y, como no se distingue de una elección, toda config v6 o anterior con
+/// `AppOnly` pasa a `FolderAndApp` («Documentos — Naygo»). Cualquier otro modo elegido se
+/// respeta. El llamador lo aplica solo a configs de versión ≤ 6: en v7+ `AppOnly` ya es una
+/// elección deliberada. Devuelve `true` si migró.
+fn migrate_default_title_mode(s: &mut Settings) -> bool {
+    if s.window_title_mode == WindowTitleMode::AppOnly {
+        s.window_title_mode = WindowTitleMode::FolderAndApp;
+        return true;
+    }
+    false
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -630,7 +659,7 @@ impl Default for Settings {
             language: default_language(),
             theme: default_theme(),
             ops_mode: OpsMode::Queue,
-            window_title_mode: WindowTitleMode::AppOnly,
+            window_title_mode: WindowTitleMode::FolderAndApp,
             ops_display: OpsDisplay::Panel,
             confirm_trash: false,
             show_op_summary: true,
@@ -806,6 +835,13 @@ fn load_settings_flagged_with_catalog_resolution(
             if s.version <= 2 && migrate_legacy_hotkey(&mut s) {
                 tracing::info!("atajo global migrado de Ctrl+Alt+Q a Ctrl+Alt+Z (Q rompía la @)");
             }
+            // Migración v6 → v7: el default del título pasó de «Naygo» a «Carpeta — Naygo».
+            // Solo hasta v6: en v7+ un `AppOnly` guardado es una elección del usuario.
+            if s.version <= 6 && migrate_default_title_mode(&mut s) {
+                tracing::info!(
+                    "modo de título migrado de solo app a carpeta + app (nuevo default)"
+                );
+            }
             s.version = CONFIG_VERSION;
             // Normalizaciones comunes a toda carga: migra el formato viejo de icon_set y luego
             // coacciona contra el catálogo: un id de pack suelto que ya no existe en disco
@@ -829,7 +865,7 @@ fn load_settings_flagged_with_catalog_resolution(
             }
             if s.preview_rules.is_empty() {
                 s.preview_rules = crate::preview::default_preview_rules();
-            } else if loaded_version < CONFIG_VERSION {
+            } else if loaded_version < PREVIEW_RULES_REVISION {
                 // Las reglas se persisten completas. Por eso una instalación actualizada desde
                 // una versión anterior no recibe automáticamente extensiones incorporadas más
                 // tarde (por ejemplo STL/3MF o SIF): no hay campo ausente para que actúe serde(default).
@@ -1205,6 +1241,31 @@ mod tests {
             .preview_rules
             .iter()
             .any(|rule| rule.ext == "3mf" && rule.enabled));
+    }
+
+    #[test]
+    fn subir_a_v7_no_reagrega_reglas_de_fabrica_borradas_en_v6() {
+        // En v6 las reglas de fábrica ya estaban sembradas: si el usuario borró una (STL), la
+        // subida a v7 (modo de título) no debe devolverla.
+        let dir = tempfile::tempdir().unwrap();
+        let rules: Vec<_> = crate::preview::default_preview_rules()
+            .into_iter()
+            .filter(|rule| rule.ext != "stl")
+            .collect();
+        assert!(!rules.is_empty());
+        let settings = Settings {
+            version: 6,
+            preview_rules: rules.clone(),
+            ..Settings::default()
+        };
+        save_settings(dir.path(), &settings);
+        let loaded = load_settings(dir.path());
+        assert_eq!(loaded.version, CONFIG_VERSION);
+        assert!(
+            !loaded.preview_rules.iter().any(|rule| rule.ext == "stl"),
+            "la regla borrada sigue borrada"
+        );
+        assert_eq!(loaded.preview_rules, rules);
     }
 
     #[test]
@@ -1967,5 +2028,110 @@ mod tests {
             crate::keymap::Chord::ctrl_alt(crate::keymap::KeyCode::Char('q')),
             "en v3 una elección deliberada de Ctrl+Alt+Q se respeta"
         );
+    }
+
+    #[test]
+    fn default_del_titulo_es_carpeta_y_app() {
+        assert_eq!(
+            Settings::default().window_title_mode,
+            WindowTitleMode::FolderAndApp
+        );
+        // Un settings.json sin la clave cae al default actual.
+        let s: Settings =
+            serde_json::from_str(r#"{"version":7,"bar_position":"Top","icon_only":true}"#).unwrap();
+        assert_eq!(s.window_title_mode, WindowTitleMode::FolderAndApp);
+        // Serializa en snake_case como los demás modos.
+        assert_eq!(
+            serde_json::to_string(&WindowTitleMode::FolderAndApp).unwrap(),
+            r#""folder_and_app""#
+        );
+    }
+
+    /// Settings v6 en disco con el modo de título `mode` y otros ajustes no default, para
+    /// comprobar que la migración solo toca el título.
+    fn write_v6_settings(dir: &Path, mode: WindowTitleMode) {
+        let s = Settings {
+            version: 6,
+            window_title_mode: mode,
+            bar_position: BarPosition::Side,
+            close_to_tray: false,
+            confirm_trash: true,
+            recent_limit: 77,
+            ..Settings::default()
+        };
+        save_settings(dir, &s);
+    }
+
+    #[test]
+    fn migracion_v6_app_only_pasa_a_carpeta_y_app() {
+        let dir = tempfile::tempdir().unwrap();
+        write_v6_settings(dir.path(), WindowTitleMode::AppOnly);
+        let loaded = load_settings(dir.path());
+        assert_eq!(loaded.window_title_mode, WindowTitleMode::FolderAndApp);
+        assert_eq!(loaded.version, CONFIG_VERSION);
+        // El resto de la config del usuario queda intacto.
+        assert_eq!(loaded.bar_position, BarPosition::Side);
+        assert!(
+            !loaded.close_to_tray,
+            "v6 no fuerza close_to_tray (eso era v1)"
+        );
+        assert!(loaded.confirm_trash);
+        assert_eq!(loaded.recent_limit, 77);
+    }
+
+    #[test]
+    fn migracion_v6_respeta_otros_modos_de_titulo() {
+        for mode in [
+            WindowTitleMode::AppAndPath,
+            WindowTitleMode::PathOnly,
+            WindowTitleMode::FolderAndApp,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write_v6_settings(dir.path(), mode);
+            assert_eq!(
+                load_settings(dir.path()).window_title_mode,
+                mode,
+                "{mode:?} elegido en v6 se respeta"
+            );
+        }
+    }
+
+    #[test]
+    fn en_v7_app_only_es_eleccion_y_se_respeta() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Settings {
+            window_title_mode: WindowTitleMode::AppOnly,
+            ..Settings::default()
+        };
+        assert_eq!(s.version, 7);
+        save_settings(dir.path(), &s);
+        let loaded = load_settings(dir.path());
+        assert_eq!(loaded.window_title_mode, WindowTitleMode::AppOnly);
+        // Y una segunda carga (ya re-estampada en v7) tampoco la toca.
+        save_settings(dir.path(), &loaded);
+        assert_eq!(
+            load_settings(dir.path()).window_title_mode,
+            WindowTitleMode::AppOnly
+        );
+    }
+
+    #[test]
+    fn migracion_v6_conserva_la_disposicion_de_paneles() {
+        // Una instalación v6 (settings + workspace) al actualizar: la migración del título no
+        // debe descartar el workspace.json (layout de dos paneles, activo y propósitos).
+        let dir = tempfile::tempdir().unwrap();
+        write_v6_settings(dir.path(), WindowTitleMode::AppOnly);
+        let v6_workspace = r#"{"version":6,"layout":{"root":{"Split":{"dir":"Horizontal","children":[{"Leaf":1},{"Leaf":2}],"weights":[0.4,0.6]}}},"active":2,"files":[],"purposes":[[1,"Files"],[2,"Files"]]}"#;
+        std::fs::write(dir.path().join("workspace.json"), v6_workspace).unwrap();
+        let settings = load_settings(dir.path());
+        assert_eq!(settings.window_title_mode, WindowTitleMode::FolderAndApp);
+        let ws = load_workspace(dir.path()).expect("el workspace v6 sigue cargando");
+        assert_eq!(ws.version, 6);
+        assert_eq!(
+            ws.layout.pane_ids(),
+            vec![crate::workspace::PaneId(1), crate::workspace::PaneId(2)]
+        );
+        assert_eq!(ws.active, Some(crate::workspace::PaneId(2)));
+        assert_eq!(ws.purposes.len(), 2);
     }
 }

@@ -191,8 +191,9 @@ impl WorkspaceCtrl {
             .unwrap_or_default()
     }
 
-    /// Segmentos clicables (breadcrumbs) de la carpeta del panel `id`: (etiqueta, ruta).
-    pub fn path_segments_of(&self, id: PaneId) -> Vec<(String, String)> {
+    /// Segmentos clicables (breadcrumbs) de la carpeta del panel `id`: (etiqueta, ruta, ¿es
+    /// raíz?). La raíz son los primeros: «C:», o «servidor» y «recurso» en una ruta de red.
+    pub fn path_segments_of(&self, id: PaneId) -> Vec<(String, String, bool)> {
         let Some(dir) = self
             .ws
             .pane(id)
@@ -201,9 +202,13 @@ impl WorkspaceCtrl {
         else {
             return Vec::new();
         };
-        naygo_core::path_segments::split_segments(&dir)
+        let split = naygo_core::path_segments::split_segments(&dir);
+        let root_len = split.root_len();
+        split
+            .segments
             .into_iter()
-            .map(|(label, path)| (label, path.display().to_string()))
+            .enumerate()
+            .map(|(i, (label, path))| (label, path.display().to_string(), i < root_len))
             .collect()
     }
 

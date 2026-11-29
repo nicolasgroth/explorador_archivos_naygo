@@ -115,6 +115,25 @@ fn format_destination_for_confirmation(path: &std::path::Path) -> String {
 
 /// Período del tick mientras hay trabajo.
 const TICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
+/// Cuánto duerme el tick cuando solo queda apagar íconos de «nuevo»: hasta el próximo
+/// vencimiento (más un margen), nunca menos que un tick.
+fn expiry_wait(next: Option<std::time::Duration>) -> std::time::Duration {
+    next.map_or(TICK_INTERVAL, |wait| {
+        (wait + FRESH_EXPIRY_MARGIN).max(TICK_INTERVAL)
+    })
+}
+
+/// El vencimiento más cercano entre dos opcionales (`None` = sin vencimiento de ese lado).
+fn earliest(
+    a: Option<std::time::Duration>,
+    b: Option<std::time::Duration>,
+) -> Option<std::time::Duration> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// Margen tras el vencimiento de un resaltado para que el tick lo encuentre ya vencido.
 const FRESH_EXPIRY_MARGIN: std::time::Duration = std::time::Duration::from_millis(10);
 
@@ -170,7 +189,13 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
     // el bloque de `on_wake` (mismo one-shot compartido).
     #[cfg(windows)]
     let geometry_restored = geometry_restored.clone();
+    // Progreso sobre el ícono de la barra de tareas: máquina de estados + `ITaskbarList3`
+    // perezoso. Vive aquí (hilo de UI) y sobrevive a cada re-arranque del timer.
+    let taskbar = Rc::new(RefCell::new(
+        crate::taskbar_progress::TaskbarDriver::default(),
+    ));
     Rc::new(move || {
+        let taskbar = taskbar.clone();
         let start_animation_timer = start_animation_timer.clone();
         let ctrl = ctrl.clone();
         let sync_rows = sync_rows.clone();
@@ -734,7 +759,10 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 sync_rows();
                 sync_layout();
             }
-            if let Some(completion) = ctrl.borrow_mut().pump_eject_drive() {
+            // `let` aparte: en edición 2021 el préstamo del `if let` vive todo el bloque, y el
+            // bloque vuelve a pedir `ctrl` (pánico «already mutably borrowed» al expulsar).
+            let eject_done = ctrl.borrow_mut().pump_eject_drive();
+            if let Some(completion) = eject_done {
                 let mut message = None;
                 if let Some(ui) = ui_weak.upgrade() {
                     let tr = ui.global::<Tr>();
@@ -794,7 +822,7 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             let tree_done = ctrl
                 .borrow_mut()
                 .pump_tree_with_budget(&mut listing_budget, &mut tree_allowance);
-            let preview_window_visible = ui_weak.upgrade().is_some_and(|ui| {
+            let main_window_visible = ui_weak.upgrade().is_some_and(|ui| {
                 #[cfg(windows)]
                 {
                     naygo_hwnd(&ui).is_some_and(naygo_platform::window::content_visible)
@@ -806,7 +834,7 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             });
             let preview_busy = ctrl
                 .borrow_mut()
-                .drive_preview_visible(now, preview_window_visible);
+                .drive_preview_visible(now, main_window_visible);
             let preview_ready = ctrl.borrow_mut().preview.poll().is_some();
             start_animation_timer();
             let _ = preview_ready;
@@ -858,7 +886,10 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             }
             let paste_done = ctrl.borrow_mut().pump_paste_probe();
             let basket_clipboard_done = ctrl.borrow_mut().pump_basket_clipboard();
-            if let Some(error) = ctrl.borrow_mut().take_paste_probe_error() {
+            // En sentencia aparte por el mismo motivo que `clipboard_error` (más abajo): el guard
+            // de `borrow_mut()` del scrutinee vive todo el `if let` y `ctrl.borrow()` paniqueaba.
+            let paste_probe_error = ctrl.borrow_mut().take_paste_probe_error();
+            if let Some(error) = paste_probe_error {
                 crate::logging::log_line(&format!("consulta de destino al pegar falló: {error}"));
                 let message = ctrl.borrow().config.t("ops.plan_failed");
                 if let Some(ui) = ui_weak.upgrade() {
@@ -872,12 +903,23 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             if ops_hidden {
                 sync_layout();
             }
-            if let Some(error) = ctrl.borrow_mut().ops.take_clipboard_error() {
+            // En sentencia aparte: un `if let` sobre `borrow_mut()` mantiene el préstamo durante
+            // todo el cuerpo y el `ctrl.borrow()` del mensaje paniqueaba (ver `plan_error`).
+            let clipboard_error = ctrl.borrow_mut().ops.take_clipboard_error();
+            if let Some(error) = clipboard_error {
                 crate::logging::log_line(&format!("operación de portapapeles falló: {error}"));
                 let message = ctrl.borrow().config.t("ops.plan_failed");
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.invoke_show_toast(format!("{message}: {error}").into());
                 }
+            }
+            // M-7: «Ruta copiada» / «Copiado al portapapeles» solo cuando el SO confirmó.
+            let clipboard_notice = ctrl.borrow_mut().ops.take_clipboard_notice();
+            if let (Some(notice), Some(ui)) = (clipboard_notice, ui_weak.upgrade()) {
+                if notice.status {
+                    ui.set_status(notice.toast.as_str().into());
+                }
+                ui.invoke_show_toast(notice.toast.into());
             }
             let sync_done = ctrl.borrow_mut().pump_sync();
             let text_transform_done = ctrl.borrow_mut().pump_text_transform();
@@ -904,13 +946,16 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             // Un pegado de texto/imagen cuya escritura async falló (disco lleno,
             // permisos, share caído): avisar con toast — antes el error se tragaba y el
             // usuario creía haber pegado.
-            if let Some((_path, err)) = ctrl.borrow_mut().ops.take_paste_error() {
+            // `let` aparte: el bloque vuelve a pedir `ctrl` para el texto del aviso.
+            let paste_error = ctrl.borrow_mut().ops.take_paste_error();
+            if let Some((_path, err)) = paste_error {
                 let base = ctrl.borrow().config.t("paste.error");
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.invoke_show_toast(format!("{base}: {err}").into());
                 }
             }
-            if let Some(err) = ctrl.borrow_mut().take_shell_error() {
+            let shell_error = ctrl.borrow_mut().take_shell_error();
+            if let Some(err) = shell_error {
                 let base = ctrl.borrow().config.t("shell.error");
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.invoke_show_toast(format!("{base}: {err}").into());
@@ -967,11 +1012,25 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             // quedarse al final y vuelven a su orden normal.
             ctrl.borrow_mut()
                 .sync_highlighted_from_watchers(hl_secs, now);
-            let fresh_pending = ctrl.borrow().watchers.any_fresh(hl_secs, now);
+            let fresh_pending = ctrl.borrow().next_new_expiry(hl_secs, now).is_some();
             sync_rows();
             // Re-leer el estado de la metadata DESPUÉS de sync_rows: puede haber lanzado un
             // job nuevo (al enfocar otro archivo). Si sigue leyendo, el timer no debe dormir.
             let meta_done = !ctrl.borrow().meta_loading();
+            // Progreso global en la barra de tareas (el título ya lo puso `sync_rows`). Solo llama
+            // al SO si cambió el porcentaje entero o el estado; sin ops no hace nada.
+            {
+                let (global, failed) = {
+                    let c = ctrl.borrow();
+                    (c.ops.global_progress(), c.ops.failed_op_ids())
+                };
+                let hwnd = ui_weak.upgrade().and_then(|ui| naygo_hwnd(&ui));
+                // `try_borrow_mut`, como el guard de `ctrl`: si una llamada COM re-entrara el
+                // timer (bucle modal), se salta esta vuelta en vez de paniquear.
+                if let Ok(mut taskbar) = taskbar.try_borrow_mut() {
+                    taskbar.drive(&global, &failed, now, hwnd, main_window_visible);
+                }
+            }
             // Persistir la sesión si cambió (agregar/cerrar/navegar paneles). Barato
             // si no cambió. Antes de parar el timer, así el último cambio se guarda.
             ctrl.borrow_mut().maybe_persist_session();
@@ -1019,26 +1078,52 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 && search_done
                 && !deep_changed
                 && !modal_open;
-            if idle && !fresh_pending {
+            // La barra roja de «terminó con fallos» (3 s) puede ser lo único pendiente: el tick
+            // duerme hasta su vencimiento (como los resaltados) y no más allá.
+            let taskbar_wait = taskbar
+                .try_borrow()
+                .ok()
+                .and_then(|taskbar| taskbar.wake_after(std::time::Instant::now()));
+            if idle && !fresh_pending && taskbar_wait.is_none() {
                 timer2.stop();
             } else if idle {
-                // Solo queda apagar resaltados: en vez de seguir a 30 ms los segundos que
-                // dura, el tick duerme hasta el próximo vencimiento (la firma de filas ya no
-                // cambia entre medio). Cualquier `start_timer` (entrada, watcher, worker)
-                // vuelve a 30 ms porque re-arranca el timer.
-                let wait = ctrl
+                // Solo queda apagar resaltados o la barra roja: en vez de seguir a 30 ms los
+                // segundos que duran, el tick duerme hasta el próximo vencimiento (la firma de
+                // filas ya no cambia entre medio). Cualquier `start_timer` (entrada, watcher,
+                // worker) vuelve a 30 ms porque re-arranca el timer.
+                let highlight = ctrl
                     .borrow()
-                    .watchers
-                    .next_fresh_expiry(hl_secs, std::time::Instant::now())
-                    .map_or(TICK_INTERVAL, |wait| {
-                        (wait + FRESH_EXPIRY_MARGIN).max(TICK_INTERVAL)
-                    });
-                timer2.set_interval(wait);
+                    .next_new_expiry(hl_secs, std::time::Instant::now());
+                timer2.set_interval(expiry_wait(earliest(highlight, taskbar_wait)));
             } else if timer2.interval() != TICK_INTERVAL {
                 timer2.set_interval(TICK_INTERVAL);
             }
         });
     })
+}
+
+#[cfg(test)]
+mod expiry_wait_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn el_tick_duerme_hasta_el_proximo_vencimiento() {
+        let wait = expiry_wait(Some(Duration::from_secs(290)));
+        assert_eq!(wait, Duration::from_secs(290) + FRESH_EXPIRY_MARGIN);
+        assert!(wait > TICK_INTERVAL * 100, "no despierta cada tick");
+        assert_eq!(expiry_wait(Some(Duration::ZERO)), TICK_INTERVAL);
+        assert_eq!(expiry_wait(None), TICK_INTERVAL);
+    }
+
+    #[test]
+    fn la_barra_roja_y_los_resaltados_comparten_el_proximo_vencimiento() {
+        let s = Duration::from_secs;
+        assert_eq!(earliest(Some(s(290)), Some(s(3))), Some(s(3)));
+        assert_eq!(earliest(None, Some(s(3))), Some(s(3)));
+        assert_eq!(earliest(Some(s(2)), None), Some(s(2)));
+        assert_eq!(earliest(None, None), None);
+    }
 }
 
 #[cfg(test)]

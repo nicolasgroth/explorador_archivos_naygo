@@ -12,6 +12,32 @@ use slint::{ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// Fila del breadcrumb a partir de `WorkspaceCtrl::path_segments_of`. Nace sin medir (ancho 0):
+/// la ficha mide su ancho natural en Slint y lo escribe en la fila.
+pub(crate) fn crumb_seg((label, path, root): (String, String, bool)) -> CrumbSeg {
+    CrumbSeg {
+        label: SharedString::from(label),
+        path: SharedString::from(path),
+        root,
+        width: 0.0,
+    }
+}
+
+/// Modelo del breadcrumb de un panel al reconstruir la estructura (resize, paneles nuevos). Si
+/// la ruta no cambió reutiliza el modelo anterior, que conserva los anchos que las fichas ya
+/// midieron; si no, arma uno nuevo sin medir con `build`. Sin esto, cada tick de un resize
+/// volvía a los anchos 0 y el breadcrumb parpadeaba al estado «sin medir».
+pub(crate) fn crumbs_model(
+    previous: Option<&(SharedString, ModelRc<CrumbSeg>)>,
+    path: &str,
+    build: impl FnOnce() -> Vec<CrumbSeg>,
+) -> ModelRc<CrumbSeg> {
+    match previous {
+        Some((previous_path, model)) if previous_path.as_str() == path => model.clone(),
+        _ => ModelRc::from(Rc::new(VecModel::from(build()))),
+    }
+}
+
 /// Publica una sesión de rename en el orden correcto y fuerza a recrear el `LineEdit`.
 /// Cerrar primero invalida el editor anterior; su callback tardío lleva otra sesión y el
 /// controlador lo ignora. Los offsets ya vienen expresados en bytes UTF-8 para Slint.
@@ -271,6 +297,7 @@ pub(crate) fn build_settings_vm(c: &config_ctrl::ConfigCtrl) -> SettingsVm {
             naygo_core::WindowTitleMode::AppOnly => 0,
             naygo_core::WindowTitleMode::AppAndPath => 1,
             naygo_core::WindowTitleMode::PathOnly => 2,
+            naygo_core::WindowTitleMode::FolderAndApp => 3,
         },
         confirm_trash: s.confirm_trash,
         confirm_drop_between_panes: s.confirm_drop_between_panes,
@@ -525,6 +552,7 @@ pub(crate) fn to_column_vm(c: bridge::ColumnInfo) -> ColumnVm {
         align_right: c.align_right,
         sort_dir: c.sort_dir,
         has_filter: c.has_filter,
+        x: c.x,
     }
 }
 
@@ -569,8 +597,31 @@ pub(crate) fn to_op_dialog_vm(d: ops_ctrl::OpDialogVmData) -> OpDialogVm {
     }
 }
 
-pub(crate) fn to_op_row_vm(r: ops_ctrl::OpRowData) -> OpRowVm {
+/// «Archivo N de M» de la tarjeta en curso. `template` es la cadena traducida con `{n}` y
+/// `{total}`; N ya viene calculado (`ops_ctrl::file_position_n`). Vacío si la op no conoce su
+/// total de archivos (p. ej. aún no llegó el primer progreso).
+pub(crate) fn file_position_text(template: &str, n: i32, files_total: i32) -> String {
+    if files_total <= 0 || n <= 0 {
+        return String::new();
+    }
+    template
+        .replace("{n}", &n.to_string())
+        .replace("{total}", &files_total.to_string())
+}
+
+pub(crate) fn to_op_row_vm(r: ops_ctrl::OpRowData, file_position_template: &str) -> OpRowVm {
+    let finished =
+        |i: usize| SharedString::from(r.recent_finished.get(i).map_or("", String::as_str));
     OpRowVm {
+        file_position: if r.kind == 0 {
+            file_position_text(file_position_template, r.file_position_n, r.files_total).into()
+        } else {
+            SharedString::new()
+        },
+        current_folder: SharedString::from(r.current_folder.as_str()),
+        finished_1: finished(0),
+        finished_2: finished(1),
+        finished_3: finished(2),
         has_errors: r.has_errors,
         index: r.index,
         label: SharedString::from(r.label.as_str()),
@@ -892,6 +943,42 @@ mod tests {
     use naygo_core::palette::{Command, CommandCategory, CommandMatch, CommandPayload};
     use std::path::PathBuf;
 
+    #[test]
+    fn crumbs_model_reutiliza_los_anchos_si_la_ruta_no_cambio() {
+        use slint::Model;
+        let measured = ModelRc::from(Rc::new(VecModel::from(vec![
+            CrumbSeg {
+                label: "C:".into(),
+                path: "C:\\".into(),
+                root: true,
+                width: 41.0,
+            },
+            CrumbSeg {
+                label: "Datos".into(),
+                path: "C:\\Datos".into(),
+                root: false,
+                width: 52.0,
+            },
+        ])));
+        let previous = (SharedString::from("C:\\Datos"), measured.clone());
+        let fresh = || {
+            vec![
+                crumb_seg(("C:".into(), "C:\\".into(), true)),
+                crumb_seg(("Datos".into(), "C:\\Datos".into(), false)),
+            ]
+        };
+        // Misma ruta (p. ej. un resize): el mismo modelo, con los anchos medidos intactos.
+        let kept = crumbs_model(Some(&previous), "C:\\Datos", fresh);
+        let widths: Vec<f32> = kept.iter().map(|s| s.width).collect();
+        assert_eq!(widths, vec![41.0, 52.0]);
+        // Otra ruta: modelo nuevo, sin medir.
+        let rebuilt = crumbs_model(Some(&previous), "C:\\Otra", fresh);
+        assert!(rebuilt.iter().all(|s| s.width == 0.0));
+        // Panel nuevo (sin modelo previo): también sin medir.
+        let new_pane = crumbs_model(None, "C:\\Datos", fresh);
+        assert!(new_pane.iter().all(|s| s.width == 0.0));
+    }
+
     fn detail_texts() -> OpDetailTexts {
         OpDetailTexts {
             trash_unconfirmed: "T-UNCONFIRMED".into(),
@@ -1044,5 +1131,13 @@ mod tests {
         assert_eq!(indices, vec![0]);
         assert_eq!(rows[0].label.as_str(), "Informe.pdf");
         assert_eq!(rows[0].shortcut.as_str(), "");
+    }
+
+    #[test]
+    fn posicion_de_archivo_cuenta_el_actual_y_no_pasa_del_total() {
+        let tpl = "Archivo {n} de {total}";
+        assert_eq!(file_position_text(tpl, 38, 120), "Archivo 38 de 120");
+        assert_eq!(file_position_text(tpl, 120, 120), "Archivo 120 de 120");
+        assert_eq!(file_position_text(tpl, 0, 0), "");
     }
 }

@@ -73,7 +73,6 @@ where
     tr.set_points_invalid(c.t("points.invalid").into());
     tr.set_points_exported(c.t("points.exported").into());
     tr.set_points_recycled(c.t("points.recycled").into());
-    tr.set_pane_maximize(c.t("action.maximize_pane").into());
     tr.set_edit_path(c.t("action.edit_path").into());
     // Tooltip de un botón de la toolbar CON atajo: concatena el texto base i18n con el atajo REAL
     // configurado en el keymap (formato legible, p. ej. "Atrás (Alt+←)"). Si el usuario cambió el
@@ -88,6 +87,8 @@ where
             format!("{base} ({chord})").into()
         }
     };
+    // Encabezado de panel: maximizar muestra el atajo real de ToggleMaximizePane.
+    tr.set_pane_maximize(tip("action.maximize_pane", Action::ToggleMaximizePane));
     // Barra de herramientas.
     tr.set_edit_path_tip(tip("action.edit_path", Action::EditPath));
     tr.set_toolbar_up(c.t("slint.toolbar.up").into());
@@ -109,6 +110,9 @@ where
     tr.set_pathbar_fav_tip(c.t("slint.pathbar.fav_tip").into());
     tr.set_pathbar_copy_tip(c.t("slint.pathbar.copy_tip").into());
     tr.set_pathbar_copied(c.t("slint.pathbar.copied").into());
+    tr.set_copied_clipboard(c.t("slint.copied_clipboard").into());
+    tr.set_pathbar_ancestors_tip(c.t("slint.pathbar.ancestors_tip").into());
+    tr.set_pathbar_more_tip(c.t("slint.pathbar.more_tip").into());
     tr.set_drive_eject_tip(c.t("slint.drive.eject_tip").into());
     tr.set_drive_eject(c.t("slint.drive.eject").into());
     tr.set_toolbar_refresh_drives(tip("slint.toolbar.refresh_drives", Action::RefreshDrives));
@@ -280,6 +284,9 @@ where
     tr.set_ops_peak(c.t("ops.peak").into());
     tr.set_ops_elapsed(c.t("ops.elapsed").into());
     tr.set_ops_remaining(c.t("ops.remaining").into());
+    tr.set_ops_finished_recent(c.t("ops.finished_recent").into());
+    tr.set_ops_history_fold(c.t("ops.history_fold").into());
+    tr.set_ops_history_unfold(c.t("ops.history_unfold").into());
     tr.set_ops_waiting(c.t("ops.waiting").into());
     tr.set_ops_calculating(c.t("ops.calculating").into());
     tr.set_ops_verb_copy(c.t("ops.verb_copy").into());
@@ -531,7 +538,8 @@ where
     tr.set_split_up(c.t("slint.split.up").into());
     // Otros.
     tr.set_fav_pin(c.t("slint.fav.pin").into());
-    tr.set_drag_move(c.t("slint.drag.move").into());
+    tr.set_pane_drag_tip(c.t("slint.pane.drag_tip").into());
+    tr.set_pane_close_tip(c.t("slint.pane.close_tip").into());
     tr.set_drop_as_tab(c.t("slint.drop.as_tab").into());
     // Ventana de configuración.
     tr.set_cfg_title(c.t("settings.title").into());
@@ -669,6 +677,7 @@ where
     tr.set_cfg_title_app(c.t("slint.cfg.title_app").into());
     tr.set_cfg_title_app_path(c.t("slint.cfg.title_app_path").into());
     tr.set_cfg_title_path(c.t("slint.cfg.title_path").into());
+    tr.set_cfg_title_folder_app(c.t("slint.cfg.title_folder_app").into());
     tr.set_cfg_confirm_trash(c.t("slint.cfg.confirm_trash").into());
     tr.set_cfg_confirm_drop(c.t("slint.cfg.confirm_drop").into());
     tr.set_cfg_confirm_external_drop(c.t("slint.cfg.confirm_external_drop").into());

@@ -336,15 +336,24 @@ impl WorkspaceCtrl {
         None
     }
 
-    /// Copia la ruta de la carpeta del panel `id` al portapapeles (botón 📋).
-    pub fn copy_pane_path(&mut self, id: PaneId) {
-        if let Some(dir) = self
+    /// Copia la ruta de la carpeta del panel `id` al portapapeles (botón 📋). `notice` («Ruta
+    /// copiada») sale solo cuando el SO confirma la escritura; si falla, el tick muestra el error.
+    /// Devuelve si la escritura quedó encolada (hay que despertar el tick para recoger el aviso).
+    pub(crate) fn copy_pane_path(
+        &mut self,
+        id: PaneId,
+        notice: crate::ops_ctrl::ClipboardNotice,
+    ) -> bool {
+        match self
             .ws
             .pane(id)
             .and_then(|p| p.files.as_ref())
             .map(|f| f.current_dir.clone())
         {
-            let _ = self.ops.write_clipboard_text(&dir.display().to_string());
+            Some(dir) => self
+                .ops
+                .write_clipboard_text_with_notice(&dir.display().to_string(), notice),
+            None => false,
         }
     }
 }

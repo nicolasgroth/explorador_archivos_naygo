@@ -21,6 +21,7 @@
 //     conservan su scroll. Inspector/Preview son structs sueltas en el PaneVm.
 // `sync_rows` (barato, en cada tick) actualiza el contenido. `sync_layout` (estructural)
 // reconcilia la lista de paneles y splitters.
+mod breadcrumb_fit;
 mod bridge;
 mod callbacks_config;
 mod callbacks_ctx;
@@ -59,6 +60,7 @@ mod rows_model;
 mod shell_exec;
 mod startup_load;
 mod sync;
+mod taskbar_progress;
 mod theme_apply;
 mod tick;
 mod tray;
@@ -257,6 +259,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let ui = AppWindow::new()?;
+    // Cuántas carpetas caben en el breadcrumb de cada panel (lo decide naygo-core).
+    breadcrumb_fit::install(&ui);
     metrics::init();
     // Título de la ventana limpio: solo "Naygo". El id de build (p. ej. "0.3.0+build.202607021614")
     // se muestra en el Acerca de (vía `set_app_version`) y en el splash de arranque, no en la barra
@@ -1266,25 +1270,44 @@ mod responsive_toolbar_tests {
         ui.set_settings_vm(settings);
         ui.show().unwrap();
 
+        // El umbral sale del contenido (`toolbar-wide-need`), no de una constante: con etiquetas
+        // pide más ancho que solo con íconos, y la barra pasa a compacta un píxel por debajo.
         resize_and_render(&ui, &window, 1600);
+        let labeled = ui.get_toolbar_wide_need().ceil() as u32;
+        assert!(
+            labeled > 600,
+            "the wide toolbar needs real width: {labeled}"
+        );
+        resize_and_render(&ui, &window, labeled);
         assert!(
             !ui.get_toolbar_compact(),
             "wide labeled toolbar stays expanded at {}px (icon_only={})",
             ui.window().size().width,
             ui.get_settings_vm().icon_only
         );
-        resize_and_render(&ui, &window, 1300);
+        resize_and_render(&ui, &window, labeled - 1);
         assert!(ui.get_toolbar_compact(), "narrow labeled toolbar uses More");
+        assert_eq!(
+            ui.get_toolbar_wide_need().ceil() as u32,
+            labeled,
+            "the wide need does not change when the toolbar folds"
+        );
 
         let mut settings = ui.get_settings_vm();
         settings.icon_only = true;
         ui.set_settings_vm(settings);
-        resize_and_render(&ui, &window, 1100);
+        resize_and_render(&ui, &window, labeled - 1);
+        let icons = ui.get_toolbar_wide_need().ceil() as u32;
         assert!(
-            !ui.get_toolbar_compact(),
+            icons < labeled,
             "icon-only toolbar uses its smaller breakpoint"
         );
-        resize_and_render(&ui, &window, 1000);
+        resize_and_render(&ui, &window, icons);
+        assert!(
+            !ui.get_toolbar_compact(),
+            "icon-only breakpoint is inclusive"
+        );
+        resize_and_render(&ui, &window, icons - 1);
         assert!(
             ui.get_toolbar_compact(),
             "very narrow icon-only toolbar uses More"
