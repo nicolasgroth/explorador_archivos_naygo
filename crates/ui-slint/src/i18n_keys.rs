@@ -284,6 +284,9 @@ where
     tr.set_ops_peak(c.t("ops.peak").into());
     tr.set_ops_elapsed(c.t("ops.elapsed").into());
     tr.set_ops_remaining(c.t("ops.remaining").into());
+    tr.set_ops_finished_recent(c.t("ops.finished_recent").into());
+    tr.set_ops_history_fold(c.t("ops.history_fold").into());
+    tr.set_ops_history_unfold(c.t("ops.history_unfold").into());
     tr.set_ops_waiting(c.t("ops.waiting").into());
     tr.set_ops_calculating(c.t("ops.calculating").into());
     tr.set_ops_verb_copy(c.t("ops.verb_copy").into());

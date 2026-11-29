@@ -1783,6 +1783,8 @@ export component AppWindow inherits Window {
                         cancel(i) => { root.op-cancel(i); }
                         cancel-all() => { root.op-cancel-all(); }
                         show-files(i) => { root.op-show-files(i); }
+                        shown-tip: root.hovered-tip;
+                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 22px; root.hovered-tip-y = y; }
                     }
                     if p.purpose == 7: BasketPanel {
                         show-labels: !root.settings-vm.icon-only;

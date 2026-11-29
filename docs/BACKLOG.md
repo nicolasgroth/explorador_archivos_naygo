@@ -73,6 +73,9 @@ Primero lo que nota el usuario:
   fallida esos motivos todavía salen en español aunque la interfaz esté en otro idioma.
 - **Progreso de una operación con un fallo planificado de archivo:** el total de archivos lo
   cuenta pero el contador de hechos nunca lo suma, así que la barra no llega al total.
+- **«Saltar» el archivo en curso.** El botón se ocultó del panel de operaciones (V8) porque
+  `skip_op` es un no-op: el motor no sabe abortar el archivo actual y seguir con el siguiente.
+  Volver a mostrarlo cuando exista una señal "saltar actual" en el motor (análoga a pausar/cancelar).
 - **Reemplazar una carpeta que contiene un enlace o una subcarpeta ilegible** copia todo el árbol
   a la carpeta temporal y después lo descarta (no publica nada, no se pierde nada). Rechazarlo
   antes de copiar se implementó y se revirtió, porque el primer intento tenía tres defectos que

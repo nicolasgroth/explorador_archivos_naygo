@@ -247,9 +247,14 @@ export global Tr {
     in property <string> ops-cancel: "Cancelar";
     in property <string> ops-copied: "Copiado";
     in property <string> ops-speed: "Velocidad";
-    in property <string> ops-peak: "pico";
+    in property <string> ops-peak: "Pico";
     in property <string> ops-elapsed: "Transcurrido";
     in property <string> ops-remaining: "Restante";
+    // Tarjeta en curso compacta (V8): rótulo de la lista corta de terminados y tooltips del
+    // encabezado plegable del historial. «Archivo N de M» se formatea en Rust (ops.file_position).
+    in property <string> ops-finished-recent: "Terminados";
+    in property <string> ops-history-fold: "Plegar historial";
+    in property <string> ops-history-unfold: "Desplegar historial";
     in property <string> ops-waiting: "en espera";
     in property <string> ops-calculating: "Calculando…";
     // Verbos de operación en gerundio (cabecera de las tarjetas del panel de operaciones).

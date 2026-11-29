@@ -396,6 +396,14 @@ export struct OpRowVm {
     known-files: int,
     known-directories: int,
     unknown-entries: int,
+    // Solo en la tarjeta EN CURSO (vacíos en las demás filas):
+    file-position: string,  // «Archivo N de M» ya traducido y formateado; vacío si no hay total
+    current-folder: string, // carpeta del archivo actual relativa a la raíz de la op ("fotos4")
+    // Últimos archivos terminados (más reciente primero). "Terminados", no "copiados": el
+    // resultado por archivo se conoce recién en el resumen final.
+    finished-1: string,
+    finished-2: string,
+    finished-3: string,
 }
 
 // Una fila del popup "Archivos de la operación": ruta relativa + tamaño + estado (PUNTO 3).

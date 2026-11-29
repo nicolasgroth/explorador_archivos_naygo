@@ -24,6 +24,7 @@ mod archive;
 mod batch_delete;
 mod clipboard_io;
 mod delivery;
+mod finished;
 mod resume;
 
 use clipboard_io::{ClipboardIo, ClipboardIoHandle, ClipboardWriteKind, PendingClipboardWrite};
@@ -204,6 +205,9 @@ pub struct ActiveOp {
     /// que su guard RAII limpie los temporales en un worker; durante planificación/cola/conflicto
     /// mantienen los orígenes disponibles.
     pub staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
+    /// Últimos archivos terminados de esta op (se derivan de los cambios de `current` en cada
+    /// `OpProgress`; ver `finished.rs`). Es por op: una operación nueva arranca vacía.
+    pub finished: finished::FinishedFiles,
 }
 
 /// Mapa origen → bytes de un plan (solo archivos; las carpetas no muestran tamaño). Excluye los
@@ -777,6 +781,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
+            finished: Default::default(),
         });
     }
 
@@ -824,6 +829,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
+            finished: Default::default(),
         });
     }
 
@@ -870,6 +876,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
+            finished: Default::default(),
         });
     }
 
@@ -948,6 +955,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
+            finished: Default::default(),
         });
     }
 
@@ -1154,10 +1162,16 @@ impl OpsCtrl {
             let mut finished: Option<OpSummary> = None;
             let mut last_progress: Option<OpProgress> = None;
             let mut new_conflict: Option<ConflictPrompt> = None;
-            if let Some(rx) = self.active_ops[i].rx.as_ref() {
+            let op = &mut self.active_ops[i];
+            if let Some(rx) = op.rx.as_ref() {
                 while let Ok(msg) = rx.try_recv() {
                     match msg {
-                        OpMsg::Progress(p) => last_progress = Some(p),
+                        OpMsg::Progress(p) => {
+                            // Cada `current` (no solo el último del tick) alimenta la lista de
+                            // terminados: en un tick pueden pasar varios archivos chicos.
+                            op.finished.note_current(&p.current, op.request.as_ref());
+                            last_progress = Some(p);
+                        }
                         OpMsg::Conflict(prompt) => new_conflict = Some(prompt),
                         OpMsg::Done(s) | OpMsg::Cancelled(s) => {
                             finished = Some(s);
@@ -1166,7 +1180,7 @@ impl OpsCtrl {
                         OpMsg::Failed(error) => {
                             // Un fallo fatal debe conservar su detalle en el historial. No se
                             // registra origen para reintento: el estado parcial puede ser incierto.
-                            let dest = self.active_ops[i]
+                            let dest = op
                                 .request
                                 .as_ref()
                                 .and_then(|req| req.dest_dir.clone())
@@ -1999,6 +2013,18 @@ impl OpsCtrl {
                     known_files,
                     known_directories,
                     unknown_entries,
+                    // Solo la tarjeta EN CURSO muestra la carpeta del archivo actual y los
+                    // últimos terminados; en las demás filas quedan vacíos.
+                    current_folder: if kind == 0 {
+                        o.finished.current_folder()
+                    } else {
+                        String::new()
+                    },
+                    recent_finished: if kind == 0 {
+                        o.finished.recent_names()
+                    } else {
+                        Vec::new()
+                    },
                 }
             })
             .collect();
@@ -2617,6 +2643,12 @@ pub struct OpRowData {
     pub known_files: i32,
     pub known_directories: i32,
     pub unknown_entries: i32,
+    /// Carpeta del archivo en curso, relativa a la raíz de la op ("fotos\2024"); vacía en la raíz
+    /// o fuera de la tarjeta en curso.
+    pub current_folder: String,
+    /// Últimos archivos terminados (más reciente primero, máx. 3) de la op en curso. "Terminados",
+    /// no "copiados": el resultado por archivo se conoce recién en el resumen final.
+    pub recent_finished: Vec<String>,
 }
 
 /// Convierte el resultado del worker de zip (`ArchiveOpItem` por entrada) en un `OpSummary` para
@@ -3620,6 +3652,7 @@ mod tests {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards: Vec::new(),
+            finished: Default::default(),
         }
     }
 
@@ -3715,6 +3748,67 @@ mod tests {
         assert!(!controller.pump_type_counts());
         let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
         assert_eq!((row.known_files, row.unknown_entries), (1025, 0));
+    }
+
+    /// Progreso de prueba con el `current` dado (el resto de los contadores da igual aquí).
+    fn progress_at(current: &str) -> OpMsg {
+        OpMsg::Progress(OpProgress {
+            bytes_done: 1,
+            bytes_total: 10,
+            files_done: 0,
+            files_total: 4,
+            current: PathBuf::from(current),
+        })
+    }
+
+    #[test]
+    fn running_row_lists_files_finished_when_current_changes() {
+        let mut controller = OpsCtrl::new(std::env::temp_dir());
+        let mut op = fake_active_op(51);
+        let (tx, rx) = std::sync::mpsc::channel();
+        op.rx = Some(rx);
+        op.request = Some(OpRequest {
+            kind: OpKind::Copy,
+            sources: vec![PathBuf::from("src/a.txt"), PathBuf::from("src/fotos")],
+            dest_dir: Some(PathBuf::from("dst")),
+            conflict: ConflictPolicy::Overwrite,
+        });
+        controller.active_ops.push(op);
+        // Varios `current` en un mismo tick: no se pierde ninguno aunque solo el último quede
+        // como progreso. El vaivén destino/origen del mismo archivo no lo da por terminado.
+        for current in ["dst/a.txt", "src/a.txt", "dst/fotos", "dst/fotos/b.jpg"] {
+            tx.send(progress_at(current)).unwrap();
+        }
+        controller.pump_ops();
+        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        assert_eq!(row.kind, 0);
+        assert_eq!(row.recent_finished, vec!["a.txt"]);
+        assert_eq!(row.current_file, "b.jpg");
+        assert_eq!(row.current_folder, "fotos");
+        // Repetir el mismo archivo en el tick siguiente no agrega nada.
+        tx.send(progress_at("src/fotos/b.jpg")).unwrap();
+        tx.send(progress_at("src/fotos/b.jpg")).unwrap();
+        controller.pump_ops();
+        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        assert_eq!(row.recent_finished, vec!["a.txt"]);
+        tx.send(progress_at("dst/fotos/c.jpg")).unwrap();
+        controller.pump_ops();
+        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        assert_eq!(row.recent_finished, vec!["b.jpg", "a.txt"]);
+
+        // Una operación nueva no hereda la lista de la anterior.
+        let mut other = fake_active_op(52);
+        let (other_tx, other_rx) = std::sync::mpsc::channel();
+        other.rx = Some(other_rx);
+        controller.active_ops.push(other);
+        other_tx.send(progress_at("x/primero.bin")).unwrap();
+        controller.pump_ops();
+        let rows = controller.op_rows(naygo_core::format::DateFormat::default());
+        let fresh = rows.iter().find(|row| row.index == 52).unwrap();
+        assert!(fresh.recent_finished.is_empty());
+        assert_eq!(fresh.current_file, "primero.bin");
+        drop(tx);
+        drop(other_tx);
     }
 
     #[test]

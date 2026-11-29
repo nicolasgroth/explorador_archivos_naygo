@@ -596,8 +596,32 @@ pub(crate) fn to_op_dialog_vm(d: ops_ctrl::OpDialogVmData) -> OpDialogVm {
     }
 }
 
-pub(crate) fn to_op_row_vm(r: ops_ctrl::OpRowData) -> OpRowVm {
+/// «Archivo N de M» de la tarjeta en curso. `template` es la cadena traducida con `{n}` y
+/// `{total}`. N es el archivo que se procesa ahora (los ya terminados + 1, sin pasar del total);
+/// vacío si la op no conoce su total de archivos (p. ej. aún no llegó el primer progreso).
+pub(crate) fn file_position_text(template: &str, files_done: i32, files_total: i32) -> String {
+    if files_total <= 0 {
+        return String::new();
+    }
+    let current = (files_done + 1).clamp(1, files_total);
+    template
+        .replace("{n}", &current.to_string())
+        .replace("{total}", &files_total.to_string())
+}
+
+pub(crate) fn to_op_row_vm(r: ops_ctrl::OpRowData, file_position_template: &str) -> OpRowVm {
+    let finished =
+        |i: usize| SharedString::from(r.recent_finished.get(i).map_or("", String::as_str));
     OpRowVm {
+        file_position: if r.kind == 0 {
+            file_position_text(file_position_template, r.files_done, r.files_total).into()
+        } else {
+            SharedString::new()
+        },
+        current_folder: SharedString::from(r.current_folder.as_str()),
+        finished_1: finished(0),
+        finished_2: finished(1),
+        finished_3: finished(2),
         has_errors: r.has_errors,
         index: r.index,
         label: SharedString::from(r.label.as_str()),
@@ -1060,5 +1084,13 @@ mod tests {
         assert_eq!(indices, vec![0]);
         assert_eq!(rows[0].label.as_str(), "Informe.pdf");
         assert_eq!(rows[0].shortcut.as_str(), "");
+    }
+
+    #[test]
+    fn posicion_de_archivo_cuenta_el_actual_y_no_pasa_del_total() {
+        let tpl = "Archivo {n} de {total}";
+        assert_eq!(file_position_text(tpl, 37, 120), "Archivo 38 de 120");
+        assert_eq!(file_position_text(tpl, 120, 120), "Archivo 120 de 120");
+        assert_eq!(file_position_text(tpl, 0, 0), "");
     }
 }
