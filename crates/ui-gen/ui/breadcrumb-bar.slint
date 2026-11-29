@@ -15,7 +15,8 @@ import { Tr } from "i18n.slint";
 // raíz y la carpeta actual.
 export global BreadcrumbFit {
     pure callback visible-tail(/* fichas */ [CrumbSeg], /* ancho disponible */ length,
-        /* separador */ length, /* ficha «…» */ length) -> CrumbFitVm;
+        /* separador */ length, /* ficha «…» */ length,
+        /* ancho mínimo de la raíz */ length) -> CrumbFitVm;
 }
 
 // Disco: caja baja con la tapa en trapecio (mismo dibujo que la propuesta visual).
@@ -56,7 +57,10 @@ export component BreadcrumbBar inherits Rectangle {
     // Ruta de red: «servidor» y «recurso» son dos fichas de raíz.
     property <bool> unc: root.count > 1 && root.segments[0].root && root.segments[1].root;
     // Qué cabe tras la raíz: prioridad raíz > carpeta actual > «…» > demás carpetas finales.
-    property <CrumbFitVm> fit: BreadcrumbFit.visible-tail(root.segments, root.width, root.sep-w, root.dots-w);
+    // `root-min`: hasta dónde puede ceder la raíz (servidor recortado, sin recurso) antes de que se
+    // pierda «…»; con holgura (`roomy`) la raíz no cede y vale su ancho natural.
+    property <CrumbFitVm> fit: BreadcrumbFit.visible-tail(root.segments, root.width, root.sep-w, root.dots-w,
+        root.roomy ? root.root-natural : root.floor0);
     // Primera carpeta final visible. Las fichas de raíz se ven siempre; la actual también.
     property <int> first-visible: root.count - max(1, root.fit.tail);
 
@@ -81,14 +85,19 @@ export component BreadcrumbBar inherits Rectangle {
     // panel de 280 px), último recurso: el recurso de red se pliega del todo (con su «›»), la
     // actual baja a lo que deje el servidor en su mínimo y el servidor no baja de su ícono.
     property <bool> roomy: !root.has-current || root.width - root.sep-w - root.root-floor >= root.cur-floor;
+    // Con «…» en modo apretado (servidor recortado › … › actual) la ficha actual cede su sitio
+    // al «…» y a sus dos separadores.
+    property <length> dots-lead: !root.roomy && root.fit.ellipsis ? root.dots-w + root.sep-w : 0px;
+    // Apretado: el servidor baja a su mínimo y la actual toma lo que sobra hasta su ancho natural;
+    // lo que aún sobre vuelve al servidor (ver `s0`).
     property <length> cur-w: !root.has-current ? 0px
         : (root.roomy
             ? min(root.cur-nat, max(root.width - root.sep-w - root.root-natural,
                 min(root.cur-target, max(root.cur-floor, root.width - root.sep-w - root.root-floor))))
-            : min(root.cur-floor, max(0px, root.width - root.sep-w - root.floor0)));
+            : min(root.cur-nat, max(0px, root.width - root.sep-w - root.dots-lead - root.floor0)));
     // La raíz se queda con el resto: primero se recorta el servidor (o la unidad) hasta su mínimo
     // y después el recurso; el «›» entre ambos se conserva.
-    property <length> root-budget: root.width - (root.has-current ? root.sep-w + root.cur-w : 0px);
+    property <length> root-budget: root.width - (root.has-current ? root.sep-w + root.dots-lead + root.cur-w : 0px);
     property <length> s0-step: max(root.floor0,
         min(root.nat0, root.root-budget - (root.unc ? root.sep-w + root.nat1 : 0px)));
     property <length> s0: root.roomy ? root.s0-step
@@ -135,7 +144,7 @@ export component BreadcrumbBar inherits Rectangle {
                 // puede encogerse con elipsis mientras se mide, sin quitarle sitio a la raíz.
                 property <length> squeezed-w: i == 0 && seg.root ? root.s0
                     : (seg.root ? (root.share-w > 0px ? root.sep-w + root.share-w : 0px)
-                        : (self.is-current ? root.sep-w + root.cur-w : 0px));
+                        : (self.is-current ? self.lead + root.cur-w : 0px));
                 property <length> min-w: root.squeeze ? self.squeezed-w
                     : (self.is-current && !seg.root
                         ? self.lead + min(self.natural, max(0px, root.width - root.root-natural - self.lead))

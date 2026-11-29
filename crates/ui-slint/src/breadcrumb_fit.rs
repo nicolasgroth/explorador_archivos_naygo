@@ -17,6 +17,7 @@ pub fn visible_tail(
     available: f32,
     separator: f32,
     ellipsis: f32,
+    root_min: f32,
 ) -> CrumbFitVm {
     segments.model_tracker().track_row_count_changes();
     let rows: Vec<CrumbSeg> = (0..segments.row_count())
@@ -24,8 +25,9 @@ pub fn visible_tail(
         .collect();
     let widths: Vec<f32> = rows.iter().map(|s| s.width).collect();
     let root_len = rows.iter().take_while(|s| s.root).count();
-    let fit =
-        naygo_core::path_segments::visible_tail(&widths, root_len, available, separator, ellipsis);
+    let fit = naygo_core::path_segments::visible_tail(
+        &widths, root_len, available, separator, ellipsis, root_min,
+    );
     CrumbFitVm {
         tail: i32::try_from(fit.tail).unwrap_or(i32::MAX),
         ellipsis: fit.ellipsis,
@@ -34,8 +36,9 @@ pub fn visible_tail(
 
 /// Liga el respaldo al global `BreadcrumbFit` de la ventana principal.
 pub fn install(ui: &AppWindow) {
-    ui.global::<BreadcrumbFit>()
-        .on_visible_tail(|segments, available, separator, ellipsis| {
-            visible_tail(&segments, available, separator, ellipsis)
-        });
+    ui.global::<BreadcrumbFit>().on_visible_tail(
+        |segments, available, separator, ellipsis, root_min| {
+            visible_tail(&segments, available, separator, ellipsis, root_min)
+        },
+    );
 }

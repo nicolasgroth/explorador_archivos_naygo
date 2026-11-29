@@ -128,6 +128,16 @@ fn breadcrumb_renders_narrow_and_wide_with_long_and_network_paths() {
                     text,
                     &format!("{name}/{theme_id}"),
                 );
+                // A 280 px la ruta larga y la de red conservan «…» entre la raíz y la actual.
+                if name != "verbatim" {
+                    assert_dots_visible(
+                        &pixels,
+                        &narrow_crumbs,
+                        text,
+                        name == "unc",
+                        &format!("{name}/{theme_id}"),
+                    );
+                }
             }
         }
     }
@@ -183,6 +193,46 @@ fn assert_root_and_current_visible(
     assert!(
         current_ink >= 6,
         "{what}: el texto de la carpeta actual debe verse a 280 px ({current_ink} píxeles)"
+    );
+}
+
+/// «…» entre la raíz y la carpeta actual a 280 px. Las fichas van pegadas a la izquierda: «…»
+/// empieza tras la raíz y su «›». En una ruta de red apretada el servidor cede (con elipsis) lo
+/// que no necesitan «…» y la actual, y el recurso se pliega.
+fn assert_dots_visible(
+    pixels: &[slint::Rgb8Pixel],
+    crumbs: &ModelRc<CrumbSeg>,
+    text: slint::Color,
+    unc: bool,
+    what: &str,
+) {
+    use slint::Model;
+    let nat0 = crumbs.row_data(0).unwrap().width;
+    let current = crumbs.row_data(crumbs.row_count() - 1).unwrap().width;
+    let root_w = if unc {
+        // 12 px de separador, 20 px de «…», otro separador y la actual a su ancho natural.
+        nat0.min(NARROW_CRUMBS_W - 12.0 - 32.0 - current)
+    } else {
+        nat0
+    };
+    let dots_x = NARROW_CRUMBS_X + root_w + 12.0;
+    // Los puntos de «…» son finos y el suavizado no llega al color de texto: se cuentan los
+    // píxeles que se apartan claramente del fondo de la ficha (muestra a 3 px sobre el texto).
+    let _ = text;
+    let (x0, x1) = ((dots_x + 5.0) as usize, (dots_x + 15.0) as usize);
+    let ink = (68..80)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let (p, bg) = (pixels[y * W + x], pixels[66 * W + x]);
+            u32::from(p.r.abs_diff(bg.r))
+                + u32::from(p.g.abs_diff(bg.g))
+                + u32::from(p.b.abs_diff(bg.b))
+                > 100
+        })
+        .count();
+    assert!(
+        ink >= 3,
+        "{what}: «…» debe verse entre la raíz y la actual a 280 px ({ink} píxeles de texto)"
     );
 }
 
@@ -298,6 +348,20 @@ fn fold_menu(
     render(window);
     click(window, MORE_X, BAR_Y);
     save(&out.join("after-larga-menu-mas-280.png"), &render(window));
+    // Esc cierra el menú sin ejecutar nada: la entrada «Refrescar» ya no recibe el clic.
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: slint::platform::Key::Escape.into(),
+    });
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: slint::platform::Key::Escape.into(),
+    });
+    render(window);
+    click(window, MORE_MENU_X, MORE_REFRESH_Y);
+    assert!(
+        refreshes.borrow().is_empty(),
+        "Esc debe cerrar el menú «⋯» antes de elegir"
+    );
+    click(window, MORE_X, BAR_Y);
     click(window, MORE_MENU_X, MORE_REFRESH_Y);
     assert_eq!(*refreshes.borrow(), vec![0], "«Refrescar» del menú «⋯»");
     click(window, MORE_X, BAR_Y);
