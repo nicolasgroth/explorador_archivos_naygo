@@ -23,6 +23,8 @@ export component PropRow inherits HorizontalLayout {
     callback hover-tip(string, string, length, length);
     // Máximo de líneas al expandir.
     in property <int> max-lines: 6;
+    // El panel lo incrementa tras borrar su tooltip: la fila que siga bajo el mouse lo republica.
+    in property <int> tip-epoch: 0;
     // ¿Está expandido? Lo cambia el clic y se reinicia al cambiar el valor.
     in-out property <bool> expanded: false;
     // ¿El valor no cabe en una línea con el ancho actual?
@@ -47,6 +49,7 @@ export component PropRow inherits HorizontalLayout {
     changed expanded => { root.refresh-tip(); }
     changed truncated => { root.refresh-tip(); }
     changed value => { root.expanded = false; root.refresh-tip(); }
+    changed tip-epoch => { root.refresh-tip(); }
 
     // Etiqueta + los 8 px de separación: una sola área para que el hover no se corte al cruzar.
     Rectangle {
@@ -129,6 +132,7 @@ export component InspectorPanel inherits Rectangle {
     // Dueño y texto del último tooltip publicado por una fila de este panel.
     property <string> tip-owner;
     property <string> tip-text;
+    property <int> tip-epoch: 0;
     // Estado de expansión de la fila «Ruta» (la publica la propia fila; sirve a las pruebas).
     in-out property <bool> path-expanded: false;
     // Arbitraje: publicar siempre; borrar solo si lo mostrado sigue siendo de ESA fila (nunca borra
@@ -144,14 +148,22 @@ export component InspectorPanel inherits Rectangle {
             root.hover-tip("", 0px, 0px);
         }
     }
-    // Si el panel queda sin ítem las filas desaparecen sin avisar: se borra el tooltip que fuera suyo.
-    changed info => {
-        if !root.info.present && root.tip-owner != "" && root.shown-tip == root.tip-text {
+    // Borra el tooltip si (y solo si) lo mostrado es el que publicó una fila de este panel.
+    function clear-own-tip() {
+        if root.tip-owner != "" && root.shown-tip == root.tip-text {
             root.tip-owner = "";
             root.tip-text = "";
             root.hover-tip("", 0px, 0px);
         }
     }
+    // Borra el tooltip propio y avisa a las filas vivas para que republiquen el que corresponda.
+    function reset-tip() {
+        root.clear-own-tip();
+        root.tip-epoch += 1;
+    }
+    // Al cambiar el ítem las filas se recrean o desaparecen (meta, tamaño, «Leyendo…») sin avisar:
+    // se borra el tooltip propio; la fila que siga bajo el mouse lo vuelve a publicar al refrescar.
+    changed info => { root.reset-tip(); }
     background: Theme.active-panel-bg;
     border-width: 1px;
     border-color: root.active ? Theme.active-pane-border : Theme.divider;
@@ -174,12 +186,14 @@ export component InspectorPanel inherits Rectangle {
         if root.info.present: Flickable {
           vertical-stretch: 1;
           viewport-height: info-rows.preferred-height;
+          // Al desplazar, el tooltip quedaría anclado a la posición vieja.
+          changed viewport-y => { root.reset-tip(); }
           info-rows := VerticalLayout {
             spacing: 2px;
             width: parent.width;
-            PropRow { label: Tr.inspector-name; value: root.info.name; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
-            PropRow { label: Tr.inspector-kind; value: root.info.kind; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
-            if !root.info.is-dir: PropRow { label: Tr.inspector-size; value: root.info.size; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
+            PropRow { label: Tr.inspector-name; value: root.info.name; tip-epoch: root.tip-epoch; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
+            PropRow { label: Tr.inspector-kind; value: root.info.kind; tip-epoch: root.tip-epoch; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
+            if !root.info.is-dir: PropRow { label: Tr.inspector-size; value: root.info.size; tip-epoch: root.tip-epoch; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
             if root.info.is-dir: HorizontalLayout {
                 spacing: 8px;
                 padding: 2px;
@@ -218,9 +232,9 @@ export component InspectorPanel inherits Rectangle {
                     calc-touch := TouchArea { clicked => { root.calc-size(); } }
                 }
             }
-            PropRow { label: Tr.inspector-modified; value: root.info.modified; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
-            PropRow { label: Tr.inspector-created; value: root.info.created; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
-            PropRow { label: Tr.inspector-path; value: root.info.path; changed expanded => { root.path-expanded = self.expanded; } activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
+            PropRow { label: Tr.inspector-modified; value: root.info.modified; tip-epoch: root.tip-epoch; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
+            PropRow { label: Tr.inspector-created; value: root.info.created; tip-epoch: root.tip-epoch; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
+            PropRow { label: Tr.inspector-path; value: root.info.path; changed expanded => { root.path-expanded = self.expanded; } tip-epoch: root.tip-epoch; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
             // Metadata extra por tipo (imagen: dimensiones; exe/dll: versión). La lee un worker
             // async; mientras tanto se muestra "Leyendo…". Vacío para carpetas o tipos sin dato.
             if root.info.meta-loading: Text {
@@ -228,7 +242,7 @@ export component InspectorPanel inherits Rectangle {
                 color: Theme.text-dim;
                 font-size: 11px;
             }
-            for field in root.info.meta: PropRow { label: field.label; value: field.value; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
+            for field in root.info.meta: PropRow { label: field.label; value: field.value; tip-epoch: root.tip-epoch; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(o, t, x, y) => { root.row-tip(o, t, x, y); } }
             // Acciones explícitas de Zone.Identifier. Solo aparecen cuando el worker ya entregó
             // datos de procedencia; desbloquear pide confirmación al handler antes de escribir ADS.
             if root.info.has-provenance && !root.info.is-dir: HorizontalLayout {

@@ -22,7 +22,7 @@ slint::slint! {
     import { Theme } from "../../ui-gen/ui/theme.slint";
     export { Theme }
     export { Tr } from "../../ui-gen/ui/i18n.slint";
-    export { InspectorVm } from "../../ui-gen/ui/types.slint";
+    export { InspectorVm, MetaFieldVm } from "../../ui-gen/ui/types.slint";
     export component ValuesProbe inherits Window {
         width: 380px; height: 330px;
         background: Theme.panel-bg;
@@ -367,6 +367,46 @@ fn inspector_values_expand_tooltip_and_copy() {
         let _ = render(&window);
         advance(10);
         assert_eq!(ui.get_tip().as_str(), "", "la fila borra su propio tooltip");
+
+        // Fila de metadata (recreada al cambiar de ítem) bajo el mouse: su tooltip no queda huérfano.
+        let meta_value =
+            "Versión de producto 12.34.56.7890 con descripción larguísima del archivo de prueba";
+        let mut with_meta = info.clone();
+        with_meta.meta = slint::ModelRc::new(slint::VecModel::from(vec![MetaFieldVm {
+            label: "Meta".into(),
+            value: meta_value.into(),
+        }]));
+        ui.set_info(with_meta);
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+        hover(5.0, 320.0);
+        hover(VALUE_X, RUTA_Y + 20.0);
+        advance(10);
+        let _ = render(&window);
+        assert_eq!(ui.get_tip().as_str(), meta_value, "tooltip de la fila meta");
+        let mut next = info.clone();
+        next.meta = slint::ModelRc::new(slint::VecModel::from(vec![MetaFieldVm {
+            label: "Meta".into(),
+            value:
+                "Otro valor de metadata igualmente largo que no cabe en una sola línea del panel"
+                    .into(),
+        }]));
+        ui.set_info(next);
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+        assert_eq!(
+            ui.get_tip().as_str(),
+            "",
+            "fila meta recreada: sin tooltip huérfano"
+        );
+        ui.set_info(info.clone());
+        advance(10);
+        let _ = render(&window);
+        advance(10);
+        hover(5.0, 320.0);
+        ui.set_tip("".into());
 
         // ---- Overlay nuevo: Espacios multilínea y un tooltip corto de toolbar. ----
         ui.set_tip_x(190.0);
