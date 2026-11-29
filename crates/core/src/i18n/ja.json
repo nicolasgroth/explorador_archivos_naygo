@@ -1276,5 +1276,8 @@
   "ops.failed.link_not_copied": "リンクはコピーされませんでした（リンクはコピー先に再作成されません）: {path}",
   "ops.failed.link_not_moved": "リンクを移動できませんでした。元の場所に残っています: {path}（{reason}）",
   "ops.failed.publish": "コピーをコピー先に保存できませんでした: {reason}",
-  "ops.failed.identity_unknown": "コピー元とコピー先が同じファイルかどうかを確認できませんでした。何も変更していません: {reason}"
+  "ops.failed.identity_unknown": "コピー元とコピー先が同じファイルかどうかを確認できませんでした。何も変更していません: {reason}",
+  "ops.failed.source_kept_cancelled": "新しいツリーはすでにコピー先にありますが、元の場所を削除する前に操作がキャンセルされました。元の場所は保持されています: {path}",
+  "ops.failed.source_kept_incomplete": "新しいツリーはすでにコピー先にありますが、この元の場所を削除できませんでした。保持されています: {path}",
+  "ops.failed.source_kept_journal": "新しいツリーはすでにコピー先にありますが、再開用の記録を保存できませんでした。安全のため元の場所は保持されています: {path}（{reason}）"
 }

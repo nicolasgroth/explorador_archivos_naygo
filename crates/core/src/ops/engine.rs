@@ -267,14 +267,18 @@ pub fn run_plan_with_no_replace_rename(
         };
         // Los pasos dentro de un árbol de reemplazo siempre copian al staging. Un Move retira
         // sus fuentes sólo tras publicar el árbol completo.
-        let step_kind = if staged && matches!(kind, OpKind::Move) {
+        let staged_move = staged && matches!(kind, OpKind::Move);
+        let step_kind = if staged_move {
             OpKind::Copy
         } else {
             kind.clone()
         };
+        // Aunque el paso corra como Copy, pertenece a un Move: sus orígenes se borran al
+        // finalizar el árbol, así que la copia debe quedar en disco antes (corte de luz).
         let (record_path, outcome, bytes_added, counts_as_file) = exec_step(
             step,
             &step_kind,
+            staged_move,
             conflict,
             token,
             tx,
@@ -321,14 +325,7 @@ pub fn run_plan_with_no_replace_rename(
     }
 
     for replacement in &mut replacements {
-        let step_indices: Vec<usize> = plan
-            .steps
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, step)| {
-                super::plan::path_starts_with_ci(&step.to, &replacement.destination).then_some(idx)
-            })
-            .collect();
+        let step_indices = replacement_step_indices(&plan.steps, &replacement.destination);
         let staged_ok = !token.is_cancelled()
             && !step_indices.is_empty()
             && step_indices.iter().all(|idx| {
@@ -368,7 +365,8 @@ pub fn run_plan_with_no_replace_rename(
             continue;
         }
 
-        match publish_tree_replacement(replacement, no_replace_rename) {
+        match publish_tree_replacement(replacement, no_replace_rename, matches!(kind, OpKind::Move))
+        {
             Ok(backup) => {
                 replacement.published = true;
                 let backup_removed = match &backup.backup {
@@ -441,22 +439,29 @@ pub fn run_plan_with_no_replace_rename(
     if all_steps_published {
         // Un crash durante staging reintenta desde cero; sólo avanzamos el journal cuando todos
         // los árboles nuevos ya están publicados y el origen de Move aún está intacto.
-        if let Some(writer) = journal {
-            writer.record(plan.steps.len(), std::time::Instant::now());
-            writer.flush();
-        }
+        // Fail-closed: si el journal no quedó en disco, un crash a media retirada haría que el
+        // retomar volviera a reemplazar los árboles desde orígenes incompletos. Se conservan.
+        let journal_written = match journal {
+            Some(writer) => {
+                writer.record(plan.steps.len(), std::time::Instant::now());
+                writer.try_flush().map_err(|error| error.to_string())
+            }
+            None => Ok(()),
+        };
         if matches!(kind, OpKind::Move) {
             for replacement in &replacements {
-                let step_indices: Vec<usize> = plan
-                    .steps
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(idx, step)| {
-                        super::plan::path_starts_with_ci(&step.to, &replacement.destination)
-                            .then_some(idx)
-                    })
-                    .collect();
-                remove_published_move_sources(
+                let step_indices = replacement_step_indices(&plan.steps, &replacement.destination);
+                if let Err(error) = &journal_written {
+                    mark_kept_published_move_sources(
+                        &plan.steps,
+                        &step_indices,
+                        &step_item_indices,
+                        &mut summary,
+                        &|source| super::source_kept_journal_failure(source, error),
+                    );
+                    continue;
+                }
+                finalize_published_move_replacement(
                     replacement,
                     &plan.steps,
                     &step_indices,
@@ -466,10 +471,140 @@ pub fn run_plan_with_no_replace_rename(
                 );
             }
         }
+    } else if matches!(kind, OpKind::Move) {
+        // Otro ítem de la op falló, se omitió o se canceló. Cada árbol YA publicado se finaliza
+        // por su cuenta: sus propios pasos estaban todos Done antes de publicarlo (staged_ok), y
+        // su destino ya reemplazó al anterior. Si no se puede finalizar, sus orígenes se
+        // conservan y se informa: ningún ítem queda como movido con su origen aún en disco.
+        for replacement in replacements
+            .iter()
+            .filter(|replacement| replacement.published)
+        {
+            let step_indices = replacement_step_indices(&plan.steps, &replacement.destination);
+            if token.is_cancelled() {
+                mark_kept_published_move_sources(
+                    &plan.steps,
+                    &step_indices,
+                    &step_item_indices,
+                    &mut summary,
+                    &super::source_kept_cancelled_failure,
+                );
+                continue;
+            }
+            // Mientras quede un reemplazo sin publicar o un paso sin resolver, retomar tras un
+            // crash reinicia la op desde cero. Antes de borrar orígenes, este árbol sale del
+            // journal: un retomar no debe volver a reemplazarlo con lo que quede de un origen ya
+            // retirado a medias (perdería lo que sólo existe en el árbol publicado).
+            if let Some(writer) = journal.as_deref_mut() {
+                if let Err(error) = writer.retire_published_tree(&replacement.destination) {
+                    let error = error.to_string();
+                    mark_kept_published_move_sources(
+                        &plan.steps,
+                        &step_indices,
+                        &step_item_indices,
+                        &mut summary,
+                        &|source| super::source_kept_journal_failure(source, &error),
+                    );
+                    continue;
+                }
+            }
+            finalize_published_move_replacement(
+                replacement,
+                &plan.steps,
+                &step_indices,
+                &step_item_indices,
+                &mut summary,
+                token,
+            );
+        }
     }
 
     summary.elapsed_secs = start.elapsed().as_secs_f64();
     summary
+}
+
+/// Índices de los pasos del plan que escriben dentro del destino de un reemplazo de árbol.
+fn replacement_step_indices(steps: &[OpStep], destination: &Path) -> Vec<usize> {
+    steps
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, step)| {
+            super::plan::path_starts_with_ci(&step.to, destination).then_some(idx)
+        })
+        .collect()
+}
+
+/// Finaliza un Move cuyo árbol de reemplazo ya se publicó: asegura en disco las carpetas del
+/// árbol publicado, retira los orígenes que siguen iguales a lo publicado y deja como conservado
+/// (no `Done`) cualquier origen que siga en disco, para que el resumen y el deshacer reflejen lo
+/// que pasó de verdad.
+fn finalize_published_move_replacement(
+    replacement: &TreeReplacementStage,
+    steps: &[OpStep],
+    indices: &[usize],
+    item_indices: &[Option<usize>],
+    summary: &mut OpSummary,
+    token: &CancellationToken,
+) {
+    sync_published_tree(replacement, steps, indices);
+    remove_published_move_sources(replacement, steps, indices, item_indices, summary, token);
+    mark_kept_published_move_sources(
+        steps,
+        indices,
+        item_indices,
+        summary,
+        &super::source_kept_incomplete_failure,
+    );
+}
+
+/// Marca como fallido (origen conservado) cada paso `Done` del árbol publicado cuyo origen
+/// sigue en disco. Un Move sólo puede informar `Done` si el origen ya no está: si no, el deshacer
+/// emitiría un `MoveBack` hacia una ruta ocupada y `validate` lo rechazaría. `failure` arma el
+/// fallo estructurado (con código, para la UI traducida) a partir de la ruta del origen.
+fn mark_kept_published_move_sources(
+    steps: &[OpStep],
+    indices: &[usize],
+    item_indices: &[Option<usize>],
+    summary: &mut OpSummary,
+    failure: &dyn Fn(&Path) -> String,
+) {
+    for idx in indices.iter().copied() {
+        let Some(item) = item_indices
+            .get(idx)
+            .and_then(|index| *index)
+            .and_then(|item_idx| summary.items.get_mut(item_idx))
+        else {
+            continue;
+        };
+        if !matches!(item.outcome, OpOutcome::Done) {
+            continue;
+        }
+        let Some(source) = steps[idx].from.as_deref() else {
+            continue;
+        };
+        // Sólo un origen confirmadamente ausente cuenta como movido; ante la duda, se conserva.
+        if matches!(
+            std::fs::symlink_metadata(source),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        ) {
+            continue;
+        }
+        item.outcome = OpOutcome::Failed(failure(source));
+    }
+}
+
+/// Unix: sincroniza cada carpeta del árbol publicado y el padre del destino, para que las
+/// entradas creadas dentro del staging sean durables antes de borrar orígenes. Los archivos ya
+/// se copiaron en modo durable y los renames de publicación de un Move usan
+/// [`NoReplaceRename::rename_noreplace_durable`]. Best-effort, como [`sync_parent_dir`]; no-op
+/// fuera de Unix. En Windows lo cubre el rename de publicación con `MOVEFILE_WRITE_THROUGH`:
+/// las carpetas del staging se crearon antes en el MISMO volumen, y NTFS confirma su journal
+/// en orden, así que al quedar en disco el rename también quedan las entradas previas.
+fn sync_published_tree(replacement: &TreeReplacementStage, steps: &[OpStep], indices: &[usize]) {
+    for idx in indices.iter().copied().filter(|idx| steps[*idx].is_dir) {
+        sync_dir(&steps[idx].to);
+    }
+    sync_parent_dir(&replacement.destination);
 }
 
 /// Localiza los bloques en postorden que mueven una carpeta hacia una subcarpeta de su
@@ -812,10 +947,21 @@ fn apply_replacement_directory_permissions(
 /// atómico de directorios en Windows; entre ambos renames la ruta puede estar ausente. Si falla el
 /// segundo rename, restaura el anterior sin reemplazar otra ruta que haya aparecido en la carrera.
 /// Si la restauración también falla, conserva el respaldo e informa su ubicación.
+///
+/// `durable` (un Move, que luego borra los orígenes): cada rename queda en disco antes de
+/// seguir ([`NoReplaceRename::rename_noreplace_durable`]). Un Copy conserva el rename rápido.
 fn publish_tree_replacement(
     replacement: &mut TreeReplacementStage,
     no_replace_rename: &dyn NoReplaceRename,
+    durable: bool,
 ) -> Result<TreePublication, String> {
+    let rename_noreplace = |from: &Path, to: &Path| {
+        if durable {
+            no_replace_rename.rename_noreplace_durable(from, to)
+        } else {
+            no_replace_rename.rename_noreplace(from, to)
+        }
+    };
     // El marcador identifica el staging como de ESTA transacción. Si desapareció, otro proceso
     // pudo tomar el Replace por interrumpido y descartar (o recrear) el staging: no se publica.
     match marker_matches(&replacement.marker, &replacement.transaction_id) {
@@ -835,24 +981,18 @@ fn publish_tree_replacement(
     let backup = &replacement.backup;
     let had_destination = match std::fs::symlink_metadata(&replacement.destination) {
         Ok(_) => {
-            no_replace_rename
-                .rename_noreplace(&replacement.destination, backup)
-                .map_err(|error| {
-                    format!("no se pudo apartar el destino anterior sin reemplazarlo: {error}")
-                })?;
+            rename_noreplace(&replacement.destination, backup).map_err(|error| {
+                format!("no se pudo apartar el destino anterior sin reemplazarlo: {error}")
+            })?;
             true
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(format!("no se pudo revisar el destino anterior: {error}")),
     };
 
-    if let Err(error) =
-        no_replace_rename.rename_noreplace(&replacement.staging, &replacement.destination)
-    {
+    if let Err(error) = rename_noreplace(&replacement.staging, &replacement.destination) {
         if had_destination {
-            if let Err(restore_error) =
-                no_replace_rename.rename_noreplace(backup, &replacement.destination)
-            {
+            if let Err(restore_error) = rename_noreplace(backup, &replacement.destination) {
                 replacement.preserve_recovery = true;
                 return Err(format!(
                     "no se publicó el árbol nuevo ({error}); no se pudo restaurar el destino anterior ({restore_error}); recuperación pendiente en {}",
@@ -1553,10 +1693,15 @@ struct ProgressCtx {
 
 /// Ejecuta un paso individual. Devuelve `(ruta_registrada, resultado, bytes_sumados,
 /// cuenta_como_archivo)`.
+///
+/// `durable_copy` pide que una copia (`Copy`/`Duplicate`) llegue a disco antes de publicarse:
+/// lo usa el staging de un Move con reemplazo de árbol, cuyos orígenes se borran después. Un
+/// `Move` siempre copia en modo durable en su fallback entre volúmenes.
 #[allow(clippy::too_many_arguments)]
 fn exec_step(
     step: &OpStep,
     kind: &OpKind,
+    durable_copy: bool,
     conflict: ConflictPolicy,
     token: &CancellationToken,
     tx: &Sender<OpMsg>,
@@ -1571,6 +1716,7 @@ fn exec_step(
             conflict,
             token,
             false,
+            durable_copy,
             tx,
             conflict_rx,
             applied_all,
@@ -1581,6 +1727,7 @@ fn exec_step(
             step,
             conflict,
             token,
+            true,
             true,
             tx,
             conflict_rx,
@@ -1732,12 +1879,16 @@ fn resolve_action(
 
 /// Ejecuta un paso de copia (o mover, si `is_move`). Maneja carpetas (crea el dir),
 /// conflictos según la política, y copia archivos por buffers (cancelable).
+///
+/// `durable`: la copia llega a disco antes de publicarse. Lo piden quienes borran el origen
+/// después (un Move entre volúmenes, o el staging de un Move con reemplazo de árbol).
 #[allow(clippy::too_many_arguments)]
 fn exec_copy_step(
     step: &OpStep,
     conflict: ConflictPolicy,
     token: &CancellationToken,
     is_move: bool,
+    durable: bool,
     tx: &Sender<OpMsg>,
     conflict_rx: &Receiver<ConflictDecision>,
     applied_all: &mut Option<ConflictAction>,
@@ -1919,13 +2070,14 @@ fn exec_copy_step(
         }));
     };
 
-    // Un Move entre volúmenes borra el origen justo después de publicar: la copia debe ser
-    // durable (en disco) antes de eso, o un corte de luz perdería ambos lados.
+    // Un Move entre volúmenes borra el origen justo después de publicar (y un Move con
+    // reemplazo de árbol, al finalizar el árbol): la copia debe ser durable (en disco) antes de
+    // eso, o un corte de luz perdería ambos lados.
     match no_replace_rename.copy_and_publish(
         &from,
         &to,
         overwrite_destination,
-        is_move,
+        is_move || durable,
         token,
         &mut on_bytes,
     ) {
@@ -2124,17 +2276,23 @@ fn source_times(metadata: &std::fs::Metadata) -> std::fs::FileTimes {
 }
 
 /// Unix: tras el rename, sincroniza el directorio para que la entrada nueva también sea durable
-/// antes de que un Move borre el origen. Best-effort: algunos filesystems no lo admiten. En
-/// Windows NTFS registra el rename en su journal; no hay equivalente portable vía `std`.
+/// antes de que un Move borre el origen. Best-effort: algunos filesystems no lo admiten. No-op
+/// en Windows: ahí la durabilidad del rename la da `MOVEFILE_WRITE_THROUGH` en `platform`
+/// (publicación de cada copia durable y [`NoReplaceRename::rename_noreplace_durable`]).
 fn sync_parent_dir(to: &Path) {
-    #[cfg(unix)]
     if let Some(parent) = to.parent().filter(|p| !p.as_os_str().is_empty()) {
-        if let Ok(dir) = std::fs::File::open(parent) {
-            let _ = dir.sync_all();
-        }
+        sync_dir(parent);
+    }
+}
+
+/// Unix: fuerza a disco las entradas de la carpeta `dir`. Best-effort; no-op fuera de Unix.
+fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(dir) = std::fs::File::open(dir) {
+        let _ = dir.sync_all();
     }
     #[cfg(not(unix))]
-    let _ = to;
+    let _ = dir;
 }
 
 /// Abstrae la operación de renombrado rápido de Move para mantener Win32 fuera de `core`.
@@ -2142,6 +2300,23 @@ fn sync_parent_dir(to: &Path) {
 /// de `core` queda para consumidores autónomos; en Windows la UI inyecta el adaptador de `platform`.
 pub trait NoReplaceRename: Send + Sync {
     fn rename_noreplace(&self, from: &Path, to: &Path) -> std::io::Result<()>;
+
+    /// Igual que [`rename_noreplace`](Self::rename_noreplace), pero el rename queda en disco
+    /// antes de volver. Lo usa la publicación del árbol de un Move con reemplazo: después se
+    /// borran los orígenes, quizá en otro volumen, y un corte de luz no puede deshacer la
+    /// publicación sin deshacer también ese borrado.
+    ///
+    /// Por defecto: el rename normal + sincronizar en Unix las carpetas que cambiaron
+    /// (best-effort). `platform` lo reemplaza en Windows por `MoveFileExW` con
+    /// `MOVEFILE_WRITE_THROUGH`.
+    fn rename_noreplace_durable(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        self.rename_noreplace(from, to)?;
+        sync_parent_dir(to);
+        if from.parent() != to.parent() {
+            sync_parent_dir(from);
+        }
+        Ok(())
+    }
 
     /// Copia `from` a un temporal junto a `to` y lo publica en `to` solo al terminar.
     ///
@@ -2890,6 +3065,421 @@ mod tests {
                 .count(),
             plan.steps.len()
         );
+    }
+
+    /// Escenario Move + Replace: `folder/` (con `top.txt` y `nested/new.txt`) reemplaza a
+    /// `dest/folder/` (con `old.txt`); además se mueve el archivo suelto `loose.txt`.
+    struct MoveReplaceScenario {
+        dir: tempfile::TempDir,
+        src: PathBuf,
+        loose: PathBuf,
+        dest: PathBuf,
+        dest_root: PathBuf,
+        req: OpRequest,
+    }
+
+    fn move_replace_scenario() -> MoveReplaceScenario {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("folder");
+        fs::create_dir_all(src.join("nested")).unwrap();
+        fs::write(src.join("top.txt"), b"top payload").unwrap();
+        fs::write(src.join("nested/new.txt"), b"new payload").unwrap();
+        let loose = dir.path().join("loose.txt");
+        fs::write(&loose, b"loose payload").unwrap();
+        let dest = dir.path().join("dest");
+        let dest_root = dest.join("folder");
+        fs::create_dir_all(&dest_root).unwrap();
+        fs::write(dest_root.join("old.txt"), b"old tree").unwrap();
+        let mut req = super::super::transfer(true, vec![src.clone(), loose.clone()], dest.clone());
+        // Política fija: ningún test de este escenario debe quedar esperando un modal.
+        req.conflict = ConflictPolicy::Skip;
+        MoveReplaceScenario {
+            dir,
+            src,
+            loose,
+            dest,
+            dest_root,
+            req,
+        }
+    }
+
+    fn plan_with_replace(req: &OpRequest) -> OpPlan {
+        use crate::ops::{apply_folder_decision, folder_conflicts, FolderDecision};
+        let conflicts = folder_conflicts(req);
+        assert_eq!(conflicts.len(), 1, "solo la carpeta choca");
+        let mut plan = plan(req).unwrap();
+        apply_folder_decision(&mut plan, &conflicts[0].dest_root, FolderDecision::Replace);
+        plan
+    }
+
+    /// Un Move sólo puede informar `Done` si su origen ya no está, y el deshacer resultante no
+    /// puede apuntar a un origen ocupado (lo que `validate` rechaza como "destino ocupado").
+    fn assert_move_summary_matches_disk(req: &OpRequest, summary: &OpSummary) {
+        for item in &summary.items {
+            if let (OpOutcome::Done, Some(src)) = (&item.outcome, &item.src) {
+                assert!(
+                    fs::symlink_metadata(src).is_err(),
+                    "ítem informado como movido con su origen aún en disco: {} ({summary:?})",
+                    src.display()
+                );
+            }
+        }
+        let actions = super::super::undo::build_undo(req, summary).unwrap_or_default();
+        for action in &actions {
+            if let super::super::undo::UndoAction::MoveBack { now, back_to } = action {
+                assert!(
+                    now.exists(),
+                    "el deshacer apunta a algo que no está: {now:?}"
+                );
+                assert!(
+                    !back_to.exists(),
+                    "el deshacer devolvería a un origen ocupado: {}",
+                    back_to.display()
+                );
+            }
+        }
+        // `validate` completo. Ojo: hoy rechaza el deshacer por pasos de un Move de CARPETA
+        // completo (el MoveBack de cada hijo exige que su carpeta origen exista, y la carpeta se
+        // devuelve como otro MoveBack): limitación previa de undo, ajena a este cambio. Lo que
+        // este cambio garantiza es que nunca falle por "ocupado" ni por "ya no existe".
+        if let Err(reason) = super::super::undo::validate(&actions) {
+            assert!(
+                reason.starts_with("la carpeta de destino ya no existe"),
+                "el deshacer quedó inconsistente con el disco: {reason}"
+            );
+        }
+    }
+
+    #[test]
+    fn move_replace_sin_journal_escrito_conserva_los_origenes() {
+        // Fail-closed del journal en ambos caminos: (a) otro ítem falló y `retire_published_tree`
+        // no puede escribir; (b) todo se publicó y `try_flush` no puede escribir. En los dos, el
+        // árbol queda publicado pero los orígenes NO se retiran y se informan conservados.
+        use crate::ops::journal::{JournalWriter, OpJournal};
+        for other_item_fails in [true, false] {
+            let MoveReplaceScenario {
+                dir,
+                src,
+                loose,
+                dest_root,
+                mut req,
+                ..
+            } = move_replace_scenario();
+            if !other_item_fails {
+                req.sources = vec![src.clone()];
+            }
+            let plan = plan_with_replace(&req);
+            let cfg = dir.path().join("cfg");
+            let mut writer = JournalWriter::new(
+                &cfg,
+                OpJournal::new("nojr".into(), req.kind.clone(), req.conflict, plan.clone()),
+            );
+            // La carpeta del journal pasa a ser un archivo: toda escritura posterior falla.
+            fs::remove_dir_all(cfg.join("ops-journal")).unwrap();
+            fs::write(cfg.join("ops-journal"), b"bloqueo").unwrap();
+            if other_item_fails {
+                fs::remove_file(&loose).unwrap();
+            }
+
+            let token = CancellationToken::new();
+            let (tx, _rx) = mpsc::channel::<OpMsg>();
+            let (_ctx, crx) = mpsc::channel::<ConflictDecision>();
+            let summary = run_plan(
+                &plan,
+                &req.kind,
+                req.conflict,
+                &token,
+                &tx,
+                &crx,
+                Some(&mut writer),
+            );
+
+            assert_eq!(
+                fs::read(dest_root.join("nested/new.txt")).unwrap(),
+                b"new payload",
+                "el árbol queda publicado (other_item_fails={other_item_fails})"
+            );
+            assert_eq!(
+                fs::read(src.join("nested/new.txt")).unwrap(),
+                b"new payload",
+                "sin journal escrito no se retira el origen (other_item_fails={other_item_fails})"
+            );
+            assert_eq!(fs::read(src.join("top.txt")).unwrap(), b"top payload");
+            let tree_items: Vec<&OpItem> = summary
+                .items
+                .iter()
+                .filter(|item| item.dest.starts_with(&dest_root))
+                .collect();
+            assert_eq!(tree_items.len(), plan_steps_under(&plan, &dest_root));
+            for item in tree_items {
+                let OpOutcome::Failed(detail) = &item.outcome else {
+                    panic!("ítem del árbol sin informar conservado: {item:?}");
+                };
+                assert!(
+                    matches!(
+                        super::super::parse_failure(detail),
+                        Some(super::super::OpFailure::SourceKeptJournal { .. })
+                    ),
+                    "fallo con código traducible: {detail}"
+                );
+            }
+            assert_move_summary_matches_disk(&req, &summary);
+        }
+    }
+
+    fn plan_steps_under(plan: &OpPlan, root: &Path) -> usize {
+        plan.steps
+            .iter()
+            .filter(|step| step.to.starts_with(root))
+            .count()
+    }
+
+    #[test]
+    fn move_replace_copia_el_staging_en_modo_durable() {
+        // El staging de un Move con Replace corre como Copy, pero sus orígenes se borran al
+        // finalizar el árbol: cada copia debe pedirse durable. Un Copy con Replace no la pide.
+        struct RecordDurable(std::sync::Mutex<Vec<bool>>);
+        impl NoReplaceRename for RecordDurable {
+            fn rename_noreplace(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+                NativeNoReplaceRename.rename_noreplace(from, to)
+            }
+            fn copy_and_publish(
+                &self,
+                from: &Path,
+                to: &Path,
+                overwrite: bool,
+                durable: bool,
+                token: &CancellationToken,
+                on_bytes: &mut dyn FnMut(u64),
+            ) -> std::io::Result<bool> {
+                self.0.lock().unwrap().push(durable);
+                NativeNoReplaceRename
+                    .copy_and_publish(from, to, overwrite, durable, token, on_bytes)
+            }
+        }
+
+        for kind_move in [true, false] {
+            let MoveReplaceScenario {
+                dir: _dir,
+                src,
+                dest_root,
+                mut req,
+                ..
+            } = move_replace_scenario();
+            req.sources = vec![src.clone()];
+            if !kind_move {
+                req.kind = OpKind::Copy;
+            }
+            let plan = plan_with_replace(&req);
+            let token = CancellationToken::new();
+            let (tx, _rx) = mpsc::channel::<OpMsg>();
+            let (_ctx, crx) = mpsc::channel::<ConflictDecision>();
+            let copier = RecordDurable(std::sync::Mutex::new(Vec::new()));
+            let summary = run_plan_with_no_replace_rename(
+                &plan,
+                &req.kind,
+                req.conflict,
+                &token,
+                &tx,
+                &crx,
+                None,
+                &copier,
+            );
+
+            assert_eq!(summary.count_failed(), 0, "{summary:?}");
+            assert_eq!(
+                fs::read(dest_root.join("nested/new.txt")).unwrap(),
+                b"new payload"
+            );
+            let flags = copier.0.lock().unwrap().clone();
+            assert_eq!(flags.len(), 2, "una copia por archivo del árbol: {flags:?}");
+            assert!(
+                flags.iter().all(|durable| *durable == kind_move),
+                "Move con Replace pide copias durables y Copy no (kind_move={kind_move}): {flags:?}"
+            );
+            assert_eq!(src.exists(), !kind_move);
+        }
+    }
+
+    #[test]
+    fn move_replace_con_otro_item_fallido_finaliza_el_arbol_publicado() {
+        // El árbol se publica bien pero el archivo suelto falla (su origen desaparece tras
+        // planificar). El árbol publicado debe finalizarse igual: origen retirado, ítems Done
+        // coherentes con el disco y el journal sin ese árbol (retomar no lo re-reemplaza).
+        use crate::ops::journal::{journal_path, resume_plan, JournalWriter, OpJournal};
+        let MoveReplaceScenario {
+            dir,
+            src,
+            loose,
+            dest,
+            dest_root,
+            req,
+        } = move_replace_scenario();
+        let plan = plan_with_replace(&req);
+        let cfg = dir.path().join("cfg");
+        let mut writer = JournalWriter::new(
+            &cfg,
+            OpJournal::new("mvrep".into(), req.kind.clone(), req.conflict, plan.clone()),
+        );
+        fs::remove_file(&loose).unwrap();
+
+        let token = CancellationToken::new();
+        let (tx, _rx) = mpsc::channel::<OpMsg>();
+        let (_ctx, crx) = mpsc::channel::<ConflictDecision>();
+        let summary = run_plan(
+            &plan,
+            &req.kind,
+            req.conflict,
+            &token,
+            &tx,
+            &crx,
+            Some(&mut writer),
+        );
+        writer.flush();
+
+        assert_eq!(
+            summary.count_failed(),
+            1,
+            "solo falla el suelto: {summary:?}"
+        );
+        assert_eq!(
+            fs::read(dest_root.join("nested/new.txt")).unwrap(),
+            b"new payload"
+        );
+        assert_eq!(fs::read(dest_root.join("top.txt")).unwrap(), b"top payload");
+        assert!(!dest_root.join("old.txt").exists());
+        assert!(
+            !src.exists(),
+            "el árbol publicado se finaliza aunque otro ítem de la op falle"
+        );
+        assert!(!dest.join("loose.txt").exists());
+        assert_move_summary_matches_disk(&req, &summary);
+
+        let back: OpJournal =
+            serde_json::from_str(&fs::read_to_string(journal_path(&cfg, "mvrep")).unwrap())
+                .unwrap();
+        assert!(
+            back.plan.pre_delete.is_empty(),
+            "el árbol publicado sale del journal antes de retirar su origen"
+        );
+        assert!(!back
+            .plan
+            .steps
+            .iter()
+            .any(|step| step.to.starts_with(&dest_root)));
+        assert!(
+            back.plan
+                .steps
+                .iter()
+                .any(|step| step.from.as_deref() == Some(loose.as_path())),
+            "el paso fallido sigue pendiente para retomar"
+        );
+        let resume = resume_plan(&back);
+        assert!(resume.plan.pre_delete.is_empty());
+        assert!(!resume
+            .plan
+            .steps
+            .iter()
+            .any(|step| step.to.starts_with(&dest_root)));
+    }
+
+    #[test]
+    fn move_replace_con_otro_item_omitido_finaliza_el_arbol_publicado() {
+        // Variante con el suelto omitido por conflicto (Skip): el árbol publicado se finaliza y
+        // el suelto queda intacto en ambos lados.
+        let MoveReplaceScenario {
+            dir: _dir,
+            src,
+            loose,
+            dest,
+            dest_root,
+            req,
+        } = move_replace_scenario();
+        fs::write(dest.join("loose.txt"), b"existing loose").unwrap();
+        let plan = plan_with_replace(&req);
+
+        let token = CancellationToken::new();
+        let (tx, _rx) = mpsc::channel::<OpMsg>();
+        let (_ctx, crx) = mpsc::channel::<ConflictDecision>();
+        let summary = run_plan(&plan, &req.kind, req.conflict, &token, &tx, &crx, None);
+
+        assert_eq!(summary.count_failed(), 0, "{summary:?}");
+        assert_eq!(summary.count_skipped(), 1, "{summary:?}");
+        assert!(!src.exists(), "el árbol publicado se finaliza");
+        assert_eq!(
+            fs::read(dest_root.join("nested/new.txt")).unwrap(),
+            b"new payload"
+        );
+        assert_eq!(fs::read(&loose).unwrap(), b"loose payload");
+        assert_eq!(fs::read(dest.join("loose.txt")).unwrap(), b"existing loose");
+        assert_move_summary_matches_disk(&req, &summary);
+    }
+
+    #[test]
+    fn move_replace_cancelado_tras_publicar_conserva_el_origen_sin_informarlo_movido() {
+        // La cancelación llega justo después de publicar el árbol: el destino ya tiene el árbol
+        // nuevo, pero el origen no se retira (cancelar nunca borra más). Sus ítems no pueden
+        // quedar como Done, o el deshacer apuntaría a orígenes ocupados.
+        struct CancelAfterPublish {
+            token: CancellationToken,
+            destination: PathBuf,
+        }
+        impl NoReplaceRename for CancelAfterPublish {
+            fn rename_noreplace(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+                NativeNoReplaceRename.rename_noreplace(from, to)?;
+                let publishing_stage = from
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(TREE_STAGE_PREFIX));
+                if to == self.destination && publishing_stage {
+                    self.token.cancel();
+                }
+                Ok(())
+            }
+        }
+
+        let MoveReplaceScenario {
+            dir: _dir,
+            src,
+            dest_root,
+            mut req,
+            ..
+        } = move_replace_scenario();
+        req.sources = vec![src.clone()];
+        let plan = plan_with_replace(&req);
+        let token = CancellationToken::new();
+        let (tx, _rx) = mpsc::channel::<OpMsg>();
+        let (_ctx, crx) = mpsc::channel::<ConflictDecision>();
+        let summary = run_plan_with_no_replace_rename(
+            &plan,
+            &req.kind,
+            req.conflict,
+            &token,
+            &tx,
+            &crx,
+            None,
+            &CancelAfterPublish {
+                token: token.clone(),
+                destination: dest_root.clone(),
+            },
+        );
+
+        assert!(token.is_cancelled());
+        assert_eq!(
+            fs::read(dest_root.join("nested/new.txt")).unwrap(),
+            b"new payload",
+            "el árbol quedó publicado"
+        );
+        assert_eq!(
+            fs::read(src.join("nested/new.txt")).unwrap(),
+            b"new payload"
+        );
+        assert_eq!(fs::read(src.join("top.txt")).unwrap(), b"top payload");
+        assert_eq!(summary.count_done(), 0, "{summary:?}");
+        assert!(
+            summary.count_failed() > 0,
+            "se informa el origen conservado"
+        );
+        assert_move_summary_matches_disk(&req, &summary);
     }
 
     #[test]

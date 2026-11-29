@@ -1276,5 +1276,8 @@
   "ops.failed.link_not_copied": "未复制链接（链接不会在目标位置重新创建）：{path}",
   "ops.failed.link_not_moved": "无法移动链接，它仍保留在源位置：{path}（{reason}）",
   "ops.failed.publish": "无法将副本保存到目标位置：{reason}",
-  "ops.failed.identity_unknown": "无法确认源和目标是否为同一文件，未做任何更改：{reason}"
+  "ops.failed.identity_unknown": "无法确认源和目标是否为同一文件，未做任何更改：{reason}",
+  "ops.failed.source_kept_cancelled": "新的目录树已在目标位置，但在移除源之前操作已取消；源已保留：{path}",
+  "ops.failed.source_kept_incomplete": "新的目录树已在目标位置，但无法移除此源；已保留：{path}",
+  "ops.failed.source_kept_journal": "新的目录树已在目标位置，但无法保存恢复记录；为安全起见已保留源：{path}（{reason}）"
 }

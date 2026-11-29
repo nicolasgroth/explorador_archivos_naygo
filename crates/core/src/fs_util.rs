@@ -11,8 +11,12 @@
 
 use std::path::Path;
 
-/// Escribe `contents` en `path` de forma atómica (tmp + rename). Si la escritura o
-/// el rename fallan, limpia el `.tmp` best-effort y devuelve el error.
+/// Escribe `contents` en `path` de forma atómica (tmp + rename) y DURABLE: el `.tmp` llega a
+/// disco antes del rename, y el rename antes de volver (Unix: fsync de la carpeta; Windows:
+/// `FlushFileBuffers` del archivo final, que confirma también su entrada). Si la escritura o
+/// el rename fallan, limpia el `.tmp` best-effort y devuelve el error. Un error al asegurar el
+/// rename ya hecho también se devuelve: quien llama (p. ej. el journal de ops) decide si es
+/// seguro seguir.
 pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
     if let Some(parent) = path
         .parent()
@@ -26,12 +30,54 @@ pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
     let mut tmp_name = path.as_os_str().to_owned();
     tmp_name.push(".tmp");
     let tmp = std::path::PathBuf::from(tmp_name);
-    let result = std::fs::write(&tmp, contents).and_then(|()| std::fs::rename(&tmp, path));
+    let result = write_synced(&tmp, contents).and_then(|()| std::fs::rename(&tmp, path));
     if result.is_err() {
         // No dejar el .tmp huérfano si el rename no llegó a hacerse (best-effort).
         let _ = std::fs::remove_file(&tmp);
+        return result;
     }
-    result
+    sync_renamed(path)
+}
+
+/// Crea (o trunca) `path`, escribe `contents` y fuerza el contenido a disco.
+fn write_synced(path: &Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()
+}
+
+/// Asegura en disco el rename que dejó `path` en su lugar.
+fn sync_renamed(path: &Path) -> std::io::Result<()> {
+    // Unix: la entrada nueva vive en la carpeta; sincronizarla hace durable el rename.
+    #[cfg(unix)]
+    {
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        match std::fs::File::open(parent)?.sync_all() {
+            // Algunos filesystems no sincronizan carpetas (EINVAL): no hay nada más que hacer.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported
+                ) =>
+            {
+                Ok(())
+            }
+            other => other,
+        }
+    }
+    // Windows: `FlushFileBuffers` exige acceso de escritura; abrir sin truncar no cambia el
+    // contenido. En NTFS confirma el journal del volumen hasta este punto, rename incluido.
+    #[cfg(not(unix))]
+    {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)?
+            .sync_all()
+    }
 }
 
 #[cfg(test)]

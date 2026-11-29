@@ -1276,5 +1276,8 @@
   "ops.failed.link_not_copied": "Verknüpfung nicht kopiert (Verknüpfungen werden am Ziel nicht neu erstellt): {path}",
   "ops.failed.link_not_moved": "Die Verknüpfung konnte nicht verschoben werden; sie ist an der Quelle geblieben: {path} ({reason})",
   "ops.failed.publish": "Die Kopie konnte nicht am Ziel gespeichert werden: {reason}",
-  "ops.failed.identity_unknown": "Es konnte nicht geprüft werden, ob Quelle und Ziel dieselbe Datei sind; es wurde nichts geändert: {reason}"
+  "ops.failed.identity_unknown": "Es konnte nicht geprüft werden, ob Quelle und Ziel dieselbe Datei sind; es wurde nichts geändert: {reason}",
+  "ops.failed.source_kept_cancelled": "Der neue Ordnerbaum ist bereits am Ziel, aber der Vorgang wurde abgebrochen, bevor die Quelle entfernt wurde; die Quelle bleibt erhalten: {path}",
+  "ops.failed.source_kept_incomplete": "Der neue Ordnerbaum ist bereits am Ziel, aber diese Quelle konnte nicht entfernt werden; sie bleibt erhalten: {path}",
+  "ops.failed.source_kept_journal": "Der neue Ordnerbaum ist bereits am Ziel, aber der Wiederaufnahme-Eintrag konnte nicht gespeichert werden; die Quelle bleibt sicherheitshalber erhalten: {path} ({reason})"
 }

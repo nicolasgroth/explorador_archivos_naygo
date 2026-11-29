@@ -1276,5 +1276,8 @@
   "ops.failed.link_not_copied": "Link não copiado (os links não são recriados no destino): {path}",
   "ops.failed.link_not_moved": "Não foi possível mover o link; ele ficou na origem: {path} ({reason})",
   "ops.failed.publish": "Não foi possível salvar a cópia no destino: {reason}",
-  "ops.failed.identity_unknown": "Não foi possível verificar se a origem e o destino são o mesmo arquivo; nada foi alterado: {reason}"
+  "ops.failed.identity_unknown": "Não foi possível verificar se a origem e o destino são o mesmo arquivo; nada foi alterado: {reason}",
+  "ops.failed.source_kept_cancelled": "A nova árvore já está no destino, mas a operação foi cancelada antes de remover a origem; a origem foi mantida: {path}",
+  "ops.failed.source_kept_incomplete": "A nova árvore já está no destino, mas não foi possível remover esta origem; ela foi mantida: {path}",
+  "ops.failed.source_kept_journal": "A nova árvore já está no destino, mas não foi possível salvar o registro de retomada; por segurança, a origem foi mantida: {path} ({reason})"
 }

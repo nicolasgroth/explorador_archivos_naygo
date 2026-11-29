@@ -1276,5 +1276,8 @@
   "ops.failed.link_not_copied": "Collegamento non copiato (i collegamenti non vengono ricreati nella destinazione): {path}",
   "ops.failed.link_not_moved": "Impossibile spostare il collegamento; è rimasto nell'origine: {path} ({reason})",
   "ops.failed.publish": "Impossibile salvare la copia nella destinazione: {reason}",
-  "ops.failed.identity_unknown": "Impossibile verificare se l'origine e la destinazione sono lo stesso file; non è stato modificato nulla: {reason}"
+  "ops.failed.identity_unknown": "Impossibile verificare se l'origine e la destinazione sono lo stesso file; non è stato modificato nulla: {reason}",
+  "ops.failed.source_kept_cancelled": "Il nuovo albero è già nella destinazione, ma l'operazione è stata annullata prima di rimuovere l'origine; l'origine viene conservata: {path}",
+  "ops.failed.source_kept_incomplete": "Il nuovo albero è già nella destinazione, ma non è stato possibile rimuovere questa origine; viene conservata: {path}",
+  "ops.failed.source_kept_journal": "Il nuovo albero è già nella destinazione, ma non è stato possibile salvare il registro di ripresa; per sicurezza l'origine viene conservata: {path} ({reason})"
 }

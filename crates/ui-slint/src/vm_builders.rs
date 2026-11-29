@@ -616,6 +616,12 @@ pub(crate) struct OpDetailTexts {
     pub publish_failed: String,
     /// Plantilla con `{reason}`.
     pub identity_unknown: String,
+    /// Plantilla con `{path}`.
+    pub source_kept_cancelled: String,
+    /// Plantilla con `{path}`.
+    pub source_kept_incomplete: String,
+    /// Plantilla con `{path}` y `{reason}`.
+    pub source_kept_journal: String,
 }
 
 impl OpDetailTexts {
@@ -629,6 +635,9 @@ impl OpDetailTexts {
             link_not_moved: config.t("ops.failed.link_not_moved"),
             publish_failed: config.t("ops.failed.publish"),
             identity_unknown: config.t("ops.failed.identity_unknown"),
+            source_kept_cancelled: config.t("ops.failed.source_kept_cancelled"),
+            source_kept_incomplete: config.t("ops.failed.source_kept_incomplete"),
+            source_kept_journal: config.t("ops.failed.source_kept_journal"),
         }
     }
 
@@ -666,6 +675,16 @@ impl OpDetailTexts {
             Some(OpFailure::IdentityUnknown { reason }) => {
                 self.identity_unknown.replace("{reason}", reason)
             }
+            Some(OpFailure::SourceKeptCancelled { path }) => {
+                self.source_kept_cancelled.replace("{path}", path)
+            }
+            Some(OpFailure::SourceKeptIncomplete { path }) => {
+                self.source_kept_incomplete.replace("{path}", path)
+            }
+            Some(OpFailure::SourceKeptJournal { path, reason }) => self
+                .source_kept_journal
+                .replace("{path}", path)
+                .replace("{reason}", reason),
             None => detail.to_string(),
         }
     }
@@ -883,6 +902,9 @@ mod tests {
             link_not_moved: "T-LINKMOVE {path} {reason}".into(),
             publish_failed: "T-PUBLISH {reason}".into(),
             identity_unknown: "T-IDENTITY {reason}".into(),
+            source_kept_cancelled: "T-KEPT-CANCEL {path}".into(),
+            source_kept_incomplete: "T-KEPT-INCOMPLETE {path}".into(),
+            source_kept_journal: "T-KEPT-JOURNAL {path} {reason}".into(),
         }
     }
 
@@ -946,6 +968,22 @@ mod tests {
             detail_of(&naygo_core::ops::identity_unknown_failure("io")),
             "T-IDENTITY io"
         );
+        let kept = std::path::Path::new("C:\\o\\a.txt");
+        assert_eq!(
+            detail_of(&naygo_core::ops::source_kept_cancelled_failure(kept)),
+            "T-KEPT-CANCEL C:\\o\\a.txt"
+        );
+        assert_eq!(
+            detail_of(&naygo_core::ops::source_kept_incomplete_failure(kept)),
+            "T-KEPT-INCOMPLETE C:\\o\\a.txt"
+        );
+        assert_eq!(
+            detail_of(&naygo_core::ops::source_kept_journal_failure(
+                kept,
+                "disco lleno"
+            )),
+            "T-KEPT-JOURNAL C:\\o\\a.txt disco lleno"
+        );
         // Un texto previo sin código (journal viejo) se muestra sin cambios.
         assert_eq!(
             detail_of("enlace no copiado: C:\\l"),
@@ -973,6 +1011,15 @@ mod tests {
             ("ops.failed.link_not_moved", &texts.link_not_moved),
             ("ops.failed.publish", &texts.publish_failed),
             ("ops.failed.identity_unknown", &texts.identity_unknown),
+            (
+                "ops.failed.source_kept_cancelled",
+                &texts.source_kept_cancelled,
+            ),
+            (
+                "ops.failed.source_kept_incomplete",
+                &texts.source_kept_incomplete,
+            ),
+            ("ops.failed.source_kept_journal", &texts.source_kept_journal),
         ] {
             assert_ne!(text, key, "falta la clave {key}");
         }
