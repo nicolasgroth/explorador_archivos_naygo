@@ -162,16 +162,83 @@ impl JournalWriter {
         self.persist();
     }
 
+    /// Como [`flush`](Self::flush), pero informa si el journal NO quedó escrito en disco. El
+    /// motor lo usa antes de borrar orígenes de Move: sin journal al día, un retomar tras un
+    /// crash podría rehacer trabajo sobre orígenes ya retirados.
+    pub fn try_flush(&mut self) -> std::io::Result<()> {
+        self.try_persist()?;
+        self.last_write = Some(Instant::now());
+        Ok(())
+    }
+
+    /// Saca del journal un reemplazo de árbol (`pre_delete`) ya publicado: su entrada de
+    /// `pre_delete` y todos los pasos que escriben dentro de `target`, con sus huellas. El motor
+    /// lo llama ANTES de retirar los orígenes de ese Move cuando otro ítem de la op quedó sin
+    /// resolver: mientras quede un reemplazo pendiente, `resume_plan` reinicia desde cero, y
+    /// volver a preparar este árbol desde un origen retirado a medias publicaría un árbol
+    /// incompleto encima del completo. Los demás pasos siguen pendientes para retomar.
+    ///
+    /// Persiste en el acto (sin throttle) y, a diferencia de `record`, informa el error: si el
+    /// journal no se pudo escribir, el motor conserva los orígenes en vez de arriesgarlos.
+    pub fn retire_published_tree(&mut self, target: &Path) -> std::io::Result<()> {
+        let journal = &mut self.journal;
+        let retired: Vec<bool> = journal
+            .plan
+            .steps
+            .iter()
+            .map(|step| super::plan::path_starts_with_ci(&step.to, target))
+            .collect();
+        // El cursor cuenta pasos hechos del prefijo: baja tantos como se retiran de ese prefijo.
+        let retired_before_cursor = retired
+            .iter()
+            .take(journal.done_through)
+            .filter(|retired| **retired)
+            .count();
+        let steps = std::mem::take(&mut journal.plan.steps);
+        let fingerprints = std::mem::take(&mut journal.source_fingerprints);
+        for (idx, step) in steps.into_iter().enumerate() {
+            if retired[idx] {
+                continue;
+            }
+            journal.plan.steps.push(step);
+            journal
+                .source_fingerprints
+                .push(fingerprints.get(idx).cloned().flatten());
+        }
+        journal
+            .plan
+            .pre_delete
+            .retain(|path| !super::plan::paths_eq_ci(path, target));
+        journal.plan.total_bytes = journal.plan.steps.iter().map(|step| step.bytes).sum();
+        journal.plan.total_files = journal
+            .plan
+            .steps
+            .iter()
+            .filter(|step| !step.is_dir)
+            .count();
+        journal.done_through = journal
+            .done_through
+            .saturating_sub(retired_before_cursor)
+            .min(journal.plan.steps.len());
+        self.try_persist()?;
+        self.last_write = Some(Instant::now());
+        Ok(())
+    }
+
     fn persist(&self) {
+        // Best-effort: la operación no debe romperse por el journal.
+        let _ = self.try_persist();
+    }
+
+    fn try_persist(&self) -> std::io::Result<()> {
         let path = journal_path(&self.config_dir, &self.journal.id);
         if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            std::fs::create_dir_all(parent)?;
         }
-        if let Ok(txt) = serde_json::to_string(&self.journal) {
-            // Atómico (tmp + rename): el journal ES la recuperación ante crashes;
-            // no puede quedar truncado por un crash a media escritura. Best-effort igual.
-            let _ = crate::fs_util::write_atomic(&path, &txt);
-        }
+        let txt = serde_json::to_string(&self.journal).map_err(std::io::Error::other)?;
+        // Atómico (tmp + rename): el journal ES la recuperación ante crashes;
+        // no puede quedar truncado por un crash a media escritura.
+        crate::fs_util::write_atomic(&path, &txt)
     }
 }
 
@@ -183,18 +250,31 @@ pub struct ResumePlan {
     pub skipped_changed: Vec<PathBuf>,
 }
 
-/// Construye el plan a ejecutar al retomar `journal`: toma los pasos con índice
-/// `>= done_through` (pendientes); revalida la huella de cada origen contra la del
-/// journal. Coincide → el paso entra; difiere o el origen desapareció → va a
-/// `skipped_changed`. Los pasos sin `from` (crear) siempre entran. Recalcula totales.
+/// Construye el plan a ejecutar al retomar `journal`: normalmente toma los pasos con índice
+/// `>= done_through`; los reemplazos de árbol interrumpidos antes de publicar reinician desde la
+/// raíz y conservan su destino transaccional. Revalida cada origen contra su huella. Coincide →
+/// el paso entra; difiere o el origen desapareció → va a `skipped_changed`. Los pasos sin `from`
+/// (crear) siempre entran. Recalcula totales.
 pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
     let mut steps: Vec<OpStep> = Vec::new();
     let mut skipped_changed: Vec<PathBuf> = Vec::new();
     let mut total_bytes = 0u64;
     let mut total_files = 0usize;
 
+    // Un reemplazo transaccional no registra pasos individuales mientras escribe el staging.
+    // Si se interrumpió antes de publicar, se reconstruye el árbol completo desde los orígenes y
+    // se conserva `pre_delete` para volver a staging. Una vez publicado, el writer avanza todos
+    // los pasos antes de retirar fuentes Move, así el retomar no vuelve a reemplazar el destino.
+    let restart_replacement =
+        !journal.plan.pre_delete.is_empty() && journal.done_through < journal.plan.steps.len();
+    let resume_from = if restart_replacement {
+        0
+    } else {
+        journal.done_through
+    };
+
     for (idx, step) in journal.plan.steps.iter().enumerate() {
-        if idx < journal.done_through {
+        if idx < resume_from {
             continue;
         }
         match &step.from {
@@ -225,10 +305,12 @@ pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
             steps,
             total_bytes,
             total_files,
-            // Al retomar NO se re-borra el destino: un Replace ya ocurrió (o no) en la corrida
-            // original; lo parcial que haya quedado se conserva (se sobrescribe archivo a
-            // archivo). Re-ejecutar `remove_dir_all` aquí borraría lo ya copiado.
-            pre_delete: Vec::new(),
+            allow_directory_rename: false,
+            pre_delete: if restart_replacement {
+                journal.plan.pre_delete.clone()
+            } else {
+                Vec::new()
+            },
         },
         skipped_changed,
     }
@@ -250,12 +332,14 @@ mod tests {
             to,
             bytes: 4,
             is_dir: false,
+            planned_failure: None,
         };
         (
             OpPlan {
                 steps: vec![step],
                 total_bytes: 4,
                 total_files: 1,
+                allow_directory_rename: false,
                 pre_delete: Vec::new(),
             },
             src,
@@ -352,6 +436,73 @@ mod tests {
     }
 
     #[test]
+    fn retire_published_tree_saca_el_arbol_y_deja_lo_demas_pendiente() {
+        // Plan con dos reemplazos de árbol (T y U) y un archivo suelto. Al retirar T (ya
+        // publicado), el journal persistido conserva solo U y el suelto, con huellas alineadas,
+        // y el cursor baja por los pasos de T que estaban dentro del prefijo hecho.
+        let dir = tempfile::tempdir().unwrap();
+        let dst = dir.path().join("dst");
+        let mk = |name: &str, to: PathBuf, is_dir: bool| {
+            let from = dir.path().join(name);
+            if is_dir {
+                fs::create_dir_all(&from).unwrap();
+            } else {
+                fs::create_dir_all(from.parent().unwrap()).unwrap();
+                fs::write(&from, name.as_bytes()).unwrap();
+            }
+            OpStep {
+                from: Some(from),
+                to,
+                bytes: if is_dir { 0 } else { name.len() as u64 },
+                is_dir,
+                planned_failure: None,
+            }
+        };
+        let tree_t = dst.join("T");
+        let tree_u = dst.join("U");
+        let plan = OpPlan {
+            steps: vec![
+                mk("T/a.txt", tree_t.join("a.txt"), false),
+                mk("suelto.txt", dst.join("suelto.txt"), false),
+                mk("T", tree_t.clone(), true),
+                mk("U/b.txt", tree_u.join("b.txt"), false),
+                mk("U", tree_u.clone(), true),
+            ],
+            total_bytes: 0,
+            total_files: 3,
+            allow_directory_rename: false,
+            pre_delete: vec![tree_t.clone(), tree_u.clone()],
+        };
+        let mut j = OpJournal::new("rt1".into(), OpKind::Move, ConflictPolicy::Skip, plan);
+        j.done_through = 2;
+        let mut w = JournalWriter::new(dir.path(), j);
+
+        w.retire_published_tree(&tree_t).unwrap();
+
+        let back: OpJournal =
+            serde_json::from_str(&fs::read_to_string(journal_path(dir.path(), "rt1")).unwrap())
+                .unwrap();
+        let targets: Vec<PathBuf> = back.plan.steps.iter().map(|s| s.to.clone()).collect();
+        assert_eq!(
+            targets,
+            vec![dst.join("suelto.txt"), tree_u.join("b.txt"), tree_u.clone()]
+        );
+        assert_eq!(back.plan.pre_delete, vec![tree_u.clone()]);
+        assert_eq!(back.source_fingerprints.len(), 3);
+        assert_eq!(
+            back.source_fingerprints[0].as_ref().unwrap().len,
+            "suelto.txt".len() as u64,
+            "las huellas siguen alineadas con sus pasos"
+        );
+        assert_eq!(back.done_through, 1, "solo T/a.txt estaba antes del cursor");
+        assert_eq!(back.plan.total_files, 2);
+        // Retomar: U sigue reiniciándose como reemplazo; T no vuelve a prepararse.
+        let resume = resume_plan(&back);
+        assert_eq!(resume.plan.pre_delete, vec![tree_u]);
+        assert!(!resume.plan.steps.iter().any(|s| s.to.starts_with(&tree_t)));
+    }
+
+    #[test]
     fn persist_es_atomico_y_no_deja_tmp() {
         // El journal se escribe con tmp + rename: el contenido queda correcto y NO
         // queda .tmp huérfano (un crash a media escritura no puede truncarlo).
@@ -404,6 +555,7 @@ mod tests {
             to: dir.path().join("dst").join(n),
             bytes: b,
             is_dir: false,
+            planned_failure: None,
         };
         for (n, c) in [("a", "aa"), ("b", "bbb"), ("c", "cccc")] {
             fs::write(dir.path().join(n), c.as_bytes()).unwrap();
@@ -412,6 +564,7 @@ mod tests {
             steps: vec![mk("a", 2), mk("b", 3), mk("c", 4)],
             total_bytes: 9,
             total_files: 3,
+            allow_directory_rename: false,
             pre_delete: Vec::new(),
         };
         let mut j = OpJournal::new("p1".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
@@ -424,6 +577,61 @@ mod tests {
     }
 
     #[test]
+    fn resume_plan_reinicia_reemplazo_de_arbol_hasta_publicar() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        fs::create_dir(&source).unwrap();
+        let source_file = source.join("a.txt");
+        fs::write(&source_file, b"payload").unwrap();
+        let destination = dir.path().join("destination");
+        fs::create_dir(&destination).unwrap();
+        let destination_root = destination.join("source");
+        let plan = OpPlan {
+            steps: vec![
+                OpStep {
+                    from: Some(source.clone()),
+                    to: destination_root.clone(),
+                    bytes: 0,
+                    is_dir: true,
+                    planned_failure: None,
+                },
+                OpStep {
+                    from: Some(source_file),
+                    to: destination_root.join("a.txt"),
+                    bytes: 7,
+                    is_dir: false,
+                    planned_failure: None,
+                },
+            ],
+            total_bytes: 7,
+            total_files: 1,
+            allow_directory_rename: false,
+            pre_delete: vec![destination_root.clone()],
+        };
+        let mut journal = OpJournal::new(
+            "replace-tree".into(),
+            OpKind::Copy,
+            ConflictPolicy::Overwrite,
+            plan,
+        );
+        journal.done_through = 1; // old journals may have persisted an intermediate cursor
+
+        let resumed = resume_plan(&journal);
+        assert_eq!(
+            resumed.plan.steps.len(),
+            2,
+            "staging has to start from the root"
+        );
+        assert_eq!(resumed.plan.pre_delete, vec![destination_root.clone()]);
+        assert_eq!(resumed.plan.total_bytes, 7);
+
+        journal.done_through = journal.plan.steps.len(); // publication was journaled
+        let completed = resume_plan(&journal);
+        assert!(completed.plan.steps.is_empty());
+        assert!(completed.plan.pre_delete.is_empty());
+    }
+
+    #[test]
     fn resume_plan_salta_origen_cambiado() {
         let dir = tempfile::tempdir().unwrap();
         let src_b = dir.path().join("b");
@@ -432,6 +640,7 @@ mod tests {
             to: dir.path().join("dst").join(n),
             bytes: b,
             is_dir: false,
+            planned_failure: None,
         };
         fs::write(dir.path().join("a"), b"aa").unwrap();
         fs::write(&src_b, b"bbb").unwrap();
@@ -439,6 +648,7 @@ mod tests {
             steps: vec![mk("a", 2), mk("b", 3)],
             total_bytes: 5,
             total_files: 2,
+            allow_directory_rename: false,
             pre_delete: Vec::new(),
         };
         let j = OpJournal::new("p2".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
@@ -457,12 +667,14 @@ mod tests {
             to: dir.path().join("dst").join("a"),
             bytes: 2,
             is_dir: false,
+            planned_failure: None,
         };
         fs::write(&src, b"aa").unwrap();
         let plan = OpPlan {
             steps: vec![mk],
             total_bytes: 2,
             total_files: 1,
+            allow_directory_rename: false,
             pre_delete: Vec::new(),
         };
         let j = OpJournal::new("p3".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
@@ -480,6 +692,7 @@ mod tests {
             to: dir.path().join("dst").join("sub"),
             bytes: 0,
             is_dir: true,
+            planned_failure: None,
         };
         let src = dir.path().join("a");
         fs::write(&src, b"aa").unwrap();
@@ -488,11 +701,13 @@ mod tests {
             to: dir.path().join("dst").join("sub").join("a"),
             bytes: 2,
             is_dir: false,
+            planned_failure: None,
         };
         let plan = OpPlan {
             steps: vec![dir_step, file_step],
             total_bytes: 2,
             total_files: 1,
+            allow_directory_rename: false,
             pre_delete: Vec::new(),
         };
         let j = OpJournal::new("p4".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
