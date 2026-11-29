@@ -1,5 +1,7 @@
 # Lote visual 0.5.7 — plan de implementación
 
+Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+
 > **Para agentes:** SUB-SKILL REQUERIDA: superpowers:subagent-driven-development. Pasos con casillas (`- [ ]`).
 
 **Objetivo:** aplicar los puntos aprobados de la propuesta visual de la fase 5, con los ajustes que pidió
@@ -48,8 +50,8 @@ Ningún cambio de comportamiento de archivos.
 - Ningún texto visible hardcodeado: claves i18n en los 10 idiomas (`crates/core/src/i18n/*.json`),
   español neutral sin voseo; `python scripts/check_i18n_lang.py <código>` para cada idioma.
 - Cada archivo nuevo lleva el header Naygo + SPDX. Sin dependencias nuevas.
-- Nunca lanzar, detener ni enviar entrada al Naygo instalado del autor
-  (`C:\Users\ngrot\AppData\Local\Programs\Naygo\naygo.exe`). Instancias de prueba: copia del exe en
+- Nunca lanzar, detener ni enviar entrada al Naygo instalado del autor (el de su carpeta de
+  programas de usuario). Instancias de prueba: copia del exe en
   `target/bench-runtime/<carpeta>/` con `NAYGO_DEBUG_MULTI_INSTANCE=1`.
 - **Evidencia visual obligatoria** en cada tarea que cambie la interfaz: un render headless del antes
   y del después (el patrón de `crates/ui-slint/tests/theme_render.rs` / `aux_panel_render.rs`) guardado
