@@ -991,6 +991,7 @@
   "slint.pathbar.copy_tip": "パスをクリップボードにコピー",
   "slint.pathbar.copied": "パスをクリップボードにコピーしました",
   "slint.pathbar.ancestors_tip": "パスのフォルダーを表示",
+  "slint.pathbar.more_tip": "その他の操作",
   "slint.drive.eject_tip": "安全に取り出す",
   "slint.drive.eject": "取り出し",
   "slint.toolbar.refresh_drives": "ドライブを更新",

@@ -991,6 +991,7 @@
   "slint.pathbar.copy_tip": "将路径复制到剪贴板",
   "slint.pathbar.copied": "路径已复制到剪贴板",
   "slint.pathbar.ancestors_tip": "显示路径中的文件夹",
+  "slint.pathbar.more_tip": "更多操作",
   "slint.drive.eject_tip": "安全弹出",
   "slint.drive.eject": "弹出",
   "slint.toolbar.refresh_drives": "刷新驱动器",

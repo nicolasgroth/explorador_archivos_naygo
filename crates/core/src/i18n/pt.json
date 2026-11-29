@@ -991,6 +991,7 @@
   "slint.pathbar.copy_tip": "Copiar o caminho para a área de transferência",
   "slint.pathbar.copied": "Caminho copiado para a área de transferência",
   "slint.pathbar.ancestors_tip": "Ver as pastas do caminho",
+  "slint.pathbar.more_tip": "Mais ações",
   "slint.drive.eject_tip": "Ejetar com segurança",
   "slint.drive.eject": "Ejetar",
   "slint.toolbar.refresh_drives": "Atualizar unidades",

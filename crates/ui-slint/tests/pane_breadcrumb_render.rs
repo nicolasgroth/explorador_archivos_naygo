@@ -102,7 +102,7 @@ fn breadcrumb_renders_narrow_and_wide_with_long_and_network_paths() {
         &naygo_core::theme::ThemeCatalog::default_id(),
     );
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/agent-out/lote-visual/V4");
+        .join("../../target/agent-out/lote-visual/V4b");
     std::fs::create_dir_all(&out).unwrap();
     let stage = std::env::var("V4_STAGE").unwrap_or_else(|_| "after".into());
     for (name, path) in PATHS {
@@ -139,9 +139,9 @@ fn breadcrumb_renders_narrow_and_wide_with_long_and_network_paths() {
 
 // Panel angosto (280 px): el breadcrumb empieza tras el borde, el relleno y ‹ › ↑ (20 px c/u).
 const NARROW_CRUMBS_X: f32 = 1.0 + 4.0 + 3.0 * 20.0;
-// Ancho del breadcrumb a 280 px: le quitan ‹ › ↑ (60), ✎ ⟳ (40), ☆ (24), copiar y profunda (52),
-// el relleno (4) y los bordes (2).
-const NARROW_CRUMBS_W: f32 = 280.0 - 2.0 - 4.0 - 60.0 - 40.0 - 24.0 - 52.0;
+// Ancho del breadcrumb a 280 px: le quitan ‹ › ↑ (60), «⋯» (20), ☆ (24), copiar (26), el relleno (4)
+// y los bordes (2). Refrescar, vista profunda y editar viven plegados en «⋯».
+const NARROW_CRUMBS_W: f32 = 280.0 - 2.0 - 4.0 - 60.0 - 20.0 - 24.0 - 26.0;
 // Ficha de raíz: relleno 6 px + ícono 13 px + 5 px antes del texto.
 const ROOT_TEXT_X: f32 = 6.0 + 13.0 + 5.0;
 
@@ -160,7 +160,7 @@ fn text_pixels(pixels: &[slint::Rgb8Pixel], text: slint::Color, x0: f32, x1: f32
 
 /// A 280 px se ven a la vez el texto de la raíz («C:», o el servidor en una ruta de red) y el de
 /// la carpeta actual. La raíz va al inicio de la barra (tras su ícono); la actual es siempre la
-/// última ficha y termina en el borde derecho de la barra o justo antes.
+/// última ficha y termina en el borde derecho de la barra o antes (si sobra sitio, a su ancho natural).
 fn assert_root_and_current_visible(
     pixels: &[slint::Rgb8Pixel],
     crumbs: &ModelRc<CrumbSeg>,
@@ -179,7 +179,7 @@ fn assert_root_and_current_visible(
         "{what}: el texto de la raíz debe verse a 280 px ({root_ink} píxeles de texto)"
     );
     let end = NARROW_CRUMBS_X + NARROW_CRUMBS_W;
-    let current_ink = text_pixels(pixels, text, end - 24.0, end - 4.0);
+    let current_ink = text_pixels(pixels, text, end - 44.0, end - 4.0);
     assert!(
         current_ink >= 6,
         "{what}: el texto de la carpeta actual debe verse a 280 px ({current_ink} píxeles)"
@@ -237,6 +237,7 @@ fn interactions(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path:
     // Zona vacía a la derecha de «final»: abre el editor del panel.
     click(window, WIDE_EMPTY_X, BAR_Y);
     assert_eq!(*edits.borrow(), vec![1]);
+    fold_menu(ui, window, out, long, &edits);
     // Panel de 400 px: «…» abre el menú de carpetas superiores. (A 280 px no hay sitio para «…»
     // sin recortar la carpeta actual, así que allí se omite.)
     ui.set_panes(ModelRc::new(VecModel::from(vec![pane(
@@ -257,4 +258,62 @@ fn interactions(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path:
         vec![1, 0],
         "el menú de «…» debe abrirse bajo la barra"
     );
+}
+
+// Botón «⋯» del panel de 280 px: centro (x) y entradas del menú (y) bajo la barra (bottom = 88).
+const MORE_X: f32 = 219.0;
+const MORE_MENU_X: f32 = 130.0;
+const MORE_REFRESH_Y: f32 = 88.0 + 16.0;
+const MORE_DEEP_Y: f32 = 88.0 + 48.0;
+const MORE_EDIT_Y: f32 = 88.0 + 80.0;
+
+/// A 280 px refrescar, vista profunda y editar se pliegan en «⋯»: cada entrada del menú dispara
+/// el mismo callback que el botón original y el menú se cierra al elegir.
+fn fold_menu(
+    ui: &AppWindow,
+    window: &MinimalSoftwareWindow,
+    out: &std::path::Path,
+    long: &str,
+    edits: &Rc<RefCell<Vec<i32>>>,
+) {
+    ui.set_panes(ModelRc::new(VecModel::from(vec![pane(
+        0, 0.0, 280.0, long,
+    )])));
+    render(window);
+    let refreshes = Rc::new(RefCell::new(Vec::new()));
+    let deeps = Rc::new(RefCell::new(Vec::new()));
+    ui.on_refresh_panel({
+        let n = refreshes.clone();
+        move |id| n.borrow_mut().push(id)
+    });
+    ui.on_toggle_deep({
+        let n = deeps.clone();
+        move |id| n.borrow_mut().push(id)
+    });
+    ui.global::<Tr>()
+        .set_pathbar_more_tip("Más acciones".into());
+    ui.global::<Tr>().set_refresh_panel("Refrescar".into());
+    ui.global::<Tr>().set_deep_view_tip("Vista profunda".into());
+    ui.global::<Tr>().set_edit_path_tip("Editar ruta".into());
+    render(window);
+    click(window, MORE_X, BAR_Y);
+    save(&out.join("after-larga-menu-mas-280.png"), &render(window));
+    click(window, MORE_MENU_X, MORE_REFRESH_Y);
+    assert_eq!(*refreshes.borrow(), vec![0], "«Refrescar» del menú «⋯»");
+    click(window, MORE_X, BAR_Y);
+    click(window, MORE_MENU_X, MORE_DEEP_Y);
+    assert_eq!(*deeps.borrow(), vec![0], "«Vista profunda» del menú «⋯»");
+    let before = edits.borrow().len();
+    click(window, MORE_X, BAR_Y);
+    click(window, MORE_MENU_X, MORE_EDIT_Y);
+    assert_eq!(
+        edits.borrow().len(),
+        before + 1,
+        "«Editar ruta» del menú «⋯»"
+    );
+    // Cerrado tras elegir: un clic en la misma zona ya no repite la acción.
+    click(window, MORE_MENU_X, MORE_REFRESH_Y);
+    assert_eq!(refreshes.borrow().len(), 1);
+    // Deja la lista de ediciones como la encontró para las comprobaciones siguientes.
+    edits.borrow_mut().truncate(before);
 }

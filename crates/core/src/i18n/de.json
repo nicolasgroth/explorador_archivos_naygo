@@ -991,6 +991,7 @@
   "slint.pathbar.copy_tip": "Pfad in die Zwischenablage kopieren",
   "slint.pathbar.copied": "Pfad in die Zwischenablage kopiert",
   "slint.pathbar.ancestors_tip": "Ordner des Pfads anzeigen",
+  "slint.pathbar.more_tip": "Weitere Aktionen",
   "slint.drive.eject_tip": "Sicher auswerfen",
   "slint.drive.eject": "Auswerfen",
   "slint.toolbar.refresh_drives": "Laufwerke aktualisieren",

@@ -48,7 +48,8 @@ impl Platform for Headless {
 const W: usize = 388;
 const H: usize = 120;
 // Centro del botón «copiar» dentro de la barra de ruta (medido sobre el render).
-const COPY_X: f32 = 349.0;
+// Panel de 388 px = angosto: copiar es el último botón (tras «⋯» y ☆).
+const COPY_X: f32 = 374.0;
 const COPY_Y: f32 = 14.0;
 
 fn render(window: &MinimalSoftwareWindow) -> Vec<slint::Rgb8Pixel> {

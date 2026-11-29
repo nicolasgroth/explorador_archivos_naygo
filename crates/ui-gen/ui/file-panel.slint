@@ -5,7 +5,7 @@
 // Columnas repartidas con `horizontal-stretch` (50/15/15/20) para evitar bucles de
 // binding. Cada panel emite sus callbacks con su `pane-id` para que el controller sepa
 // sobre cuál actuar; el panel activo lleva borde de acento.
-import { ListView, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, ListView, LineEdit, ScrollView } from "std-widgets.slint";
 import { PathEditor } from "path-editor.slint";
 import { RowData, CrumbSeg, ColumnVm, ColumnToggleVm, DropViewport } from "types.slint";
 import { Tr } from "i18n.slint";
@@ -660,6 +660,8 @@ export component FilePanel inherits FocusScope {
     callback column-context(int, int, length, length); // (pane-id, kind, x, y) clic derecho en header (F2)
     // Menú de columnas abierto (clic en "Columnas…"): muestra los toggles.
     property <bool> col-menu-open: false;
+    // Posición (x, relativa a la barra de ruta) del menú «⋯» del modo angosto.
+    property <length> more-menu-x: 0px;
     callback activate(int);                  // (pane-id) al interactuar
     callback key(string, bool, bool, bool);
     // Soltado de tecla: reporta el estado REAL de los modificadores tras el release, para que
@@ -694,6 +696,12 @@ export component FilePanel inherits FocusScope {
     callback filter-clear(int);              // (pane-id) clic en la ✕ de la mini-barra de filtro
     in property <bool> filter-hiding;
     callback filter-toggle-hide(int);        // alterna marcar/ocultar no-coincidencias
+
+    // Abre el menú «⋯» alineado a la derecha del botón (x absoluto de su borde derecho).
+    function open-more-menu(right: length) {
+        root.more-menu-x = right - pathbar.absolute-position.x - 190px;
+        more-menu.show();
+    }
 
     function move-suggestion(delta: int) {
         if (root.suggestions.length == 0) { return; }
@@ -801,7 +809,7 @@ export component FilePanel inherits FocusScope {
         background: root.active ? Theme.active-panel-bg : Theme.inactive-panel-bg;
         VerticalLayout {
             // --- Barra de ruta: breadcrumbs (modo normal) o editor con autocompletado. ---
-            Rectangle {
+            pathbar := Rectangle {
                 height: !root.editing && root.width < 480px && (root.comparison-active || root.comparison-link-available) ? 54px : 28px;
                 // Cuando el panel está activo, la path-bar lleva un fondo de acento tenue para
                 // resaltar dónde está el foco. Al arrastrar encima (drag-over) se remarca más fuerte
@@ -868,17 +876,47 @@ export component FilePanel inherits FocusScope {
                         edit() => { root.activate(root.pane-id); root.path-edit-start(root.pane-id); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    PanelNavButton {
+                    if !root.narrow-bar: PanelNavButton {
                         glyph: "✎";
                         tip: Tr.edit-path-tip;
                         clicked => { root.activate(root.pane-id); root.path-edit-start(root.pane-id); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    PanelNavButton {
+                    if !root.narrow-bar: PanelNavButton {
                         glyph: "⟳";
                         tip: Tr.refresh-panel;
                         clicked => { root.refresh-panel(root.pane-id); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
+                    }
+                    // Panel angosto: refrescar, vista profunda y editar ruta se pliegan aquí para
+                    // devolverle el ancho al breadcrumb. Cada entrada ejecuta el mismo callback
+                    // que el botón que reemplaza.
+                    // Tres puntos dibujados (no dependen de que la fuente tenga «⋯»).
+                    if root.narrow-bar: Rectangle {
+                        width: 20px;
+                        height: 22px;
+                        border-radius: Theme.radius-sm;
+                        background: more-touch.has-hover ? Theme.hover-bg : transparent;
+                        accessible-role: button;
+                        accessible-label: Tr.pathbar-more-tip;
+                        accessible-action-default => { root.open-more-menu(self.absolute-position.x + self.width); }
+                        for k in 3: Rectangle {
+                            x: 4px + k * 5px;
+                            y: 10px;
+                            width: 3px;
+                            height: 3px;
+                            border-radius: 1.5px;
+                            background: Theme.text;
+                        }
+                        more-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-more-menu(self.absolute-position.x + self.width); }
+                            changed has-hover => {
+                                root.hover-tip(self.has-hover ? Tr.pathbar-more-tip : "",
+                                    self.absolute-position.x + self.width / 2,
+                                    self.absolute-position.y + self.height);
+                            }
+                        }
                     }
                     PaneFavButton {
                         favorite: root.is-favorite;
@@ -891,7 +929,7 @@ export component FilePanel inherits FocusScope {
                     }
                     // Botón toggle de vista profunda: tres líneas escalonadas. Se pinta con
                     // fondo de acento cuando está activo o al pasar el cursor.
-                    Rectangle {
+                    if !root.narrow-bar: Rectangle {
                         width: 26px;
                         height: 22px;
                         border-radius: Theme.radius-sm;
@@ -978,6 +1016,38 @@ export component FilePanel inherits FocusScope {
                             }
                         }
                     }
+                // Menú «⋯» del modo angosto. Esc lo cierra (PopupWindow) y al elegir devuelve el
+                // foco al listado; «Editar ruta» lo deja al editor, que lo toma por su cuenta.
+                more-menu := PopupWindow {
+                    x: root.more-menu-x;
+                    y: 28px;
+                    width: 190px;
+                    height: 3 * 32px;
+                    close-policy: close-on-click-outside;
+                    Rectangle {
+                        background: Theme.panel-bg;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        VerticalLayout {
+                            spacing: 0px;
+                            Button {
+                                text: Tr.refresh-panel;
+                                height: 32px;
+                                clicked => { more-menu.close(); root.refresh-panel(root.pane-id); root.focus(); }
+                            }
+                            Button {
+                                text: (root.deep-active ? "✓ " : "") + Tr.deep-view-tip;
+                                height: 32px;
+                                clicked => { more-menu.close(); root.toggle-deep(root.pane-id); root.focus(); }
+                            }
+                            Button {
+                                text: Tr.edit-path-tip;
+                                height: 32px;
+                                clicked => { more-menu.close(); root.activate(root.pane-id); root.path-edit-start(root.pane-id); }
+                            }
+                        }
+                    }
+                }
                 // Editor compartido; no se cierra al perder foco transitoriamente.
                 // Mientras se edita siguen a mano favorito y copiar (como en el antiguo campo de la
                 // toolbar); copiar copia la carpeta del panel, no el borrador.

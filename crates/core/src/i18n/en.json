@@ -991,6 +991,7 @@
   "slint.pathbar.copy_tip": "Copy the path to the clipboard",
   "slint.pathbar.copied": "Path copied to the clipboard",
   "slint.pathbar.ancestors_tip": "Show the folders in this path",
+  "slint.pathbar.more_tip": "More actions",
   "slint.drive.eject_tip": "Safely eject",
   "slint.drive.eject": "Eject",
   "slint.toolbar.refresh_drives": "Refresh drives",
