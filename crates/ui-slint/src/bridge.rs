@@ -197,6 +197,8 @@ pub struct ColumnInfo {
     pub sort_dir: i32,
     /// Esta columna tiene un filtro activo (se pinta un embudo en el header).
     pub has_filter: bool,
+    /// Desplazamiento horizontal de la columna dentro de la fila (suma de los anchos previos).
+    pub x: f32,
 }
 
 /// Mapea `ColumnKind` a un entero estable para Slint (coincide con el orden del enum).
@@ -231,17 +233,23 @@ pub fn columns_info(
 ) -> Vec<ColumnInfo> {
     use naygo_core::columns::ColumnKind;
     // Clave de orden activa del panel → para marcar la columna ordenada con ▲/▼.
+    let mut left = 0.0_f32;
     f.table
         .visible_columns()
-        .map(|c| ColumnInfo {
-            kind: column_kind_to_int(c.kind),
-            label: label_of(c.kind),
-            width: c.width,
-            align_right: c.kind == ColumnKind::Size,
-            sort_dir: sort
-                .filter(|sort| naygo_core::columns::sort_key_of(c.kind) == sort.key)
-                .map_or(0, |sort| if sort.ascending { 1 } else { 2 }),
-            has_filter: f.table.filters.contains_key(&c.kind),
+        .map(|c| {
+            let x = left;
+            left += c.width;
+            ColumnInfo {
+                kind: column_kind_to_int(c.kind),
+                label: label_of(c.kind),
+                width: c.width,
+                align_right: c.kind == ColumnKind::Size,
+                sort_dir: sort
+                    .filter(|sort| naygo_core::columns::sort_key_of(c.kind) == sort.key)
+                    .map_or(0, |sort| if sort.ascending { 1 } else { 2 }),
+                has_filter: f.table.filters.contains_key(&c.kind),
+                x,
+            }
         })
         .collect()
 }

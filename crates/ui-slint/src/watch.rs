@@ -211,20 +211,29 @@ impl Watchers {
             .unwrap_or(false)
     }
 
+    /// Antigüedad de la marca vigente MÁS RECIENTE de `path` en el panel `pane` (la ruta puede
+    /// marcarse más de una vez). `None` si no está marcada o la marca ya venció.
+    pub fn fresh_age(
+        &self,
+        pane: u64,
+        path: &Path,
+        secs: u64,
+        now: Instant,
+    ) -> Option<std::time::Duration> {
+        self.fresh
+            .get(&pane)?
+            .iter()
+            .filter(|(p, _)| p == path)
+            .map(|(_, t)| now.saturating_duration_since(*t))
+            .filter(|age| age.as_secs() < secs)
+            .min()
+    }
+
     /// Limpia las rutas resaltadas vencidas de todos los paneles (la llama el tick).
     pub fn prune(&mut self, secs: u64, now: Instant) {
         for v in self.fresh.values_mut() {
             v.retain(|(_, t)| now.duration_since(*t).as_secs() < secs);
         }
-    }
-
-    /// ¿Hay alguna ruta resaltada todavía vigente? (para mantener el timer vivo mientras dure
-    /// el resaltado, y que la UI lo apague al vencer).
-    pub fn any_fresh(&self, secs: u64, now: Instant) -> bool {
-        self.fresh.values().any(|v| {
-            v.iter()
-                .any(|(_, t)| now.duration_since(*t).as_secs() < secs)
-        })
     }
 
     /// Rutas del panel `pane` con resaltado vigente (puede repetir una ruta marcada dos veces).
@@ -373,7 +382,7 @@ mod tests {
         assert!(!w.is_fresh_ro(1, Path::new("C:/a.txt"), 3, later));
         // prune limpia las vencidas.
         w.prune(3, later);
-        assert!(!w.any_fresh(3, later));
+        assert!(w.fresh_paths(1, 3, later).is_empty());
     }
 
     #[test]
@@ -407,6 +416,24 @@ mod tests {
         assert_eq!(w.fresh_paths(1, 8, t9), vec![Path::new("C:/b.txt")]);
         assert_ne!(w.fresh_signature(1, 8, t9), s2);
         assert_eq!(w.fresh_signature(1, 0, t2), 0, "sin resaltado configurado");
+    }
+
+    #[test]
+    fn fresh_age_da_la_marca_mas_reciente_y_vence_a_los_300_s() {
+        let mut w = Watchers::new();
+        let t0 = Instant::now();
+        let p = PathBuf::from("C:/a.txt");
+        w.mark_fresh(1, vec![p.clone()], t0);
+        w.mark_fresh(1, vec![p.clone()], t0 + Duration::from_secs(60));
+        let now = t0 + Duration::from_secs(120);
+        assert_eq!(w.fresh_age(1, &p, 300, now), Some(Duration::from_secs(60)));
+        assert_eq!(w.fresh_age(2, &p, 300, now), None);
+        assert_eq!(w.fresh_age(1, &p, 300, t0 + Duration::from_secs(361)), None);
+        assert_eq!(
+            w.next_fresh_expiry(300, now),
+            Some(Duration::from_secs(180)),
+            "el tick duerme hasta el vencimiento de 5 min"
+        );
     }
 
     #[test]

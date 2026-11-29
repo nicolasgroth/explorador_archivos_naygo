@@ -116,6 +116,14 @@ fn format_destination_for_confirmation(path: &std::path::Path) -> String {
 /// Período del tick mientras hay trabajo.
 const TICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
 /// Margen tras el vencimiento de un resaltado para que el tick lo encuentre ya vencido.
+/// Cuánto duerme el tick cuando solo queda apagar íconos de «nuevo»: hasta el próximo
+/// vencimiento (más un margen), nunca menos que un tick.
+fn expiry_wait(next: Option<std::time::Duration>) -> std::time::Duration {
+    next.map_or(TICK_INTERVAL, |wait| {
+        (wait + FRESH_EXPIRY_MARGIN).max(TICK_INTERVAL)
+    })
+}
+
 const FRESH_EXPIRY_MARGIN: std::time::Duration = std::time::Duration::from_millis(10);
 
 /// Construye `start_timer`: la factory que (re)arranca el timer de 30 ms con el tick completo.
@@ -967,7 +975,7 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             // quedarse al final y vuelven a su orden normal.
             ctrl.borrow_mut()
                 .sync_highlighted_from_watchers(hl_secs, now);
-            let fresh_pending = ctrl.borrow().watchers.any_fresh(hl_secs, now);
+            let fresh_pending = ctrl.borrow().next_new_expiry(hl_secs, now).is_some();
             sync_rows();
             // Re-leer el estado de la metadata DESPUÉS de sync_rows: puede haber lanzado un
             // job nuevo (al enfocar otro archivo). Si sigue leyendo, el timer no debe dormir.
@@ -1026,19 +1034,30 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 // dura, el tick duerme hasta el próximo vencimiento (la firma de filas ya no
                 // cambia entre medio). Cualquier `start_timer` (entrada, watcher, worker)
                 // vuelve a 30 ms porque re-arranca el timer.
-                let wait = ctrl
+                let next = ctrl
                     .borrow()
-                    .watchers
-                    .next_fresh_expiry(hl_secs, std::time::Instant::now())
-                    .map_or(TICK_INTERVAL, |wait| {
-                        (wait + FRESH_EXPIRY_MARGIN).max(TICK_INTERVAL)
-                    });
-                timer2.set_interval(wait);
+                    .next_new_expiry(hl_secs, std::time::Instant::now());
+                timer2.set_interval(expiry_wait(next));
             } else if timer2.interval() != TICK_INTERVAL {
                 timer2.set_interval(TICK_INTERVAL);
             }
         });
     })
+}
+
+#[cfg(test)]
+mod expiry_wait_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn el_tick_duerme_hasta_el_proximo_vencimiento() {
+        let wait = expiry_wait(Some(Duration::from_secs(290)));
+        assert_eq!(wait, Duration::from_secs(290) + FRESH_EXPIRY_MARGIN);
+        assert!(wait > TICK_INTERVAL * 100, "no despierta cada tick");
+        assert_eq!(expiry_wait(Some(Duration::ZERO)), TICK_INTERVAL);
+        assert_eq!(expiry_wait(None), TICK_INTERVAL);
+    }
 }
 
 #[cfg(test)]

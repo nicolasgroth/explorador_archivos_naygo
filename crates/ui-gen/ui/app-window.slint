@@ -503,6 +503,8 @@ export component AppWindow inherits Window {
     callback row-clicked(int, int, bool, bool);  // (pane-id, pos, ctrl, shift)
     callback row-double-clicked(int, int, bool, bool);
     callback row-middle-clicked(int, int);  // (pane-id, pos) — clic-medio: abrir carpeta en panel nuevo
+    // Texto del tooltip del ícono de «nuevo» de una fila; Rust lo calcula al pasar el mouse.
+    callback new-row-tip(int, int) -> string;  // (pane-id, pos)
     callback toggle-deep(int);            // (pane-id) alterna la vista profunda del panel
     callback row-drag-out(int);           // inicia el arrastre OLE de los archivos seleccionados
     callback drop-target-row(int, int);   // fila bajo el cursor OLE (D-1: subcarpeta destino)
@@ -1635,6 +1637,7 @@ export component AppWindow inherits Window {
                         row-clicked(id, pos, ctrl, shift) => { root.row-clicked(id, pos, ctrl, shift); }
                         row-double-clicked(id, pos, ctrl, shift) => { root.row-double-clicked(id, pos, ctrl, shift); }
                         row-middle-clicked(id, pos) => { root.row-middle-clicked(id, pos); }
+                        new-row-tip(id, pos) => { return root.new-row-tip(id, pos); }
                         row-drag-out(id) => { root.row-drag-out(id); }
                         // Las acciones de comparación pertenecen al panel desde el que se
                         // clickean, no al último Files activo de forma accidental.

@@ -155,6 +155,23 @@ impl CreationSelection {
     }
 }
 
+/// Rutas New/Modified desde la última visita de un panel y el instante en que se calcularon.
+struct VisitHighlights {
+    paths: HashSet<PathBuf>,
+    since: std::time::Instant,
+}
+
+impl VisitHighlights {
+    /// ¿Hay rutas marcadas y la ventana de `secs` segundos aún no venció en `now`?
+    fn is_live(&self, secs: u64, now: std::time::Instant) -> bool {
+        !self.paths.is_empty() && now.saturating_duration_since(self.since).as_secs() < secs
+    }
+}
+
+/// Segundos que dura el ícono de «nuevo» con el ajuste por defecto: una sola ventana para el
+/// vigilante de carpetas, las creaciones propias y las novedades desde la última visita.
+pub(crate) const NEW_ROW_SECS: u64 = 300;
+
 pub struct WorkspaceCtrl {
     pub ws: Workspace,
     /// Posición anterior del panel de operaciones cuando se cerró.
@@ -435,7 +452,9 @@ pub struct WorkspaceCtrl {
     /// Cambios de la última visita por panel; los ausentes son solo informativos.
     pub visit_changes: HashMap<PaneId, Vec<naygo_core::listing_changes::ListingChange>>,
     /// Índice de rutas New/Modified del resultado vigente; evita buscar todos los cambios por fila.
-    visit_highlights: HashMap<PaneId, std::collections::HashSet<PathBuf>>,
+    /// Cada conjunto lleva el instante en que se calculó: el ícono de «nuevo» vence con la misma
+    /// ventana que el del vigilante (`highlight_secs`), no se queda hasta re-listar.
+    visit_highlights: HashMap<PaneId, VisitHighlights>,
     pub visit_changes_revision: u64,
     /// Cache de íconos (PNG → slint::Image, decodificado una vez por set+clave). Lo posee el
     /// controlador para resolver el ícono de cada fila al pintarla. Su set activo lo fija la

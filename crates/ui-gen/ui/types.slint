@@ -46,6 +46,7 @@ export struct ColumnVm {
     align-right: bool,     // Size se alinea a la derecha
     sort-dir: int,         // orden en esta columna: 0=ninguno 1=asc (▲) 2=desc (▼) (F2)
     has-filter: bool,      // hay un filtro activo en esta columna → embudo (F2)
+    x: length,             // desplazamiento de la columna dentro de la fila (suma de anchos previos)
 }
 
 // Una entrada del menú "Columnas…" (6C): TODAS las columnas con su estado de visibilidad.

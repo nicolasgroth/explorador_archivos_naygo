@@ -432,6 +432,37 @@ export component FilePanel inherits FocusScope {
     // Fila bajo el cursor según el TouchArea exterior (-1 = ninguna/zona vacía). La pinta el
     // fondo de cada fila para el efecto hover (antes lo daba el `has-hover` del row-touch).
     property <int> hover-row: -1;
+    // Fila cuyo ícono de «nuevo» tiene el tooltip abierto (-1 = ninguno).
+    property <int> new-tip-row: -1;
+    // Desplazamiento X de la columna Name dentro de la fila (hay ≤ 5 columnas, una por tipo).
+    property <length> name-col-x:
+        root.columns.length > 0 && root.columns[0].kind == 0 ? root.columns[0].x
+        : (root.columns.length > 1 && root.columns[1].kind == 0 ? root.columns[1].x
+        : (root.columns.length > 2 && root.columns[2].kind == 0 ? root.columns[2].x
+        : (root.columns.length > 3 && root.columns[3].kind == 0 ? root.columns[3].x
+        : (root.columns.length > 4 && root.columns[4].kind == 0 ? root.columns[4].x : 0px))));
+    // Tooltip del ícono de «nuevo»: `mx`/`my` son las coordenadas del puntero en el cuerpo y
+    // `ax`/`ay` la posición absoluta del cuerpo. El texto lo calcula Rust solo al ENTRAR al ícono
+    // (no hay repintado periódico); salir del ícono o cambiar de fila lo cierra o lo reabre.
+    function update-new-tip(mx: length, my: length, ax: length, ay: length) {
+        let row = floor((my - list.viewport-y) / root.row-h);
+        let live = row >= 0 && row < root.rows.length;
+        let bx = 6px + root.name-col-x
+            + ((live && root.rows[row].depth > 0) ? root.rows[row].depth * 14px + 6px : 0px) + 9px;
+        let over = live && root.rows[row].highlight && mx >= bx - 2px && mx <= bx + 11px;
+        let want = over ? row : -1;
+        if (want != root.new-tip-row) {
+            root.new-tip-row = want;
+            root.hover-tip(over ? root.new-row-tip(root.pane-id, row) : "",
+                ax + bx + 4.5px, ay + (row + 1) * root.row-h + list.viewport-y);
+        }
+    }
+    function clear-new-tip() {
+        if (root.new-tip-row != -1) {
+            root.new-tip-row = -1;
+            root.hover-tip("", 0px, 0px);
+        }
+    }
     // Hit-test para D-1. `absolute-position` y `drag-client-y` comparten el sistema de
     // coordenadas lógico de cliente; `viewport-y` es negativo al bajar, igual que en body-touch.
     // Se ejecuta con cada DragOver que Rust recibe de OLE, no durante el listado ni en el UI thread
@@ -603,6 +634,8 @@ export component FilePanel inherits FocusScope {
     callback row-clicked(int, int, bool, bool);  // (pane-id, pos, ctrl, shift) — modificadores del clic
     callback row-double-clicked(int, int, bool, bool); // (pane-id, pos, ctrl, shift) del gesto actual
     callback row-middle-clicked(int, int);   // (pane-id, pos) — clic-medio: abrir carpeta en panel nuevo
+    // Tooltip del ícono de «nuevo» de la fila `pos`: lo calcula Rust AL PASAR el mouse.
+    callback new-row-tip(int, int) -> string;  // (pane-id, pos)
     callback row-drag-out(int);              // (pane-id) inicia el arrastre OLE de lo selecto
     callback scroll-position-changed(int, int); // (pane-id, primera fila visible)
     callback rubber-band(int, int, int);     // (pane-id, from-pos, to-pos) selección por rectángulo
@@ -1099,7 +1132,8 @@ export component FilePanel inherits FocusScope {
                             ? Theme.row-inactive-bg
                             : (mod(i, 2) == 1 ? Theme.row-alt-bg.with-alpha(0.22) : Theme.row-inactive-bg))
                         : (mod(i, 2) == 1 ? Theme.row-alt-bg.with-alpha(0.22) : transparent);
-                    // Fondo: selección > filtro > comparación > resaltado reciente > hover.
+                    // Fondo: selección > filtro > comparación > hover. Lo «nuevo» ya no pinta la fila: lleva un
+                    // ícono junto al nombre.
                     // > cebra de base. La selección, el filtro, el resaltado y el hover MANDAN por
                     // encima de activo/inactivo. La cebra de base depende de si el panel está
                     // activo: activo = cebra clásica (par transparente sobre el panel); inactivo =
@@ -1113,13 +1147,11 @@ export component FilePanel inherits FocusScope {
                                 ? #d97706aa.with-alpha(0.30)
                                 : (row.compare-state == 1
                                     ? #dc2626aa.with-alpha(0.24)
-                                    : (row.highlight
-                                        ? Theme.highlight.with-alpha(0.22)
-                                        : (i == root.hover-row
-                                            ? Theme.hover-bg
-                                            : (root.active
-                                                ? (mod(i, 2) == 1 ? Theme.row-alt-bg.with-alpha(0.22) : transparent)
-                                                : self.inactive-zebra))))));
+                                    : (i == root.hover-row
+                                        ? Theme.hover-bg
+                                        : (root.active
+                                            ? (mod(i, 2) == 1 ? Theme.row-alt-bg.with-alpha(0.22) : transparent)
+                                            : self.inactive-zebra)))));
                     border-width: row.focused ? 1px : 0px;
                     border-color: root.active ? Theme.active-pane-border : Theme.text-dim;
                     border-radius: Theme.radius-sm;
@@ -1134,7 +1166,7 @@ export component FilePanel inherits FocusScope {
                             width: col.width;
                             // El orden es una pista secundaria, nunca tapa selección o alertas.
                             background: root.active && col.sort-dir != 0 && !row.selected
-                                && !row.filter-match && row.compare-state == 0 && !row.highlight
+                                && !row.filter-match && row.compare-state == 0
                                 && i != root.hover-row ? Theme.accent.with-alpha(0.08) : transparent;
                             HorizontalLayout {
                             // Las columnas numéricas/fechas necesitan aire propio; no tocar el
@@ -1319,6 +1351,20 @@ export component FilePanel inherits FocusScope {
                                 overflow: elide;
                             }
                             }
+                            // Ícono de «nuevo»: destello de 9 px sobre la esquina del ícono de tipo,
+                            // fuera del layout (no mueve el nombre al marcarse o vencer). Solo
+                            // visual: el tooltip lo resuelve `body-touch` por geometría, para no
+                            // robar clics ni arrastres de la fila.
+                            if col.kind == 0 && row.highlight: Path {
+                                x: (row.depth > 0 ? row.depth * 14px + 6px : 0px) + 9px;
+                                y: max(0px, (root.row-h - 16px) / 2 - 3px);
+                                width: 9px;
+                                height: 9px;
+                                viewbox-width: 10;
+                                viewbox-height: 10;
+                                commands: "M5 0 L6.2 3.8 L10 5 L6.2 6.2 L5 10 L3.8 6.2 L0 5 L3.8 3.8 Z";
+                                fill: Theme.icon-accent;
+                            }
                         }
                     }
                     // La fila es solo VISUAL: ya no lleva TouchArea propio. Todo el input lo captura
@@ -1358,10 +1404,12 @@ export component FilePanel inherits FocusScope {
                     changed has-hover => {
                         root.hover-row = (self.has-hover && self.cur-row >= 0 && self.cur-row < root.rows.length)
                             ? self.cur-row : -1;
+                        if (!self.has-hover) { root.clear-new-tip(); }
                     }
                     moved => {
                         root.hover-row = (self.has-hover && self.cur-row >= 0 && self.cur-row < root.rows.length)
                             ? self.cur-row : -1;
+                        root.update-new-tip(self.mouse-x, self.mouse-y, self.absolute-position.x, self.absolute-position.y);
                         // Inicio de ARRASTRE OLE: botón abajo, movimiento > umbral, con el press sobre
                         // una FILA REAL (esté o no seleccionada) → sacar lo elegido. Así arrastrar un
                         // archivo de un tirón (clic + arrastre en un solo gesto) funciona, como en el
@@ -1474,6 +1522,7 @@ export component FilePanel inherits FocusScope {
                     // hacia abajo, así que sumarlo BAJA el viewport. Si el contenido cabe entero,
                     // el clamp deja el valor en 0.
                     scroll-event(ev) => {
+                        root.clear-new-tip();
                         list.viewport-y = clamp(
                             list.viewport-y + ev.delta-y,
                             -max(0px, root.rows.length * root.row-h - list.visible-height),

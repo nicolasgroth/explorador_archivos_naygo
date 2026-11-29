@@ -551,6 +551,7 @@ pub(crate) fn to_column_vm(c: bridge::ColumnInfo) -> ColumnVm {
         align_right: c.align_right,
         sort_dir: c.sort_dir,
         has_filter: c.has_filter,
+        x: c.x,
     }
 }
 

@@ -1278,5 +1278,9 @@
   "ops.failed.link_not_copied": "लिंक कॉपी नहीं किया गया (लिंक गंतव्य पर दोबारा नहीं बनाए जाते): {path}",
   "ops.failed.link_not_moved": "लिंक को स्थानांतरित नहीं किया जा सका; वह स्रोत में ही रहा: {path} ({reason})",
   "ops.failed.publish": "कॉपी को गंतव्य पर सहेजा नहीं जा सका: {reason}",
-  "ops.failed.identity_unknown": "यह जाँचा नहीं जा सका कि स्रोत और गंतव्य एक ही फ़ाइल हैं या नहीं; कुछ भी नहीं बदला गया: {reason}"
+  "ops.failed.identity_unknown": "यह जाँचा नहीं जा सका कि स्रोत और गंतव्य एक ही फ़ाइल हैं या नहीं; कुछ भी नहीं बदला गया: {reason}",
+  "rownew.tip_arrived": "नया · {when} आया",
+  "rownew.ago_now": "1 मिनट से कम पहले",
+  "rownew.ago_min": "{n} मिनट पहले",
+  "rownew.tip_visit": "आपकी पिछली विज़िट के बाद नया या बदला हुआ"
 }

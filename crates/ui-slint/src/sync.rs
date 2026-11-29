@@ -3274,7 +3274,7 @@ mod tests {
         // Disposición clásica: árbol + dos Files + Propiedades + Vista previa (los paneles que
         // antes se re-asignaban en cada tick).
         ctrl.borrow_mut().apply_first_run_layout();
-        // El resaltado "fresco" vence por reloj (8 s por defecto): bajo carga el test podía
+        // El resaltado "fresco" vence por reloj (5 min por defecto): bajo carga el test podía
         // cruzar ese umbral entre dos syncs y repintar la fila. Con una duración enorme el
         // vencimiento deja de ser una variable del test.
         ctrl.borrow_mut().config.settings.highlight_duration =

@@ -582,8 +582,13 @@ fn navegar_invalida_resaltados_de_otra_carpeta_con_el_mismo_nombre() {
             kind: naygo_core::listing_changes::ChangeKind::New,
         }],
     );
-    c.visit_highlights
-        .insert(id, std::collections::HashSet::from([stale_path.clone()]));
+    c.visit_highlights.insert(
+        id,
+        VisitHighlights {
+            paths: std::collections::HashSet::from([stale_path.clone()]),
+            since: std::time::Instant::now(),
+        },
+    );
 
     c.start_listing(id, target);
     assert!(!c.visit_changes.contains_key(&id));
@@ -592,7 +597,7 @@ fn navegar_invalida_resaltados_de_otra_carpeta_con_el_mismo_nombre() {
     assert!(!c
         .visit_highlights
         .get(&id)
-        .is_some_and(|paths| paths.contains(&stale_path)));
+        .is_some_and(|visit| visit.paths.contains(&stale_path)));
 }
 
 #[test]
@@ -6881,5 +6886,97 @@ fn carga_de_sesion_tardia_no_pisa_navegacion_del_usuario() {
         ctrl.ws.active_files().unwrap().current_dir,
         user_dir.path(),
         "el snapshot viejo no reemplaza la navegación que ocurrió mientras esperaba"
+    );
+}
+
+/// Una sola ventana de 300 s para el ícono de «nuevo», venga del vigilante o de la visita.
+#[test]
+fn highlight_secs_por_defecto_son_300() {
+    let cfg = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let mut c = WorkspaceCtrl::new_in(work.path().to_path_buf(), cfg.path().to_path_buf());
+    assert_eq!(c.highlight_secs(), 300);
+    c.config.settings.highlight_duration = naygo_core::config::HighlightDuration::FadeSeconds(6);
+    assert_eq!(c.highlight_secs(), 6, "un valor explícito se respeta");
+}
+
+#[test]
+fn el_resaltado_de_visita_vence_y_el_tick_duerme_hasta_su_vencimiento() {
+    use std::time::{Duration, Instant};
+    let cfg = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), b"x").unwrap();
+    let mut c = WorkspaceCtrl::new_in(work.path().to_path_buf(), cfg.path().to_path_buf());
+    assert!(drain(&mut c));
+    let id = c.ws.active_id().unwrap();
+    let t0 = Instant::now();
+    c.watchers.unwatch(id.0);
+    c.visit_highlights.insert(
+        id,
+        VisitHighlights {
+            paths: std::collections::HashSet::from([work.path().join("a.txt")]),
+            since: t0,
+        },
+    );
+    let secs = c.highlight_secs();
+    assert!(c.visit_live(id, secs, t0).is_some());
+    assert_eq!(
+        c.next_new_expiry(secs, t0 + Duration::from_secs(100)),
+        Some(Duration::from_secs(200)),
+        "duerme hasta el vencimiento, no 30 ms"
+    );
+    let sig_live = c.fresh_signature_of(id, secs, t0);
+    let after = t0 + Duration::from_secs(301);
+    assert!(c.visit_live(id, secs, after).is_none());
+    assert_eq!(c.next_new_expiry(secs, after), None);
+    assert_ne!(
+        sig_live,
+        c.fresh_signature_of(id, secs, after),
+        "vencer cambia la firma para repintar las filas"
+    );
+}
+
+#[test]
+fn tooltip_de_nuevo_distingue_vigilante_y_visita() {
+    use std::time::{Duration, Instant};
+    let cfg = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), b"x").unwrap();
+    std::fs::write(work.path().join("b.txt"), b"x").unwrap();
+    std::fs::write(work.path().join("c.txt"), b"x").unwrap();
+    let mut c = WorkspaceCtrl::new_in(work.path().to_path_buf(), cfg.path().to_path_buf());
+    assert!(drain(&mut c));
+    let id = c.ws.active_id().unwrap();
+    c.watchers.unwatch(id.0);
+    let t0 = Instant::now();
+    let secs = c.highlight_secs();
+    c.watchers
+        .mark_fresh(id.0, vec![work.path().join("a.txt")], t0);
+    c.visit_highlights.insert(
+        id,
+        VisitHighlights {
+            paths: std::collections::HashSet::from([work.path().join("b.txt")]),
+            since: t0,
+        },
+    );
+    let pos = |name: &str| active_pos_of(&c, name).unwrap();
+    let now = t0 + Duration::from_secs(150);
+    let arrived = c.config.t("rownew.tip_arrived");
+    let min_tpl = c.config.t("rownew.ago_min");
+    let expected = arrived.replace("{when}", &min_tpl.replace("{n}", "2"));
+    assert_eq!(c.new_row_tip(id, pos("a.txt"), secs, now), expected);
+    assert_eq!(
+        c.new_row_tip(id, pos("b.txt"), secs, now),
+        c.config.t("rownew.tip_visit")
+    );
+    assert_eq!(c.new_row_tip(id, pos("c.txt"), secs, now), "");
+    let just = c.new_row_tip(id, pos("a.txt"), secs, t0 + Duration::from_secs(10));
+    assert_eq!(
+        just,
+        arrived.replace("{when}", &c.config.t("rownew.ago_now"))
+    );
+    assert_eq!(
+        c.new_row_tip(id, pos("a.txt"), secs, t0 + Duration::from_secs(301)),
+        ""
     );
 }

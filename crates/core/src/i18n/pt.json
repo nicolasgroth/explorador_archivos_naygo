@@ -1278,5 +1278,9 @@
   "ops.failed.link_not_copied": "Link não copiado (os links não são recriados no destino): {path}",
   "ops.failed.link_not_moved": "Não foi possível mover o link; ele ficou na origem: {path} ({reason})",
   "ops.failed.publish": "Não foi possível salvar a cópia no destino: {reason}",
-  "ops.failed.identity_unknown": "Não foi possível verificar se a origem e o destino são o mesmo arquivo; nada foi alterado: {reason}"
+  "ops.failed.identity_unknown": "Não foi possível verificar se a origem e o destino são o mesmo arquivo; nada foi alterado: {reason}",
+  "rownew.tip_arrived": "Novo · chegou {when}",
+  "rownew.ago_now": "há menos de 1 min",
+  "rownew.ago_min": "há {n} min",
+  "rownew.tip_visit": "Novo ou modificado desde a sua última visita"
 }
