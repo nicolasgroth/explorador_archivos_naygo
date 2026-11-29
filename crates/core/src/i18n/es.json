@@ -424,6 +424,8 @@
   "ops.waiting": "en espera",
   "ops.calculating": "Calculando…",
   "ops.preparing_drop": "Preparando archivos arrastrados…",
+  "drop.select_destination": "No se pudo determinar el destino. Elige un panel.",
+  "drop.no_target": "No se pudo determinar un panel de destino.",
   "drop.empty": "El origen no entregó archivos.",
   "drop.bad_medium": "El formato de archivos no es compatible.",
   "drop.getdata_failed": "No se pudieron recibir los datos del origen.",

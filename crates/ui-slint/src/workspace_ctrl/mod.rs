@@ -111,12 +111,16 @@ pub struct DestinationRadar {
     /// La operación que se confirma al elegir un destino. El radar se comparte entre la
     /// selección de un panel Files y la bandeja temporal, sin confundir sus rutas de origen.
     pub origin: DestinationRadarOrigin,
+    pub drop_staging: Option<naygo_platform::drop_target::StagedDrop>,
+    pub drop_copy_forced: bool,
+    pub drop_panes: Vec<PaneId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DestinationRadarOrigin {
     FilesSelection,
     Basket,
+    ExternalDrop,
 }
 
 /// Estado estable de una sesión de renombrado inline.

@@ -78,6 +78,8 @@ pub type StagedDrop = Arc<StagedDropGuard>;
 /// copiar, y el PUNTO del cursor al soltar (en coordenadas de PANTALLA, píxeles físicos) para
 /// que la UI enrute el drop al panel que está bajo el cursor (no al panel activo).
 pub struct DropPayload {
+    /// Evento del mismo canal: mostrar preparación solo tras identificar staging.
+    pub show_preparation: bool,
     /// Inicio de preparación cancelable; los demás campos se ignoran para este evento.
     pub preparation: Option<DropPreparation>,
     /// Evita entregar un resultado encolado si el usuario canceló la preparación.
@@ -898,23 +900,6 @@ mod windows_impl {
                 use naygo_core::ops::{OpMsg, OpSummary};
                 let token = naygo_core::cancel::CancellationToken::new();
                 let (progress_tx, progress_rx) = std::sync::mpsc::channel();
-                let ready = self.send_payload(DropPayload {
-                    delivery_cancel: None,
-                    preparation: Some(super::DropPreparation {
-                        token: token.clone(),
-                        receiver: progress_rx,
-                    }),
-                    paths: Vec::new(),
-                    move_: false,
-                    copy_forced: true,
-                    screen_x,
-                    screen_y,
-                    staging: None,
-                    error: None,
-                });
-                if !ready {
-                    return Ok(());
-                }
                 let format = hdrop_formatetc();
                 // SAFETY: `format` vive durante GetData; liberamos el medio antes de retornar.
                 if let Ok(mut medium) = unsafe { data.GetData(&format) } {
@@ -933,6 +918,25 @@ mod windows_impl {
                         };
                         if !paths.is_empty() {
                             if needs_ephemeral_hdrop_staging(&paths) {
+                                // Solo los temporales requieren una preparación cancelable.
+                                if !self.send_payload(DropPayload {
+                                    show_preparation: true,
+                                    preparation: Some(super::DropPreparation {
+                                        token: token.clone(),
+                                        receiver: progress_rx,
+                                    }),
+                                    delivery_cancel: None,
+                                    paths: Vec::new(),
+                                    move_: false,
+                                    copy_forced: true,
+                                    screen_x,
+                                    screen_y,
+                                    staging: None,
+                                    error: None,
+                                }) {
+                                    unsafe { ReleaseStgMedium(&mut medium) };
+                                    return Ok(());
+                                }
                                 match super::hdrop_tree::capture(&paths, &token) {
                                     Ok(mut captured) => {
                                         captured.release_directories();
@@ -949,6 +953,7 @@ mod windows_impl {
                                             });
                                             let payload = match result {
                                                 Ok((paths, staging)) => DropPayload {
+                                                    show_preparation: false,
                                                     preparation: None,
                                                     delivery_cancel: Some(token.clone()),
                                                     paths,
@@ -960,6 +965,7 @@ mod windows_impl {
                                                     error: None,
                                                 },
                                                 Err(error) => DropPayload {
+                                                    show_preparation: false,
                                                     preparation: None,
                                                     delivery_cancel: None,
                                                     paths: Vec::new(),
@@ -1013,10 +1019,10 @@ mod windows_impl {
                                     }
                                 }
                             } else {
-                                let _ = progress_tx.send(OpMsg::Done(OpSummary::default()));
                                 let delivered = self.send_payload(DropPayload {
+                                    show_preparation: false,
                                     preparation: None,
-                                    delivery_cancel: Some(token.clone()),
+                                    delivery_cancel: None,
                                     paths,
                                     move_,
                                     copy_forced,
@@ -1066,6 +1072,7 @@ mod windows_impl {
             let token = naygo_core::cancel::CancellationToken::new();
             let (progress_tx, progress_rx) = std::sync::mpsc::channel();
             if !self.send_payload(DropPayload {
+                show_preparation: true,
                 preparation: Some(super::DropPreparation {
                     token: token.clone(),
                     receiver: progress_rx,
@@ -1107,6 +1114,7 @@ mod windows_impl {
                 Ok((paths, staging)) if !token.is_cancelled() => {
                     let _ = progress_tx.send(OpMsg::Done(OpSummary::default()));
                     let delivered = self.send_payload(DropPayload {
+                        show_preparation: false,
                         preparation: None,
                         delivery_cancel: Some(token),
                         paths,
@@ -1149,6 +1157,7 @@ mod windows_impl {
 
         fn send_virtual_error(&self, screen_x: i32, screen_y: i32, error: String) {
             let _ = self.send_payload(DropPayload {
+                show_preparation: false,
                 preparation: None,
                 delivery_cancel: None,
                 paths: Vec::new(),
@@ -1762,11 +1771,6 @@ mod windows_impl {
                 target.Drop(&object, MK_SHIFT, point, &mut effect).unwrap();
             }
             assert_eq!(effect, DROPEFFECT_COPY);
-            assert!(rx
-                .recv_timeout(std::time::Duration::from_secs(2))
-                .unwrap()
-                .preparation
-                .is_some());
             let payload = rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
             assert!(payload.move_ && !payload.copy_forced);
             assert_eq!(std::fs::read(source).unwrap(), b"original");
@@ -1827,11 +1831,6 @@ mod windows_impl {
                 target.Drop(&object, MK_SHIFT, point, &mut effect).unwrap();
             }
             assert_eq!(effect, DROPEFFECT_COPY);
-            assert!(rx
-                .recv_timeout(std::time::Duration::from_secs(2))
-                .unwrap()
-                .preparation
-                .is_some());
             let payload = rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
             assert!(!payload.move_ && payload.copy_forced);
             assert_eq!(std::fs::read(source).unwrap(), b"original");
@@ -1923,6 +1922,7 @@ mod windows_impl {
                     .unwrap();
             }
             let preparation = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            assert!(preparation.show_preparation);
             assert!(preparation.preparation.is_some());
             let payload = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
             assert!(payload.error.is_none(), "drop falló: {:?}", payload.error);
@@ -1935,7 +1935,10 @@ mod windows_impl {
         fn cancelar_antes_de_recibir_hdrop_no_entrega_rutas() {
             use std::sync::atomic::{AtomicUsize, Ordering};
 
-            let temp = tempfile::tempdir().unwrap();
+            let temp = tempfile::Builder::new()
+                .prefix("7zE")
+                .tempdir_in(std::env::temp_dir())
+                .unwrap();
             let source = temp.path().join("original.txt");
             std::fs::write(&source, b"contenido").unwrap();
             let object = crate::dnd::test_file_data_object(vec![source.clone()]);
@@ -1991,7 +1994,7 @@ mod windows_impl {
         }
 
         #[test]
-        fn cancelar_durante_getdata_espera_y_no_entrega_rutas() {
+        fn hdrop_persistente_no_emite_preparacion_antes_de_getdata() {
             let temp = tempfile::tempdir().unwrap();
             let source = temp.path().join("original.txt");
             std::fs::write(&source, b"contenido").unwrap();
@@ -2013,21 +2016,18 @@ mod windows_impl {
             }
             .into();
             let cancel = std::thread::spawn(move || {
-                let mut event = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-                let preparation = event.preparation.take().unwrap();
                 entered_rx
                     .recv_timeout(std::time::Duration::from_secs(5))
                     .unwrap();
-                preparation.token.cancel();
-                resume_tx.send(()).unwrap();
-                let terminal = preparation
-                    .receiver
-                    .recv_timeout(std::time::Duration::from_secs(5))
-                    .unwrap();
-                assert!(matches!(terminal, naygo_core::ops::OpMsg::Cancelled(_)));
                 assert!(rx
                     .recv_timeout(std::time::Duration::from_millis(100))
                     .is_err());
+                resume_tx.send(()).unwrap();
+                let event = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                assert!(event.preparation.is_none());
+                assert!(!event.show_preparation);
+                assert!(event.staging.is_none());
+                assert_eq!(event.paths.len(), 1);
             });
             let mut effect = DROPEFFECT_COPY;
             unsafe {
@@ -2077,6 +2077,7 @@ mod windows_impl {
                     .unwrap();
             }
             let preparation = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            assert!(preparation.show_preparation);
             assert!(preparation.preparation.is_some());
             let payload = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
             assert!(payload.error.is_none(), "drop falló: {:?}", payload.error);
@@ -2123,6 +2124,7 @@ mod windows_impl {
                 effect
             });
             let mut event = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            assert!(event.show_preparation);
             let preparation = event.preparation.take().unwrap();
             entered_rx
                 .recv_timeout(std::time::Duration::from_secs(5))
@@ -2174,6 +2176,7 @@ mod windows_impl {
             alive.store(false, Ordering::SeqCst);
             assert_eq!(effect, DROPEFFECT_COPY);
             let preparation = rx.try_recv().unwrap();
+            assert!(preparation.show_preparation);
             assert!(preparation.preparation.is_some());
             let payload = rx.try_recv().unwrap();
             assert!(payload.error.is_none(), "{:?}", payload.error);

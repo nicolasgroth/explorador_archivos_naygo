@@ -445,7 +445,6 @@ impl WorkspaceCtrl {
         paths: Vec<std::path::PathBuf>,
         staging: Option<naygo_platform::drop_target::StagedDrop>,
     ) -> bool {
-        use naygo_core::dnd::{decide_drop, same_drive, DropAction};
         use naygo_core::workspace::layout::drop_hit;
         if paths.is_empty() {
             crate::logging::breadcrumb("drop_at: sin rutas, no-op");
@@ -522,6 +521,23 @@ impl WorkspaceCtrl {
                 "drop_at: fila-carpeta destino detectada → {}",
                 dest_dir.display()
             ));
+        }
+        self.queue_selected_external_drop(target, dest_dir, move_hint, copy_forced, paths, staging)
+    }
+
+    /// Usa un destino elegido expresamente; comparte validación, conflictos y confirmación.
+    pub fn queue_selected_external_drop(
+        &mut self,
+        target: PaneId,
+        dest_dir: std::path::PathBuf,
+        move_hint: bool,
+        copy_forced: bool,
+        paths: Vec<std::path::PathBuf>,
+        staging: Option<naygo_platform::drop_target::StagedDrop>,
+    ) -> bool {
+        use naygo_core::dnd::{decide_drop, same_drive, DropAction};
+        if paths.is_empty() {
+            return false;
         }
         // No permitir soltar una carpeta sobre sí misma ni dentro de uno de sus descendientes.
         // `Path::starts_with` compara componentes, no prefijos de texto, y también cubre el caso

@@ -424,6 +424,8 @@
   "ops.waiting": "in attesa",
   "ops.calculating": "Calcolo in corso…",
   "ops.preparing_drop": "Preparazione dei file trascinati…",
+  "drop.select_destination": "Destinazione incerta. Scegli un pannello.",
+  "drop.no_target": "Impossibile determinare il pannello di destinazione.",
   "drop.empty": "La sorgente non ha fornito file.",
   "drop.bad_medium": "Il formato dei file non è supportato.",
   "drop.getdata_failed": "Impossibile ricevere i dati dalla sorgente.",

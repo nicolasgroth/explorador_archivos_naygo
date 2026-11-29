@@ -73,3 +73,11 @@ demuestra que todos los cambios de viewport, layout, DPI y modelo invaliden a ti
 alternativa segura cuando no se pueda acreditar el destino es pedir al usuario elegirlo de forma
 explícita, sin preselección ni fallback; esto añade interacción y no sustituye determinar el
 destino original al soltar.
+
+Prototipo posterior: los drops con staging solicitan elegir explícitamente un panel y confirman
+la ruta completa antes de operar; no hay selección inicial. Un aviso FIFO abre Operaciones solo
+tras identificar staging, para ofrecer cancelación sin mover paneles para `CF_HDROP` persistente.
+Los drops de rutas persistentes conservan su enrutamiento anterior; la ventana entre soltar y
+procesar sus coordenadas no queda demostrada segura. El callback `GetData` inicial puede bloquear
+antes de que aparezca la preparación, y llamadas COM bloqueantes no se interrumpen. Esta nota no
+acredita aceptación visual ni pruebas reales de selección, cierre o error en una app externa.

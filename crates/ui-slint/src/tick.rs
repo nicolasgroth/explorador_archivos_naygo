@@ -64,11 +64,8 @@ fn show_drop_confirmation(
         return;
     };
     let tr = ui.global::<Tr>();
-    let dest_name = pd
-        .dest_dir
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| pd.dest_dir.display().to_string());
+    // La ruta completa distingue carpetas homónimas antes de confirmar una transferencia.
+    let dest_name = pd.dest_dir.display().to_string();
     let more_tmpl = tr.get_drop_confirm_more().to_string();
     let items = pd.names_summary(|n| more_tmpl.replace("{n}", &n.to_string()));
     let template = if pd.is_move {
@@ -330,6 +327,11 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                         let mut controller = ctrl.borrow_mut();
                         let label = controller.config.t("ops.preparing_drop");
                         controller.ops.start_drop_preparation(preparation, label);
+                        if payload.show_preparation {
+                            controller.ensure_ops_pane();
+                            drop(controller);
+                            sync_layout();
+                        }
                         continue;
                     }
                     if payload
@@ -360,61 +362,68 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                         ));
                         continue;
                     }
-                    let mut routed = false;
-                    if let Some(ui) = ui_weak.upgrade() {
-                        // Tras el bucle modal de `DoDragDrop` (OLE), la ventana de Naygo deja
-                        // de ser la foreground del SO: el primer clic en el modal de conflicto
-                        // que pueda levantar `drop_at` solo reactivaría la ventana en vez de
-                        // accionar el botón. La traemos al frente AQUÍ, antes de procesar el
-                        // drop, para que el modal aparezca con la ventana ya enfocada y el
-                        // primer clic vaya al botón. No toca `ctrl`, así que no hay riesgo de
-                        // doble-préstamo.
-                        if let Some(hwnd) = naygo_hwnd(&ui) {
-                            naygo_platform::window::bring_to_front(hwnd);
+                    let routed = if payload.staging.is_some() {
+                        // La preparación puede tardar: no reinterpretar coordenadas tardías.
+                        let opened = ctrl.borrow_mut().open_external_drop_selector(
+                            payload.paths.clone(),
+                            payload.move_,
+                            payload.copy_forced,
+                            payload.staging.clone(),
+                        );
+                        if !opened {
+                            if let Some(ui) = ui_weak.upgrade() {
+                                ui.invoke_show_toast(
+                                    ctrl.borrow().config.t("drop.check_failed").into(),
+                                );
+                            }
                         }
-                        // Punto del drop en coords de CLIENTE (físicas) vía Win32. Si no hay
-                        // HWND o ScreenToClient falla, caemos al fallback del panel activo.
-                        let client = naygo_hwnd(&ui).and_then(|hwnd| {
-                            naygo_platform::window::screen_to_client(
-                                hwnd,
-                                payload.screen_x,
-                                payload.screen_y,
-                            )
-                        });
-                        if let Some((client_x, client_y)) = client {
-                            let scale = ui.window().scale_factor().max(0.01);
-                            let cx = client_x as f32 / scale;
-                            let cy = client_y as f32 / scale - TOP_BAR_H;
-                            routed = ctrl.borrow_mut().drop_at_with_staging(
-                                cx,
-                                cy,
-                                payload.move_,       // move_hint (Shift del OLE)
-                                payload.copy_forced, // copy_forced (Ctrl del OLE)
-                                payload.paths.clone(),
-                                payload.staging.clone(),
-                            );
+                        sync_layout();
+                        false
+                    } else {
+                        let mut routed = false;
+                        if let Some(ui) = ui_weak.upgrade() {
+                            // Tras el bucle modal de `DoDragDrop` (OLE), la ventana de Naygo deja
+                            // de ser la foreground del SO: el primer clic en el modal de conflicto
+                            // que pueda levantar `drop_at` solo reactivaría la ventana en vez de
+                            // accionar el botón. La traemos al frente AQUÍ, antes de procesar el
+                            // drop, para que el modal aparezca con la ventana ya enfocada y el
+                            // primer clic vaya al botón. No toca `ctrl`, así que no hay riesgo de
+                            // doble-préstamo.
+                            if let Some(hwnd) = naygo_hwnd(&ui) {
+                                naygo_platform::window::bring_to_front(hwnd);
+                            }
+                            // Punto del drop en coords de CLIENTE (físicas) vía Win32. Si no hay
+                            // Si no se puede convertir, no se selecciona un destino implícito.
+                            let client = naygo_hwnd(&ui).and_then(|hwnd| {
+                                naygo_platform::window::screen_to_client(
+                                    hwnd,
+                                    payload.screen_x,
+                                    payload.screen_y,
+                                )
+                            });
+                            if let Some((client_x, client_y)) = client {
+                                let scale = ui.window().scale_factor().max(0.01);
+                                let cx = client_x as f32 / scale;
+                                let cy = client_y as f32 / scale - TOP_BAR_H;
+                                routed = ctrl.borrow_mut().drop_at_with_staging(
+                                    cx,
+                                    cy,
+                                    payload.move_,       // move_hint (Shift del OLE)
+                                    payload.copy_forced, // copy_forced (Ctrl del OLE)
+                                    payload.paths.clone(),
+                                    payload.staging.clone(),
+                                );
+                            }
                         }
-                    }
-                    // Fallback: si no se pudo enrutar por el punto (sin ventana, o el cursor
-                    // no cayó sobre un panel Files), caer al panel activo como antes para no
-                    // perder el drop.
-                    if !routed {
-                        // Extraer active_id() a un `let` propio para SOLTAR el Ref compartido
-                        // ANTES del borrow_mut() de abajo. Si se hiciera el `if let` directo
-                        // sobre `ctrl.borrow().active_id()`, el Ref del scrutinee vive durante
-                        // todo el cuerpo del `if let` y choca con el borrow_mut() → panic
-                        // "already borrowed" (mismo patrón que la ruta feliz ya evita arriba).
-                        let active = ctrl.borrow().active_id();
-                        if let Some(active) = active {
-                            ctrl.borrow_mut().drop_external_with_staging(
-                                active,
-                                payload.paths,
-                                payload.move_,
-                                payload.copy_forced,
-                                payload.staging,
-                            );
+                        if !routed {
+                            if let Some(ui) = ui_weak.upgrade() {
+                                ui.invoke_show_toast(
+                                    ctrl.borrow().config.t("drop.no_target").into(),
+                                );
+                            }
                         }
-                    }
+                        routed
+                    };
                     // Tras soltar, el resaltado de arrastre debe irse aunque el `Leave` del
                     // OLE no haya llegado/procesado todavía (defensa: que el borde no se quede
                     // pegado). Si ya estaba limpio, `set_drag_over` no marca cambio.
