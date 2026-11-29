@@ -759,7 +759,10 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 sync_rows();
                 sync_layout();
             }
-            if let Some(completion) = ctrl.borrow_mut().pump_eject_drive() {
+            // `let` aparte: en edición 2021 el préstamo del `if let` vive todo el bloque, y el
+            // bloque vuelve a pedir `ctrl` (pánico «already mutably borrowed» al expulsar).
+            let eject_done = ctrl.borrow_mut().pump_eject_drive();
+            if let Some(completion) = eject_done {
                 let mut message = None;
                 if let Some(ui) = ui_weak.upgrade() {
                     let tr = ui.global::<Tr>();
@@ -943,13 +946,16 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             // Un pegado de texto/imagen cuya escritura async falló (disco lleno,
             // permisos, share caído): avisar con toast — antes el error se tragaba y el
             // usuario creía haber pegado.
-            if let Some((_path, err)) = ctrl.borrow_mut().ops.take_paste_error() {
+            // `let` aparte: el bloque vuelve a pedir `ctrl` para el texto del aviso.
+            let paste_error = ctrl.borrow_mut().ops.take_paste_error();
+            if let Some((_path, err)) = paste_error {
                 let base = ctrl.borrow().config.t("paste.error");
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.invoke_show_toast(format!("{base}: {err}").into());
                 }
             }
-            if let Some(err) = ctrl.borrow_mut().take_shell_error() {
+            let shell_error = ctrl.borrow_mut().take_shell_error();
+            if let Some(err) = shell_error {
                 let base = ctrl.borrow().config.t("shell.error");
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.invoke_show_toast(format!("{base}: {err}").into());
