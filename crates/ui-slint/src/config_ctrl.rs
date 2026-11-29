@@ -1533,6 +1533,35 @@ mod tests {
         assert_eq!(c.editing_theme().unwrap().accent.to_hex(), "#abcdef");
     }
 
+    /// M-4: `highlight` (índice 9) ya no pinta nada en la ventana principal, así que el editor no
+    /// lo ofrece. Los otros 15 tokens siguen, cada uno una vez; el índice 9 sigue en el tema.
+    #[test]
+    fn el_editor_de_temas_oculta_highlight_y_muestra_los_demas() {
+        let src = include_str!("../../ui-gen/ui/config-window.slint");
+        let start = src
+            .find("property <[int]> token-order: [")
+            .expect("token-order en config-window.slint");
+        let body = &src[start..];
+        let body = &body[body.find(": [").unwrap() + 3..body.find("];").unwrap()];
+        let mut order: Vec<usize> = body
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .flat_map(|line| line.split(','))
+            .filter_map(|tok| tok.trim().parse().ok())
+            .collect();
+        assert!(!order.contains(&9), "highlight no se ofrece en el editor");
+        order.sort_unstable();
+        let expected: Vec<usize> = (0..THEME_TOKEN_COUNT).filter(|&i| i != 9).collect();
+        assert_eq!(order, expected);
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = ConfigCtrl::new(tmp.path().to_path_buf());
+        c.duplicate_theme("isgroth-nieve");
+        assert!(
+            c.editing_token_hex(9).starts_with('#'),
+            "el campo se conserva"
+        );
+    }
+
     #[test]
     fn icon_accent_is_independent_persisted_and_factory_restorable() {
         let tmp = tempfile::tempdir().unwrap();

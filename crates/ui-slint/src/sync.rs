@@ -957,6 +957,15 @@ pub(crate) fn build_sync(
                             pv.focused_row = focused;
                             changed = true;
                         }
+                        // Tooltip del ícono de «nuevo» (V5): la clave cambia al empezar o vencer
+                        // un resaltado o al entrar/salir filas; el panel cierra entonces el
+                        // tooltip para no dejar texto viejo bajo un puntero quieto (sin Timer y
+                        // sin `changed rows`, que no dispara con set_vec).
+                        let new_tip_key = c.new_tip_key(id, hl_secs, hl_now);
+                        if pv.new_tip_key != new_tip_key {
+                            pv.new_tip_key = new_tip_key;
+                            changed = true;
+                        }
                         let restored_scroll = c.restored_scroll_row_of(id);
                         if pv.restore_scroll_row != restored_scroll {
                             pv.restore_scroll_row = restored_scroll;
@@ -1624,6 +1633,8 @@ pub(crate) fn build_sync(
                             // Fila enfocada (índice de vista) para el auto-scroll por teclado (C1).
                             focused_row: ctrl.borrow().focused_view_of(*id),
                             restore_scroll_row: ctrl.borrow().restored_scroll_row_of(*id),
+                            // La clave del tooltip de «nuevo» la fija el primer `sync_rows`.
+                            new_tip_key: 0,
                             deep_active: ctrl.borrow().is_deep_active(*id),
                             // El footer se llena en el primer `sync_rows` (necesita `&mut` por la
                             // caché de disco). Aquí nace vacío.

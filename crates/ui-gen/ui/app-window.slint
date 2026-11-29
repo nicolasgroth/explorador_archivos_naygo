@@ -644,6 +644,7 @@ export component AppWindow inherits Window {
     callback preview-retry();
     callback preview-toggle-animation();
     callback preview-copy-text(string);   // copiar el texto cargado explícitamente
+    callback inspector-copy-text(string); // Propiedades: copiar un valor (toast si el SO confirma)
     callback undo-entry(int);            // deshacer la entrada del historial
     callback calc-size();                 // Inspector: pedir el cálculo del tamaño de la carpeta enfocada
     callback copy-provenance();           // Inspector: copiar Zone.Identifier ya leído
@@ -959,6 +960,13 @@ export component AppWindow inherits Window {
     property <length> hovered-tip-y: 0;
     // Alto del elemento que disparó el tooltip (para voltearlo arriba sin hueco de más).
     property <length> hovered-tip-src-h: 30px;
+    // Un TouchArea destruido bajo un puntero quieto nunca recibe `has-hover = false`: su tooltip
+    // quedaría pegado hasta que otro elemento publique. Maximizar/restaurar y abrir/cerrar paneles
+    // destruyen elementos que publican (ícono de «nuevo», filas de Propiedades, cabecera del
+    // panel), así que esos cambios cierran el tooltip compartido. Sin Timer: solo eventos.
+    property <int> pane-count: root.panes.length;
+    changed pane-count => { root.hovered-tip = ""; }
+    changed maximized-pane => { root.hovered-tip = ""; }
     // Toast transitorio (aviso breve, p. ej. "Ruta copiada"). `show-toast(texto)` lo muestra y un
     // Timer lo apaga a los ~6 s (tiempo de leerlo con calma; antes 1.5 s y pasaba volando).
     property <string> toast-text: "";
@@ -1458,7 +1466,8 @@ export component AppWindow inherits Window {
                         }
                         closex-touch := TouchArea {
                             mouse-cursor: pointer;
-                            clicked => { close-pane-focus.focus(); root.close-pane(p.id); }
+                            // El botón desaparece con el panel: su `has-hover` nunca baja.
+                            clicked => { root.hovered-tip = ""; close-pane-focus.focus(); root.close-pane(p.id); }
                             changed has-hover => {
                                 root.hovered-tip = self.has-hover ? Tr.pane-close-tip : "";
                                 root.hovered-tip-x = self.absolute-position.x + self.width / 2;
@@ -1573,6 +1582,7 @@ export component AppWindow inherits Window {
                         // el panel observa su cambio para arrastrar el scroll y revelarla (C1).
                         focused-row: p.focused-row;
                         restore-scroll-row: p.restore-scroll-row;
+                        new-tip-key: p.new-tip-key;
                         row-h: root.settings-vm.row-h;
                         // Clave de navegación: resetea el scroll a arriba SOLO al cambiar de
                         // carpeta (Rust actualiza `p.path` únicamente cuando la ruta difiere).
@@ -1609,7 +1619,8 @@ export component AppWindow inherits Window {
                         missing-choose(id) => { root.missing-choose(id); }
                         missing-close(id) => { root.missing-close-pane(id); }
                         fav-toggle(id) => { root.fav-toggle(id); }
-                        copy-path(id) => { root.copy-path(id); root.show-toast(Tr.pathbar-copied); }
+                        // El toast «Ruta copiada» lo muestra Rust cuando el SO confirma (M-7).
+                        copy-path(id) => { root.copy-path(id); }
                         hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                         rename-pos: root.rename-pane == p.id ? root.rename-pos : -1;
                         rename-text: root.rename-pane == p.id ? root.rename-text : "";
@@ -1702,7 +1713,8 @@ export component AppWindow inherits Window {
                         calc-size() => { root.calc-size(); }
                         copy-provenance() => { root.copy-provenance(); }
                         unblock-provenance() => { root.unblock-provenance(); }
-                        copy-text(text) => { root.preview-copy-text(text); root.show-toast(Tr.copied-clipboard); }
+                        // El toast «Copiado al portapapeles» lo muestra Rust solo si el SO confirma (M-7).
+                        copy-text(text) => { root.inspector-copy-text(text); }
                         hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 18px; root.hovered-tip-y = y; }
                     }
                     if p.purpose == 3: HistoryPanel {

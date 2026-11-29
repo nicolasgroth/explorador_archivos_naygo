@@ -512,6 +512,11 @@ export component FilePanel inherits FocusScope {
     // El tooltip del ícono de «nuevo» está atado a una posición de fila: si el foco se mueve por
     // teclado (clave escalar, NO `changed rows`) el contenido bajo el cursor puede haber cambiado.
     changed focused-row => { root.clear-new-tip(); }
+    // Igual si cambia el conjunto fresco o la cantidad de filas (vence el ícono a los 5 min, o el
+    // vigilante inserta filas encima): el texto abierto podría ser de otra fila o de un ícono que
+    // ya no está. Clave escalar desde Rust: `changed rows` no dispara con set_vec.
+    in property <int> new-tip-key;
+    changed new-tip-key => { root.clear-new-tip(); }
     // NOTA (medido en vivo): un `changed rows` aquí NO dispara con `set_vec` (mutar el
     // contenido del VecModel no cambia el valor de la propiedad-modelo), así que el reset del
     // scroll debe colgarse de `nav-key` (arriba) y NO de `rows` — el reset-en-rows que había
@@ -909,7 +914,10 @@ export component FilePanel inherits FocusScope {
                             width: 3px;
                             height: 3px;
                             border-radius: 1.5px;
-                            background: root.deep-active ? white : Theme.text;
+                            // Theme.text, no `white`: es el glifo que los demás botones presionados
+                            // (ToolBtn resaltado, enlace ↔) pintan sobre pressed-bg, y contrasta
+                            // también en temas claros.
+                            background: Theme.text;
                         }
                         more-touch := TouchArea {
                             mouse-cursor: pointer;

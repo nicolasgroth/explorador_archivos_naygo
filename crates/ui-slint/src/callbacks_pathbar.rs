@@ -266,10 +266,19 @@ pub(crate) fn wire_pathbar(ui: &AppWindow, ctx: &WireCtx) {
     {
         let ctrl = ctrl.clone();
         let ui_weak = ui.as_weak();
+        let start_timer = start_timer.clone();
         ui.on_copy_path(move |id| {
-            ctrl.borrow_mut().copy_pane_path(PaneId(id as u64));
-            if let Some(ui) = ui_weak.upgrade() {
-                ui.set_status(ui.global::<Tr>().get_pathbar_copied());
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            // Toast + barra de estado SOLO cuando el SO confirma la escritura (los publica el
+            // tick al recoger el resultado del worker); si falla, sale el toast de error.
+            let notice = crate::ops_ctrl::ClipboardNotice {
+                toast: ui.global::<Tr>().get_pathbar_copied().to_string(),
+                status: true,
+            };
+            if ctrl.borrow_mut().copy_pane_path(PaneId(id as u64), notice) {
+                start_timer();
             }
         });
     }

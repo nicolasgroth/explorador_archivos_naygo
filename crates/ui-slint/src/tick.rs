@@ -883,7 +883,10 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             }
             let paste_done = ctrl.borrow_mut().pump_paste_probe();
             let basket_clipboard_done = ctrl.borrow_mut().pump_basket_clipboard();
-            if let Some(error) = ctrl.borrow_mut().take_paste_probe_error() {
+            // En sentencia aparte por el mismo motivo que `clipboard_error` (más abajo): el guard
+            // de `borrow_mut()` del scrutinee vive todo el `if let` y `ctrl.borrow()` paniqueaba.
+            let paste_probe_error = ctrl.borrow_mut().take_paste_probe_error();
+            if let Some(error) = paste_probe_error {
                 crate::logging::log_line(&format!("consulta de destino al pegar falló: {error}"));
                 let message = ctrl.borrow().config.t("ops.plan_failed");
                 if let Some(ui) = ui_weak.upgrade() {
@@ -897,12 +900,23 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             if ops_hidden {
                 sync_layout();
             }
-            if let Some(error) = ctrl.borrow_mut().ops.take_clipboard_error() {
+            // En sentencia aparte: un `if let` sobre `borrow_mut()` mantiene el préstamo durante
+            // todo el cuerpo y el `ctrl.borrow()` del mensaje paniqueaba (ver `plan_error`).
+            let clipboard_error = ctrl.borrow_mut().ops.take_clipboard_error();
+            if let Some(error) = clipboard_error {
                 crate::logging::log_line(&format!("operación de portapapeles falló: {error}"));
                 let message = ctrl.borrow().config.t("ops.plan_failed");
                 if let Some(ui) = ui_weak.upgrade() {
                     ui.invoke_show_toast(format!("{message}: {error}").into());
                 }
+            }
+            // M-7: «Ruta copiada» / «Copiado al portapapeles» solo cuando el SO confirmó.
+            let clipboard_notice = ctrl.borrow_mut().ops.take_clipboard_notice();
+            if let (Some(notice), Some(ui)) = (clipboard_notice, ui_weak.upgrade()) {
+                if notice.status {
+                    ui.set_status(notice.toast.as_str().into());
+                }
+                ui.invoke_show_toast(notice.toast.into());
             }
             let sync_done = ctrl.borrow_mut().pump_sync();
             let text_transform_done = ctrl.borrow_mut().pump_text_transform();

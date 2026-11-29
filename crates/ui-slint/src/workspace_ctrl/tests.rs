@@ -6980,3 +6980,100 @@ fn tooltip_de_nuevo_distingue_vigilante_y_visita() {
         ""
     );
 }
+
+/// I-1: 5.000 llegadas resaltadas en un panel (copiar una carpeta plana de archivos chicos) con
+/// la ventana de 5 min. `sync_highlighted_from_watchers` (lo corre cada tick) consulta el índice
+/// por ruta: la pasada es O(|highlighted|), no O(|highlighted| × |fresh|). Tope holgado.
+#[test]
+fn sync_highlighted_con_cinco_mil_frescas_no_es_cuadratica() {
+    use std::time::{Duration, Instant};
+    let cfg = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let mut c = WorkspaceCtrl::new_in(work.path().to_path_buf(), cfg.path().to_path_buf());
+    assert!(drain(&mut c));
+    let id = c.ws.active_id().unwrap();
+    c.watchers.unwatch(id.0);
+    let secs = c.highlight_secs();
+    assert_eq!(secs, 300, "la ventana por defecto es 5 min");
+    let t0 = Instant::now();
+    let paths: Vec<std::path::PathBuf> = (0..5_000)
+        .map(|i| work.path().join(format!("archivo_{i:05}.txt")))
+        .collect();
+    for (n, chunk) in paths.chunks(50).enumerate() {
+        c.watchers.mark_fresh(
+            id.0,
+            chunk.to_vec(),
+            t0 + Duration::from_millis(300 * n as u64),
+        );
+    }
+    c.ws.pane_mut(id)
+        .and_then(|pane| pane.files.as_mut())
+        .unwrap()
+        .highlighted
+        .extend(paths.iter().cloned());
+    let now = t0 + Duration::from_secs(60);
+    let start = Instant::now();
+    for _ in 0..20 {
+        c.watchers.prune(secs, now);
+        c.sync_highlighted_from_watchers(secs, now);
+        let _ = c.fresh_signature_of(id, secs, now);
+    }
+    let elapsed = start.elapsed();
+    let highlighted = |c: &WorkspaceCtrl| {
+        c.ws.pane(id)
+            .and_then(|pane| pane.files.as_ref())
+            .map_or(0, |f| f.highlighted.len())
+    };
+    assert_eq!(highlighted(&c), 5_000, "todas siguen frescas a los 60 s");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "20 pasadas con 5.000 frescas tardaron {elapsed:?}"
+    );
+    // Vencido el primer lote (t0 + 300 s) salen exactamente sus 50 rutas.
+    let t = t0 + Duration::from_secs(300);
+    c.watchers.prune(secs, t);
+    c.sync_highlighted_from_watchers(secs, t);
+    assert_eq!(highlighted(&c), 4_950);
+}
+
+/// M-6: la clave que cierra el tooltip del ícono de «nuevo» cambia cuando cambia el conjunto
+/// fresco (llega o vence un archivo) y es estable mientras no cambia (re-marcar, pasar el tiempo).
+#[test]
+fn clave_del_tooltip_de_nuevo_sigue_al_conjunto_fresco() {
+    use std::time::{Duration, Instant};
+    let cfg = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), b"x").unwrap();
+    std::fs::write(work.path().join("b.txt"), b"x").unwrap();
+    let mut c = WorkspaceCtrl::new_in(work.path().to_path_buf(), cfg.path().to_path_buf());
+    assert!(drain(&mut c));
+    let id = c.ws.active_id().unwrap();
+    c.watchers.unwatch(id.0);
+    let secs = c.highlight_secs();
+    let t0 = Instant::now();
+    let idle = c.new_tip_key(id, secs, t0);
+    c.watchers
+        .mark_fresh(id.0, vec![work.path().join("a.txt")], t0);
+    let one = c.new_tip_key(id, secs, t0);
+    assert_ne!(one, idle, "llega un archivo: cambia");
+    assert_eq!(c.new_tip_key(id, secs, t0 + Duration::from_secs(60)), one);
+    c.watchers.mark_fresh(
+        id.0,
+        vec![work.path().join("a.txt")],
+        t0 + Duration::from_secs(10),
+    );
+    assert_eq!(
+        c.new_tip_key(id, secs, t0 + Duration::from_secs(10)),
+        one,
+        "re-marcar no cambia el conjunto"
+    );
+    c.watchers.mark_fresh(
+        id.0,
+        vec![work.path().join("b.txt")],
+        t0 + Duration::from_secs(20),
+    );
+    let two = c.new_tip_key(id, secs, t0 + Duration::from_secs(20));
+    assert_ne!(two, one);
+    // Vence a.txt (re-marcado en t0+10 → t0+310): la clave cambia otra vez.
+    assert_ne!(c.new_tip_key(id, secs, t0 + Duration::from_secs(311)), two);
+}

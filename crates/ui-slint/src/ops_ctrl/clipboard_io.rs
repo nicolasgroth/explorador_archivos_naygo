@@ -25,9 +25,19 @@ pub(crate) enum ClipboardWriteKind {
     Text,
 }
 
+/// Aviso que se muestra SOLO cuando el worker confirma la escritura (p. ej. «Ruta copiada»): si
+/// el SO rechaza el portapapeles, sale el toast de error de siempre y no un «copiado» falso.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipboardNotice {
+    pub toast: String,
+    /// Además del toast, anunciarlo en la barra de estado.
+    pub status: bool,
+}
+
 pub(crate) struct PendingClipboardWrite {
     pub receiver: Receiver<Result<(), String>>,
     pub kind: ClipboardWriteKind,
+    pub notice: Option<ClipboardNotice>,
 }
 
 enum Request {
@@ -56,6 +66,29 @@ impl ClipboardIo {
         ClipboardIoHandle {
             sender: self.sender.clone(),
         }
+    }
+
+    /// Worker de prueba que no toca el portapapeles real: toda escritura de texto responde
+    /// `result` (para probar el aviso de éxito y el camino de error sin depender del SO).
+    #[cfg(test)]
+    pub fn fake_text_writer(result: Result<(), String>) -> Self {
+        let (sender, receiver) = mpsc::sync_channel::<Request>(QUEUE_CAPACITY);
+        std::thread::Builder::new()
+            .name("test-clipboard-fake".into())
+            .spawn(move || {
+                while let Ok(request) = receiver.recv() {
+                    match request {
+                        Request::Read(reply) => {
+                            let _ = reply.send(ClipboardContent::Empty);
+                        }
+                        Request::WriteFiles { reply, .. } | Request::WriteText { reply, .. } => {
+                            let _ = reply.send(result.clone());
+                        }
+                    }
+                }
+            })
+            .expect("worker de prueba");
+        Self { sender }
     }
 }
 
@@ -92,6 +125,7 @@ impl ClipboardIoHandle {
         Ok(PendingClipboardWrite {
             receiver: result,
             kind: ClipboardWriteKind::Files { paths, cut },
+            notice: None,
         })
     }
 
@@ -101,6 +135,7 @@ impl ClipboardIoHandle {
         Ok(PendingClipboardWrite {
             receiver: result,
             kind: ClipboardWriteKind::Text,
+            notice: None,
         })
     }
 

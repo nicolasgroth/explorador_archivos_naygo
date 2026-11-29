@@ -1536,6 +1536,17 @@ impl WorkspaceCtrl {
         self.watchers.fresh_signature(id.0, highlight_secs, now) ^ (visit_live << 1)
     }
 
+    /// Clave escalar de lo que decide qué fila lleva el ícono de «nuevo» bajo el puntero: firma
+    /// del conjunto fresco (y de visita) + cantidad de filas visibles. El FilePanel cierra el
+    /// tooltip del ícono cuando cambia (el resaltado vence o el vigilante inserta o quita filas
+    /// arriba), sin Timer y sin `changed rows` (que no dispara con set_vec). O(1) por tick.
+    pub(crate) fn new_tip_key(&self, id: PaneId, highlight_secs: u64, now: Instant) -> i32 {
+        let rows = self.row_source_count(id).unwrap_or(0) as u64;
+        let key = self.fresh_signature_of(id, highlight_secs, now)
+            ^ rows.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        (key ^ (key >> 32)) as i32
+    }
+
     /// Claves (identidad + contenido) de las filas de la vista normal en `positions`, o de todas
     /// con `None`. Con ellas `sync_rows` reconcilia comparando enteros y construye solo las filas
     /// que cambiaron. El contenido cubre lo que lee `rows_at`: entry (nombre, ruta, tipo, tamaño,
@@ -1701,9 +1712,19 @@ impl WorkspaceCtrl {
 
     /// Copia el contenido textual ya cargado al portapapeles de Windows. No se pre-copia al
     /// enfocar: copiar debe ser una acción explícita y no debe pisar el portapapeles del usuario.
-    pub fn copy_preview_text(&mut self, text: &str) {
-        if !text.is_empty() {
-            let _ = self.ops.write_clipboard_text(text);
+    /// `notice` (Propiedades: «Copiado al portapapeles») sale solo si el SO confirma la
+    /// escritura. Devuelve si quedó encolada (hay que despertar el tick para recoger el aviso).
+    pub(crate) fn copy_preview_text(
+        &mut self,
+        text: &str,
+        notice: Option<crate::ops_ctrl::ClipboardNotice>,
+    ) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        match notice {
+            Some(notice) => self.ops.write_clipboard_text_with_notice(text, notice),
+            None => self.ops.write_clipboard_text(text),
         }
     }
 

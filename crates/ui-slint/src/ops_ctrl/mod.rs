@@ -27,6 +27,7 @@ mod delivery;
 mod finished;
 mod resume;
 
+pub(crate) use clipboard_io::ClipboardNotice;
 use clipboard_io::{ClipboardIo, ClipboardIoHandle, ClipboardWriteKind, PendingClipboardWrite};
 
 /// Para qué se pide un nombre en el modal `NameInput`. (El rename pasó a ser inline en 6D;
@@ -282,6 +283,8 @@ pub struct OpsCtrl {
     clipboard_io: Option<ClipboardIo>,
     pending_clipboard_writes: VecDeque<PendingClipboardWrite>,
     pending_clipboard_errors: VecDeque<String>,
+    /// Avisos de escrituras de texto que el SO ya confirmó (el «copiado» sale solo si es cierto).
+    clipboard_notices: VecDeque<ClipboardNotice>,
     /// Notificaciones terminales, no snapshots del historial: se consumen una sola vez.
     completed_changes: Vec<(OpRequest, bool, Option<PathBuf>)>,
     /// `false` en modo multi-instancia de depuración: los journals del directorio de
@@ -356,6 +359,7 @@ impl OpsCtrl {
             clipboard_io: None,
             pending_clipboard_writes: VecDeque::new(),
             pending_clipboard_errors: VecDeque::new(),
+            clipboard_notices: VecDeque::new(),
             completed_changes: Vec::new(),
             journal_resume_enabled: true,
         }
@@ -515,11 +519,27 @@ impl OpsCtrl {
 
     /// Recibe el resultado de un worker sin duplicar un CSV grande en el hilo de UI.
     pub(crate) fn write_clipboard_owned(&mut self, text: String) -> bool {
+        self.enqueue_clipboard_text(text, None)
+    }
+
+    /// Como `write_clipboard_text`, pero `notice` se publica (ver `take_clipboard_notice`) solo
+    /// cuando el worker confirma la escritura. Si falla, encolar o escribir, el error sigue el
+    /// camino de siempre (`take_clipboard_error` → toast de error) y el aviso no sale nunca.
+    pub(crate) fn write_clipboard_text_with_notice(
+        &mut self,
+        text: &str,
+        notice: ClipboardNotice,
+    ) -> bool {
+        self.enqueue_clipboard_text(text.to_string(), Some(notice))
+    }
+
+    fn enqueue_clipboard_text(&mut self, text: String, notice: Option<ClipboardNotice>) -> bool {
         match self
             .clipboard_io_handle()
             .and_then(|io| io.write_text(text))
         {
-            Ok(pending) => {
+            Ok(mut pending) => {
+                pending.notice = notice;
                 self.pending_clipboard_writes.push_back(pending);
                 true
             }
@@ -548,6 +568,9 @@ impl OpsCtrl {
             match front.receiver.try_recv() {
                 Ok(Ok(())) => {
                     let completed = self.pending_clipboard_writes.pop_front().unwrap();
+                    if let Some(notice) = completed.notice {
+                        self.clipboard_notices.push_back(notice);
+                    }
                     if let ClipboardWriteKind::Files { paths, cut } = completed.kind {
                         self.remember_clipboard(&paths, cut);
                         if cut {
@@ -573,6 +596,11 @@ impl OpsCtrl {
 
     pub fn take_clipboard_error(&mut self) -> Option<String> {
         self.pending_clipboard_errors.pop_front()
+    }
+
+    /// Siguiente aviso de una escritura de texto confirmada por el SO (lo muestra el tick).
+    pub(crate) fn take_clipboard_notice(&mut self) -> Option<ClipboardNotice> {
+        self.clipboard_notices.pop_front()
     }
 
     pub(crate) fn report_clipboard_error(&mut self, error: String) {
@@ -2805,6 +2833,49 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+    }
+
+    /// M-7: el aviso «copiado» sale solo cuando el worker confirma la escritura; si el SO la
+    /// rechaza, sale el error (toast de error del tick) y el aviso nunca.
+    #[test]
+    fn aviso_de_copiado_solo_si_la_escritura_tuvo_exito() {
+        let notice = ClipboardNotice {
+            toast: "Copiado".to_string(),
+            status: true,
+        };
+        let wait = |c: &mut OpsCtrl| {
+            for _ in 0..2000 {
+                c.pump_clipboard_writes();
+                if c.pending_clipboard_writes.is_empty() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("el worker de prueba no respondió");
+        };
+
+        let mut ok = OpsCtrl::new(std::env::temp_dir());
+        ok.clipboard_io = Some(ClipboardIo::fake_text_writer(Ok(())));
+        assert!(ok.write_clipboard_text_with_notice("C:/x", notice.clone()));
+        assert_eq!(
+            ok.take_clipboard_notice(),
+            None,
+            "no antes de la confirmación"
+        );
+        wait(&mut ok);
+        assert_eq!(ok.take_clipboard_notice(), Some(notice.clone()));
+        assert_eq!(ok.take_clipboard_error(), None);
+        // Una escritura sin aviso (menú contextual, CSV) no publica nada.
+        assert!(ok.write_clipboard_text("sin aviso"));
+        wait(&mut ok);
+        assert_eq!(ok.take_clipboard_notice(), None);
+
+        let mut fail = OpsCtrl::new(std::env::temp_dir());
+        fail.clipboard_io = Some(ClipboardIo::fake_text_writer(Err("ocupado".to_string())));
+        assert!(fail.write_clipboard_text_with_notice("C:/x", notice));
+        wait(&mut fail);
+        assert_eq!(fail.take_clipboard_notice(), None, "sin «copiado» falso");
+        assert_eq!(fail.take_clipboard_error().as_deref(), Some("ocupado"));
     }
 
     #[test]

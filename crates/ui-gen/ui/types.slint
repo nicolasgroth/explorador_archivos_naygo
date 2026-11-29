@@ -745,6 +745,9 @@ export struct PaneVm {
     // Fila que debe quedar en el borde superior al volver por historial (-1 = sin restauración).
     // Se calcula por la ruta del ancla guardada, por lo que tolera reordenamientos del listado.
     restore-scroll-row: int,
+    // Files: clave del conjunto fresco + cantidad de filas. Al cambiar, el FilePanel cierra el
+    // tooltip del ícono de «nuevo» (la fila bajo el puntero puede ya no llevarlo).
+    new-tip-key: int,
     columns: [ColumnVm],      // Files: columnas visibles (orden/ancho/alineación)
     col-menu: [ColumnToggleVm],// Files: TODAS las columnas para el menú "Columnas…"
     is-favorite: bool,        // Files: la carpeta actual está en favoritos (★ de la path-bar)
