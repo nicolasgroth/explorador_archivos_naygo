@@ -18,6 +18,7 @@ import { QueryDraftVm } from "types.slint";
 import { ColumnMenu } from "column-menu.slint";
 import { TreePanel } from "tree-panel.slint";
 import { InspectorPanel } from "inspector-panel.slint";
+import { TooltipOverlay } from "tooltip-overlay.slint";
 import { HistoryPanel } from "history-panel.slint";
 import { FavoritesPanel } from "favorites-panel.slint";
 import { RecentsPanel } from "recents-panel.slint";
@@ -1698,6 +1699,8 @@ export component AppWindow inherits Window {
                         calc-size() => { root.calc-size(); }
                         copy-provenance() => { root.copy-provenance(); }
                         unblock-provenance() => { root.unblock-provenance(); }
+                        copy-text(text) => { root.preview-copy-text(text); root.show-toast(Tr.copied-clipboard); }
+                        hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-y = y; }
                     }
                     if p.purpose == 3: HistoryPanel {
                         width: 100%;
@@ -1950,31 +1953,14 @@ export component AppWindow inherits Window {
     // queda tapado por los paneles). Aparece JUNTO al elemento que lo disparó: centrado en su X y
     // justo bajo su borde inferior (hovered-tip-y). Si no cabe abajo (elemento cerca del borde
     // inferior, p. ej. la path-bar de un panel bajo), se voltea ARRIBA del elemento.
-    if root.hovered-tip != "": Rectangle {
-        property <length> tip-h: 22px;
-        // Alto típico del elemento disparador (botón de toolbar / ícono de path-bar). Solo se usa
-        // en el caso de volteo, para subir el tooltip por encima del elemento (hovered-tip-y es su
-        // borde INFERIOR, así que restamos un alto aproximado para librar el elemento).
-        property <length> src-h: 30px;
-        // ¿El tooltip se saldría por abajo si lo dibujamos debajo del elemento? Entonces va arriba.
-        property <bool> flip-up: root.hovered-tip-y + 2px + self.tip-h > root.height;
-        x: min(max(root.hovered-tip-x - self.width / 2, 4px), max(4px, root.width - self.width - 4px));
-        y: self.flip-up
-            ? max(4px, root.hovered-tip-y - self.src-h - 2px - self.tip-h)
-            : root.hovered-tip-y + 2px;
-        width: htip.preferred-width + 14px;
-        height: self.tip-h;
-        background: Theme.panel-bg;
-        border-color: Theme.selection-bg;
-        border-width: 1px;
-        border-radius: 4px;
-        htip := Text {
-            text: root.hovered-tip;
-            color: Theme.text;
-            font-size: 11px;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
+    if root.hovered-tip != "": TooltipOverlay {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        text: root.hovered-tip;
+        anchor-x: root.hovered-tip-x;
+        anchor-y: root.hovered-tip-y;
     }
 
     // Toast transitorio (aviso breve, p. ej. "Ruta copiada"): centrado en la ventana, sobre

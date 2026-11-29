@@ -990,6 +990,7 @@
   "slint.pathbar.fav_tip": "Épingler/retirer ce dossier des favoris",
   "slint.pathbar.copy_tip": "Copier le chemin dans le presse-papiers",
   "slint.pathbar.copied": "Chemin copié dans le presse-papiers",
+  "slint.copied_clipboard": "Copié dans le presse-papiers",
   "slint.pathbar.ancestors_tip": "Afficher les dossiers du chemin",
   "slint.pathbar.more_tip": "Plus d’actions",
   "slint.drive.eject_tip": "Éjecter en toute sécurité",

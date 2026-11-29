@@ -4,27 +4,98 @@
 import { InspectorVm, MetaFieldVm } from "types.slint";
 import { Tr } from "i18n.slint";
 import { Theme } from "theme.slint";
+import { CopyIcon } from "file-panel.slint";
 
 // Una fila etiqueta/valor del inspector.
-component PropRow inherits HorizontalLayout {
+// - Un valor cortado se expande con un clic (ajuste en cualquier carácter, hasta 6 líneas) y otro
+//   clic lo vuelve a una línea. Cada fila tiene su propio estado.
+// - Al pasar el mouse sobre un valor cortado, tooltip con el valor completo.
+// - Al pasar el mouse por la fila aparece un ícono de copiar a la derecha.
+// El área de clic del valor y la del ícono no se solapan (la del ícono es una columna aparte).
+export component PropRow inherits HorizontalLayout {
     in property <string> label;
     in property <string> value;
+    callback activated();                      // clic en la fila: marcar el panel como activo
+    callback copy-text(string);                // copiar el valor completo
+    callback hover-tip(string, length, length); // tooltip (texto, x centrada, y borde inferior)
+    // Máximo de líneas al expandir.
+    in property <int> max-lines: 6;
+    // ¿Está expandido? Lo cambia el clic; fuera de las pruebas nadie más lo toca.
+    in-out property <bool> expanded: false;
+    // ¿El valor no cabe en una línea con el ancho actual?
+    out property <bool> truncated: one-line.preferred-width > value-box.width + 0.5px;
+    out property <bool> row-hover: value-touch.has-hover || copy-touch.has-hover;
+    // Alto de una línea de texto (medido, no supuesto).
+    property <length> line-h: line-probe.preferred-height;
+    out property <length> shown-h: root.expanded
+        ? min(wrapped.preferred-height, root.line-h * root.max-lines)
+        : root.line-h;
     spacing: 8px;
     padding: 2px;
+
+    function refresh-tip() {
+        root.hover-tip(
+            root.row-hover && root.truncated && !root.expanded ? root.value : "",
+            value-box.absolute-position.x + value-box.width / 2,
+            value-box.absolute-position.y + value-box.height);
+    }
+    changed row-hover => { root.refresh-tip(); }
+    changed expanded => { root.refresh-tip(); }
+
     Text {
         text: root.label;
         color: Theme.text-dim;
         font-weight: 700;
         width: 84px;
         horizontal-alignment: right;
-        vertical-alignment: center;
+        vertical-alignment: top;
     }
-    Text {
-        text: root.value;
-        color: Theme.text;
-        vertical-alignment: center;
+    value-box := Rectangle {
         horizontal-stretch: 1;
-        overflow: elide;
+        min-width: 0px;
+        min-height: root.shown-h;
+        preferred-height: root.shown-h;
+        // Medidas (no se dibujan): una línea sin cortar, una línea cualquiera y el texto ajustado.
+        one-line := Text { visible: false; text: root.value; }
+        line-probe := Text { visible: false; text: "Ag"; }
+        wrapped := Text { visible: false; width: parent.width; text: root.value; wrap: char-wrap; }
+        Text {
+            width: parent.width;
+            height: root.shown-h;
+            text: root.value;
+            color: Theme.text;
+            vertical-alignment: top;
+            wrap: root.expanded ? char-wrap : no-wrap;
+            overflow: elide;
+        }
+        value-touch := TouchArea {
+            mouse-cursor: (root.truncated || root.expanded) ? MouseCursor.pointer : MouseCursor.default;
+            clicked => {
+                root.activated();
+                if root.truncated || root.expanded { root.expanded = !root.expanded; }
+            }
+        }
+    }
+    // Columna del ícono de copiar: ocupa siempre su sitio (el valor no salta al aparecer) y el
+    // ícono solo se dibuja con el mouse sobre la fila.
+    Rectangle {
+        width: 20px;
+        height: 18px;
+        y: 0px;
+        accessible-role: button;
+        accessible-label: Tr.ctx-copy;
+        accessible-action-default => { root.copy-text(root.value); }
+        background: root.row-hover && copy-touch.has-hover ? Theme.hover-bg : transparent;
+        border-radius: Theme.radius-sm;
+        if root.row-hover: CopyIcon {
+            width: 100%;
+            height: 100%;
+            tint: copy-touch.has-hover ? Theme.text : Theme.text-dim;
+        }
+        copy-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.activated(); root.copy-text(root.value); }
+        }
     }
 }
 
@@ -35,6 +106,8 @@ export component InspectorPanel inherits Rectangle {
     callback calc-size();    // pedir el cálculo del tamaño de la carpeta enfocada
     callback copy-provenance();
     callback unblock-provenance();
+    callback copy-text(string);                 // copiar un valor completo al portapapeles
+    callback hover-tip(string, length, length); // tooltip flotante → AppWindow
     background: Theme.active-panel-bg;
     border-width: 1px;
     border-color: root.active ? Theme.active-pane-border : Theme.divider;
@@ -56,9 +129,9 @@ export component InspectorPanel inherits Rectangle {
         }
         if root.info.present: VerticalLayout {
             spacing: 2px;
-            PropRow { label: Tr.inspector-name; value: root.info.name; }
-            PropRow { label: Tr.inspector-kind; value: root.info.kind; }
-            if !root.info.is-dir: PropRow { label: Tr.inspector-size; value: root.info.size; }
+            PropRow { label: Tr.inspector-name; value: root.info.name; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(t, x, y) => { root.hover-tip(t, x, y); } }
+            PropRow { label: Tr.inspector-kind; value: root.info.kind; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(t, x, y) => { root.hover-tip(t, x, y); } }
+            if !root.info.is-dir: PropRow { label: Tr.inspector-size; value: root.info.size; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(t, x, y) => { root.hover-tip(t, x, y); } }
             if root.info.is-dir: HorizontalLayout {
                 spacing: 8px;
                 padding: 2px;
@@ -97,9 +170,9 @@ export component InspectorPanel inherits Rectangle {
                     calc-touch := TouchArea { clicked => { root.calc-size(); } }
                 }
             }
-            PropRow { label: Tr.inspector-modified; value: root.info.modified; }
-            PropRow { label: Tr.inspector-created; value: root.info.created; }
-            PropRow { label: Tr.inspector-path; value: root.info.path; }
+            PropRow { label: Tr.inspector-modified; value: root.info.modified; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(t, x, y) => { root.hover-tip(t, x, y); } }
+            PropRow { label: Tr.inspector-created; value: root.info.created; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(t, x, y) => { root.hover-tip(t, x, y); } }
+            PropRow { label: Tr.inspector-path; value: root.info.path; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(t, x, y) => { root.hover-tip(t, x, y); } }
             // Metadata extra por tipo (imagen: dimensiones; exe/dll: versión). La lee un worker
             // async; mientras tanto se muestra "Leyendo…". Vacío para carpetas o tipos sin dato.
             if root.info.meta-loading: Text {
@@ -107,7 +180,7 @@ export component InspectorPanel inherits Rectangle {
                 color: Theme.text-dim;
                 font-size: 11px;
             }
-            for field in root.info.meta: PropRow { label: field.label; value: field.value; }
+            for field in root.info.meta: PropRow { label: field.label; value: field.value; activated => { root.focus-pane(); } copy-text(t) => { root.copy-text(t); } hover-tip(t, x, y) => { root.hover-tip(t, x, y); } }
             // Acciones explícitas de Zone.Identifier. Solo aparecen cuando el worker ya entregó
             // datos de procedencia; desbloquear pide confirmación al handler antes de escribir ADS.
             if root.info.has-provenance && !root.info.is-dir: HorizontalLayout {

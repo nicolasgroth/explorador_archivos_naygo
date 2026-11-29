@@ -990,6 +990,7 @@
   "slint.pathbar.fav_tip": "このフォルダーをお気に入りにピン留め／解除",
   "slint.pathbar.copy_tip": "パスをクリップボードにコピー",
   "slint.pathbar.copied": "パスをクリップボードにコピーしました",
+  "slint.copied_clipboard": "クリップボードにコピーしました",
   "slint.pathbar.ancestors_tip": "パスのフォルダーを表示",
   "slint.pathbar.more_tip": "その他の操作",
   "slint.drive.eject_tip": "安全に取り出す",

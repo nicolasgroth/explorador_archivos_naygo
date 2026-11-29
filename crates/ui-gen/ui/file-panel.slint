@@ -46,7 +46,7 @@ component StarIcon inherits Rectangle {
 }
 
 // Copiar: dos hojas superpuestas (la de atrás asoma por arriba a la izquierda).
-component CopyIcon inherits Rectangle {
+export component CopyIcon inherits Rectangle {
     in property <color> tint: Theme.text-dim;
     in property <length> size: 14px;
     Path {

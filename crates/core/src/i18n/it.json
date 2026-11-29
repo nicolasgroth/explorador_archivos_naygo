@@ -990,6 +990,7 @@
   "slint.pathbar.fav_tip": "Aggiungi/rimuovi questa cartella dai preferiti",
   "slint.pathbar.copy_tip": "Copia il percorso negli appunti",
   "slint.pathbar.copied": "Percorso copiato negli appunti",
+  "slint.copied_clipboard": "Copiato negli appunti",
   "slint.pathbar.ancestors_tip": "Mostra le cartelle del percorso",
   "slint.pathbar.more_tip": "Altre azioni",
   "slint.drive.eject_tip": "Espelli in sicurezza",

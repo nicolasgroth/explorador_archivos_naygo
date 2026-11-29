@@ -1,0 +1,55 @@
+// Naygo — overlay del tooltip flotante (varias líneas, ancho máximo, dentro de la ventana).
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { Theme } from "theme.slint";
+
+// Overlay que ocupa toda la ventana (no captura el mouse) y dibuja el cuadro del tooltip junto
+// al elemento que lo disparó: centrado en `anchor-x` y justo bajo `anchor-y` (su borde inferior).
+// Si no cabe abajo se voltea arriba. El cuadro crece en alto con el ajuste de línea (ancho máximo
+// 420 px; se parte en cualquier carácter para que una ruta larga sin espacios no se salga) y se
+// mantiene siempre dentro de la ventana.
+export component TooltipOverlay inherits Rectangle {
+    in property <string> text;
+    in property <length> anchor-x;
+    in property <length> anchor-y;
+    // Ancho máximo del cuadro (incluye el relleno).
+    in property <length> max-box-w: 420px;
+    // Alto típico del elemento disparador; solo se usa al voltear, para librarlo.
+    property <length> src-h: 30px;
+    // Medidas del cuadro, expuestas para las pruebas.
+    out property <length> box-w: min(min(measure.preferred-width + 14px, root.max-box-w), max(40px, root.width - 8px));
+    out property <length> box-h: max(22px, body.preferred-height + 8px);
+    out property <length> box-x: min(max(root.anchor-x - self.box-w / 2, 4px), max(4px, root.width - self.box-w - 4px));
+    property <bool> flip-up: root.anchor-y + 2px + self.box-h > root.height;
+    out property <length> box-y: min(
+        self.flip-up ? max(4px, root.anchor-y - self.src-h - 2px - self.box-h) : root.anchor-y + 2px,
+        max(4px, root.height - self.box-h - 4px));
+
+    // Medida del texto en una sola línea (decide el ancho del cuadro; no se dibuja).
+    measure := Text {
+        visible: false;
+        text: root.text;
+        font-size: 11px;
+    }
+    Rectangle {
+        visible: root.text != "";
+        x: root.box-x;
+        y: root.box-y;
+        width: root.box-w;
+        height: root.box-h;
+        background: Theme.panel-bg;
+        border-color: Theme.selection-bg;
+        border-width: 1px;
+        border-radius: 4px;
+        body := Text {
+            x: 7px;
+            y: 4px;
+            width: parent.width - 14px;
+            text: root.text;
+            color: Theme.text;
+            font-size: 11px;
+            wrap: char-wrap;
+            horizontal-alignment: center;
+        }
+    }
+}

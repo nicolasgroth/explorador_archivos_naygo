@@ -990,6 +990,7 @@
   "slint.pathbar.fav_tip": "Fixar/remover esta pasta dos favoritos",
   "slint.pathbar.copy_tip": "Copiar o caminho para a área de transferência",
   "slint.pathbar.copied": "Caminho copiado para a área de transferência",
+  "slint.copied_clipboard": "Copiado para a área de transferência",
   "slint.pathbar.ancestors_tip": "Ver as pastas do caminho",
   "slint.pathbar.more_tip": "Mais ações",
   "slint.drive.eject_tip": "Ejetar com segurança",

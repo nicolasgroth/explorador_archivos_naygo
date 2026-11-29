@@ -990,6 +990,7 @@
   "slint.pathbar.fav_tip": "Anclar/quitar esta carpeta de favoritos",
   "slint.pathbar.copy_tip": "Copiar la ruta al portapapeles",
   "slint.pathbar.copied": "Ruta copiada al portapapeles",
+  "slint.copied_clipboard": "Copiado al portapapeles",
   "slint.pathbar.ancestors_tip": "Ver las carpetas de la ruta",
   "slint.pathbar.more_tip": "Más acciones",
   "slint.drive.eject_tip": "Expulsar de forma segura",

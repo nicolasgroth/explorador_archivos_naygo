@@ -990,6 +990,7 @@
   "slint.pathbar.fav_tip": "इस फ़ोल्डर को पसंदीदा से पिन/अनपिन करें",
   "slint.pathbar.copy_tip": "पथ क्लिपबोर्ड पर कॉपी करें",
   "slint.pathbar.copied": "पथ क्लिपबोर्ड पर कॉपी किया गया",
+  "slint.copied_clipboard": "क्लिपबोर्ड पर कॉपी किया गया",
   "slint.pathbar.ancestors_tip": "पथ के फ़ोल्डर दिखाएँ",
   "slint.pathbar.more_tip": "और कार्रवाइयाँ",
   "slint.drive.eject_tip": "सुरक्षित रूप से निकालें",

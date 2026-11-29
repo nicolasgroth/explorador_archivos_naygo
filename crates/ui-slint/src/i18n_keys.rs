@@ -110,6 +110,7 @@ where
     tr.set_pathbar_fav_tip(c.t("slint.pathbar.fav_tip").into());
     tr.set_pathbar_copy_tip(c.t("slint.pathbar.copy_tip").into());
     tr.set_pathbar_copied(c.t("slint.pathbar.copied").into());
+    tr.set_copied_clipboard(c.t("slint.copied_clipboard").into());
     tr.set_pathbar_ancestors_tip(c.t("slint.pathbar.ancestors_tip").into());
     tr.set_pathbar_more_tip(c.t("slint.pathbar.more_tip").into());
     tr.set_drive_eject_tip(c.t("slint.drive.eject_tip").into());

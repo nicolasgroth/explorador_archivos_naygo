@@ -990,6 +990,7 @@
   "slint.pathbar.fav_tip": "将此文件夹固定到收藏夹或取消固定",
   "slint.pathbar.copy_tip": "将路径复制到剪贴板",
   "slint.pathbar.copied": "路径已复制到剪贴板",
+  "slint.copied_clipboard": "已复制到剪贴板",
   "slint.pathbar.ancestors_tip": "显示路径中的文件夹",
   "slint.pathbar.more_tip": "更多操作",
   "slint.drive.eject_tip": "安全弹出",
