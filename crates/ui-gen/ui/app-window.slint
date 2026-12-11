@@ -4,6 +4,7 @@
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
 import { RowData, PaneVm, SplitVm, PickVm, DestinationRadarRowVm, TabVm, OpDialogVm, OpRowVm, OpFileVm, OpFileContextVm, ResumeRowVm, ClipboardHistoryRowVm, ContextMenuVm, ColumnMenuVm, NavRow, LayoutRow, MessageVm, FavTreeRow, PathSeg } from "types.slint";
 import { TabBar } from "tab-bar.slint";
+import { DragGrip } from "drag-grip.slint";
 import { PathBar } from "path-bar.slint";
 import { FilePanel } from "file-panel.slint";
 import { DestinationRadar } from "destination-radar.slint";
@@ -659,6 +660,7 @@ export component AppWindow inherits Window {
     // Pestañas (grupos):
     callback tab-select(int);            // activar la pestaña (PaneId)
     callback tab-close(int);             // cerrar la pestaña (PaneId)
+    callback tab-detach(int);            // separar la pestaña de su grupo (PaneId)
     // Reacomodo por arrastre (drag-to-rearrange):
     callback pane-drag-move(int, length, length); // (PaneId, x, y) en coords de contenido
     callback pane-drag-drop(int, length, length); // soltar: recompone el layout
@@ -1363,6 +1365,11 @@ export component AppWindow inherits Window {
                     active-tab-index: p.active-tab-index;
                     select(id) => { root.tab-select(id); }
                     close(id) => { root.tab-close(id); }
+                    detach(id) => { root.tab-detach(id); }
+                    // La barra está en (0,0) del panel: sus coords + el origen del panel = contenido.
+                    drag-move(id, x, y) => { root.pane-drag-move(id, p.x + x, p.y + y); }
+                    drag-drop(id, x, y) => { root.pane-drag-drop(id, p.x + x, p.y + y); }
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 if p.tabs.length == 0: title-bar := Rectangle {
                     x: 0;
@@ -1395,23 +1402,7 @@ export component AppWindow inherits Window {
                         // Reserva el sitio de maximizar y cerrar (van encima, a la derecha).
                         padding-right: 56px;
                         spacing: 4px;
-                        Rectangle {
-                            width: 14px;
-                            Path {
-                                width: 10px; height: 14px;
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                                fill: title-touch.pressed ? Theme.accent : Theme.text-dim;
-                                viewbox-width: 10; viewbox-height: 14;
-                                // 2 columnas x 3 filas de puntos cuadrados de 2 px.
-                                MoveTo { x: 1.5; y: 2; } LineTo { x: 3.5; y: 2; } LineTo { x: 3.5; y: 4; } LineTo { x: 1.5; y: 4; } Close { }
-                                MoveTo { x: 6.5; y: 2; } LineTo { x: 8.5; y: 2; } LineTo { x: 8.5; y: 4; } LineTo { x: 6.5; y: 4; } Close { }
-                                MoveTo { x: 1.5; y: 6; } LineTo { x: 3.5; y: 6; } LineTo { x: 3.5; y: 8; } LineTo { x: 1.5; y: 8; } Close { }
-                                MoveTo { x: 6.5; y: 6; } LineTo { x: 8.5; y: 6; } LineTo { x: 8.5; y: 8; } LineTo { x: 6.5; y: 8; } Close { }
-                                MoveTo { x: 1.5; y: 10; } LineTo { x: 3.5; y: 10; } LineTo { x: 3.5; y: 12; } LineTo { x: 1.5; y: 12; } Close { }
-                                MoveTo { x: 6.5; y: 10; } LineTo { x: 8.5; y: 10; } LineTo { x: 8.5; y: 12; } LineTo { x: 6.5; y: 12; } Close { }
-                            }
-                        }
+                        DragGrip { pressed: title-touch.pressed; }
                         Text {
                             text: p.title;
                             // Los paneles auxiliares son informativos aun sin foco; el borde y

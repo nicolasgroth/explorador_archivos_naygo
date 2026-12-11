@@ -308,6 +308,17 @@ pub(crate) fn wire_panes(ui: &AppWindow, ctx: &WireCtx) {
         });
     }
     {
+        // «Separar pestaña» (menú contextual de la pestaña): la saca del grupo a un panel propio.
+        let ctrl = ctrl.clone();
+        let sync_layout = sync_layout.clone();
+        let area_of = area_of.clone();
+        ui.on_tab_detach(move |id| {
+            let area = area_of();
+            ctrl.borrow_mut().detach_tab(PaneId(id as u64), area);
+            sync_layout();
+        });
+    }
+    {
         // Durante el arrastre: resaltar la zona de drop bajo el puntero.
         let ctrl = ctrl.clone();
         let ui_weak = ui.as_weak();

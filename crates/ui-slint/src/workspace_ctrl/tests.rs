@@ -4852,6 +4852,69 @@ fn drop_en_borde_divide() {
     assert_eq!(c.pane_rects(ar).len(), 2);
 }
 
+/// Grupo de dos pestañas `[a, b]` (b activa) en toda el área: (ctrl, a, b).
+fn two_tab_group(tmp: &std::path::Path) -> (WorkspaceCtrl, PaneId, PaneId) {
+    let mut c = WorkspaceCtrl::new(tmp.to_path_buf());
+    assert!(drain(&mut c));
+    let a = c.active_id().unwrap();
+    c.add_pane_split(area());
+    assert!(drain(&mut c));
+    let b = c.active_id().unwrap();
+    c.stack_into(b, a);
+    assert_eq!(c.tab_groups(), vec![(vec![a, b], 1)]);
+    (c, a, b)
+}
+
+/// Arrastrar la PRIMERA pestaña del grupo a un borde también la separa: el hit-test ignora al
+/// arrastrado (antes devolvía el propio panel, que comparte el rect del grupo, y no pasaba nada).
+#[test]
+fn arrastrar_la_primera_pestana_a_un_borde_la_separa() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b) = two_tab_group(tmp.path());
+    let ar = area();
+    assert!(c.drop_preview(a, ar.w - 5.0, ar.h / 2.0, ar).is_some());
+    assert!(c.perform_drop(a, ar.w - 5.0, ar.h / 2.0, ar));
+    assert!(c.tab_groups().is_empty());
+    let rects = c.pane_rects(ar);
+    let ra = rects.iter().find(|(id, _)| *id == a).unwrap().1;
+    let rb = rects.iter().find(|(id, _)| *id == b).unwrap().1;
+    assert!(ra.x > rb.x, "a quedó a la derecha de b");
+    assert_eq!(c.active_id(), Some(a));
+}
+
+/// Soltar una pestaña en el centro de su propio grupo no hace nada (ni muestra zona de drop).
+#[test]
+fn soltar_una_pestana_en_el_centro_de_su_grupo_es_noop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b) = two_tab_group(tmp.path());
+    let ar = area();
+    let (cx, cy) = (ar.w / 2.0, ar.h / 2.0);
+    assert!(c.drop_preview(a, cx, cy, ar).is_none());
+    assert!(!c.perform_drop(a, cx, cy, ar));
+    assert_eq!(c.tab_groups(), vec![(vec![a, b], 1)]);
+}
+
+/// «Separar pestaña» deja el panel junto al grupo, del lado largo (800×600 → a la derecha), y
+/// lo deja activo; el resto del grupo sigue en su sitio.
+#[test]
+fn separar_pestana_la_pone_a_la_derecha_del_grupo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b) = two_tab_group(tmp.path());
+    let ar = area();
+    assert!(c.detach_tab(a, ar));
+    assert!(c.tab_groups().is_empty());
+    let rects = c.pane_rects(ar);
+    let ra = rects.iter().find(|(id, _)| *id == a).unwrap().1;
+    let rb = rects.iter().find(|(id, _)| *id == b).unwrap().1;
+    assert!(
+        ra.x > rb.x && (ra.y - rb.y).abs() < 0.5,
+        "a quedó a la derecha"
+    );
+    assert_eq!(c.active_id(), Some(a));
+    // Ya no es pestaña: separar de nuevo es un no-op.
+    assert!(!c.detach_tab(a, ar));
+}
+
 /// Esc (vía pick_cancel) cierra el selector sin actuar.
 #[test]
 fn cancelar_selector() {

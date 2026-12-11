@@ -540,6 +540,9 @@ where
     tr.set_fav_pin(c.t("slint.fav.pin").into());
     tr.set_pane_drag_tip(c.t("slint.pane.drag_tip").into());
     tr.set_pane_close_tip(c.t("slint.pane.close_tip").into());
+    tr.set_tab_menu_close(c.t("slint.tab.close").into());
+    tr.set_tab_menu_detach(c.t("slint.tab.detach").into());
+    tr.set_tab_drag_tip(c.t("slint.tab.drag_tip").into());
     tr.set_drop_as_tab(c.t("slint.drop.as_tab").into());
     // Ventana de configuración.
     tr.set_cfg_title(c.t("settings.title").into());
