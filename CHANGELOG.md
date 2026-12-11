@@ -46,7 +46,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   carpeta que ya existía, ya no queda bloqueado. Cada archivo vuelve a su carpeta de origen, que se
   vuelve a crear; las carpetas del destino se quedan donde estaban, así que lo que ya tenían (por
   ejemplo, una subcarpeta tuya con el mismo nombre que una vacía del origen) no se mueve. Un archivo
-  que entró con otro nombre por un conflicto vuelve a su carpeta con su nombre original.
+  que entró con otro nombre por un conflicto vuelve a su carpeta con su nombre original. Mover a la
+  misma carpeta dos carpetas con el mismo nombre desde lugares distintos (vista profunda o
+  búsqueda) también se deshace bien: cada origen recupera exactamente lo suyo.
 - «Reintentar» ya no ofrece los archivos que ya quedaron en el destino con el origen conservado
   (por ejemplo, un Mover con «Reemplazar» que publicó la carpeta pero no pudo retirar el origen).
   Reintentarlos solo chocaba con su propia copia; el resto de los fallos se sigue ofreciendo.
