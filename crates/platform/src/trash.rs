@@ -2174,7 +2174,7 @@ mod tests {
             .lock()
             .unwrap()
             .by_original
-            .contains_key(&receipts[0].original));
+            .contains_key(&recycle_cache_key(&receipts[0])));
         restore_from_trash_with_enumerator(&receipts, || Err("no debe enumerar".to_string()))
             .expect("restaurar usando la identidad del Shell");
         assert_eq!(std::fs::read(&file).unwrap(), b"contenido de prueba");
