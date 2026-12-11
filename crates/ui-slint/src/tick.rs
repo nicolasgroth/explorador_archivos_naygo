@@ -1133,7 +1133,7 @@ mod drop_confirmation_tests {
 
     #[test]
     fn confirmation_path_adds_invisible_breaks_without_changing_visible_text() {
-        let path = Path::new(r"C:\Users\Nicolas\Carpetas\destino");
+        let path = Path::new(r"C:\Users\Usuario\Carpetas\destino");
         let formatted = format_destination_for_confirmation(path);
         assert!(formatted.contains('\\'));
         assert!(formatted.contains('\u{200b}'));
