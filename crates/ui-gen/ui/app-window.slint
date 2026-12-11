@@ -4,6 +4,7 @@
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
 import { RowData, PaneVm, SplitVm, PickVm, DestinationRadarRowVm, TabVm, OpDialogVm, OpRowVm, OpFileVm, OpFileContextVm, ResumeRowVm, ClipboardHistoryRowVm, ContextMenuVm, ColumnMenuVm, NavRow, LayoutRow, MessageVm, FavTreeRow, PathSeg } from "types.slint";
 import { TabBar } from "tab-bar.slint";
+import { DragGrip } from "drag-grip.slint";
 import { PathBar } from "path-bar.slint";
 import { FilePanel } from "file-panel.slint";
 import { DestinationRadar } from "destination-radar.slint";
@@ -659,9 +660,11 @@ export component AppWindow inherits Window {
     // Pestañas (grupos):
     callback tab-select(int);            // activar la pestaña (PaneId)
     callback tab-close(int);             // cerrar la pestaña (PaneId)
+    callback tab-detach(int);            // separar la pestaña de su grupo (PaneId)
     // Reacomodo por arrastre (drag-to-rearrange):
     callback pane-drag-move(int, length, length); // (PaneId, x, y) en coords de contenido
     callback pane-drag-drop(int, length, length); // soltar: recompone el layout
+    callback pane-drag-cancel();                   // gesto cancelado: ocultar la zona de drop
     callback close-pane(int);                      // (PaneId) cerrar/quitar el panel
     callback maximize-pane(int);
     in property <int> maximized-pane: -1;
@@ -967,6 +970,14 @@ export component AppWindow inherits Window {
     property <int> pane-count: root.panes.length;
     changed pane-count => { root.hovered-tip = ""; }
     changed maximized-pane => { root.hovered-tip = ""; }
+    // Rust la llama al reconstruir los paneles (y con ellos las barras de pestañas): el asa o la
+    // «x» de una pestaña recreada no reciben `has-hover = false`. Solo se apagan los tooltips
+    // que publican las pestañas, para no pisar el de otro control.
+    public function drop-tab-tips() {
+        if root.hovered-tip == Tr.tab-drag-tip || root.hovered-tip == Tr.tab-menu-close {
+            root.hovered-tip = "";
+        }
+    }
     // Toast transitorio (aviso breve, p. ej. "Ruta copiada"). `show-toast(texto)` lo muestra y un
     // Timer lo apaga a los ~6 s (tiempo de leerlo con calma; antes 1.5 s y pasaba volando).
     property <string> toast-text: "";
@@ -979,6 +990,22 @@ export component AppWindow inherits Window {
         interval: 6000ms;
         running: false;
         triggered => { root.toast-text = ""; self.running = false; }
+    }
+    // Guarda de un disparo tras cerrar una pestaña con su «x»: solo corre esos 400 ms.
+    tab-close-guard := Timer {
+        interval: 400ms;
+        running: false;
+        triggered => { self.running = false; }
+    }
+    // Panel cuya barra de pestañas (recién recreada) debe tomar el foco de teclado; -1 = ninguno.
+    // La petición vale solo para la recreación inmediata que provoca el `select`: si esta no
+    // ocurre (Rust ignora el select, actualización en sitio…), `tab-focus-expiry` la anula a los
+    // 250 ms para que una recreación posterior de esa barra no le robe el foco al listado.
+    property <int> tab-focus-pane: -1;
+    tab-focus-expiry := Timer {
+        interval: 250ms;
+        running: false;
+        triggered => { self.running = false; root.tab-focus-pane = -1; }
     }
     // Área de contenido que Rust usa para repartir los paneles (sin padding global aquí:
     // el contenido empieza en 0,0 dentro de `content`).
@@ -1361,8 +1388,36 @@ export component AppWindow inherits Window {
                     height: parent.bar-h;
                     tabs: p.tabs;
                     active-tab-index: p.active-tab-index;
-                    select(id) => { root.tab-select(id); }
+                    // Elegir OTRA pestaña recrea esta barra (cambia el panel visible del grupo):
+                    // la barra nueva del panel elegido recupera el foco de teclado al crearse.
+                    take-focus-on-init: root.tab-focus-pane == p.id;
+                    focus-taken() => {
+                        root.tab-focus-pane = -1;
+                        tab-focus-expiry.running = false;
+                    }
+                    select(id) => {
+                        if (id != p.id) {
+                            root.tab-focus-pane = id;
+                            tab-focus-expiry.running = true;
+                        }
+                        root.tab-select(id);
+                    }
                     close(id) => { root.tab-close(id); }
+                    // Tras cerrar con la «x», la de la pestaña siguiente queda bajo el puntero
+                    // (anchos parejos): un segundo clic inmediato se ignora durante la guarda.
+                    close-clicked(id) => {
+                        if (!tab-close-guard.running) {
+                            tab-close-guard.running = true;
+                            root.tab-close(id);
+                        }
+                    }
+                    detach(id) => { root.tab-detach(id); }
+                    // La barra está en (0,0) del panel: sus coords + el origen del panel = contenido.
+                    drag-move(id, x, y) => { root.pane-drag-move(id, p.x + x, p.y + y); }
+                    drag-drop(id, x, y) => { root.pane-drag-drop(id, p.x + x, p.y + y); }
+                    drag-cancel() => { root.pane-drag-cancel(); }
+                    drag-enabled: root.maximized-pane < 0;
+                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 if p.tabs.length == 0: title-bar := Rectangle {
                     x: 0;
@@ -1395,23 +1450,7 @@ export component AppWindow inherits Window {
                         // Reserva el sitio de maximizar y cerrar (van encima, a la derecha).
                         padding-right: 56px;
                         spacing: 4px;
-                        Rectangle {
-                            width: 14px;
-                            Path {
-                                width: 10px; height: 14px;
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                                fill: title-touch.pressed ? Theme.accent : Theme.text-dim;
-                                viewbox-width: 10; viewbox-height: 14;
-                                // 2 columnas x 3 filas de puntos cuadrados de 2 px.
-                                MoveTo { x: 1.5; y: 2; } LineTo { x: 3.5; y: 2; } LineTo { x: 3.5; y: 4; } LineTo { x: 1.5; y: 4; } Close { }
-                                MoveTo { x: 6.5; y: 2; } LineTo { x: 8.5; y: 2; } LineTo { x: 8.5; y: 4; } LineTo { x: 6.5; y: 4; } Close { }
-                                MoveTo { x: 1.5; y: 6; } LineTo { x: 3.5; y: 6; } LineTo { x: 3.5; y: 8; } LineTo { x: 1.5; y: 8; } Close { }
-                                MoveTo { x: 6.5; y: 6; } LineTo { x: 8.5; y: 6; } LineTo { x: 8.5; y: 8; } LineTo { x: 6.5; y: 8; } Close { }
-                                MoveTo { x: 1.5; y: 10; } LineTo { x: 3.5; y: 10; } LineTo { x: 3.5; y: 12; } LineTo { x: 1.5; y: 12; } Close { }
-                                MoveTo { x: 6.5; y: 10; } LineTo { x: 8.5; y: 10; } LineTo { x: 8.5; y: 12; } LineTo { x: 6.5; y: 12; } Close { }
-                            }
-                        }
+                        DragGrip { pressed: title-touch.pressed; }
                         Text {
                             text: p.title;
                             // Los paneles auxiliares son informativos aun sin foco; el borde y
@@ -1433,6 +1472,7 @@ export component AppWindow inherits Window {
                             if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up) {
                                 root.pane-drag-drop(p.id, p.x + self.mouse-x, p.y + self.mouse-y);
                             }
+                            if (ev.kind == PointerEventKind.cancel) { root.pane-drag-cancel(); }
                             // Clic derecho en el título: cerrar el panel (si no es el último).
                             if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
                                 root.close-pane(p.id);

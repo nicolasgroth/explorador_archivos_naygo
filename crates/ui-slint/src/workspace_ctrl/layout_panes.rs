@@ -1261,9 +1261,80 @@ impl WorkspaceCtrl {
         self.ws.layout.tab_groups()
     }
 
+    /// Separa la pestaña `member` de su grupo y la deja como panel propio JUNTO al grupo, del
+    /// lado con más espacio: a la derecha si el grupo es más ancho que alto, debajo si es más
+    /// alto (misma regla que al dividir un panel, `pick_split_dir`). El panel separado queda
+    /// activo. Devuelve `true` si reacomodó (no-op si `member` no es pestaña de un grupo).
+    pub fn detach_tab(&mut self, member: PaneId, area: Rect) -> bool {
+        use naygo_core::workspace::layout::pick_split_dir;
+        let Some(group_rect) = self
+            .ws
+            .layout
+            .pane_rects(area)
+            .into_iter()
+            .find(|(id, _)| *id == member)
+            .map(|(_, r)| r)
+        else {
+            return false;
+        };
+        if !self
+            .ws
+            .layout
+            .detach_tab(member, pick_split_dir(group_rect))
+        {
+            return false;
+        }
+        // Reacomodar con un panel maximizado lo dejaría oculto tras el maximizado.
+        self.maximized_pane = None;
+        self.set_active(member);
+        true
+    }
+
+    /// Destino del arrastre del panel `dragged` bajo `(px, py)`: (panel, zona).
+    ///
+    /// - El propio arrastrado se excluye del hit-test: si es una pestaña, su rect es el de todo
+    ///   el grupo y el destino debe salir de otro miembro (así su propio grupo es un destino
+    ///   válido para separarla por un borde).
+    /// - La barra de pestañas de un grupo (`PANE_BAR_H` superiores) no es la banda «arriba»: sobre
+    ///   la de OTRO grupo es «apilar aquí» (centro) y sobre la del PROPIO grupo no hay destino,
+    ///   así un temblor o un intento de reordenar dentro de la barra no separa la pestaña.
+    /// - Con un panel maximizado no hay destino: lo visible no es el layout real.
+    ///
+    /// `None` fuera de todo panel o en los casos anteriores.
+    fn drag_target(
+        &self,
+        dragged: PaneId,
+        px: f32,
+        py: f32,
+        area: Rect,
+    ) -> Option<(PaneId, Rect, naygo_core::workspace::layout::DropZone)> {
+        use naygo_core::workspace::layout::{drop_hit, DropZone, PANE_BAR_H};
+        if self.maximized_pane.is_some() {
+            return None;
+        }
+        let panes: Vec<(PaneId, Rect)> = self
+            .pane_rects(area)
+            .into_iter()
+            .filter(|(id, _)| *id != dragged)
+            .collect();
+        let (target, mut zone) = drop_hit(&panes, px, py)?;
+        let rect = panes
+            .iter()
+            .find(|(id, _)| *id == target)
+            .map(|(_, r)| *r)?;
+        if py < rect.y + PANE_BAR_H && self.ws.layout.tab_group_of(target).is_some() {
+            if self.ws.layout.same_tab_group(dragged, target) {
+                return None;
+            }
+            zone = DropZone::Center;
+        }
+        Some((target, rect, zone))
+    }
+
     /// El rect de la zona de drop bajo el punto `(px, py)` (para resaltarla durante el
     /// arrastre) y si esa zona es el CENTRO (apilar como pestaña, que la UI pinta distinto).
-    /// `None` si el punto no cae sobre un panel o sobre el propio arrastrado.
+    /// `None` si el punto no cae sobre un panel, sobre el propio arrastrado o sobre el centro
+    /// de su propio grupo de pestañas (soltar ahí no cambia nada).
     pub fn drop_preview(
         &self,
         dragged: PaneId,
@@ -1271,17 +1342,12 @@ impl WorkspaceCtrl {
         py: f32,
         area: Rect,
     ) -> Option<(Rect, bool)> {
-        use naygo_core::workspace::layout::{drop_hit, drop_zones, DropZone};
-        let panes = self.pane_rects(area);
-        let (target, zone) = drop_hit(&panes, px, py)?;
-        if target == dragged {
+        use naygo_core::workspace::layout::{drop_zones, DropZone};
+        let (target, target_rect, zone) = self.drag_target(dragged, px, py, area)?;
+        let is_center = zone == DropZone::Center;
+        if is_center && self.ws.layout.same_tab_group(dragged, target) {
             return None;
         }
-        let target_rect = panes
-            .iter()
-            .find(|(id, _)| *id == target)
-            .map(|(_, r)| *r)?;
-        let is_center = zone == DropZone::Center;
         drop_zones(target_rect)
             .into_iter()
             .find(|(z, _)| *z == zone)
@@ -1290,40 +1356,17 @@ impl WorkspaceCtrl {
 
     /// Reacomoda por arrastre: suelta el panel `dragged` en el punto `(px, py)` del área
     /// `area`. Según la zona del panel destino: centro → apila como pestaña; borde →
-    /// divide (el arrastrado queda en ese lado). No-op si se suelta sobre sí mismo o fuera
-    /// de todo panel. Devuelve true si reacomodó.
+    /// divide (el arrastrado queda en ese lado). Una pestaña arrastrada sale de su grupo; sobre
+    /// el borde de su propio grupo se separa a ese lado y sobre su centro no pasa nada. No-op
+    /// si se suelta sobre sí mismo o fuera de todo panel. Devuelve true si reacomodó.
     pub fn perform_drop(&mut self, dragged: PaneId, px: f32, py: f32, area: Rect) -> bool {
-        use naygo_core::workspace::layout::{drop_hit, DropZone};
-        let panes = self.pane_rects(area);
-        let Some((target, zone)) = drop_hit(&panes, px, py) else {
+        let Some((target, _, zone)) = self.drag_target(dragged, px, py, area) else {
             return false;
         };
-        if target == dragged {
+        if !self.ws.layout.move_pane(dragged, target, zone) {
             return false;
         }
-        match zone {
-            DropZone::Center => {
-                self.stack_into(dragged, target);
-            }
-            DropZone::Left | DropZone::Right | DropZone::Top | DropZone::Bottom => {
-                let dir = match zone {
-                    DropZone::Left | DropZone::Right => SplitDir::Horizontal,
-                    _ => SplitDir::Vertical,
-                };
-                // Sacar el arrastrado de su lugar y dividir el destino con él.
-                self.ws.layout.remove_leaf(dragged);
-                self.ws.layout.split_leaf(target, dir, dragged);
-                // `split_leaf` deja el arrastrado JUSTO DESPUÉS del destino (sea insertándolo
-                // como hermano en la misma fila/columna del mismo eje, o creando un sub-split).
-                // En ambos casos el par destino/arrastrado queda con pesos iguales (simétrico),
-                // así que para Left/Top —donde el arrastrado debe ir PRIMERO— basta intercambiar
-                // sus posiciones (swap intercambia hijos y pesos a la par).
-                if matches!(zone, DropZone::Left | DropZone::Top) {
-                    self.ws.layout.swap_split_children(target, dragged);
-                }
-                self.set_active(dragged);
-            }
-        }
+        self.set_active(dragged);
         true
     }
 

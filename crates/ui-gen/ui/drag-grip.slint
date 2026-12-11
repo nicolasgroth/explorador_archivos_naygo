@@ -1,0 +1,28 @@
+// Naygo — asa de arrastre de 6 puntos compartida por encabezados y pestañas de panel.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { Theme } from "theme.slint";
+
+// Solo dibuja: el arrastre lo maneja el TouchArea del encabezado o de la pestaña que la
+// contiene (así el gesto funciona desde toda la barra, no solo desde los puntos).
+export component DragGrip inherits Rectangle {
+    // Resalta los puntos con el acento mientras se está arrastrando.
+    in property <bool> pressed;
+    width: 14px;
+    Path {
+        width: 10px;
+        height: 14px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        fill: root.pressed ? Theme.accent : Theme.text-dim;
+        viewbox-width: 10;
+        viewbox-height: 14;
+        // 2 columnas x 3 filas de puntos cuadrados de 2 px.
+        MoveTo { x: 1.5; y: 2; } LineTo { x: 3.5; y: 2; } LineTo { x: 3.5; y: 4; } LineTo { x: 1.5; y: 4; } Close { }
+        MoveTo { x: 6.5; y: 2; } LineTo { x: 8.5; y: 2; } LineTo { x: 8.5; y: 4; } LineTo { x: 6.5; y: 4; } Close { }
+        MoveTo { x: 1.5; y: 6; } LineTo { x: 3.5; y: 6; } LineTo { x: 3.5; y: 8; } LineTo { x: 1.5; y: 8; } Close { }
+        MoveTo { x: 6.5; y: 6; } LineTo { x: 8.5; y: 6; } LineTo { x: 8.5; y: 8; } LineTo { x: 6.5; y: 8; } Close { }
+        MoveTo { x: 1.5; y: 10; } LineTo { x: 3.5; y: 10; } LineTo { x: 3.5; y: 12; } LineTo { x: 1.5; y: 12; } Close { }
+        MoveTo { x: 6.5; y: 10; } LineTo { x: 8.5; y: 10; } LineTo { x: 8.5; y: 12; } LineTo { x: 6.5; y: 12; } Close { }
+    }
+}
