@@ -44,7 +44,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   El elemento restaurado queda con otro nombre y el aviso indica dónde.
 - Deshacer un movimiento de carpeta entre discos, o un Mover con «Reemplazar» o fusionando con una
   carpeta que ya existía, ya no queda bloqueado. Cada archivo vuelve a su carpeta de origen, que se
-  vuelve a crear; lo que ya estaba en la carpeta de destino se queda donde estaba.
+  vuelve a crear; las carpetas del destino se quedan donde estaban, así que lo que ya tenían (por
+  ejemplo, una subcarpeta tuya con el mismo nombre que una vacía del origen) no se mueve. Un archivo
+  que entró con otro nombre por un conflicto vuelve a su carpeta con su nombre original.
 - «Reintentar» ya no ofrece los archivos que ya quedaron en el destino con el origen conservado
   (por ejemplo, un Mover con «Reemplazar» que publicó la carpeta pero no pudo retirar el origen).
   Reintentarlos solo chocaba con su propia copia; el resto de los fallos se sigue ofreciendo.
@@ -53,8 +55,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   reintenta y el guardado sigue siendo seguro ante cortes de luz.
 - Deshacer un envío a la Papelera restaura la entrada exacta aunque haya otras con el mismo
   nombre: el mismo archivo borrado dos veces, o `informe.txt.txt` frente a `informe.txt` con las
-  extensiones ocultas. Naygo guarda dónde quedó cada elemento en la Papelera y, para el historial
-  anterior, lee la ruta original que Windows anota en la Papelera (si hay varias, la más reciente).
+  extensiones ocultas. Naygo guarda dónde quedó cada elemento en la Papelera y comprueba con la
+  ruta original que Windows anota ahí que la entrada sea la correcta. Si no se puede confirmar (por
+  ejemplo, hay varias entradas con la misma ruta), no restaura nada y avisa para hacerlo a mano.
 
 ### Usabilidad
 - Un junction a carpeta se lista como carpeta y se puede abrir con doble clic o Enter.
