@@ -308,6 +308,21 @@ pub(crate) fn wire_panes(ui: &AppWindow, ctx: &WireCtx) {
         });
     }
     {
+        // «Separar pestaña» (menú contextual de la pestaña): la saca del grupo a un panel propio.
+        let ctrl = ctrl.clone();
+        let sync_layout = sync_layout.clone();
+        let area_of = area_of.clone();
+        let start_timer = start_timer.clone();
+        ui.on_tab_detach(move |id| {
+            let area = area_of();
+            // Cambia el panel activo: el tick refresca Preview/Inspector como al elegir pestaña.
+            if ctrl.borrow_mut().detach_tab(PaneId(id as u64), area) {
+                start_timer();
+            }
+            sync_layout();
+        });
+    }
+    {
         // Durante el arrastre: resaltar la zona de drop bajo el puntero.
         let ctrl = ctrl.clone();
         let ui_weak = ui.as_weak();
@@ -339,15 +354,31 @@ pub(crate) fn wire_panes(ui: &AppWindow, ctx: &WireCtx) {
         let ui_weak = ui.as_weak();
         let sync_layout = sync_layout.clone();
         let area_of = area_of.clone();
+        let start_timer = start_timer.clone();
         ui.on_pane_drag_drop(move |id, x, y| {
             let area = area_of();
-            ctrl.borrow_mut()
+            let moved = ctrl
+                .borrow_mut()
                 .perform_drop(PaneId(id as u64), x, y, area);
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_drop_w(0.0);
                 ui.set_drop_h(0.0);
             }
+            if moved {
+                // El arrastrado queda activo: Preview/Inspector deben seguirlo.
+                start_timer();
+            }
             sync_layout();
+        });
+    }
+    {
+        // El sistema canceló el arrastre (captura perdida): solo ocultar la zona resaltada.
+        let ui_weak = ui.as_weak();
+        ui.on_pane_drag_cancel(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_drop_w(0.0);
+                ui.set_drop_h(0.0);
+            }
         });
     }
     // Cerrar/quitar un panel (X del título o clic derecho).

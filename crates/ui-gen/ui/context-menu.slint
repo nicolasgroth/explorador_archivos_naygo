@@ -9,15 +9,18 @@ import { ContextMenuVm } from "types.slint";
 import { Tr } from "i18n.slint";
 import { Theme } from "theme.slint";
 
-component MenuRow inherits Rectangle {
+// Fila de menú temática. Exportada para que otros menús (p. ej. el de las pestañas) se vean
+// igual que este. `highlighted` marca la fila elegida con el teclado (↑/↓).
+export component MenuRow inherits Rectangle {
     in property <string> label;
+    in property <bool> highlighted;
     callback clicked();
     callback hover-changed(bool);
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
     height: 26px;
-    background: t.has-hover ? Theme.hover-bg : transparent;
+    background: t.has-hover || root.highlighted ? Theme.hover-bg : transparent;
     border-radius: Theme.radius-sm;
     Text {
         text: root.label;

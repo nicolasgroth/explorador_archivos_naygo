@@ -4852,6 +4852,172 @@ fn drop_en_borde_divide() {
     assert_eq!(c.pane_rects(ar).len(), 2);
 }
 
+/// Grupo de dos pestañas `[a, b]` (b activa) en toda el área: (ctrl, a, b).
+fn two_tab_group(tmp: &std::path::Path) -> (WorkspaceCtrl, PaneId, PaneId) {
+    let mut c = WorkspaceCtrl::new(tmp.to_path_buf());
+    assert!(drain(&mut c));
+    let a = c.active_id().unwrap();
+    c.add_pane_split(area());
+    assert!(drain(&mut c));
+    let b = c.active_id().unwrap();
+    c.stack_into(b, a);
+    assert_eq!(c.tab_groups(), vec![(vec![a, b], 1)]);
+    (c, a, b)
+}
+
+/// Arrastrar la PRIMERA pestaña del grupo a un borde también la separa: el hit-test ignora al
+/// arrastrado (antes devolvía el propio panel, que comparte el rect del grupo, y no pasaba nada).
+#[test]
+fn arrastrar_la_primera_pestana_a_un_borde_la_separa() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b) = two_tab_group(tmp.path());
+    let ar = area();
+    assert!(c.drop_preview(a, ar.w - 5.0, ar.h / 2.0, ar).is_some());
+    assert!(c.perform_drop(a, ar.w - 5.0, ar.h / 2.0, ar));
+    assert!(c.tab_groups().is_empty());
+    let rects = c.pane_rects(ar);
+    let ra = rects.iter().find(|(id, _)| *id == a).unwrap().1;
+    let rb = rects.iter().find(|(id, _)| *id == b).unwrap().1;
+    assert!(ra.x > rb.x, "a quedó a la derecha de b");
+    assert_eq!(c.active_id(), Some(a));
+}
+
+/// Soltar una pestaña en el centro de su propio grupo no hace nada (ni muestra zona de drop).
+#[test]
+fn soltar_una_pestana_en_el_centro_de_su_grupo_es_noop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b) = two_tab_group(tmp.path());
+    let ar = area();
+    let (cx, cy) = (ar.w / 2.0, ar.h / 2.0);
+    assert!(c.drop_preview(a, cx, cy, ar).is_none());
+    assert!(!c.perform_drop(a, cx, cy, ar));
+    assert_eq!(c.tab_groups(), vec![(vec![a, b], 1)]);
+}
+
+/// «Separar pestaña» deja el panel junto al grupo, del lado largo (800×600 → a la derecha), y
+/// lo deja activo; el resto del grupo sigue en su sitio.
+#[test]
+fn separar_pestana_la_pone_a_la_derecha_del_grupo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b) = two_tab_group(tmp.path());
+    let ar = area();
+    assert!(c.detach_tab(a, ar));
+    assert!(c.tab_groups().is_empty());
+    let rects = c.pane_rects(ar);
+    let ra = rects.iter().find(|(id, _)| *id == a).unwrap().1;
+    let rb = rects.iter().find(|(id, _)| *id == b).unwrap().1;
+    assert!(
+        ra.x > rb.x && (ra.y - rb.y).abs() < 0.5,
+        "a quedó a la derecha"
+    );
+    assert_eq!(c.active_id(), Some(a));
+    // Ya no es pestaña: separar de nuevo es un no-op.
+    assert!(!c.detach_tab(a, ar));
+}
+
+/// Grupo `[a, b]` (b activa) más un panel suelto `c`: (ctrl, a, b, c, rect del grupo).
+fn group_and_leaf(tmp: &std::path::Path) -> (WorkspaceCtrl, PaneId, PaneId, PaneId, Rect) {
+    let mut c = WorkspaceCtrl::new(tmp.to_path_buf());
+    assert!(drain(&mut c));
+    let a = c.active_id().unwrap();
+    c.add_pane_split(area());
+    assert!(drain(&mut c));
+    let b = c.active_id().unwrap();
+    c.add_pane_split(area());
+    assert!(drain(&mut c));
+    let leaf = c.active_id().unwrap();
+    c.stack_into(b, a);
+    let group = c
+        .pane_rects(area())
+        .into_iter()
+        .find(|(id, _)| *id == a)
+        .unwrap()
+        .1;
+    (c, a, b, leaf, group)
+}
+
+/// Soltar una pestaña sobre la barra de pestañas de su propio grupo (un temblor, o el gesto de
+/// «reordenar») no la separa hacia arriba: no hay destino ni zona dibujada.
+#[test]
+fn soltar_una_pestana_sobre_su_propia_barra_es_noop() {
+    use naygo_core::workspace::layout::PANE_BAR_H;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b, _leaf, g) = group_and_leaf(tmp.path());
+    let before = c.ws.layout.clone();
+    for dragged in [a, b] {
+        let (px, py) = (g.x + g.w / 2.0, g.y + PANE_BAR_H - 2.0);
+        assert!(c.drop_preview(dragged, px, py, area()).is_none());
+        assert!(!c.perform_drop(dragged, px, py, area()));
+    }
+    assert_eq!(c.ws.layout, before);
+}
+
+/// La barra de pestañas de OTRO grupo es «apilar aquí» (se dibuja como zona de pestaña).
+#[test]
+fn soltar_sobre_la_barra_de_otro_grupo_apila_alli() {
+    use naygo_core::workspace::layout::PANE_BAR_H;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b, leaf, g) = group_and_leaf(tmp.path());
+    let (px, py) = (g.x + g.w / 2.0, g.y + PANE_BAR_H / 2.0);
+    let (_, is_tab) = c.drop_preview(leaf, px, py, area()).unwrap();
+    assert!(is_tab, "la zona se pinta como «apilar como pestaña»");
+    assert!(c.perform_drop(leaf, px, py, area()));
+    assert_eq!(c.tab_groups(), vec![(vec![a, b, leaf], 2)]);
+}
+
+/// Con un panel maximizado no hay reacomodo por arrastre: ni zona dibujada ni cambio.
+#[test]
+fn con_un_panel_maximizado_el_arrastre_no_reacomoda() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b, leaf, _g) = group_and_leaf(tmp.path());
+    assert!(c.toggle_maximize(b));
+    let before = c.ws.layout.clone();
+    let ar = area();
+    for dragged in [a, b, leaf] {
+        for (px, py) in [
+            (5.0, ar.h / 2.0),
+            (ar.w / 2.0, ar.h / 2.0),
+            (ar.w - 5.0, 40.0),
+        ] {
+            assert!(c.drop_preview(dragged, px, py, ar).is_none());
+            assert!(!c.perform_drop(dragged, px, py, ar));
+        }
+    }
+    assert_eq!(c.ws.layout, before);
+}
+
+/// Cerrar con la «x» una pestaña inactiva de un grupo de 3 no cambia el ancho de los paneles
+/// hermanos ni el del grupo (no se tocan los pesos del split padre).
+#[test]
+fn cerrar_una_pestana_inactiva_no_cambia_los_anchos_de_los_hermanos() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = WorkspaceCtrl::new(tmp.path().to_path_buf());
+    assert!(drain(&mut c));
+    let sibling = c.active_id().unwrap();
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        c.add_pane_split(area());
+        assert!(drain(&mut c));
+        ids.push(c.active_id().unwrap());
+    }
+    let (host, hidden, top) = (ids[0], ids[1], ids[2]);
+    c.stack_into(hidden, host);
+    c.stack_into(top, host);
+    assert_eq!(c.tab_groups(), vec![(vec![host, hidden, top], 2)]);
+    let rect_of = |c: &WorkspaceCtrl, id: PaneId| {
+        c.pane_rects(area())
+            .into_iter()
+            .find(|(p, _)| *p == id)
+            .unwrap()
+            .1
+    };
+    let (sibling_before, group_before) = (rect_of(&c, sibling), rect_of(&c, top));
+    c.close_tab(hidden);
+    assert_eq!(c.tab_groups(), vec![(vec![host, top], 1)]);
+    assert_eq!(rect_of(&c, sibling), sibling_before);
+    assert_eq!(rect_of(&c, top), group_before);
+}
+
 /// Esc (vía pick_cancel) cierra el selector sin actuar.
 #[test]
 fn cancelar_selector() {
