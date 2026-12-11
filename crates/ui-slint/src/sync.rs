@@ -1514,6 +1514,7 @@ pub(crate) fn build_sync(
     // Reconcilia la ESTRUCTURA (paneles + splitters) con el estado del core. Solo
     // reconstruye cuando cambia la lista de IDs o el área. Tras reestructurar, sincroniza.
     let sync_layout: Rc<dyn Fn()> = {
+        let ui_weak = ui_weak.clone();
         let ctrl = ctrl.clone();
         let models = models.clone();
         let area_of = area_of.clone();
@@ -1671,6 +1672,11 @@ pub(crate) fn build_sync(
                     })
                     .collect();
                 m.panes.set_vec(panes);
+                // Las barras de pestañas se recrearon: un tooltip del asa o de la «x» publicado
+                // por la instancia anterior ya no tiene quién lo apague.
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.invoke_drop_tab_tips();
+                }
 
                 let splits: Vec<SplitVm> = split_handles
                     .iter()

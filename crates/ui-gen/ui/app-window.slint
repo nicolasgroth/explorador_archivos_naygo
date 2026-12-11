@@ -664,6 +664,7 @@ export component AppWindow inherits Window {
     // Reacomodo por arrastre (drag-to-rearrange):
     callback pane-drag-move(int, length, length); // (PaneId, x, y) en coords de contenido
     callback pane-drag-drop(int, length, length); // soltar: recompone el layout
+    callback pane-drag-cancel();                   // gesto cancelado: ocultar la zona de drop
     callback close-pane(int);                      // (PaneId) cerrar/quitar el panel
     callback maximize-pane(int);
     in property <int> maximized-pane: -1;
@@ -969,6 +970,14 @@ export component AppWindow inherits Window {
     property <int> pane-count: root.panes.length;
     changed pane-count => { root.hovered-tip = ""; }
     changed maximized-pane => { root.hovered-tip = ""; }
+    // Rust la llama al reconstruir los paneles (y con ellos las barras de pestañas): el asa o la
+    // «x» de una pestaña recreada no reciben `has-hover = false`. Solo se apagan los tooltips
+    // que publican las pestañas, para no pisar el de otro control.
+    public function drop-tab-tips() {
+        if root.hovered-tip == Tr.tab-drag-tip || root.hovered-tip == Tr.tab-menu-close {
+            root.hovered-tip = "";
+        }
+    }
     // Toast transitorio (aviso breve, p. ej. "Ruta copiada"). `show-toast(texto)` lo muestra y un
     // Timer lo apaga a los ~6 s (tiempo de leerlo con calma; antes 1.5 s y pasaba volando).
     property <string> toast-text: "";
@@ -1369,6 +1378,8 @@ export component AppWindow inherits Window {
                     // La barra está en (0,0) del panel: sus coords + el origen del panel = contenido.
                     drag-move(id, x, y) => { root.pane-drag-move(id, p.x + x, p.y + y); }
                     drag-drop(id, x, y) => { root.pane-drag-drop(id, p.x + x, p.y + y); }
+                    drag-cancel() => { root.pane-drag-cancel(); }
+                    drag-enabled: root.maximized-pane < 0;
                     hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                 }
                 if p.tabs.length == 0: title-bar := Rectangle {
@@ -1424,6 +1435,7 @@ export component AppWindow inherits Window {
                             if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up) {
                                 root.pane-drag-drop(p.id, p.x + self.mouse-x, p.y + self.mouse-y);
                             }
+                            if (ev.kind == PointerEventKind.cancel) { root.pane-drag-cancel(); }
                             // Clic derecho en el título: cerrar el panel (si no es el último).
                             if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
                                 root.close-pane(p.id);

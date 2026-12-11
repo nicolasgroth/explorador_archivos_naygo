@@ -4915,6 +4915,77 @@ fn separar_pestana_la_pone_a_la_derecha_del_grupo() {
     assert!(!c.detach_tab(a, ar));
 }
 
+/// Grupo `[a, b]` (b activa) más un panel suelto `c`: (ctrl, a, b, c, rect del grupo).
+fn group_and_leaf(tmp: &std::path::Path) -> (WorkspaceCtrl, PaneId, PaneId, PaneId, Rect) {
+    let mut c = WorkspaceCtrl::new(tmp.to_path_buf());
+    assert!(drain(&mut c));
+    let a = c.active_id().unwrap();
+    c.add_pane_split(area());
+    assert!(drain(&mut c));
+    let b = c.active_id().unwrap();
+    c.add_pane_split(area());
+    assert!(drain(&mut c));
+    let leaf = c.active_id().unwrap();
+    c.stack_into(b, a);
+    let group = c
+        .pane_rects(area())
+        .into_iter()
+        .find(|(id, _)| *id == a)
+        .unwrap()
+        .1;
+    (c, a, b, leaf, group)
+}
+
+/// Soltar una pestaña sobre la barra de pestañas de su propio grupo (un temblor, o el gesto de
+/// «reordenar») no la separa hacia arriba: no hay destino ni zona dibujada.
+#[test]
+fn soltar_una_pestana_sobre_su_propia_barra_es_noop() {
+    use naygo_core::workspace::layout::PANE_BAR_H;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b, _leaf, g) = group_and_leaf(tmp.path());
+    let before = c.ws.layout.clone();
+    for dragged in [a, b] {
+        let (px, py) = (g.x + g.w / 2.0, g.y + PANE_BAR_H - 2.0);
+        assert!(c.drop_preview(dragged, px, py, area()).is_none());
+        assert!(!c.perform_drop(dragged, px, py, area()));
+    }
+    assert_eq!(c.ws.layout, before);
+}
+
+/// La barra de pestañas de OTRO grupo es «apilar aquí» (se dibuja como zona de pestaña).
+#[test]
+fn soltar_sobre_la_barra_de_otro_grupo_apila_alli() {
+    use naygo_core::workspace::layout::PANE_BAR_H;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b, leaf, g) = group_and_leaf(tmp.path());
+    let (px, py) = (g.x + g.w / 2.0, g.y + PANE_BAR_H / 2.0);
+    let (_, is_tab) = c.drop_preview(leaf, px, py, area()).unwrap();
+    assert!(is_tab, "la zona se pinta como «apilar como pestaña»");
+    assert!(c.perform_drop(leaf, px, py, area()));
+    assert_eq!(c.tab_groups(), vec![(vec![a, b, leaf], 2)]);
+}
+
+/// Con un panel maximizado no hay reacomodo por arrastre: ni zona dibujada ni cambio.
+#[test]
+fn con_un_panel_maximizado_el_arrastre_no_reacomoda() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b, leaf, _g) = group_and_leaf(tmp.path());
+    assert!(c.toggle_maximize(b));
+    let before = c.ws.layout.clone();
+    let ar = area();
+    for dragged in [a, b, leaf] {
+        for (px, py) in [
+            (5.0, ar.h / 2.0),
+            (ar.w / 2.0, ar.h / 2.0),
+            (ar.w - 5.0, 40.0),
+        ] {
+            assert!(c.drop_preview(dragged, px, py, ar).is_none());
+            assert!(!c.perform_drop(dragged, px, py, ar));
+        }
+    }
+    assert_eq!(c.ws.layout, before);
+}
+
 /// Esc (vía pick_cancel) cierra el selector sin actuar.
 #[test]
 fn cancelar_selector() {

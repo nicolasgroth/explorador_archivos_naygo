@@ -202,9 +202,10 @@ cortado con «…». Tienes tres formas de verlo completo:
 - Cuando la barra de pestañas recibe el foco, **←/→** recorre las pestañas sin cambiar
   el panel activo; **Enter** o **Espacio** activa la enfocada.
 - Cada **pestaña** tiene su propia **asa de seis puntos**: arrástrala para sacar ese panel
-  del grupo y acoplarlo en otro lugar (igual que un encabezado). La **x** cierra solo esa
+  del grupo y acoplarlo en otro lugar (igual que un encabezado; sobre la barra de pestañas de
+  otro grupo se suma a ese grupo). La **x** cierra solo esa
   pestaña. **Clic derecho** en la pestaña (o **Menú** / **Shift+F10** con el foco en la barra)
-  ofrece **Cerrar pestaña** y **Separar pestaña**; separar la deja como panel propio junto al
+  ofrece **Cerrar pestaña** y **Separar pestaña** (se elige con **↑/↓** y **Enter**); separar la deja como panel propio junto al
   grupo, a la derecha o debajo según el lado más largo.
 
 **Pie de panel (footer):** cada panel de archivos muestra al pie una barra con

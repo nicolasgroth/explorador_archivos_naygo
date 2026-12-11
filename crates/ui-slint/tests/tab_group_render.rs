@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: MIT
 //
 // Pinta la AppWindow real con un grupo de 3 pestañas junto a un panel normal, en un tema
-// oscuro y uno claro, y guarda PNGs en `target/agent-out/pestanas/`. `TABS_STAGE=before`
-// solo guarda las capturas (para comparar con el estado previo al arreglo); por defecto
-// (`after`) además abre el menú contextual de una pestaña y comprueba que se pinta.
+// oscuro y uno claro; abre el menú contextual de una pestaña (comprueba que se pinta con los
+// colores del tema) y el tooltip del asa. Las capturas solo se guardan si se pide con
+// `NAYGO_TABS_PNG=1`, en `target/agent-out/pestanas/after-*.png`.
 use naygo_ui_gen::{AppWindow, PaneVm, TabVm, Theme, Tr};
 use slint::{
     platform::{
@@ -14,6 +14,7 @@ use slint::{
     },
     ComponentHandle, LogicalPosition, ModelRc, VecModel,
 };
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 #[path = "../src/theme_apply.rs"]
@@ -39,9 +40,14 @@ fn render(window: &MinimalSoftwareWindow) -> Vec<slint::Rgb8Pixel> {
     pixels
 }
 
-fn save(path: &std::path::Path, pixels: &[slint::Rgb8Pixel]) {
+/// Guarda la captura `after-<name>.png` solo si `out` está definido (`NAYGO_TABS_PNG`).
+fn save(out: Option<&Path>, name: &str, pixels: &[slint::Rgb8Pixel]) {
+    let Some(out) = out else {
+        return;
+    };
+    let path = out.join(format!("after-{name}.png"));
     let bytes: Vec<u8> = pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
-    image::save_buffer(path, &bytes, W as u32, H as u32, image::ColorType::Rgb8).unwrap();
+    image::save_buffer(&path, &bytes, W as u32, H as u32, image::ColorType::Rgb8).unwrap();
 }
 
 fn tab(id: i32, label: &str, active: bool) -> TabVm {
@@ -82,6 +88,12 @@ fn panes() -> Vec<PaneVm> {
     ]
 }
 
+fn key(window: &MinimalSoftwareWindow, key: slint::platform::Key) {
+    let text: slint::SharedString = key.into();
+    window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window.dispatch_event(WindowEvent::KeyReleased { text });
+}
+
 fn click(window: &MinimalSoftwareWindow, x: f32, y: f32, button: PointerEventButton) {
     let position = LogicalPosition::new(x, y);
     window.dispatch_event(WindowEvent::PointerMoved { position });
@@ -97,11 +109,6 @@ fn grupo_de_pestanas_se_pinta_en_tema_oscuro_y_claro() {
     ui.set_panes(ModelRc::new(VecModel::from(panes())));
     ui.global::<Tr>()
         .set_pane_maximize("Maximizar/restaurar panel (Ctrl+Shift+M)".into());
-    let closed = Rc::new(std::cell::Cell::new(-1));
-    ui.on_tab_close({
-        let closed = closed.clone();
-        move |id| closed.set(id)
-    });
     ui.show().unwrap();
     window.set_size(slint::PhysicalSize::new(W as u32, H as u32));
     let tmp = tempfile::tempdir().unwrap();
@@ -109,35 +116,24 @@ fn grupo_de_pestanas_se_pinta_en_tema_oscuro_y_claro() {
         tmp.path(),
         &naygo_core::theme::ThemeCatalog::default_id(),
     );
-    let out =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/agent-out/pestanas");
-    std::fs::create_dir_all(&out).unwrap();
-    let stage = std::env::var("TABS_STAGE").unwrap_or_else(|_| "after".into());
-    for theme_id in ["dark-blue", "isgroth-nieve"] {
+    let out: Option<PathBuf> = std::env::var_os("NAYGO_TABS_PNG").map(|_| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/agent-out/pestanas");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    });
+    let out = out.as_deref();
+    for (theme_id, dark) in [("dark-blue", true), ("isgroth-nieve", false)] {
         let theme = catalog.get(&naygo_core::theme::ThemeId(theme_id.to_string()));
         theme_apply::apply(&ui, theme);
         window.dispatch_event(WindowEvent::PointerMoved {
             position: LogicalPosition::new(300.0, 250.0),
         });
         let pixels = render(&window);
-        save(&out.join(format!("{stage}-{theme_id}.png")), &pixels);
-        if stage != "after" {
-            // Diagnóstico del estado previo: clic sobre la «x» de la segunda pestaña.
-            closed.set(-1);
-            click(&window, 324.0, 47.0, PointerEventButton::Left);
-            println!(
-                "[{stage}] {theme_id}: clic en la x de la 2.ª pestaña → tab-close = {}",
-                closed.get()
-            );
-            continue;
-        }
+        save(out, theme_id, &pixels);
         // Clic derecho sobre la segunda pestaña: el menú se pinta bajo la barra.
         click(&window, 230.0, 47.0, PointerEventButton::Right);
         let with_menu = render(&window);
-        save(
-            &out.join(format!("{stage}-{theme_id}-menu.png")),
-            &with_menu,
-        );
+        save(out, &format!("{theme_id}-menu"), &with_menu);
         let differing = (62..130)
             .flat_map(|y| (150..420).map(move |x| y * W + x))
             .filter(|&i| pixels[i] != with_menu[i])
@@ -146,19 +142,29 @@ fn grupo_de_pestanas_se_pinta_en_tema_oscuro_y_claro() {
             differing > 2000,
             "{theme_id}: el menú de la pestaña no se pintó"
         );
-        // Esc lo cierra.
-        window.dispatch_event(WindowEvent::KeyPressed {
-            text: slint::platform::Key::Escape.into(),
-        });
-        window.dispatch_event(WindowEvent::KeyReleased {
-            text: slint::platform::Key::Escape.into(),
-        });
+        // Fondo temático (superficie flotante), no el gris del Button estándar: oscuro en el
+        // tema oscuro y claro en el claro. (405, 70) cae dentro del menú, a la derecha del texto.
+        let bg = with_menu[70 * W + 405];
+        let luma = (bg.r as u32 * 299 + bg.g as u32 * 587 + bg.b as u32 * 114) / 1000;
+        assert!(
+            if dark { luma < 90 } else { luma > 170 },
+            "{theme_id}: el fondo del menú no sigue el tema (luma {luma})"
+        );
+        key(&window, slint::platform::Key::Escape);
         // Tooltip del asa de la segunda pestaña.
         window.dispatch_event(WindowEvent::PointerMoved {
             position: LogicalPosition::new(180.0, 47.0),
         });
         let grip_tip = render(&window);
-        save(&out.join(format!("{stage}-{theme_id}-asa.png")), &grip_tip);
+        save(out, &format!("{theme_id}-asa"), &grip_tip);
+        let differing = (62..100)
+            .flat_map(|y| (60..400).map(move |x| y * W + x))
+            .filter(|&i| pixels[i] != grip_tip[i])
+            .count();
+        assert!(
+            differing > 200,
+            "{theme_id}: sin tooltip en el asa de la pestaña"
+        );
         window.dispatch_event(WindowEvent::PointerMoved {
             position: LogicalPosition::new(300.0, 250.0),
         });

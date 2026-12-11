@@ -1290,10 +1290,17 @@ impl WorkspaceCtrl {
         true
     }
 
-    /// Destino del arrastre del panel `dragged` bajo `(px, py)`: (panel, zona). El propio
-    /// arrastrado se excluye del hit-test: si es una pestaña, su rect es el de todo el grupo y
-    /// el destino debe salir de otro miembro (así su propio grupo es un destino válido para
-    /// separarla por un borde). `None` fuera de todo panel o sobre sí mismo.
+    /// Destino del arrastre del panel `dragged` bajo `(px, py)`: (panel, zona).
+    ///
+    /// - El propio arrastrado se excluye del hit-test: si es una pestaña, su rect es el de todo
+    ///   el grupo y el destino debe salir de otro miembro (así su propio grupo es un destino
+    ///   válido para separarla por un borde).
+    /// - La barra de pestañas de un grupo (`PANE_BAR_H` superiores) no es la banda «arriba»: sobre
+    ///   la de OTRO grupo es «apilar aquí» (centro) y sobre la del PROPIO grupo no hay destino,
+    ///   así un temblor o un intento de reordenar dentro de la barra no separa la pestaña.
+    /// - Con un panel maximizado no hay destino: lo visible no es el layout real.
+    ///
+    /// `None` fuera de todo panel o en los casos anteriores.
     fn drag_target(
         &self,
         dragged: PaneId,
@@ -1301,17 +1308,26 @@ impl WorkspaceCtrl {
         py: f32,
         area: Rect,
     ) -> Option<(PaneId, Rect, naygo_core::workspace::layout::DropZone)> {
-        use naygo_core::workspace::layout::drop_hit;
+        use naygo_core::workspace::layout::{drop_hit, DropZone, PANE_BAR_H};
+        if self.maximized_pane.is_some() {
+            return None;
+        }
         let panes: Vec<(PaneId, Rect)> = self
             .pane_rects(area)
             .into_iter()
             .filter(|(id, _)| *id != dragged)
             .collect();
-        let (target, zone) = drop_hit(&panes, px, py)?;
+        let (target, mut zone) = drop_hit(&panes, px, py)?;
         let rect = panes
             .iter()
             .find(|(id, _)| *id == target)
             .map(|(_, r)| *r)?;
+        if py < rect.y + PANE_BAR_H && self.ws.layout.tab_group_of(target).is_some() {
+            if self.ws.layout.same_tab_group(dragged, target) {
+                return None;
+            }
+            zone = DropZone::Center;
+        }
         Some((target, rect, zone))
     }
 

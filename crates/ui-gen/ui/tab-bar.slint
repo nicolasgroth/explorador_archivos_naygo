@@ -1,20 +1,24 @@
 // Naygo — barra accesible para pestañas de paneles.
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
-import { Button } from "std-widgets.slint";
 import { TabVm } from "types.slint";
 import { Theme } from "theme.slint";
 import { Tr } from "i18n.slint";
 import { DragGrip } from "drag-grip.slint";
+import { MenuRow } from "context-menu.slint";
 
 // La selección se refleja en AccessKit; el foco recorre con ←/→ y activa con Enter/Espacio.
 // Cerrar es una acción separada (botón «x» de cada pestaña). Cada pestaña lleva la misma asa
 // de 6 puntos que el encabezado de un panel: arrastrarla mueve ESE panel (sale del grupo y se
 // acopla donde se suelte). Clic derecho (o la tecla Menú / Shift+F10 con el foco en la barra)
-// abre un menú con «Cerrar pestaña» y «Separar pestaña». No hay I/O en esta capa.
+// abre un menú con «Cerrar pestaña» y «Separar pestaña», operable también solo con teclado
+// (↑/↓, Enter/Espacio, Esc). No hay I/O en esta capa.
 export component TabBar inherits Rectangle {
     in property <[TabVm]> tabs;
     in property <int> active-tab-index: 0;
+    // Con un panel maximizado no se reacomoda por arrastre: lo que se ve no es el layout real
+    // y desmaximizar a mitad del gesto recrearía esta barra (perdiendo el arrastre).
+    in property <bool> drag-enabled: true;
     callback select(int);
     callback close(int);
     // Separar la pestaña (PaneId) de su grupo a un panel propio junto al grupo.
@@ -22,22 +26,32 @@ export component TabBar inherits Rectangle {
     // Arrastre de una pestaña: (PaneId, x, y) en coordenadas de ESTA barra.
     callback drag-move(int, length, length);
     callback drag-drop(int, length, length);
+    // El sistema canceló el gesto (p. ej. se perdió la captura del puntero): limpiar el resaltado.
+    callback drag-cancel();
     // Tooltip compartido de la ventana: (texto, x, y-inferior) en coordenadas de ventana.
     callback hover-tip(string, length, length);
     property <int> current-focused: tab-focus.has-focus ? tab-focus.focused-tab : -1;
     // Pestaña (PaneId) sobre la que se abrió el menú contextual y la X donde se abrió.
     property <int> menu-tab: -1;
     property <length> menu-x: 0px;
+    // El menú se abrió con el teclado: arranca con la primera fila marcada.
+    property <bool> menu-by-keyboard: false;
     accessible-role: tab-list;
     accessible-label: Tr.toolbar-tabs;
     accessible-item-count: root.tabs.length;
     accessible-delegate-focus: root.current-focused >= 0 ? root.current-focused : root.active-tab-index;
 
-    function open-menu(id: int, x: length) {
+    function open-menu(id: int, x: length, by-keyboard: bool) {
         root.hover-tip("", 0px, 0px);
         root.menu-tab = id;
         root.menu-x = x;
+        root.menu-by-keyboard = by-keyboard;
         tab-menu.show();
+    }
+    // Índice enfocado acotado a las pestañas actuales: el modelo puede encogerse (cerrar una
+    // pestaña) sin que `focused-tab` se entere.
+    function focused-index() -> int {
+        return Math.max(0, Math.min(tab-focus.focused-tab, root.tabs.length - 1));
     }
 
     height: 26px;
@@ -45,7 +59,7 @@ export component TabBar inherits Rectangle {
     // Pestañas de ancho parejo (tope 200 px): no saltan de tamaño según el título y la «x»
     // queda siempre en el mismo sitio de cada una.
     property <length> tab-w: root.tabs.length == 0 ? 0px
-        : min(200px, (root.width - Theme.space-xs * (root.tabs.length + 1)) / root.tabs.length);
+        : max(0px, min(200px, (root.width - Theme.space-xs * (root.tabs.length + 1)) / root.tabs.length));
     tab-focus := FocusScope {
         property <int> focused-tab: root.active-tab-index;
         width: 0px;
@@ -60,20 +74,20 @@ export component TabBar inherits Rectangle {
                 return accept;
             }
             if (event.text == "\n" && root.tabs.length > 0) {
-                root.select(root.tabs[self.focused-tab].id);
+                root.select(root.tabs[root.focused-index()].id);
                 return accept;
             }
             // Menú contextual por teclado: así «Separar pestaña» no depende del mouse.
             if ((event.text == Key.Menu || (event.text == Key.F10 && event.modifiers.shift))
                 && root.tabs.length > 0) {
-                root.open-menu(root.tabs[self.focused-tab].id, 8px);
+                root.open-menu(root.tabs[root.focused-index()].id, 8px, true);
                 return accept;
             }
             reject
         }
         key-released(event) => {
             if (event.text == " " && root.tabs.length > 0) {
-                root.select(root.tabs[self.focused-tab].id);
+                root.select(root.tabs[root.focused-index()].id);
                 return accept;
             }
             reject
@@ -85,6 +99,8 @@ export component TabBar inherits Rectangle {
         alignment: start;
         for t[index] in root.tabs: tab-item := Rectangle {
             width: root.tab-w;
+            // En anchos chicos el asa y la «x» no deben pintarse sobre la pestaña vecina.
+            clip: true;
             accessible-role: tab;
             accessible-label: t.label;
             accessible-item-index: index;
@@ -103,7 +119,8 @@ export component TabBar inherits Rectangle {
             property <bool> dragging: false;
             // Tooltip del asa: con `has-hover` + `mouse-x` (que sí se actualizan sin botón
             // apretado); al presionar se apaga, así no queda pegado si la pestaña desaparece.
-            property <bool> over-grip: tab-touch.has-hover && !tab-touch.pressed && tab-touch.mouse-x < 20px;
+            property <bool> over-grip: root.drag-enabled && tab-touch.has-hover && !tab-touch.pressed
+                && tab-touch.mouse-x < 20px;
             changed over-grip => {
                 root.hover-tip(self.over-grip ? Tr.tab-drag-tip : "",
                     self.absolute-position.x + 11px, self.absolute-position.y + self.height);
@@ -121,7 +138,10 @@ export component TabBar inherits Rectangle {
                 // Reserva el sitio del botón «x» (va encima, a la derecha, después del TouchArea).
                 padding-right: 22px;
                 spacing: 3px;
-                DragGrip { pressed: tab-item.dragging; }
+                DragGrip {
+                    pressed: tab-item.dragging;
+                    opacity: root.drag-enabled ? 1 : 0.35;
+                }
                 Text {
                     text: t.label;
                     color: t.active ? Theme.text : Theme.text-dim;
@@ -132,9 +152,10 @@ export component TabBar inherits Rectangle {
                 }
             }
             tab-touch := TouchArea {
-                mouse-cursor: self.mouse-x < 20px || tab-item.dragging ? MouseCursor.move : MouseCursor.default;
+                mouse-cursor: root.drag-enabled && (self.mouse-x < 20px || tab-item.dragging)
+                    ? MouseCursor.move : MouseCursor.default;
                 moved => {
-                    if (!self.pressed) {
+                    if (!self.pressed || !root.drag-enabled) {
                         return;
                     }
                     if (!tab-item.dragging
@@ -149,6 +170,13 @@ export component TabBar inherits Rectangle {
                     if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
                         tab-item.dragging = false;
                     }
+                    if (ev.kind == PointerEventKind.cancel) {
+                        if (tab-item.dragging) {
+                            tab-item.dragging = false;
+                            root.drag-cancel();
+                        }
+                        return;
+                    }
                     if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up) {
                         if (tab-item.dragging) {
                             tab-item.dragging = false;
@@ -161,7 +189,7 @@ export component TabBar inherits Rectangle {
                     }
                     if (ev.button == PointerEventButton.right && ev.kind == PointerEventKind.up) {
                         tab-focus.focused-tab = index;
-                        root.open-menu(t.id, tab-item.x + self.mouse-x);
+                        root.open-menu(t.id, tab-item.x + self.mouse-x, false);
                     }
                 }
             }
@@ -202,28 +230,60 @@ export component TabBar inherits Rectangle {
             }
         }
     }
-    // Menú contextual de la pestaña. Esc o un clic afuera lo cierran (PopupWindow).
+    // Menú contextual de la pestaña, con las filas temáticas del menú contextual de archivos.
+    // Un clic afuera lo cierra; el FocusScope toma el foco al abrirse para operarlo con teclado.
     tab-menu := PopupWindow {
         x: max(0px, min(root.menu-x, root.width - self.width));
         y: root.height;
         width: 190px;
-        height: 2 * 32px;
+        height: menu-items.preferred-height + 8px;
         close-policy: close-on-click-outside;
         Rectangle {
-            background: Theme.panel-bg;
+            background: Theme.surface-floating;
+            border-color: Theme.divider;
             border-width: 1px;
-            border-color: Theme.border;
-            VerticalLayout {
-                spacing: 0px;
-                Button {
-                    text: Tr.tab-menu-close;
-                    height: 32px;
-                    clicked => { tab-menu.close(); root.close(root.menu-tab); }
+            border-radius: Theme.radius-md;
+            menu-keys := FocusScope {
+                // Fila marcada con ↑/↓ (-1 = ninguna, al abrir con el mouse).
+                property <int> selected: root.menu-by-keyboard ? 0 : -1;
+                init => { self.focus(); }
+                key-pressed(event) => {
+                    if (event.text == Key.DownArrow) {
+                        self.selected = Math.min(self.selected + 1, 1);
+                        return accept;
+                    }
+                    if (event.text == Key.UpArrow) {
+                        self.selected = Math.max(self.selected - 1, 0);
+                        return accept;
+                    }
+                    if (event.text == Key.Return && self.selected >= 0) {
+                        tab-menu.close();
+                        if (self.selected == 0) {
+                            root.close(root.menu-tab);
+                        } else {
+                            root.detach(root.menu-tab);
+                        }
+                        return accept;
+                    }
+                    if (event.text == Key.Escape) {
+                        tab-menu.close();
+                        return accept;
+                    }
+                    reject
                 }
-                Button {
-                    text: Tr.tab-menu-detach;
-                    height: 32px;
-                    clicked => { tab-menu.close(); root.detach(root.menu-tab); }
+                menu-items := VerticalLayout {
+                    padding: 4px;
+                    spacing: 1px;
+                    MenuRow {
+                        label: Tr.tab-menu-close;
+                        highlighted: menu-keys.selected == 0;
+                        clicked => { tab-menu.close(); root.close(root.menu-tab); }
+                    }
+                    MenuRow {
+                        label: Tr.tab-menu-detach;
+                        highlighted: menu-keys.selected == 1;
+                        clicked => { tab-menu.close(); root.detach(root.menu-tab); }
+                    }
                 }
             }
         }

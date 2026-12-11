@@ -135,9 +135,12 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   seleccionaba). Las demás pestañas del grupo siguen abiertas.
 - Cada pestaña lleva la misma asa de seis puntos que el encabezado de un panel: arrastrarla saca
   ese panel del grupo y lo acopla donde se suelte (un borde lo divide, el centro de otro panel lo
-  apila ahí, el borde de su propio grupo lo separa a ese lado).
+  apila ahí, el borde de su propio grupo lo separa a ese lado). Soltar sobre la barra de pestañas
+  de otro grupo lo suma a ese grupo; sobre la barra del propio grupo no hace nada. Con un panel
+  maximizado las pestañas no se arrastran (hay que restaurarlo primero).
 - Clic derecho en una pestaña (o la tecla Menú / Shift+F10 con el foco en la barra) abre un menú
-  con «Cerrar pestaña» y «Separar pestaña». Separar deja el panel junto al grupo, del lado más
+  con «Cerrar pestaña» y «Separar pestaña», con los colores del tema y operable con ↑/↓, Enter y
+  Esc. Separar deja el panel junto al grupo, del lado más
   largo: a la derecha si el grupo es más ancho que alto, debajo si es más alto.
 - Quitar una pestaña anterior a la activa ya no cambia cuál pestaña se ve.
 

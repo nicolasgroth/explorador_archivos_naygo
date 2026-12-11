@@ -32,6 +32,8 @@ const SECOND_TAB_X: f32 = 230.0;
 const SECOND_TAB_CLOSE_X: f32 = 324.0;
 const SECOND_TAB_GRIP_X: f32 = 181.0;
 const CONTENT_Y: f32 = 34.0;
+const MENU_CLOSE_Y: f32 = 77.0;
+const MENU_DETACH_Y: f32 = 104.0;
 
 /// Registro de las llamadas a los callbacks de la ventana, en orden.
 type Log = Rc<RefCell<Vec<String>>>;
@@ -152,20 +154,26 @@ fn la_x_de_una_pestana_cierra_esa_pestana_sin_seleccionarla() {
 #[test]
 fn clic_derecho_en_una_pestana_abre_su_menu() {
     let (window, _ui, log) = setup();
-    // El menú se abre bajo la barra (y = 34 + 26 = 60), con dos ítems de 32 px, en la X del clic.
+    // El menú se abre bajo la barra (y = 34 + 26 = 60) en la X del clic: 4 px de relleno y dos
+    // filas de 26 px separadas por 1 px → «Cerrar» centrada en y = 77, «Separar» en y = 104.
     click(&window, SECOND_TAB_X, BAR_Y, PointerEventButton::Right);
     assert!(
         taken(&log).is_empty(),
         "el clic derecho solo abre el menú: ni selecciona ni cierra el panel"
     );
-    click(&window, SECOND_TAB_X + 60.0, 76.0, PointerEventButton::Left);
+    click(
+        &window,
+        SECOND_TAB_X + 60.0,
+        MENU_CLOSE_Y,
+        PointerEventButton::Left,
+    );
     assert_eq!(taken(&log), vec!["close 8"], "«Cerrar pestaña»");
 
     click(&window, SECOND_TAB_X, BAR_Y, PointerEventButton::Right);
     click(
         &window,
         SECOND_TAB_X + 60.0,
-        108.0,
+        MENU_DETACH_Y,
         PointerEventButton::Left,
     );
     assert_eq!(taken(&log), vec!["detach 8"], "«Separar pestaña»");
@@ -176,7 +184,7 @@ fn clic_derecho_en_una_pestana_abre_su_menu() {
     click(
         &window,
         SECOND_TAB_X + 60.0,
-        108.0,
+        MENU_DETACH_Y,
         PointerEventButton::Left,
     );
     assert!(
@@ -185,17 +193,47 @@ fn clic_derecho_en_una_pestana_abre_su_menu() {
     );
 }
 
+/// Da el foco a la barra con un clic en la 1.ª pestaña y lo pasa a la 2.ª con →.
+fn focus_second_tab(window: &MinimalSoftwareWindow, log: &Log) {
+    click(window, 60.0, BAR_Y, PointerEventButton::Left);
+    key(window, Key::RightArrow);
+    taken(log);
+}
+
 #[test]
-fn la_tecla_menu_abre_el_menu_de_la_pestana_enfocada() {
+fn el_menu_abierto_con_teclado_se_opera_solo_con_teclado() {
     let (window, _ui, log) = setup();
-    // Clic en la 1.ª pestaña (toma el foco de la barra), → pasa el foco a la 2.ª.
-    click(&window, 60.0, BAR_Y, PointerEventButton::Left);
-    key(&window, Key::RightArrow);
-    taken(&log);
+    focus_second_tab(&window, &log);
+    // Menú → (primera fila marcada) ↓ → Enter: «Separar pestaña» de la enfocada.
     key(&window, Key::Menu);
-    // Abierto por teclado, el menú se ancla al inicio de la barra (x = 8).
-    click(&window, 100.0, 108.0, PointerEventButton::Left);
+    key(&window, Key::DownArrow);
+    key(&window, Key::Return);
     assert_eq!(taken(&log), vec!["detach 8"]);
+
+    // Shift+F10 también lo abre; Enter sin mover la marca es «Cerrar pestaña».
+    focus_second_tab(&window, &log);
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    key(&window, Key::F10);
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
+    key(&window, Key::Return);
+    assert_eq!(taken(&log), vec!["close 8"]);
+
+    // Esc cierra el menú sin actuar; ↓/Enter posteriores ya no llegan al menú.
+    focus_second_tab(&window, &log);
+    key(&window, Key::Menu);
+    key(&window, Key::Escape);
+    key(&window, Key::DownArrow);
+    key(&window, Key::Return);
+    assert!(
+        !taken(&log)
+            .iter()
+            .any(|c| c.starts_with("detach") || c.starts_with("close")),
+        "Esc debe cerrar el menú sin actuar"
+    );
 }
 
 #[test]
@@ -224,4 +262,22 @@ fn arrastrar_una_pestana_por_el_asa_mueve_ese_panel() {
     // Un clic corto sobre el asa sigue siendo una selección, nunca un drop.
     click(&window, SECOND_TAB_GRIP_X, BAR_Y, PointerEventButton::Left);
     assert_eq!(taken(&log), vec!["select 8"]);
+}
+
+#[test]
+fn con_un_panel_maximizado_las_pestanas_no_se_arrastran() {
+    let (window, ui, log) = setup();
+    ui.set_maximized_pane(7);
+    press(&window, SECOND_TAB_GRIP_X, BAR_Y, PointerEventButton::Left);
+    window.dispatch_event(WindowEvent::PointerMoved {
+        position: at(700.0, 150.0),
+    });
+    release(&window, 700.0, 150.0, PointerEventButton::Left);
+    let calls = taken(&log);
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.starts_with("move") || c.starts_with("drop")),
+        "sin arrastre con un panel maximizado: {calls:?}"
+    );
 }

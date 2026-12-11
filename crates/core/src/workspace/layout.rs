@@ -304,6 +304,11 @@ pub struct Rect {
 /// Grosor (px) de la barra entre dos paneles de un split (zona de arrastre + hueco visual).
 pub const SPLIT_BAR: f32 = 4.0;
 
+/// Alto (px lógicos) de la barra superior de cada panel: el encabezado o, en un grupo, la barra
+/// de pestañas. Debe coincidir con `bar-h` de `app-window.slint` y el `height` de `TabBar`.
+/// El arrastre lo usa para tratar la barra de pestañas de un grupo como destino «apilar aquí».
+pub const PANE_BAR_H: f32 = 26.0;
+
 /// Un paso en la ruta a un split anidado: por cuál hijo (índice) se baja.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SplitStep(pub usize);
@@ -708,7 +713,9 @@ impl SerializableDockLayout {
     /// - Sobre su propio grupo: el centro es un no-op; un borde lo SEPARA a ese lado del grupo.
     ///
     /// Devuelve `false` (sin tocar nada) si `dragged == target`, si alguno no está en el
-    /// layout o si el gesto no cambia nada.
+    /// layout o si es el centro de su propio grupo. En cualquier otro caso reacomoda y devuelve
+    /// `true`, aunque el resultado coincida con la disposición previa (p. ej. soltar una hoja
+    /// junto al vecino que ya tenía a ese lado la vuelve a insertar igual).
     pub fn move_pane(&mut self, dragged: PaneId, target: PaneId, zone: DropZone) -> bool {
         let ids = self.pane_ids();
         if dragged == target || !ids.contains(&dragged) || !ids.contains(&target) {
@@ -1905,6 +1912,98 @@ mod tests {
         let json = serde_json::to_string(&l).unwrap();
         let back: SerializableDockLayout = serde_json::from_str(&json).unwrap();
         assert_eq!(back, l);
+    }
+
+    /// Layout de prueba: `[grupo 1,4 | grupo 2,3]` en fila, ambos con la primera activa.
+    fn two_groups() -> SerializableDockLayout {
+        SerializableDockLayout {
+            root: Some(DockNode::Split {
+                dir: SplitDir::Horizontal,
+                children: vec![
+                    DockNode::Tabs {
+                        members: vec![PaneId(1), PaneId(4)],
+                        active: 0,
+                    },
+                    DockNode::Tabs {
+                        members: vec![PaneId(2), PaneId(3)],
+                        active: 0,
+                    },
+                ],
+                weights: vec![1.0, 1.0],
+            }),
+        }
+    }
+
+    #[test]
+    fn mover_pestana_a_izquierda_o_arriba_de_otro_grupo_la_pone_primero() {
+        let group = DockNode::Tabs {
+            members: vec![PaneId(2), PaneId(3)],
+            active: 0,
+        };
+        for (zone, dir) in [
+            (DropZone::Left, SplitDir::Horizontal),
+            (DropZone::Top, SplitDir::Vertical),
+        ] {
+            let mut l = two_groups();
+            assert!(l.move_pane(PaneId(4), PaneId(3), zone));
+            // El grupo de origen colapsa a la hoja 1; el destino (grupo entero) queda en un
+            // sub-split con el 4 PRIMERO (el swap mueve el subárbol Tabs completo).
+            assert_eq!(
+                l.root,
+                Some(DockNode::Split {
+                    dir: SplitDir::Horizontal,
+                    children: vec![
+                        DockNode::Leaf(PaneId(1)),
+                        DockNode::Split {
+                            dir,
+                            children: vec![DockNode::Leaf(PaneId(4)), group.clone()],
+                            weights: vec![1.0, 1.0],
+                        },
+                    ],
+                    weights: vec![1.0, 1.0],
+                }),
+                "{zone:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn mover_la_pestana_activa_deja_activa_a_la_siguiente() {
+        // Activa en el medio: la que ocupa su lugar (la siguiente) pasa a verse.
+        let mut l = leaf_beside_group(&[2, 3, 4], 1);
+        assert!(l.move_pane(PaneId(3), PaneId(1), DropZone::Right));
+        assert_eq!(
+            l.tab_group_of(PaneId(2)),
+            Some((vec![PaneId(2), PaneId(4)], 1))
+        );
+        // Activa al final: el índice se acota a la última que queda.
+        let mut l = leaf_beside_group(&[2, 3, 4], 2);
+        assert!(l.move_pane(PaneId(4), PaneId(1), DropZone::Right));
+        assert_eq!(
+            l.tab_group_of(PaneId(2)),
+            Some((vec![PaneId(2), PaneId(3)], 1))
+        );
+    }
+
+    #[test]
+    fn mover_pestana_al_centro_de_un_miembro_oculto_de_otro_grupo_se_suma_al_grupo() {
+        let mut l = two_groups();
+        // El 3 no es la pestaña visible de su grupo: igual cuenta como el grupo entero.
+        assert!(l.move_pane(PaneId(4), PaneId(3), DropZone::Center));
+        assert_eq!(
+            l.root,
+            Some(DockNode::Split {
+                dir: SplitDir::Horizontal,
+                children: vec![
+                    DockNode::Leaf(PaneId(1)),
+                    DockNode::Tabs {
+                        members: vec![PaneId(2), PaneId(3), PaneId(4)],
+                        active: 2,
+                    },
+                ],
+                weights: vec![1.0, 1.0],
+            })
+        );
     }
 
     #[test]
