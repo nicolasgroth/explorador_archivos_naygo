@@ -1025,7 +1025,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 - Modify: `crates/ui/src/docking.rs` (pasar tabla + acumular TableAction)
 - Modify: `crates/ui/src/app.rs` (procesar TableAction)
 
-Esta es la tarea de integración grande. Produce la tabla rica funcional. VERIFICAR egui 0.34.3 API contra `C:\Users\ngrot\.cargo\registry\src\index.crates.io-*\egui-0.34.3\` antes de usar widgets (patrón de fases previas).
+Esta es la tarea de integración grande. Produce la tabla rica funcional. VERIFICAR egui 0.34.3 API contra `C:\Users\<usuario>\.cargo\registry\src\index.crates.io-*\egui-0.34.3\` antes de usar widgets (patrón de fases previas).
 
 - [ ] **Step 1: `docking.rs` — pasar la tabla del panel y recoger TableActions**
 

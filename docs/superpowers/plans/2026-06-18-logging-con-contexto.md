@@ -168,7 +168,7 @@ static TZ_OFFSET_MIN: OnceLock<i32> = OnceLock::new();
 /// Resumen barato del estado, para volcar en un panic.
 #[derive(Clone, Default)]
 pub struct DiagSnapshot {
-    /// Paneles abiertos, p. ej. "[1] C:\\  [2] C:\\Users\\ngrot  [3] F:\\logs (no existe)".
+    /// Paneles abiertos, p. ej. "[1] C:\\  [2] C:\\Users\\<usuario>  [3] F:\\logs (no existe)".
     pub panes: String,
     pub theme: String,
     pub lang: String,

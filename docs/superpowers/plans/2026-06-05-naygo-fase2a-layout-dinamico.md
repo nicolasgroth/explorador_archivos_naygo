@@ -1709,7 +1709,7 @@ mod tests {
 > `surface.split(parent, fraction, vec![tab])` con la orientación adecuada, o
 > `Tree::split_left/right/above/below`. ANTES de implementar `build_into`, lee la
 > fuente en
-> `C:\Users\ngrot\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\egui_dock-0.19.1\src\dock_state\tree\mod.rs`
+> `C:\Users\<usuario>\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\egui_dock-0.19.1\src\dock_state\tree\mod.rs`
 > y usa los métodos reales. `SplitDir::Horizontal` → split izquierda/derecha;
 > `SplitDir::Vertical` → split arriba/abajo. Si la API no permite reconstruir el
 > árbol exacto fácilmente, una estrategia válida para 2A: construir el dock

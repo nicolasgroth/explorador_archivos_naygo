@@ -69,7 +69,7 @@ pub fn breadcrumb(msg: &str) {
 /// a medio mutar).
 #[derive(Clone, Default)]
 pub struct DiagSnapshot {
-    pub panes: String,        // "[1] C:\\  [2] C:\\Users\\ngrot  [3] F:\\logs (no existe)"
+    pub panes: String,        // "[1] C:\\  [2] C:\\Users\\<usuario>  [3] F:\\logs (no existe)"
     pub theme: String,        // id del tema activo
     pub lang: String,         // idioma activo
     pub last_action: String,  // "navegar panel 3 → F:\\logs\\siebel"
@@ -136,7 +136,7 @@ Antes del mensaje/backtrace que ya escribe, `install_panic_hook` vuelca:
 Naygo v0.1.0 · Windows 10.0.19045 · ventana 1002x712 @1.0
 Tema: midnight · Idioma: es
 Última acción: navegar panel 3 → F:\logs\siebel
-Paneles: [1] C:\  [2] C:\Users\ngrot  [3] F:\logs\siebel (no existe)
+Paneles: [1] C:\  [2] C:\Users\<usuario>  [3] F:\logs\siebel (no existe)
 -- Últimos eventos --
 [14:32:01.110] abrir configuración
 [14:32:05.118] navegar panel 3 → F:\logs\siebel

@@ -83,7 +83,7 @@ i18n es/en.
   similar en file_panel; si no existe, usa `TableBuilder::scroll_to_row` de
   egui_extras con el foco cuando cambió por teclado este frame).
 - [ ] Verificación en vivo (criterio: Propiedades + barra de estado): navega a
-  una carpeta grande (`C:\Users\ngrot` sirve), End → Propiedades muestra el
+  una carpeta grande (`C:\Users\<usuario>` sirve), End → Propiedades muestra el
   último; Home → el primero; PageDown ×2 avanza ~2 páginas; selección con
   Shift por PostMessage o anótala para Nicolás.
 - [ ] Puertas + commit.
