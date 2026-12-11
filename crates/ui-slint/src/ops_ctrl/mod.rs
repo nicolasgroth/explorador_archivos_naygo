@@ -2174,9 +2174,10 @@ impl OpsCtrl {
             let OpOutcome::Failed(detail) = &item.outcome else {
                 continue;
             };
-            // Un enlace no copiado/movido es el resultado previsto (no se recorren ni se
-            // recrean): reintentarlo daría lo mismo y `retry::review` rechazaría el lote entero.
-            if naygo_core::ops::is_link_failure(detail) {
+            // Enlaces (resultado previsto), lo ya publicado en el destino con el origen conservado
+            // (chocaría con su propia copia) y carpetas ilegibles no se reintentan: ver
+            // `is_retryable_failure`.
+            if !naygo_core::ops::is_retryable_failure(detail) {
                 continue;
             }
             let Some(source) = &item.src else {
@@ -4145,6 +4146,55 @@ mod tests {
         assert!(c.retry_files(99).is_none());
         c.active_ops[0].request.as_mut().unwrap().kind = OpKind::Delete { to_trash: true };
         assert!(c.retry_files(42).is_none());
+    }
+
+    #[test]
+    fn retry_no_ofrece_lo_ya_publicado_con_el_origen_conservado() {
+        // Mover con Reemplazar publicó el árbol, pero el origen se conservó: el destino ya tiene
+        // esa copia y reintentar sólo chocaría con ella. El fallo común sí se ofrece.
+        let mut c = OpsCtrl::new(std::env::temp_dir());
+        let mut op = fake_active_op(43);
+        op.rx = None;
+        op.request = Some(naygo_core::ops::transfer(
+            true,
+            vec![],
+            PathBuf::from("D:/dst"),
+        ));
+        let kept = PathBuf::from("D:/src/kept");
+        let rows = [
+            (
+                "kept",
+                OpOutcome::Failed(naygo_core::ops::source_kept_incomplete_failure(&kept)),
+            ),
+            (
+                "copied",
+                OpOutcome::Failed("copiado pero no se borró el origen: denegado".into()),
+            ),
+            ("bad", OpOutcome::Failed("denied".into())),
+        ];
+        op.summary = Some(OpSummary {
+            items: rows
+                .into_iter()
+                .map(|(name, outcome)| OpItem {
+                    src: Some(PathBuf::from(format!("D:/src/{name}"))),
+                    dest: PathBuf::from(format!("D:/dst/{name}")),
+                    outcome,
+                })
+                .collect(),
+            bytes_done: 0,
+            elapsed_secs: 0.0,
+        });
+        for name in ["kept", "copied", "bad"] {
+            op.size_map
+                .insert(PathBuf::from(format!("D:/src/{name}")), 1);
+        }
+        c.active_ops.push(op);
+        let (_, files, failed) = c.retry_files(43).unwrap();
+        assert_eq!(failed, 3);
+        assert_eq!(
+            files.iter().map(|f| f.source.clone()).collect::<Vec<_>>(),
+            vec![PathBuf::from("D:/src/bad")]
+        );
     }
 
     /// Copia real de una carpeta con un junction: devuelve el controlador con la op terminada

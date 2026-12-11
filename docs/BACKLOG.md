@@ -166,7 +166,6 @@ punto se hizo). Quedan estos pendientes, de mayor a menor importancia.
 Seguridad de datos y operaciones:
 - Deshacer un Move de carpeta por pasos deja en el destino la carpeta vacía (no se borra para no
   arriesgar contenido ajeno; falta un «quitar si quedó vacía» en el motor).
-- **«Reintentar» ofrece elementos `SourceKept`**, que chocarían con el árbol ya publicado.
 - **Papelera con entradas repetidas** (el mismo archivo borrado dos veces, o `informe.txt.txt` contra
   `informe.txt` con extensiones ocultas): hoy gana la primera enumerada; lo robusto es leer el `$I`.
 - **`write_atomic` puede avisar un error espurio** si un antivirus retiene el archivo justo después

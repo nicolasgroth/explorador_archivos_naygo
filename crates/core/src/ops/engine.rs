@@ -1610,21 +1610,25 @@ fn remove_published_move_sources(
             Ok(None) => return,
             Err(error) => {
                 summary.items[item_idx].outcome = OpOutcome::Failed(format!(
-                    "árbol publicado; no se pudo revalidar el origen y se conserva: {error}"
+                    "{}no se pudo revalidar el origen y se conserva: {error}",
+                    super::PUBLISHED_TREE_SOURCE_KEPT
                 ));
                 continue;
             }
         };
         if !equal {
-            summary.items[item_idx].outcome = OpOutcome::Failed(
-                "árbol publicado; el origen cambió durante el movimiento y se conserva".into(),
-            );
+            summary.items[item_idx].outcome = OpOutcome::Failed(format!(
+                "{}el origen cambió durante el movimiento y se conserva",
+                super::PUBLISHED_TREE_SOURCE_KEPT
+            ));
             continue;
         }
         if let Err(error) = std::fs::remove_file(source) {
             if error.kind() != std::io::ErrorKind::NotFound {
-                summary.items[item_idx].outcome =
-                    OpOutcome::Failed(format!("árbol publicado; no se retiró el origen: {error}"));
+                summary.items[item_idx].outcome = OpOutcome::Failed(format!(
+                    "{}no se retiró el origen: {error}",
+                    super::PUBLISHED_TREE_SOURCE_KEPT
+                ));
             }
         }
     }
@@ -1642,7 +1646,8 @@ fn remove_published_move_sources(
         if let Err(error) = remove_empty_move_source(source) {
             if let Some(item_idx) = item_indices.get(idx).and_then(|index| *index) {
                 summary.items[item_idx].outcome = OpOutcome::Failed(format!(
-                    "árbol publicado; no se retiró la carpeta origen: {error}"
+                    "{}no se retiró la carpeta origen: {error}",
+                    super::PUBLISHED_TREE_SOURCE_KEPT
                 ));
             }
         }
@@ -2087,7 +2092,7 @@ fn exec_copy_step(
                 if let Err(e) = std::fs::remove_file(&from) {
                     return (
                         to,
-                        OpOutcome::Failed(format!("copiado pero no se borró el origen: {e}")),
+                        OpOutcome::Failed(format!("{}{e}", super::COPIED_SOURCE_KEPT)),
                         step.bytes,
                         true,
                     );

@@ -45,6 +45,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Deshacer un movimiento de carpeta entre discos, o un Mover con «Reemplazar» o fusionando con una
   carpeta que ya existía, ya no queda bloqueado. Cada archivo vuelve a su carpeta de origen, que se
   vuelve a crear; lo que ya estaba en la carpeta de destino se queda donde estaba.
+- «Reintentar» ya no ofrece los archivos que ya quedaron en el destino con el origen conservado
+  (por ejemplo, un Mover con «Reemplazar» que publicó la carpeta pero no pudo retirar el origen).
+  Reintentarlos solo chocaba con su propia copia; el resto de los fallos se sigue ofreciendo.
 
 ### Usabilidad
 - Un junction a carpeta se lista como carpeta y se puede abrir con doble clic o Enter.
