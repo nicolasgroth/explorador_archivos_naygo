@@ -657,6 +657,8 @@ pub(crate) struct OpDetailTexts {
     pub trash_not_supported: String,
     /// Plantilla con `{original}` y `{restored}`.
     pub trash_restored_elsewhere: String,
+    /// Plantilla con `{path}`.
+    pub trash_restore_uncertain: String,
     /// Plantilla con `{reason}`.
     pub unreadable_folder: String,
     /// Plantilla con `{path}`.
@@ -681,6 +683,7 @@ impl OpDetailTexts {
             trash_unconfirmed: config.t("ops.trash_unconfirmed"),
             trash_not_supported: config.t("ops.err.trash_not_supported"),
             trash_restored_elsewhere: config.t("ops.err.trash_restored_elsewhere"),
+            trash_restore_uncertain: config.t("ops.err.trash_restore_uncertain"),
             unreadable_folder: config.t("ops.failed.unreadable_folder"),
             link_not_copied: config.t("ops.failed.link_not_copied"),
             link_not_moved: config.t("ops.failed.link_not_moved"),
@@ -696,13 +699,17 @@ impl OpDetailTexts {
     /// (texto del sistema operativo) tal cual.
     pub(crate) fn localize(&self, detail: &str) -> String {
         use naygo_platform::trash::{
-            parse_restored_elsewhere, TRASH_NOT_SUPPORTED, TRASH_UNCONFIRMED_IDENTITY,
+            parse_restore_uncertain, parse_restored_elsewhere, TRASH_NOT_SUPPORTED,
+            TRASH_UNCONFIRMED_IDENTITY,
         };
         if detail == TRASH_UNCONFIRMED_IDENTITY {
             return self.trash_unconfirmed.clone();
         }
         if detail == TRASH_NOT_SUPPORTED {
             return self.trash_not_supported.clone();
+        }
+        if let Some(original) = parse_restore_uncertain(detail) {
+            return self.trash_restore_uncertain.replace("{path}", original);
         }
         if let Some((original, restored)) = parse_restored_elsewhere(detail) {
             return self
@@ -984,6 +991,7 @@ mod tests {
             trash_unconfirmed: "T-UNCONFIRMED".into(),
             trash_not_supported: "T-UNSUPPORTED".into(),
             trash_restored_elsewhere: "T-ELSEWHERE {original} -> {restored}".into(),
+            trash_restore_uncertain: "T-UNCERTAIN {path}".into(),
             unreadable_folder: "T-UNREADABLE {reason}".into(),
             link_not_copied: "T-LINK {path}".into(),
             link_not_moved: "T-LINKMOVE {path} {reason}".into(),
@@ -1025,6 +1033,11 @@ mod tests {
             "{}\u{1f}C:\\a\\x.txt\u{1f}C:\\a\\x (2).txt",
             naygo_platform::trash::TRASH_RESTORED_ELSEWHERE
         );
+        let uncertain = format!(
+            "{}\u{1f}C:\\a\\x.txt",
+            naygo_platform::trash::TRASH_RESTORE_UNCERTAIN
+        );
+        assert_eq!(detail_of(&uncertain), "T-UNCERTAIN C:\\a\\x.txt");
         assert_eq!(
             detail_of(&elsewhere),
             "T-ELSEWHERE C:\\a\\x.txt -> C:\\a\\x (2).txt"
@@ -1092,6 +1105,10 @@ mod tests {
             (
                 "ops.err.trash_restored_elsewhere",
                 &texts.trash_restored_elsewhere,
+            ),
+            (
+                "ops.err.trash_restore_uncertain",
+                &texts.trash_restore_uncertain,
             ),
             ("ops.failed.unreadable_folder", &texts.unreadable_folder),
             ("ops.failed.link_not_copied", &texts.link_not_copied),

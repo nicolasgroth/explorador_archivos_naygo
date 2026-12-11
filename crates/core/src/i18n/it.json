@@ -1281,6 +1281,7 @@
   "packs.err.create_zip": "Impossibile creare lo zip: {error}",
   "ops.err.trash_not_supported": "Il Cestino non è disponibile su questo sistema.",
   "ops.err.trash_restored_elsewhere": "La destinazione è comparsa durante il ripristino e non è stata sovrascritta: {original}. L’elemento è stato ripristinato con un altro nome in {restored}.",
+  "ops.err.trash_restore_uncertain": "{path} non è stato ripristinato: non è stato possibile confermare la sua voce nel Cestino (potrebbero essercene diverse con questo percorso). Ripristinalo manualmente dal Cestino.",
   "ops.failed.unreadable_folder": "Impossibile leggere la cartella: {reason}",
   "ops.failed.link_not_copied": "Collegamento non copiato (i collegamenti non vengono ricreati nella destinazione): {path}",
   "ops.failed.link_not_moved": "Impossibile spostare il collegamento; è rimasto nell'origine: {path} ({reason})",

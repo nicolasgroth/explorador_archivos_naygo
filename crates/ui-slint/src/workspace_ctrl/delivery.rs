@@ -344,6 +344,7 @@ mod failure_message_tests {
             trash_unconfirmed: String::new(),
             trash_not_supported: String::new(),
             trash_restored_elsewhere: String::new(),
+            trash_restore_uncertain: String::new(),
             unreadable_folder: "T-UNREADABLE {reason}".into(),
             link_not_copied: String::new(),
             link_not_moved: String::new(),
