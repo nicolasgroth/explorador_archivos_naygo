@@ -690,6 +690,11 @@ pub struct OpSummary {
     pub items: Vec<OpItem>,
     pub bytes_done: u64,
     pub elapsed_secs: f64,
+    /// Move por pasos: destinos de carpeta que YA existían y en los que el paso sólo fusionó
+    /// (no los creó la operación; pueden tener contenido del usuario). Deshacer nunca los
+    /// devuelve como unidad: sólo recrea la carpeta en el origen.
+    #[serde(default)]
+    pub merged_dirs: Vec<PathBuf>,
 }
 
 impl OpSummary {

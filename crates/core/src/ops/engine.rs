@@ -273,6 +273,12 @@ pub fn run_plan_with_no_replace_rename(
         } else {
             kind.clone()
         };
+        // Carpeta de un Move por pasos cuyo destino ya existe (fusión; también un enlace): el
+        // paso sólo la "asegura". Se anota para que deshacer no la devuelva como unidad.
+        let merged_dir = step.is_dir
+            && matches!(kind, OpKind::Move)
+            && !staged_move
+            && std::fs::symlink_metadata(&step.to).is_ok();
         // Aunque el paso corra como Copy, pertenece a un Move: sus orígenes se borran al
         // finalizar el árbol, así que la copia debe quedar en disco antes (corte de luz).
         let (record_path, outcome, bytes_added, counts_as_file) = exec_step(
@@ -301,6 +307,9 @@ pub fn run_plan_with_no_replace_rename(
                 rebase_path(&record_path, &replacement.staging, &replacement.destination)
             })
             .unwrap_or(record_path);
+        if merged_dir && matches!(outcome, OpOutcome::Done) {
+            summary.merged_dirs.push(record_path.clone());
+        }
         step_item_indices.push(Some(summary.items.len()));
         summary.items.push(OpItem {
             dest: record_path,
@@ -2534,6 +2543,15 @@ fn exec_rename(step: &OpStep, no_replace_rename: &dyn NoReplaceRename) -> OpOutc
         Some(p) => p,
         None => return OpOutcome::Failed("rename sin origen".into()),
     };
+    // Rename hacia otra carpeta (deshacer un Move con conflicto renombrado): la carpeta pudo
+    // retirarse con el Move y la recrea otro pedido del mismo deshacer, sin orden garantizado.
+    if from.parent() != step.to.parent() {
+        if let Some(parent) = step.to.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                return OpOutcome::Failed(error.to_string());
+            }
+        }
+    }
     // En Windows, un cambio que solo altera el case apunta al mismo nombre lógico. Debe usar
     // rename normal para que NTFS actualice la grafía; el adaptador no-clobber lo interpretaría
     // como un destino ya ocupado. No puede reemplazar otro archivo: ambas rutas son el mismo

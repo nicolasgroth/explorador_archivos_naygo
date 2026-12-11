@@ -1274,15 +1274,33 @@ impl WorkspaceCtrl {
         if entry.undone || naygo_core::ops::undo::validate(&entry.actions).is_err() {
             return None;
         }
-        let n = entry.actions.len();
+        // Las carpetas que sólo se recrean en el origen (`RestoreDir`) no se cuentan ni se listan:
+        // lo que vuelve es su contenido. Sólo si el deshacer no devuelve nada más (mover una
+        // carpeta vacía), se muestran ellas.
+        let shown: Vec<&naygo_core::ops::undo::UndoAction> = {
+            let content: Vec<_> = entry
+                .actions
+                .iter()
+                .filter(|a| !matches!(a, naygo_core::ops::undo::UndoAction::RestoreDir { .. }))
+                .collect();
+            if content.is_empty() {
+                entry.actions.iter().collect()
+            } else {
+                content
+            }
+        };
+        let n = shown.len();
         // ¿Es un deshacer de COPIAR/CREAR (trashea) o de MOVER/RENOMBRAR (devuelve)? Se decide por
         // el tipo predominante de acción: si hay al menos un MoveBack, el verbo es "devolver"; si
         // todas son TrashCreated, es "borrar". (Una entrada mezcla un solo tipo en la práctica, pero
         // el criterio es robusto ante cualquier combinación.)
-        let has_move = entry
-            .actions
-            .iter()
-            .any(|a| matches!(a, naygo_core::ops::undo::UndoAction::MoveBack { .. }));
+        let has_move = shown.iter().any(|a| {
+            matches!(
+                a,
+                naygo_core::ops::undo::UndoAction::MoveBack { .. }
+                    | naygo_core::ops::undo::UndoAction::RestoreDir { .. }
+            )
+        });
         // Resumen: "Deshacer «<label>»: se {borrarán|devolverán} N archivo(s) [a su origen]".
         let phrase_key = if has_move {
             "slint.undo.will_move_back"
@@ -1309,8 +1327,7 @@ impl WorkspaceCtrl {
                 .map(|d| d.to_string_lossy().into_owned())
                 .unwrap_or_default()
         };
-        let lines: Vec<String> = entry
-            .actions
+        let lines: Vec<String> = shown
             .iter()
             .map(|a| match a {
                 naygo_core::ops::undo::UndoAction::TrashCreated { path } => {
@@ -1318,6 +1335,9 @@ impl WorkspaceCtrl {
                 }
                 naygo_core::ops::undo::UndoAction::MoveBack { now, back_to } => {
                     format!("{} {} {}", file_name(now), to_arrow, folder_of(back_to))
+                }
+                naygo_core::ops::undo::UndoAction::RestoreDir { back_to } => {
+                    format!("{} {} {}", file_name(back_to), to_arrow, folder_of(back_to))
                 }
                 naygo_core::ops::undo::UndoAction::RestoreTrash { original, .. } => {
                     format!(
@@ -1439,5 +1459,40 @@ mod paste_probe_tests {
             .expect("clipboard vacío produce un plan válido");
         assert!(matches!(result, naygo_core::clipboard::PastePlan::Nothing));
         assert_ne!(*read_thread.lock().unwrap(), Some(caller));
+    }
+}
+
+#[cfg(test)]
+mod undo_preview_tests {
+    use super::*;
+    use naygo_core::ops::undo::{UndoAction, UndoEntry};
+
+    #[test]
+    fn preview_no_cuenta_ni_lista_las_carpetas_que_solo_se_recrean() {
+        let root = tempfile::tempdir().unwrap();
+        let cfg = tempfile::tempdir().unwrap();
+        let dest = root.path().join("archivo/fotos");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("nueva.jpg"), b"x").unwrap();
+        let mut c = WorkspaceCtrl::new_in(root.path().to_path_buf(), cfg.path().to_path_buf());
+        c.ops.undo_history.push(UndoEntry {
+            id: 7,
+            label: "Mover".into(),
+            when_epoch_secs: 0,
+            actions: vec![
+                UndoAction::MoveBack {
+                    now: dest.join("nueva.jpg"),
+                    back_to: root.path().join("fotos/nueva.jpg"),
+                },
+                UndoAction::RestoreDir {
+                    back_to: root.path().join("fotos"),
+                },
+            ],
+            undone: false,
+        });
+
+        let (_summary, lines) = c.undo_preview(7).expect("deshacible");
+        assert_eq!(lines.len(), 1, "sólo el archivo que vuelve: {lines:?}");
+        assert!(lines[0].starts_with("nueva.jpg"));
     }
 }

@@ -64,6 +64,7 @@ impl OpsCtrl {
                         bytes_done: 0,
                         elapsed_secs: 0.0,
                         items,
+                        merged_dirs: Vec::new(),
                     }));
                 }
                 Err(error) => {
@@ -213,6 +214,7 @@ impl OpsCtrl {
                     },
                     elapsed_secs: 0.0,
                     items,
+                    merged_dirs: Vec::new(),
                 };
                 if successful_count == total_items {
                     let _ = tx.send(OpMsg::Progress(OpProgress {

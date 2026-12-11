@@ -38,11 +38,17 @@ pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 return Err(PlanError::InvalidName(new_name.clone()));
             }
             let from = req.sources.first().cloned();
-            let to = from
-                .as_ref()
-                .and_then(|p| p.parent())
-                .map(|parent| parent.join(new_name))
-                .ok_or(PlanError::MissingDest)?;
+            // Sin `dest_dir`, renombra en su carpeta. Con `dest_dir` (deshacer un Move cuyo
+            // conflicto se resolvió renombrando), lo devuelve a esa carpeta con ese nombre en un
+            // solo rename sin reemplazo.
+            let to = match &req.dest_dir {
+                Some(dir) => from.as_ref().map(|_| dir.join(new_name)),
+                None => from
+                    .as_ref()
+                    .and_then(|p| p.parent())
+                    .map(|parent| parent.join(new_name)),
+            }
+            .ok_or(PlanError::MissingDest)?;
             Ok(OpPlan {
                 steps: vec![OpStep {
                     from,

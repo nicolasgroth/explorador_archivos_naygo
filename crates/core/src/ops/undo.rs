@@ -20,6 +20,11 @@ use std::path::{Path, PathBuf};
 pub enum UndoAction {
     /// Devolver `now` a `back_to` (inverso de mover Y de renombrar).
     MoveBack { now: PathBuf, back_to: PathBuf },
+    /// Recrear VACÍA la carpeta `back_to` que un Move por pasos retiró del origen. La carpeta del
+    /// destino nunca se mueve como unidad: pudo existir antes (fusión, con contenido del usuario)
+    /// o contener lo que el usuario agregó después. Su contenido movido vuelve con sus propios
+    /// `MoveBack`.
+    RestoreDir { back_to: PathBuf },
     /// Mandar a la papelera algo que la op creó (inverso de copiar/crear).
     TrashCreated { path: PathBuf },
     /// Restaurar desde Papelera a la ruta original.
@@ -74,18 +79,39 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
             // carpeta produce un paso por descendiente, así que hay muchos más ítems que `sources`
             // y el índice se desincronizaba, emitiendo MoveBack a rutas cruzadas).
             //
+            // Carpetas de un Move POR PASOS (las que contienen otros ítems movidos, y las que ya
+            // existían en el destino y sólo se fusionaron): `RestoreDir`, nunca `MoveBack`. Sólo
+            // una carpeta movida con un único rename (sin ítems hijos y sin fusión) vuelve como
+            // unidad.
+            //
             // Orden INVERSO al de ejecución: para árboles anidados, devolver primero los
-            // descendientes y al final la carpeta contenedora es lo más seguro (la carpeta padre se
-            // creó antes que su contenido al mover; al revertir conviene vaciar antes de mover el
-            // contenedor de vuelta).
+            // descendientes y al final la carpeta contenedora es lo más seguro.
+            let key = |p: &Path| crate::path_identity::key(p);
+            let merged: HashSet<_> = summary.merged_dirs.iter().map(|p| key(p)).collect();
+            let mut ancestors = HashSet::new();
+            for item in done.iter().filter(|item| item.src.is_some()) {
+                for ancestor in item.dest.ancestors().skip(1) {
+                    // Si ya estaba, toda su cadena superior también: cortar evita O(n·prof²).
+                    if !ancestors.insert(key(ancestor)) {
+                        break;
+                    }
+                }
+            }
             let mut acts: Vec<UndoAction> = done
                 .iter()
                 .filter_map(|item| {
                     let back_to = item.src.clone()?;
-                    Some(UndoAction::MoveBack {
-                        now: item.dest.clone(),
-                        back_to,
-                    })
+                    let dest_key = key(&item.dest);
+                    Some(
+                        if merged.contains(&dest_key) || ancestors.contains(&dest_key) {
+                            UndoAction::RestoreDir { back_to }
+                        } else {
+                            UndoAction::MoveBack {
+                                now: item.dest.clone(),
+                                back_to,
+                            }
+                        },
+                    )
                 })
                 .collect();
             acts.reverse();
@@ -135,37 +161,6 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
     }
 }
 
-/// Índices de las acciones `MoveBack` CONTENEDORAS: su `now` es ancestro del `now` de otra
-/// acción `MoveBack` de la misma lista.
-///
-/// Aparecen cuando un Move de carpeta avanzó por pasos (entre volúmenes, fusionando con una
-/// carpeta que ya existía o con Reemplazar): el motor registra un ítem por archivo y otro por
-/// cada carpeta. Deshacer devuelve cada descendiente por separado, y la carpeta origen la
-/// recrea esa misma devolución; la contenedora NO se mueve como unidad, porque arrastraría lo
-/// que el usuario ya tenía en el destino (fusión) o agregó después.
-fn container_moves(actions: &[UndoAction]) -> HashSet<usize> {
-    let key = |p: &Path| crate::path_identity::key(p);
-    let mut ancestors = HashSet::new();
-    for action in actions {
-        if let UndoAction::MoveBack { now, .. } = action {
-            for ancestor in now.ancestors().skip(1) {
-                // Si ya estaba, toda su cadena superior también: cortar evita O(n·prof²).
-                if !ancestors.insert(key(ancestor)) {
-                    break;
-                }
-            }
-        }
-    }
-    actions
-        .iter()
-        .enumerate()
-        .filter_map(|(index, action)| match action {
-            UndoAction::MoveBack { now, .. } if ancestors.contains(&key(now)) => Some(index),
-            _ => None,
-        })
-        .collect()
-}
-
 /// Error estándar de "la carpeta de destino ya no existe" para `back_to`.
 fn missing_parent(back_to: &Path) -> String {
     format!(
@@ -177,49 +172,54 @@ fn missing_parent(back_to: &Path) -> String {
     )
 }
 
+/// Carpetas que este deshacer recrea en el origen (las `back_to` de sus `RestoreDir`).
+fn recreated_dirs(actions: &[UndoAction]) -> HashSet<crate::path_identity::PathIdentityKey> {
+    actions
+        .iter()
+        .filter_map(|action| match action {
+            UndoAction::RestoreDir { back_to } => Some(crate::path_identity::key(back_to)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// ¿El inverso aún aplica? Devuelve `Err(motivo)` con la PRIMERA traba encontrada.
 /// Es la guarda que hace seguro deshacer fuera de orden: si un paso intermedio dejó
 /// las rutas en otro estado, acá se detecta y el deshacer se bloquea con explicación.
 /// Es consciente de la SECUENCIA:
 /// - un destino ocupado se acepta si una acción anterior de la misma lista lo libera
 ///   (deshacer un shift de batch-rename);
-/// - una carpeta origen que ya no existe se acepta si la recrea el propio deshacer: es la
-///   `back_to` de una acción contenedora (Move de carpeta por pasos, ver [`container_moves`]).
+/// - una carpeta origen que ya no existe se acepta si la recrea el propio deshacer (un
+///   `RestoreDir` de la misma lista).
 ///
-/// Nunca acepta pisar nada: cada archivo que vuelve exige su ruta original libre, y una
-/// contenedora exige que su ruta original esté libre o sea ya una carpeta (no un archivo ni un
-/// enlace).
+/// Nunca acepta pisar nada: cada elemento que vuelve exige su ruta original libre, y una
+/// carpeta a recrear exige que su ruta esté libre o sea ya una carpeta real (no un archivo ni un
+/// enlace). Si no se puede consultar la ruta, se bloquea (fail-closed).
 pub fn validate(actions: &[UndoAction]) -> Result<(), String> {
     let key = |p: &Path| crate::path_identity::key(p);
-    let containers = container_moves(actions);
-    // Carpetas que este deshacer recrea al devolver su contenido paso a paso.
-    let recreated: HashSet<_> = containers
-        .iter()
-        .filter_map(|index| match &actions[*index] {
-            UndoAction::MoveBack { back_to, .. } => Some(key(back_to)),
-            _ => None,
-        })
-        .collect();
+    let recreated = recreated_dirs(actions);
     let parent_ready = |back_to: &Path| {
         back_to
             .parent()
             .is_some_and(|p| p.exists() || recreated.contains(&key(p)))
     };
     let mut freed = HashSet::new();
-    for (index, a) in actions.iter().enumerate() {
+    for a in actions {
         match a {
-            UndoAction::MoveBack { now, back_to } if containers.contains(&index) => {
-                // La contenedora no se mueve: sólo tiene que seguir siendo una carpeta, y su ruta
-                // original tiene que poder alojar de nuevo el contenido.
-                if !now.is_dir() {
-                    return Err(format!("ya no existe: {}", now.display()));
-                }
+            UndoAction::RestoreDir { back_to } => {
                 match std::fs::symlink_metadata(back_to) {
+                    // Ya hay una carpeta real: el contenido vuelve dentro de ella.
                     Ok(meta) if meta.is_dir() && !super::plan::is_link_like(&meta) => {}
                     Ok(_) => {
                         return Err(format!("el destino está ocupado: {}", back_to.display()));
                     }
-                    Err(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(format!(
+                            "no se pudo comprobar el destino {}: {error}",
+                            back_to.display()
+                        ));
+                    }
                 }
                 if !parent_ready(back_to) {
                     return Err(missing_parent(back_to));
@@ -257,28 +257,81 @@ pub fn validate(actions: &[UndoAction]) -> Result<(), String> {
     Ok(())
 }
 
+/// `CreateDir` para las carpetas a recrear que nada más del deshacer crea por su cuenta (las que
+/// no contienen el destino de otra acción: esas las crea el `Move` de su contenido). Cada una se
+/// crea desde su ancestro más alto que NO se recrea (ya existe: lo comprobó `validate`), con el
+/// tramo faltante como nombre anidado; así los pedidos no dependen del orden en que corran.
+fn restore_dir_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
+    let key = |p: &Path| crate::path_identity::key(p);
+    let recreated = recreated_dirs(actions);
+    let mut has_inner = HashSet::new();
+    for action in actions {
+        let target = match action {
+            UndoAction::MoveBack { back_to, .. } | UndoAction::RestoreDir { back_to } => back_to,
+            _ => continue,
+        };
+        for ancestor in target.ancestors().skip(1) {
+            if !has_inner.insert(key(ancestor)) {
+                break;
+            }
+        }
+    }
+    let mut reqs = Vec::new();
+    for action in actions {
+        let UndoAction::RestoreDir { back_to } = action else {
+            continue;
+        };
+        if has_inner.contains(&key(back_to)) {
+            continue;
+        }
+        let mut base = back_to.as_path();
+        let mut parts = Vec::new();
+        while let (Some(parent), Some(name)) = (base.parent(), base.file_name()) {
+            parts.push(name.to_string_lossy().into_owned());
+            base = parent;
+            if !recreated.contains(&key(base)) {
+                break;
+            }
+        }
+        if parts.is_empty() {
+            continue;
+        }
+        parts.reverse();
+        reqs.push(OpRequest {
+            kind: OpKind::CreateDir {
+                name: parts.join("/"),
+            },
+            sources: Vec::new(),
+            dest_dir: Some(base.to_path_buf()),
+            conflict: ConflictPolicy::Skip,
+        });
+    }
+    reqs
+}
+
 /// Re-emite el inverso como `OpRequest`s normales para el motor de ops:
 /// - `MoveBack` con el MISMO nombre → Move agrupado por carpeta de destino.
-/// - `MoveBack` con nombre distinto (deshacer renames) → UN `BatchRename` con todos
-///   los pares EN ORDEN (build_undo ya los emitió en orden seguro; con uno solo,
+/// - `MoveBack` con nombre distinto en la misma carpeta (deshacer renames) → UN `BatchRename`
+///   con todos los pares EN ORDEN (build_undo ya los emitió en orden seguro; con uno solo,
 ///   un Rename simple).
+/// - `MoveBack` con nombre distinto en OTRA carpeta → un `Rename` con `dest_dir` por ítem: un
+///   rename sin reemplazo directo a `back_to` (entre volúmenes falla sin tocar nada).
 /// - `TrashCreated` → un único Delete a papelera.
 ///
-/// - `MoveBack` CONTENEDOR (carpeta de un Move por pasos, ver [`container_moves`]) → no emite
-///   nada: sus descendientes vuelven uno a uno y recrean la carpeta origen. La carpeta del
-///   destino queda en su lugar (vacía si no tenía nada más), así nunca se arrastra contenido
-///   ajeno a la operación.
+/// - `RestoreDir` → `CreateDir` sólo para las carpetas que ninguna otra acción recrea (ver
+///   [`restore_dir_requests`]). La carpeta del destino queda en su lugar, así nunca se arrastra
+///   contenido ajeno a la operación.
 ///
 /// Conflictos: `Skip` (deshacer jamás pisa nada; `validate` ya chequeó).
 pub fn to_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
-    let containers = container_moves(actions);
     let mut moves: std::collections::BTreeMap<PathBuf, Vec<PathBuf>> =
         std::collections::BTreeMap::new();
     let mut rename_pairs: Vec<(PathBuf, String)> = Vec::new();
+    let mut cross_renames: Vec<OpRequest> = Vec::new();
     let mut trash: Vec<PathBuf> = Vec::new();
-    for (index, a) in actions.iter().enumerate() {
+    for a in actions {
         match a {
-            UndoAction::MoveBack { .. } if containers.contains(&index) => {}
+            UndoAction::RestoreDir { .. } => {}
             UndoAction::MoveBack { now, back_to } => {
                 let same_name = now.file_name() == back_to.file_name();
                 if same_name {
@@ -288,11 +341,24 @@ pub fn to_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
                             .or_default()
                             .push(now.clone());
                     }
-                } else if let Some(name) = back_to.file_name() {
-                    // Nombre distinto: si además cambia de carpeta haría falta
-                    // mover+renombrar; el rename clásico es en la misma carpeta, que
-                    // es el caso real (deshacer Rename). Rename cubre ambos nombres.
-                    rename_pairs.push((now.clone(), name.to_string_lossy().into_owned()));
+                } else if let (Some(name), Some(parent)) = (back_to.file_name(), back_to.parent()) {
+                    let name = name.to_string_lossy().into_owned();
+                    if now.parent().map(crate::path_identity::key)
+                        == Some(crate::path_identity::key(parent))
+                    {
+                        // Deshacer un Rename: misma carpeta, nombre original.
+                        rename_pairs.push((now.clone(), name));
+                    } else {
+                        // Cambia de carpeta Y de nombre (deshacer un Move cuyo conflicto se
+                        // resolvió renombrando): un Rename hacia la carpeta original, que llega
+                        // exactamente a `back_to` (lo que `validate` comprobó).
+                        cross_renames.push(OpRequest {
+                            kind: OpKind::Rename { new_name: name },
+                            sources: vec![now.clone()],
+                            dest_dir: Some(parent.to_path_buf()),
+                            conflict: ConflictPolicy::Skip,
+                        });
+                    }
                 }
             }
             UndoAction::TrashCreated { path } => trash.push(path.clone()),
@@ -301,7 +367,7 @@ pub fn to_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
             UndoAction::RestoreTrash { .. } => {}
         }
     }
-    let mut reqs: Vec<OpRequest> = Vec::new();
+    let mut reqs: Vec<OpRequest> = restore_dir_requests(actions);
     for (dest, sources) in moves {
         reqs.push(OpRequest {
             kind: OpKind::Move,
@@ -310,6 +376,7 @@ pub fn to_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
             conflict: ConflictPolicy::Skip,
         });
     }
+    reqs.extend(cross_renames);
     match rename_pairs.len() {
         0 => {}
         1 => {
@@ -362,8 +429,7 @@ mod tests {
                     src: None,
                 })
                 .collect(),
-            bytes_done: 0,
-            elapsed_secs: 0.0,
+            ..Default::default()
         }
     }
 
@@ -380,8 +446,7 @@ mod tests {
                     src: Some(p(src)),
                 })
                 .collect(),
-            bytes_done: 0,
-            elapsed_secs: 0.0,
+            ..Default::default()
         }
     }
 
@@ -481,8 +546,7 @@ mod tests {
                     now: p("D:/destino/dir/a.txt"),
                     back_to: p("D:/origen/dir/a.txt"),
                 },
-                UndoAction::MoveBack {
-                    now: p("D:/destino/dir"),
+                UndoAction::RestoreDir {
                     back_to: p("D:/origen/dir"),
                 },
             ]
@@ -593,15 +657,21 @@ mod tests {
     }
 
     /// Inverso de un Move de carpeta por pasos tal como lo arma `build_undo`: la carpeta primero
-    /// (orden inverso del postorden del motor) y después cada descendiente.
+    /// (orden inverso del postorden del motor, como `RestoreDir`) y después cada descendiente.
     fn stepwise_folder_undo(root: &Path) -> Vec<UndoAction> {
         let back = |rel: &str| root.join("origen").join(rel);
         let now = |rel: &str| root.join("destino").join(rel);
         ["dir", "dir/sub", "dir/sub/b.txt", "dir/a.txt"]
             .into_iter()
-            .map(|rel| UndoAction::MoveBack {
-                now: now(rel),
-                back_to: back(rel),
+            .map(|rel| {
+                if rel.ends_with(".txt") {
+                    UndoAction::MoveBack {
+                        now: now(rel),
+                        back_to: back(rel),
+                    }
+                } else {
+                    UndoAction::RestoreDir { back_to: back(rel) }
+                }
             })
             .collect()
     }
@@ -676,6 +746,43 @@ mod tests {
         // La carpeta del destino desapareció → bloqueado.
         std::fs::remove_dir_all(dest.join("dir")).unwrap();
         assert!(validate(&acts).unwrap_err().starts_with("ya no existe"));
+    }
+
+    #[test]
+    fn restore_dir_sin_contenido_se_recrea_desde_el_ancestro_que_existe() {
+        // `a` y `a/b` se recrean; sólo `a/b` no contiene otro destino: un único CreateDir anidado
+        // desde `origen` (que existe), así no depende del orden de los pedidos.
+        let acts = vec![
+            UndoAction::RestoreDir {
+                back_to: p("D:/origen/a/b"),
+            },
+            UndoAction::RestoreDir {
+                back_to: p("D:/origen/a"),
+            },
+        ];
+        let reqs = to_requests(&acts);
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].kind, OpKind::CreateDir { name: "a/b".into() });
+        assert_eq!(reqs[0].dest_dir, Some(p("D:/origen")));
+    }
+
+    #[test]
+    fn moveback_que_cambia_carpeta_y_nombre_va_directo_a_su_ruta_original() {
+        let acts = vec![UndoAction::MoveBack {
+            now: p("D:/archivo/fotos/a (2).txt"),
+            back_to: p("D:/fotos/a.txt"),
+        }];
+        let reqs = to_requests(&acts);
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(
+            reqs[0].kind,
+            OpKind::Rename {
+                new_name: "a.txt".into()
+            }
+        );
+        assert_eq!(reqs[0].dest_dir, Some(p("D:/fotos")));
+        let plan = super::super::plan::plan(&reqs[0]).unwrap();
+        assert_eq!(plan.steps[0].to, p("D:/fotos/a.txt"));
     }
 
     #[test]

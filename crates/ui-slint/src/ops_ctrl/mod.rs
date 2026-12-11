@@ -2777,6 +2777,7 @@ fn zip_summary(items: Vec<naygo_core::archive_ops::ArchiveOpItem>) -> OpSummary 
 /// Construye el inverso (deshacer) de una EXTRACCIÓN desde los `ArchiveOpItem` crudos del worker.
 /// CRÍTICO para no perder datos: trashea SOLO las rutas que la op CREÓ de cero (`created == true`)
 /// — dirs/archivos nuevos y el destino "(2)" de KeepBoth — y NUNCA las preexistentes del usuario
+        merged_dirs: Vec::new(),
 /// (un dir poblado que ya estaba, o un archivo sobrescrito por Overwrite, tienen `created == false`).
 /// Se trabaja sobre los items crudos (no sobre el `OpSummary`) porque el flag `created` solo vive en
 /// `ArchiveOpItem`; el `OpSummary` ya lo perdió. El undo de COMPRIMIR no usa esto: es una sola acción
@@ -3419,7 +3420,7 @@ mod tests {
                 UndoAction::MoveBack { now, .. } => Some(now),
                 // Restaurar una entrada que YA estaba en la Papelera no creó una ruta que este
                 // undo de extracción pueda mandar a la Papelera; no participa en esta aserción.
-                UndoAction::RestoreTrash { .. } => None,
+                UndoAction::RestoreTrash { .. } | UndoAction::RestoreDir { .. } => None,
             })
             .collect();
         assert!(
@@ -4134,6 +4135,7 @@ mod tests {
                 .insert(PathBuf::from(format!("D:/src/{name}")), 1);
         }
         c.active_ops.push(op);
+            merged_dirs: Vec::new(),
         let (_, files, failed) = c.retry_files(42).unwrap();
         assert_eq!(failed, 2);
         assert_eq!(files.len(), 1);
@@ -4189,6 +4191,7 @@ mod tests {
                 .insert(PathBuf::from(format!("D:/src/{name}")), 1);
         }
         c.active_ops.push(op);
+            merged_dirs: Vec::new(),
         let (_, files, failed) = c.retry_files(43).unwrap();
         assert_eq!(failed, 3);
         assert_eq!(
@@ -4724,6 +4727,7 @@ mod tests {
         assert!(s.is_empty() && !has && n == 0);
         // 1 Done → nombre inline.
         let (s, has, n) = file_summary_of(&mk(vec![("D:/a.txt", OpOutcome::Done)]));
+            merged_dirs: Vec::new(),
         assert_eq!((s.as_str(), has, n), ("a.txt", false, 1));
         // 2 Done → ambos inline.
         let (s, has, n) = file_summary_of(&mk(vec![
@@ -4761,6 +4765,7 @@ mod tests {
         };
         c.active_ops.push(mk_done(1, 100));
         c.active_ops.push(fake_active_op(2)); // en curso (kind==0)
+                merged_dirs: Vec::new(),
         c.active_ops.push(mk_done(3, 300));
         c.active_ops.push(mk_done(4, 200));
 
@@ -4827,6 +4832,7 @@ mod tests {
         assert_eq!(list[0].status, 0); // Done
         assert_eq!(list[1].status, 1); // Skipped
         assert_eq!(list[2].status, 2); // Failed
+            merged_dirs: Vec::new(),
         assert_eq!(list[2].detail, "permiso");
     }
 
@@ -4898,6 +4904,7 @@ mod tests {
         let list = c.op_file_list(42);
         assert_eq!(list.len(), 1);
         assert!(
+            merged_dirs: Vec::new(),
             !list[0].size.is_empty(),
             "el tamaño viene del plan, no del disco (la ruta no existe)"
         );
@@ -4917,6 +4924,7 @@ mod tests {
         assert!(list2[0].size.is_empty(), "sin plan no hay tamaño");
     }
 
+            merged_dirs: Vec::new(),
     #[test]
     fn size_map_of_solo_archivos_indexados_por_origen() {
         let plan = OpPlan {
