@@ -565,7 +565,7 @@ pub fn os_locale() -> Option<String> {
 
 Modify `crates/platform/src/lib.rs` — añadir `pub mod locale;` (y quitar el `hello()` placeholder si sigue ahí, o dejarlo; preferible añadir el módulo sin tocar lo demás). Asegúrate de que el crate exponga `pub mod locale;`.
 
-NOTA: verifica la firma real de `GetUserDefaultLocaleName` en el crate `windows` 0.62.2 (verificado: `pub unsafe fn GetUserDefaultLocaleName(lplocalename: &mut [u16]) -> i32`). Si difiere (algunas versiones toman `PWSTR` + len), ajústalo contra la fuente en `C:\Users\ngrot\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.62.2\src\Windows\Win32\Globalization\mod.rs` y reporta.
+NOTA: verifica la firma real de `GetUserDefaultLocaleName` en el crate `windows` 0.62.2 (verificado: `pub unsafe fn GetUserDefaultLocaleName(lplocalename: &mut [u16]) -> i32`). Si difiere (algunas versiones toman `PWSTR` + len), ajústalo contra la fuente en `C:\Users\<usuario>\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-0.62.2\src\Windows\Win32\Globalization\mod.rs` y reporta.
 
 - [ ] **Step 2: Verificar**
 

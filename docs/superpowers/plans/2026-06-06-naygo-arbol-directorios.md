@@ -236,8 +236,8 @@ mod tests {
 
     #[test]
     fn folder_toma_el_ultimo_componente_como_nombre() {
-        let n = TreeNode::folder(PathBuf::from("C:\\Users\\ngroth"));
-        assert_eq!(n.name, "ngroth");
+        let n = TreeNode::folder(PathBuf::from("C:\\Users\\<usuario>"));
+        assert_eq!(n.name, "<usuario>");
         assert_eq!(n.drive_kind, None);
     }
 
@@ -447,23 +447,23 @@ En el `mod tests` de `tree.rs`, añadir:
     #[test]
     fn set_active_fija_path_y_reveal() {
         let mut t = DirTree::from_drives(&drive_list());
-        t.set_active(PathBuf::from("C:\\Users\\ngroth"));
-        assert_eq!(t.active_path, Some(PathBuf::from("C:\\Users\\ngroth")));
-        assert_eq!(t.reveal_to, Some(PathBuf::from("C:\\Users\\ngroth")));
+        t.set_active(PathBuf::from("C:\\Users\\<usuario>"));
+        assert_eq!(t.active_path, Some(PathBuf::from("C:\\Users\\<usuario>")));
+        assert_eq!(t.reveal_to, Some(PathBuf::from("C:\\Users\\<usuario>")));
     }
 
     #[test]
     fn reveal_chain_devuelve_ancestros_desde_la_raiz() {
         let t = DirTree::from_drives(&drive_list());
-        let chain = t.reveal_chain(Path::new("C:\\Users\\ngroth\\Documents"));
+        let chain = t.reveal_chain(Path::new("C:\\Users\\<usuario>\\Documents"));
         // De la unidad hacia abajo, SIN incluir el destino final (solo lo que hay
-        // que EXPANDIR para revelarlo): C:\, C:\Users, C:\Users\ngroth.
+        // que EXPANDIR para revelarlo): C:\, C:\Users, C:\Users\<usuario>.
         assert_eq!(
             chain,
             vec![
                 PathBuf::from("C:\\"),
                 PathBuf::from("C:\\Users"),
-                PathBuf::from("C:\\Users\\ngroth"),
+                PathBuf::from("C:\\Users\\<usuario>"),
             ]
         );
     }
@@ -1328,7 +1328,7 @@ fn show_node(
 }
 ```
 
-NOTA egui 0.34.3: verificar contra `C:\Users\ngrot\.cargo\registry\src\index.crates.io-*\egui-0.34.3\` que existen: `egui::Label::new(..).sense(Sense::click())`, `egui::SelectableLabel::new(selected, text)` + `ui.add(..)`, `ui.spinner()`, `Response::scroll_to_me(Option<Align>)`, `ui.painter().rect_filled(rect, rounding, color)`, `Response::rect`. Si alguna firma cambió (p. ej. `scroll_to_me` quiere `Align` no `Option<Align>`, o `rect_filled` pide `CornerRadius`/`Rounding`), ajustar al de esta versión. El resaltado por `painter.rect_filled` se pinta DESPUÉS del contenido, lo que lo taparía; si se ve mal, alternativa: pintar el fondo ANTES con `ui.painter().rect_filled` usando un rect reservado, o usar `egui::Frame::none().fill(..)` envolviendo la fila. Elegir lo que se vea bien (validación manual al final).
+NOTA egui 0.34.3: verificar contra `C:\Users\<usuario>\.cargo\registry\src\index.crates.io-*\egui-0.34.3\` que existen: `egui::Label::new(..).sense(Sense::click())`, `egui::SelectableLabel::new(selected, text)` + `ui.add(..)`, `ui.spinner()`, `Response::scroll_to_me(Option<Align>)`, `ui.painter().rect_filled(rect, rounding, color)`, `Response::rect`. Si alguna firma cambió (p. ej. `scroll_to_me` quiere `Align` no `Option<Align>`, o `rect_filled` pide `CornerRadius`/`Rounding`), ajustar al de esta versión. El resaltado por `painter.rect_filled` se pinta DESPUÉS del contenido, lo que lo taparía; si se ve mal, alternativa: pintar el fondo ANTES con `ui.painter().rect_filled` usando un rect reservado, o usar `egui::Frame::none().fill(..)` envolviendo la fila. Elegir lo que se vea bien (validación manual al final).
 
 - [ ] **Step 2: Actualizar el despacho en `docking.rs`**
 

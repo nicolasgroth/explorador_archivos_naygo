@@ -133,15 +133,30 @@ pub struct JournalWriter {
 }
 
 impl JournalWriter {
-    /// Crea el escritor y persiste el journal inicial inmediatamente.
+    /// Crea el escritor y persiste el journal inicial inmediatamente. Puede esperar (~0,4 s) a
+    /// que un antivirus suelte el archivo: desde el hilo de UI usar
+    /// [`new_without_wait`](Self::new_without_wait).
     pub fn new(config_dir: &Path, journal: OpJournal) -> JournalWriter {
-        let w = JournalWriter {
+        let w = Self::unwritten(config_dir, journal);
+        w.persist();
+        w
+    }
+
+    /// Como [`new`](Self::new), pero la escritura inicial no espera ni reintenta: para crear el
+    /// escritor en el hilo de UI. Las escrituras siguientes (`record`/`flush`, en el worker del
+    /// motor) sí reintentan. Si esta primera falla, la siguiente la reemplaza.
+    pub fn new_without_wait(config_dir: &Path, journal: OpJournal) -> JournalWriter {
+        let w = Self::unwritten(config_dir, journal);
+        let _ = w.write(crate::fs_util::write_atomic_no_wait);
+        w
+    }
+
+    fn unwritten(config_dir: &Path, journal: OpJournal) -> JournalWriter {
+        JournalWriter {
             config_dir: config_dir.to_path_buf(),
             journal,
             last_write: None,
-        };
-        w.persist();
-        w
+        }
     }
 
     /// Actualiza `done_through` y persiste si pasó el throttle (o es el primero).
@@ -231,6 +246,10 @@ impl JournalWriter {
     }
 
     fn try_persist(&self) -> std::io::Result<()> {
+        self.write(crate::fs_util::write_atomic)
+    }
+
+    fn write(&self, write_atomic: fn(&Path, &str) -> std::io::Result<()>) -> std::io::Result<()> {
         let path = journal_path(&self.config_dir, &self.journal.id);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -238,7 +257,7 @@ impl JournalWriter {
         let txt = serde_json::to_string(&self.journal).map_err(std::io::Error::other)?;
         // Atómico (tmp + rename): el journal ES la recuperación ante crashes;
         // no puede quedar truncado por un crash a media escritura.
-        crate::fs_util::write_atomic(&path, &txt)
+        write_atomic(&path, &txt)
     }
 }
 
@@ -500,6 +519,17 @@ mod tests {
         let resume = resume_plan(&back);
         assert_eq!(resume.plan.pre_delete, vec![tree_u]);
         assert!(!resume.plan.steps.iter().any(|s| s.to.starts_with(&tree_t)));
+    }
+
+    #[test]
+    fn new_without_wait_persiste_el_journal_inicial() {
+        let dir = tempfile::tempdir().unwrap();
+        let (plan, _s) = sample_plan(dir.path());
+        let j = OpJournal::new("ui".into(), OpKind::Copy, ConflictPolicy::Skip, plan);
+        let _w = JournalWriter::new_without_wait(dir.path(), j.clone());
+        let txt = fs::read_to_string(journal_path(dir.path(), "ui")).unwrap();
+        let back: OpJournal = serde_json::from_str(&txt).unwrap();
+        assert_eq!(back, j);
     }
 
     #[test]

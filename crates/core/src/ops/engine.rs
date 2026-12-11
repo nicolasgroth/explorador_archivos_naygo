@@ -301,6 +301,14 @@ pub fn run_plan_with_no_replace_rename(
                 rebase_path(&record_path, &replacement.staging, &replacement.destination)
             })
             .unwrap_or(record_path);
+        // Carpeta de un Move recorrida por pasos: deshacer la recrea, no la mueve como unidad.
+        if original_step.is_dir && matches!(kind, OpKind::Move) && outcome == OpOutcome::Done {
+            if let Some(from) = &original_step.from {
+                summary
+                    .stepwise_dirs
+                    .push((from.clone(), record_path.clone()));
+            }
+        }
         step_item_indices.push(Some(summary.items.len()));
         summary.items.push(OpItem {
             dest: record_path,
@@ -609,7 +617,105 @@ fn sync_published_tree(replacement: &TreeReplacementStage, steps: &[OpStep], ind
 
 /// Localiza los bloques en postorden que mueven una carpeta hacia una subcarpeta de su
 /// propio panel. Validar el mapeo relativo deja otros planes y reemplazos en el motor normal.
+///
+/// Un árbol cuyo destino recibe además pasos de OTRO origen de la misma operación (vista
+/// profunda o búsqueda: dos carpetas con el mismo nombre hacia la misma carpeta) no se mueve
+/// como unidad: el rename no registra sus hijos, y deshacer no podría separar lo suyo de lo que
+/// el otro origen fusionó dentro. Avanza por pasos, con un ítem por elemento.
 fn local_move_trees(plan: &OpPlan) -> Vec<std::ops::Range<usize>> {
+    local_move_trees_counting(plan).0
+}
+
+/// [`local_move_trees`] más la cantidad de pasos examinados al buscar destinos compartidos (para
+/// fijar en tests que el caso común, un solo origen, no recorre nada).
+///
+/// Un paso de un árbol sólo puede caer bajo la raíz de OTRO árbol si las raíces están anidadas
+/// (o son iguales): eso se detecta comparando las raíces entre sí, y únicamente entonces se
+/// examinan los pasos de dentro. Fuera de eso, sólo se recorren los pasos que no pertenecen a
+/// ningún árbol, y de cada uno sólo los ancestros con la profundidad de alguna raíz (una clave
+/// por profundidad distinta, no una por ancestro).
+fn local_move_trees_counting(plan: &OpPlan) -> (Vec<std::ops::Range<usize>>, usize) {
+    let trees = local_move_tree_candidates(plan);
+    if trees.is_empty() {
+        return (trees, 0);
+    }
+    let key = |path: &Path| crate::path_identity::key(path);
+    // Varias raíces pueden compartir destino (el mismo origen repetido en `sources`): cada clave
+    // guarda todos sus árboles.
+    let mut roots: std::collections::HashMap<_, Vec<usize>> = std::collections::HashMap::new();
+    let mut root_depths = std::collections::BTreeSet::new();
+    for (position, tree) in trees.iter().enumerate() {
+        let root = &plan.steps[tree.end - 1].to;
+        roots.entry(key(root)).or_default().push(position);
+        root_depths.insert(root.components().count());
+    }
+    let mut shared = vec![false; trees.len()];
+    let mut examined = 0;
+    // Marca como compartido todo árbol cuya raíz es `to` o un ancestro suyo, salvo el que
+    // contiene al propio paso `idx`.
+    let mut check = |idx: usize, to: &Path, shared: &mut [bool]| {
+        examined += 1;
+        for ancestor in to.ancestors() {
+            let depth = ancestor.components().count();
+            if !root_depths.contains(&depth) {
+                continue;
+            }
+            if let Some(positions) = roots.get(&key(ancestor)) {
+                for position in positions {
+                    if !trees[*position].contains(&idx) {
+                        shared[*position] = true;
+                    }
+                }
+            }
+        }
+    };
+    // Raíces anidadas o iguales: la del ancestro recibe la raíz del otro árbol (que queda fuera
+    // de su rango), y los pasos del árbol ancestro pueden caer bajo la raíz anidada: sólo en ese
+    // caso se examinan sus pasos.
+    let mut scan_inside = vec![false; trees.len()];
+    for (position, tree) in trees.iter().enumerate() {
+        let root = &plan.steps[tree.end - 1].to;
+        for ancestor in root.ancestors() {
+            if !root_depths.contains(&ancestor.components().count()) {
+                continue;
+            }
+            for other in roots.get(&key(ancestor)).into_iter().flatten() {
+                if *other != position {
+                    shared[*other] = true;
+                    scan_inside[*other] = true;
+                }
+            }
+        }
+    }
+    for (position, tree) in trees.iter().enumerate() {
+        if scan_inside[position] {
+            for idx in tree.clone() {
+                check(idx, &plan.steps[idx].to, &mut shared);
+            }
+        }
+    }
+    // Pasos fuera de todo árbol (los rangos son disjuntos).
+    let mut ranges: Vec<std::ops::Range<usize>> = trees.clone();
+    ranges.sort_by_key(|range| range.start);
+    let mut cursor = 0;
+    for range in ranges {
+        for idx in cursor..range.start {
+            check(idx, &plan.steps[idx].to, &mut shared);
+        }
+        cursor = cursor.max(range.end);
+    }
+    for idx in cursor..plan.steps.len() {
+        check(idx, &plan.steps[idx].to, &mut shared);
+    }
+    let kept = trees
+        .into_iter()
+        .zip(shared)
+        .filter_map(|(tree, shared)| (!shared).then_some(tree))
+        .collect();
+    (kept, examined)
+}
+
+fn local_move_tree_candidates(plan: &OpPlan) -> Vec<std::ops::Range<usize>> {
     let mut trees = Vec::new();
     let mut end = plan.steps.len();
     while end > 0 {
@@ -1610,21 +1716,25 @@ fn remove_published_move_sources(
             Ok(None) => return,
             Err(error) => {
                 summary.items[item_idx].outcome = OpOutcome::Failed(format!(
-                    "árbol publicado; no se pudo revalidar el origen y se conserva: {error}"
+                    "{}no se pudo revalidar el origen y se conserva: {error}",
+                    super::PUBLISHED_TREE_SOURCE_KEPT
                 ));
                 continue;
             }
         };
         if !equal {
-            summary.items[item_idx].outcome = OpOutcome::Failed(
-                "árbol publicado; el origen cambió durante el movimiento y se conserva".into(),
-            );
+            summary.items[item_idx].outcome = OpOutcome::Failed(format!(
+                "{}el origen cambió durante el movimiento y se conserva",
+                super::PUBLISHED_TREE_SOURCE_KEPT
+            ));
             continue;
         }
         if let Err(error) = std::fs::remove_file(source) {
             if error.kind() != std::io::ErrorKind::NotFound {
-                summary.items[item_idx].outcome =
-                    OpOutcome::Failed(format!("árbol publicado; no se retiró el origen: {error}"));
+                summary.items[item_idx].outcome = OpOutcome::Failed(format!(
+                    "{}no se retiró el origen: {error}",
+                    super::PUBLISHED_TREE_SOURCE_KEPT
+                ));
             }
         }
     }
@@ -1642,7 +1752,8 @@ fn remove_published_move_sources(
         if let Err(error) = remove_empty_move_source(source) {
             if let Some(item_idx) = item_indices.get(idx).and_then(|index| *index) {
                 summary.items[item_idx].outcome = OpOutcome::Failed(format!(
-                    "árbol publicado; no se retiró la carpeta origen: {error}"
+                    "{}no se retiró la carpeta origen: {error}",
+                    super::PUBLISHED_TREE_SOURCE_KEPT
                 ));
             }
         }
@@ -2087,7 +2198,7 @@ fn exec_copy_step(
                 if let Err(e) = std::fs::remove_file(&from) {
                     return (
                         to,
-                        OpOutcome::Failed(format!("copiado pero no se borró el origen: {e}")),
+                        OpOutcome::Failed(format!("{}{e}", super::COPIED_SOURCE_KEPT)),
                         step.bytes,
                         true,
                     );
@@ -2529,6 +2640,15 @@ fn exec_rename(step: &OpStep, no_replace_rename: &dyn NoReplaceRename) -> OpOutc
         Some(p) => p,
         None => return OpOutcome::Failed("rename sin origen".into()),
     };
+    // Rename hacia otra carpeta (deshacer un Move con conflicto renombrado): la carpeta pudo
+    // retirarse con el Move y la recrea otro pedido del mismo deshacer, sin orden garantizado.
+    if from.parent() != step.to.parent() {
+        if let Some(parent) = step.to.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                return OpOutcome::Failed(error.to_string());
+            }
+        }
+    }
     // En Windows, un cambio que solo altera el case apunta al mismo nombre lógico. Debe usar
     // rename normal para que NTFS actualice la grafía; el adaptador no-clobber lo interpretaría
     // como un destino ya ocupado. No puede reemplazar otro archivo: ambas rutas son el mismo
@@ -2629,6 +2749,71 @@ mod tests {
     use super::*;
     use std::fs;
     use std::sync::mpsc;
+
+    fn tree_step(from: &str, to: &str, is_dir: bool) -> OpStep {
+        OpStep {
+            from: Some(PathBuf::from(from)),
+            to: PathBuf::from(to),
+            bytes: 0,
+            is_dir,
+            planned_failure: None,
+        }
+    }
+
+    fn tree_plan(steps: Vec<OpStep>) -> OpPlan {
+        OpPlan {
+            steps,
+            total_bytes: 0,
+            total_files: 0,
+            allow_directory_rename: true,
+            pre_delete: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn arbol_de_un_solo_origen_no_examina_ningun_paso() {
+        // El rename rápido de un árbol enorme no puede pagar un recorrido de todos sus pasos.
+        let plan = tree_plan(vec![
+            tree_step("/a/fotos/viaje/v.jpg", "/a/y/fotos/viaje/v.jpg", false),
+            tree_step("/a/fotos/viaje", "/a/y/fotos/viaje", true),
+            tree_step("/a/fotos/x.jpg", "/a/y/fotos/x.jpg", false),
+            tree_step("/a/fotos", "/a/y/fotos", true),
+        ]);
+        let (trees, examined) = local_move_trees_counting(&plan);
+        assert_eq!(trees, vec![0..4]);
+        assert_eq!(examined, 0);
+    }
+
+    #[test]
+    fn arbol_cuyo_destino_recibe_otro_origen_no_se_mueve_como_unidad() {
+        // Un archivo de otro origen entra en la carpeta del árbol: el árbol va por pasos.
+        let plan = tree_plan(vec![
+            tree_step("/a/fotos/x.jpg", "/a/y/fotos/x.jpg", false),
+            tree_step("/a/fotos", "/a/y/fotos", true),
+            tree_step("/a/sub/fotos/z.jpg", "/a/y/fotos/z.jpg", false),
+            tree_step("/a/sub/fotos", "/a/y/fotos", true),
+            tree_step("/a/suelto.txt", "/a/y/suelto.txt", false),
+        ]);
+        let (trees, examined) = local_move_trees_counting(&plan);
+        assert!(trees.is_empty(), "{trees:?}");
+        // Sólo los pasos fuera del árbol candidato.
+        assert_eq!(examined, 3);
+    }
+
+    #[test]
+    fn dos_arboles_con_la_misma_raiz_no_se_pierden_en_el_indice() {
+        // El mismo origen repetido, separado por otro paso: dos candidatos con igual destino.
+        // Ninguno puede moverse como unidad (cada uno recibe los pasos del otro).
+        let plan = tree_plan(vec![
+            tree_step("/a/fotos/x.jpg", "/a/y/fotos/x.jpg", false),
+            tree_step("/a/fotos", "/a/y/fotos", true),
+            tree_step("/b/otro.txt", "/a/y/otro.txt", false),
+            tree_step("/a/fotos/x.jpg", "/a/y/fotos/x.jpg", false),
+            tree_step("/a/fotos", "/a/y/fotos", true),
+        ]);
+        assert_eq!(local_move_tree_candidates(&plan), vec![3..5, 0..2]);
+        assert!(local_move_trees(&plan).is_empty());
+    }
 
     fn run(req: OpRequest) -> (Vec<OpMsg>, OpSummary) {
         let p = plan(&req).unwrap();
@@ -3138,15 +3323,10 @@ mod tests {
                 );
             }
         }
-        // `validate` completo. Ojo: hoy rechaza el deshacer por pasos de un Move de CARPETA
-        // completo (el MoveBack de cada hijo exige que su carpeta origen exista, y la carpeta se
-        // devuelve como otro MoveBack): limitación previa de undo, ajena a este cambio. Lo que
-        // este cambio garantiza es que nunca falle por "ocupado" ni por "ya no existe".
+        // `validate` completo: el deshacer por pasos de un Move de CARPETA también es válido (la
+        // carpeta origen la recrea el propio deshacer al devolver su contenido).
         if let Err(reason) = super::super::undo::validate(&actions) {
-            assert!(
-                reason.starts_with("la carpeta de destino ya no existe"),
-                "el deshacer quedó inconsistente con el disco: {reason}"
-            );
+            panic!("el deshacer quedó inconsistente con el disco: {reason}");
         }
     }
 

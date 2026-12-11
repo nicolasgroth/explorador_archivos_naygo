@@ -58,6 +58,7 @@ pub mod preview_policy;
 pub mod preview_wire;
 pub mod recent_dirs;
 pub mod recipe;
+pub mod recycle_index;
 pub mod rename;
 pub mod render_hint;
 pub mod saved_search;

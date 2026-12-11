@@ -17,8 +17,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrashReceipt {
     pub original: PathBuf,
-    /// Ubicación exacta en la Papelera local del filesystem (Linux). Windows identifica el ítem
-    /// mediante la ubicación original del Shell y deja este campo vacío.
+    /// Ubicación exacta del elemento dentro de la Papelera: en Linux, el archivo en
+    /// `Trash/files`; en Windows, el contenido físico `X:\$Recycle.Bin\<SID>\$R…` que informa
+    /// el Shell al reciclar. Identifica la entrada sin ambigüedad aunque haya otras con el mismo
+    /// nombre. `None` en recibos anteriores o si el Shell no la informó.
     pub trashed_path: Option<PathBuf>,
 }
 
@@ -31,25 +33,50 @@ static RECYCLE_ITEM_NAMES: OnceLock<Mutex<RecycleItemNames>> = OnceLock::new();
 #[cfg(windows)]
 const RECYCLE_ITEM_NAME_CAPACITY: usize = 1024;
 
+/// Clave de la caché de identidades: la ruta física en Papelera si se conoce (única por
+/// entrada, así dos borrados del mismo archivo no se pisan) y, si no, la ruta original.
+#[cfg(windows)]
+fn recycle_cache_key(receipt: &TrashReceipt) -> PathBuf {
+    receipt
+        .trashed_path
+        .clone()
+        .unwrap_or_else(|| receipt.original.clone())
+}
+
+/// Entrada de la caché de identidades.
+#[cfg(windows)]
+enum RecycleCacheEntry {
+    /// Nombre de parsing del elemento reciclado.
+    Name(std::ffi::OsString),
+    /// Dos recibos de la sesión comparten la clave (sin ruta física, la clave es la ruta
+    /// original: el mismo archivo borrado dos veces). No se puede saber cuál es cuál: la caché no
+    /// responde por esa clave y la restauración pasa por la enumeración, que comprueba el `$I`.
+    Ambiguous,
+}
+
 #[cfg(windows)]
 #[derive(Default)]
 struct RecycleItemNames {
-    by_original: HashMap<PathBuf, std::ffi::OsString>,
+    by_original: HashMap<PathBuf, RecycleCacheEntry>,
     insertion_order: VecDeque<PathBuf>,
 }
 
 #[cfg(windows)]
 impl RecycleItemNames {
     fn get(&self, original: &PathBuf) -> Option<&std::ffi::OsString> {
-        self.by_original.get(original)
+        match self.by_original.get(original)? {
+            RecycleCacheEntry::Name(name) => Some(name),
+            RecycleCacheEntry::Ambiguous => None,
+        }
     }
 
     fn insert(&mut self, original: PathBuf, parsing_name: std::ffi::OsString) {
-        if self
-            .by_original
-            .insert(original.clone(), parsing_name)
-            .is_some()
-        {
+        let entry = if self.by_original.contains_key(&original) {
+            RecycleCacheEntry::Ambiguous
+        } else {
+            RecycleCacheEntry::Name(parsing_name)
+        };
+        if self.by_original.insert(original.clone(), entry).is_some() {
             self.insertion_order.retain(|path| path != &original);
         }
         self.insertion_order.push_back(original);
@@ -61,8 +88,14 @@ impl RecycleItemNames {
         }
     }
 
+    /// Olvida la clave tras restaurar. Una clave ambigua se conserva: el otro recibo que la
+    /// comparte sigue sin poder distinguirse por la caché.
     fn remove(&mut self, original: &PathBuf) {
-        if self.by_original.remove(original).is_some() {
+        if matches!(
+            self.by_original.get(original),
+            Some(RecycleCacheEntry::Name(_))
+        ) {
+            self.by_original.remove(original);
             self.insertion_order.retain(|path| path != original);
         }
     }
@@ -95,9 +128,34 @@ pub const TRASH_NOT_SUPPORTED: &str = "naygo:trash-not-supported";
 /// donde quedó. La UI lo traduce con [`parse_restored_elsewhere`].
 pub const TRASH_RESTORED_ELSEWHERE: &str = "naygo:trash-restored-elsewhere";
 
+/// Prefijo estable del detalle "no se restauró porque no se pudo confirmar cuál entrada de la
+/// Papelera es la del elemento" (varias entradas con la misma ruta original, o el `$I` de la
+/// entrada registrada ya no declara ese original). Le sigue, tras `DETAIL_SEPARATOR`, la ruta
+/// original. La UI lo traduce con [`parse_restore_uncertain`].
+pub const TRASH_RESTORE_UNCERTAIN: &str = "naygo:trash-restore-uncertain";
+
 /// Separador (US, no imprimible) entre los campos de un detalle estructurado: una ruta de
 /// Windows nunca lo contiene.
 const DETAIL_SEPARATOR: char = '\u{1f}';
+
+/// Arma el detalle estructurado de una restauración que no se hizo por identidad incierta.
+#[cfg(any(windows, test))]
+fn restore_uncertain_detail(original: &std::path::Path) -> String {
+    format!(
+        "{TRASH_RESTORE_UNCERTAIN}{DETAIL_SEPARATOR}{}",
+        original.display()
+    )
+}
+
+/// Si `detail` es el detalle de [`TRASH_RESTORE_UNCERTAIN`], devuelve la ruta original.
+pub fn parse_restore_uncertain(detail: &str) -> Option<&str> {
+    let mut parts = detail.split(DETAIL_SEPARATOR);
+    if parts.next()? != TRASH_RESTORE_UNCERTAIN {
+        return None;
+    }
+    let original = parts.next()?;
+    parts.next().is_none().then_some(original)
+}
 
 /// Arma el detalle estructurado de una restauración que cayó con otro nombre.
 #[cfg(any(windows, test))]
@@ -366,10 +424,10 @@ pub fn move_to_trash_with_progress(
                     .get(&receipt.original)
                     .cloned()
                     .unwrap_or_else(|| receipt.original.clone());
-                if let (Some(item_name), Ok(mut cache)) = (item_name, recycle_item_names().lock()) {
-                    cache.insert(restore_path.clone(), item_name.clone());
-                }
                 receipt.original = restore_path;
+                if let (Some(item_name), Ok(mut cache)) = (item_name, recycle_item_names().lock()) {
+                    cache.insert(recycle_cache_key(receipt), item_name.clone());
+                }
             }
             if failures.is_empty() {
                 Ok(receipts)
@@ -449,6 +507,8 @@ fn path_entry_presence(metadata: Result<(), std::io::Error>) -> Result<bool, std
 struct DeleteCallbackResult {
     original: Option<PathBuf>,
     parsing_name: Option<std::ffi::OsString>,
+    /// Contenido físico del elemento ya reciclado (`…\$R…`), si el Shell lo informa.
+    recycled_path: Option<PathBuf>,
     failure: Option<String>,
     #[cfg(test)]
     newly_created_present: bool,
@@ -482,7 +542,7 @@ fn classify_delete_results(
         if confirmed {
             receipts.push(TrashReceipt {
                 original: original.clone(),
-                trashed_path: None,
+                trashed_path: callback.and_then(|item| item.recycled_path.clone()),
             });
             if !present {
                 continue;
@@ -645,6 +705,149 @@ fn recycle_bin_entry_matches(
     same_name(&rebuilt)
 }
 
+/// Datos de una entrada enumerada de la Papelera, ya leídos, para elegir la de un recibo.
+#[cfg(windows)]
+#[derive(Clone, Debug)]
+struct RecycleCandidate {
+    /// Carpeta original según el Shell (`PKEY` "Deleted From").
+    deleted_from: Option<String>,
+    /// Nombre para mostrar (sin extensión si el usuario oculta las extensiones).
+    display_name: Option<String>,
+    /// Contenido físico `X:\$Recycle.Bin\<SID>\$R…`.
+    fs_path: Option<String>,
+    /// Ruta original y momento de borrado (FILETIME) leídos del `$I`; `None` si no se leyó.
+    index: Option<(PathBuf, u64)>,
+}
+
+/// Lee y valida el `$I` hermano del contenido reciclado `recycled` (worker; nunca el hilo UI).
+/// Cualquier problema (no es `$R…`, no se puede leer, formato desconocido) da `None`.
+#[cfg(windows)]
+fn read_recycle_index(recycled: &str) -> Option<(PathBuf, u64)> {
+    use std::io::Read;
+    use std::os::windows::ffi::OsStringExt;
+    // Un `$I` v2 con la ruta más larga posible ocupa ~64 KiB: más que eso no es un `$I`.
+    const MAX_INDEX_BYTES: u64 = 128 * 1024;
+    let path = naygo_core::recycle_index::recycle_index_path(std::path::Path::new(recycled))?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_INDEX_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let index = naygo_core::recycle_index::parse_recycle_index(&bytes)?;
+    Some((
+        PathBuf::from(std::ffi::OsString::from_wide(&index.original_path)),
+        index.deleted_at,
+    ))
+}
+
+/// Resultado de buscar la entrada de Papelera de un recibo.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecycleSelection {
+    /// Exactamente una entrada: su posición.
+    Found(usize),
+    /// Ninguna entrada calza (se vació, se restauró por fuera).
+    Missing,
+    /// Varias entradas calzan igual de bien: no se adivina cuál.
+    Uncertain,
+}
+
+/// Elige la entrada de Papelera de un recibo reconstruido (sin la caché de identidades):
+/// - Con ruta física (`trashed_path`): esa entrada exacta o ninguna. No se cae a otra parecida:
+///   si ya no está, se vació o se restauró por fuera. (Que su `$I` declare el original se
+///   comprueba antes, en `restore_from_trash`.)
+/// - Sin ruta física (recibo creado antes de registrarla): la entrada cuyo `$I` dice exactamente
+///   la ruta original. Las entradas cuyo `$I` no se pudo leer usan la comparación previa por
+///   carpeta y nombre visible, sólo si ninguna entrada coincide por `$I`.
+/// - Si más de una entrada calza igual (el mismo archivo borrado varias veces), no se elige
+///   ninguna: restaurar la equivocada traería un contenido que el usuario no pidió.
+#[cfg(windows)]
+fn select_recycle_entry_refs(
+    candidates: &[&RecycleCandidate],
+    original: &std::path::Path,
+    trashed_path: Option<&std::path::Path>,
+) -> RecycleSelection {
+    fn single(mut matches: impl Iterator<Item = usize>) -> RecycleSelection {
+        match (matches.next(), matches.next()) {
+            (None, _) => RecycleSelection::Missing,
+            (Some(position), None) => RecycleSelection::Found(position),
+            (Some(_), Some(_)) => RecycleSelection::Uncertain,
+        }
+    }
+    if let Some(trashed) = trashed_path {
+        return single(
+            candidates
+                .iter()
+                .enumerate()
+                .filter_map(|(position, candidate)| {
+                    candidate
+                        .fs_path
+                        .as_deref()
+                        .is_some_and(|fs_path| {
+                            windows_paths_equal(std::path::Path::new(fs_path), trashed)
+                        })
+                        .then_some(position)
+                }),
+        );
+    }
+    let exact = single(
+        candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(position, candidate)| {
+                candidate
+                    .index
+                    .as_ref()
+                    .is_some_and(|(path, _)| same_original_path(path, original))
+                    .then_some(position)
+            }),
+    );
+    if exact != RecycleSelection::Missing {
+        return exact;
+    }
+    let (Some(parent), Some(name)) = (original.parent(), original.file_name()) else {
+        return RecycleSelection::Missing;
+    };
+    single(
+        candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(position, candidate)| {
+                (candidate.index.is_none()
+                    && recycle_bin_entry_matches(
+                        candidate.deleted_from.as_deref(),
+                        candidate.display_name.as_deref(),
+                        candidate.fs_path.as_deref(),
+                        parent,
+                        name,
+                    ))
+                .then_some(position)
+            }),
+    )
+}
+
+/// [`select_recycle_entry_refs`] sobre un slice de valores (tests).
+#[cfg(all(windows, test))]
+fn select_recycle_entry(
+    candidates: &[RecycleCandidate],
+    original: &std::path::Path,
+    trashed_path: Option<&std::path::Path>,
+) -> RecycleSelection {
+    let refs: Vec<&RecycleCandidate> = candidates.iter().collect();
+    select_recycle_entry_refs(&refs, original, trashed_path)
+}
+
+/// ¿Dos rutas originales son la misma? Compara su forma de parsing habitual (sin `\\?\` ni
+/// `\\?\UNC\`): un recibo y el `$I` de su entrada pueden anotarla con o sin prefijo.
+#[cfg(windows)]
+fn same_original_path(left: &std::path::Path, right: &std::path::Path) -> bool {
+    windows_paths_equal(
+        &shell_parsing_path(left.to_path_buf()),
+        &shell_parsing_path(right.to_path_buf()),
+    )
+}
+
 /// El Shell necesita la forma de parsing habitual, no el prefijo extendido `\\?\\`; en UNC se
 /// conserva el doble backslash de red.
 #[cfg(windows)]
@@ -782,10 +985,15 @@ impl windows::Win32::UI::Shell::IFileOperationProgressSink_Impl for ProgressSink
                 windows::Win32::UI::Shell::SIGDN_DESKTOPABSOLUTEPARSING,
             )
         });
+        let recycled_path = newly_created
+            .as_ref()
+            .and_then(|item| shell_display_name(item, windows::Win32::UI::Shell::SIGDN_FILESYSPATH))
+            .map(PathBuf::from);
         if let Ok(mut items) = self.recycled_items.lock() {
             items.push(DeleteCallbackResult {
                 original,
                 parsing_name,
+                recycled_path,
                 failure: hrresult
                     .is_err()
                     .then(|| format!("DeleteItem falló ({hrresult})")),
@@ -936,10 +1144,22 @@ fn restore_from_trash_with_enumerator(
                     ))
                 })?;
                 let original_name = receipt.original.file_name().unwrap_or_default();
+                // Entrada física registrada: su `$I` tiene que declarar este mismo original. Un
+                // `$R…` puede reutilizarse tras vaciar la Papelera; si no se puede confirmar, no
+                // se restaura nada.
+                if let Some(trashed) = &receipt.trashed_path {
+                    let confirmed = read_recycle_index(&trashed.to_string_lossy())
+                        .is_some_and(|(path, _)| same_original_path(&path, &receipt.original));
+                    if !confirmed {
+                        return Err(TrashError::Failed(restore_uncertain_detail(
+                            &receipt.original,
+                        )));
+                    }
+                }
                 let direct_item = recycle_item_names()
                     .lock()
                     .ok()
-                    .and_then(|cache| cache.get(&receipt.original).cloned())
+                    .and_then(|cache| cache.get(&recycle_cache_key(receipt)).cloned())
                     .and_then(|parsing_name| {
                         let wide: Vec<u16> = parsing_name.encode_wide().chain(Some(0)).collect();
                         SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()
@@ -949,31 +1169,65 @@ fn restore_from_trash_with_enumerator(
                 } else {
                     if candidates.is_none() && enumeration_error.is_none() {
                         match enumerate() {
-                            Ok(items) => candidates = Some(items),
+                            Ok(items) => {
+                                // Los `$I` sólo hacen falta para recibos sin ruta física.
+                                let read_index = receipts
+                                    .iter()
+                                    .any(|receipt| receipt.trashed_path.is_none());
+                                candidates = Some(
+                                    items
+                                        .into_iter()
+                                        .map(|item| {
+                                            let deleted_from = item
+                                                .cast::<IShellItem2>()
+                                                .ok()
+                                                .and_then(|item2| {
+                                                    item2.GetString(&DELETED_FROM).ok()
+                                                })
+                                                .and_then(take_shell_string)
+                                                .and_then(|value| value.into_string().ok());
+                                            let display_name =
+                                                shell_display_name(&item, SIGDN_NORMALDISPLAY)
+                                                    .and_then(|value| value.into_string().ok());
+                                            let fs_path =
+                                                shell_display_name(&item, SIGDN_FILESYSPATH)
+                                                    .and_then(|value| value.into_string().ok());
+                                            let index = if read_index {
+                                                fs_path.as_deref().and_then(read_recycle_index)
+                                            } else {
+                                                None
+                                            };
+                                            (
+                                                item,
+                                                RecycleCandidate {
+                                                    deleted_from,
+                                                    display_name,
+                                                    fs_path,
+                                                    index,
+                                                },
+                                            )
+                                        })
+                                        .collect::<Vec<_>>(),
+                                );
+                            }
                             Err(error) => enumeration_error = Some(error),
                         }
                     }
-                    let Some(position) = candidates.as_ref().and_then(|items| {
-                        items.iter().position(|item| {
-                            let deleted_from = item
-                                .cast::<IShellItem2>()
-                                .ok()
-                                .and_then(|item2| item2.GetString(&DELETED_FROM).ok())
-                                .and_then(take_shell_string)
-                                .and_then(|value| value.into_string().ok());
-                            let name = shell_display_name(item, SIGDN_NORMALDISPLAY)
-                                .and_then(|value| value.into_string().ok());
-                            let fs_path = shell_display_name(item, SIGDN_FILESYSPATH)
-                                .and_then(|value| value.into_string().ok());
-                            recycle_bin_entry_matches(
-                                deleted_from.as_deref(),
-                                name.as_deref(),
-                                fs_path.as_deref(),
-                                original_parent,
-                                original_name,
-                            )
-                        })
-                    }) else {
+                    let selection = candidates.as_ref().map(|items| {
+                        let facts: Vec<&RecycleCandidate> =
+                            items.iter().map(|(_, facts)| facts).collect();
+                        select_recycle_entry_refs(
+                            &facts,
+                            &receipt.original,
+                            receipt.trashed_path.as_deref(),
+                        )
+                    });
+                    if selection == Some(RecycleSelection::Uncertain) {
+                        return Err(TrashError::Failed(restore_uncertain_detail(
+                            &receipt.original,
+                        )));
+                    }
+                    let Some(RecycleSelection::Found(position)) = selection else {
                         let detail = enumeration_error
                             .as_deref()
                             .map(|error| format!("; tampoco se pudo enumerar la Papelera: {error}"))
@@ -989,6 +1243,7 @@ fn restore_from_trash_with_enumerator(
                         .as_mut()
                         .expect("la enumeración está disponible")
                         .remove(position)
+                        .0
                 };
                 // Mover el IShellItem virtual de la Papelera conserva su identidad y permite
                 // restaurarlo sin depender de la vista de Explorer ni de una asociación de
@@ -1118,7 +1373,7 @@ fn restore_from_trash_with_enumerator(
                     }
                 }
                 if let Ok(mut cache) = recycle_item_names().lock() {
-                    cache.remove(&receipt.original);
+                    cache.remove(&recycle_cache_key(receipt));
                 }
             }
             Ok(())
@@ -1359,6 +1614,7 @@ mod tests {
         let callbacks = vec![DeleteCallbackResult {
             original: Some(succeeded.clone()),
             parsing_name: Some("recycle-bin:item-1".into()),
+            recycled_path: None,
             failure: None,
             newly_created_present: true,
             original_present: true,
@@ -1402,6 +1658,7 @@ mod tests {
             DeleteCallbackResult {
                 original: Some(no_identity.clone()),
                 parsing_name: None,
+                recycled_path: None,
                 failure: None,
                 newly_created_present: false,
                 original_present: true,
@@ -1410,6 +1667,7 @@ mod tests {
             DeleteCallbackResult {
                 original: Some(confirmed.clone()),
                 parsing_name: Some("item-confirmado".into()),
+                recycled_path: None,
                 failure: None,
                 newly_created_present: true,
                 original_present: true,
@@ -1456,6 +1714,7 @@ mod tests {
         let callbacks = vec![DeleteCallbackResult {
             original: Some(path.clone()),
             parsing_name: Some("reciclado".into()),
+            recycled_path: None,
             failure: None,
             newly_created_present: true,
             original_present: true,
@@ -1698,6 +1957,7 @@ mod tests {
             .map(|path| DeleteCallbackResult {
                 original: Some(path.clone()),
                 parsing_name: Some("recycle-bin:item".into()),
+                recycled_path: None,
                 failure: None,
                 newly_created_present: true,
                 original_present: false,
@@ -1828,12 +2088,12 @@ mod tests {
             original: short_folder.join(file.file_name().unwrap()),
             trashed_path: None,
         };
-        drop(receipts);
         // Fuerza el camino de enumeración (recibo reconstruido, sin identidad cacheada).
         recycle_item_names()
             .lock()
             .unwrap()
-            .remove(&long_form_of_original(&file));
+            .remove(&recycle_cache_key(&receipts[0]));
+        drop(receipts);
         restore_from_trash(&[short_receipt]).expect("restaurar con recibo en forma corta");
         assert_eq!(std::fs::read(&file).unwrap(), b"recibo corto");
     }
@@ -1914,7 +2174,7 @@ mod tests {
             .lock()
             .unwrap()
             .by_original
-            .contains_key(&receipts[0].original));
+            .contains_key(&recycle_cache_key(&receipts[0])));
         restore_from_trash_with_enumerator(&receipts, || Err("no debe enumerar".to_string()))
             .expect("restaurar usando la identidad del Shell");
         assert_eq!(std::fs::read(&file).unwrap(), b"contenido de prueba");
@@ -1924,29 +2184,29 @@ mod tests {
     #[test]
     fn recibo_reconstruido_empareja_carpeta_shell_con_caja_y_separadores_distintos() {
         assert_ne!(
-            std::path::Path::new("c:/users/nicolas/documentos"),
-            std::path::Path::new(r"C:\Users\Nicolas\Documentos"),
+            std::path::Path::new("c:/users/usuario/documentos"),
+            std::path::Path::new(r"C:\Users\Usuario\Documentos"),
             "la igualdad léxica de Path es demasiado estricta para una ruta Windows"
         );
         assert!(recycle_bin_entry_matches(
-            Some("c:/users/nicolas/documentos"),
+            Some("c:/users/usuario/documentos"),
             Some("informe.txt"),
             None,
-            std::path::Path::new(r"C:\Users\Nicolas\Documentos"),
+            std::path::Path::new(r"C:\Users\Usuario\Documentos"),
             std::ffi::OsStr::new("informe.txt"),
         ));
         assert!(!recycle_bin_entry_matches(
-            Some(r"C:\Users\Nicolas\Otra carpeta"),
+            Some(r"C:\Users\Usuario\Otra carpeta"),
             Some("informe.txt"),
             None,
-            std::path::Path::new(r"C:\Users\Nicolas\Documentos"),
+            std::path::Path::new(r"C:\Users\Usuario\Documentos"),
             std::ffi::OsStr::new("informe.txt"),
         ));
         assert!(!recycle_bin_entry_matches(
-            Some(r"C:\Users\Nicolas\Documentos"),
+            Some(r"C:\Users\Usuario\Documentos"),
             Some("otro.txt"),
             None,
-            std::path::Path::new(r"C:\Users\Nicolas\Documentos"),
+            std::path::Path::new(r"C:\Users\Usuario\Documentos"),
             std::ffi::OsStr::new("informe.txt"),
         ));
     }
@@ -1954,8 +2214,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn entrada_de_papelera_con_extension_oculta_se_empareja_por_la_ruta_fisica() {
-        let parent = std::path::Path::new(r"C:\Users\Nicolas\Documentos");
-        let folder = Some(r"C:\Users\Nicolas\Documentos");
+        let parent = std::path::Path::new(r"C:\Users\Usuario\Documentos");
+        let folder = Some(r"C:\Users\Usuario\Documentos");
         let matches = |display: &str, fs_path: Option<&str>, name: &str| {
             recycle_bin_entry_matches(
                 folder,
@@ -1966,7 +2226,7 @@ mod tests {
             )
         };
         // Nombre para mostrar como ruta completa y sin extensión (extensiones ocultas).
-        let hidden = r"C:\Users\Nicolas\Documentos\informe";
+        let hidden = r"C:\Users\Usuario\Documentos\informe";
         let physical = Some(r"C:\$Recycle.Bin\S-1-5-21-1\$RABCDEF.txt");
         assert!(matches(hidden, physical, "informe.txt"));
         assert!(matches(
@@ -1978,17 +2238,17 @@ mod tests {
         assert!(matches("informe.txt", None, "informe.txt"));
         // Entrada `a` con otra extensión real: no es `a.txt`.
         assert!(!matches(
-            r"C:\Users\Nicolas\Documentos\a",
+            r"C:\Users\Usuario\Documentos\a",
             Some(r"C:\$Recycle.Bin\S-1-5-21-1\$R000001.dat"),
             "a.txt"
         ));
         // Entrada cuyo nombre real no tiene extensión: no es `a.txt`.
         assert!(!matches(
-            r"C:\Users\Nicolas\Documentos\a",
+            r"C:\Users\Usuario\Documentos\a",
             Some(r"C:\$Recycle.Bin\S-1-5-21-1\$R000002"),
             "a.txt"
         ));
-        assert!(!matches(r"C:\Users\Nicolas\Documentos\a", None, "a.txt"));
+        assert!(!matches(r"C:\Users\Usuario\Documentos\a", None, "a.txt"));
         // Carpeta distinta: nunca coincide aunque el nombre reconstruido sea igual.
         assert!(!recycle_bin_entry_matches(
             Some(r"C:\Otra"),
@@ -2014,7 +2274,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .by_original
-                .contains_key(&receipts[0].original),
+                .contains_key(&recycle_cache_key(&receipts[0])),
             "PostDeleteItem debe entregar el ítem real de Papelera"
         );
         let mut enumeration_calls = 0;
@@ -2028,6 +2288,283 @@ mod tests {
             "el recibo directo no debe enumerar la Papelera"
         );
         assert!(f.exists(), "el archivo debe volver a su ruta original");
+    }
+
+    /// El mismo archivo borrado dos veces deja dos entradas en Papelera con el mismo nombre y la
+    /// misma carpeta. Cada recibo tiene que restaurar SU entrada, no la última ni la primera
+    /// enumerada.
+    #[cfg(windows)]
+    #[test]
+    fn mismo_archivo_borrado_dos_veces_restaura_la_entrada_de_cada_recibo() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("repetido.txt");
+        std::fs::write(&f, b"primero").unwrap();
+        let first = move_to_trash(std::slice::from_ref(&f)).expect("primer borrado");
+        std::fs::write(&f, b"segundo").unwrap();
+        let second = move_to_trash(std::slice::from_ref(&f)).expect("segundo borrado");
+
+        restore_from_trash_with_enumerator(&first, || {
+            Err("el recibo directo no debe enumerar".to_string())
+        })
+        .expect("restaurar el primer borrado");
+        let restored_first = std::fs::read(&f).unwrap();
+        // Dejar libre la ruta para el segundo recibo (y limpiar la Papelera aunque falle el test).
+        std::fs::rename(&f, dir.path().join("primero.txt")).unwrap();
+        restore_from_trash_with_enumerator(&second, || {
+            Err("el recibo directo no debe enumerar".to_string())
+        })
+        .expect("restaurar el segundo borrado");
+        assert_eq!(
+            restored_first, b"primero",
+            "el primer recibo es la primera entrada"
+        );
+        assert_eq!(std::fs::read(&f).unwrap(), b"segundo");
+    }
+
+    /// Igual que el anterior pero tras "reiniciar" (sin la caché de identidades): la enumeración
+    /// de la Papelera elige cada entrada por la ruta física del recibo.
+    #[cfg(windows)]
+    #[test]
+    fn recibo_reconstruido_de_un_borrado_repetido_restaura_su_entrada_por_enumeracion() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("repetido-sin-cache.txt");
+        std::fs::write(&f, b"primero").unwrap();
+        let first = move_to_trash(std::slice::from_ref(&f)).expect("primer borrado");
+        std::fs::write(&f, b"segundo").unwrap();
+        let second = move_to_trash(std::slice::from_ref(&f)).expect("segundo borrado");
+        for receipt in first.iter().chain(&second) {
+            recycle_item_names()
+                .lock()
+                .unwrap()
+                .remove(&recycle_cache_key(receipt));
+        }
+        if let Err(error) = restore_from_trash(&first) {
+            // Sesiones sin Explorer (runners alojados) pueden no enumerar la Papelera.
+            eprintln!("OMITIDO: la Papelera no se pudo enumerar en esta sesión: {error}");
+            return;
+        }
+        let restored_first = std::fs::read(&f).unwrap();
+        std::fs::rename(&f, dir.path().join("primero.txt")).unwrap();
+        restore_from_trash(&second).expect("restaurar el segundo borrado");
+        assert_eq!(restored_first, b"primero");
+        assert_eq!(std::fs::read(&f).unwrap(), b"segundo");
+    }
+
+    /// El recibo de Windows guarda la ruta física de la entrada (`$R…`) y su `$I` describe el
+    /// archivo original: es lo que permite identificarla sin ambigüedad tras reiniciar Naygo.
+    #[cfg(windows)]
+    #[test]
+    fn recibo_de_windows_apunta_a_la_entrada_fisica_y_su_i_describe_el_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("con-indice.txt");
+        std::fs::write(&f, b"12345").unwrap();
+        let receipts = move_to_trash(std::slice::from_ref(&f)).expect("borrado");
+        let trashed = receipts[0]
+            .trashed_path
+            .clone()
+            .expect("el recibo conserva la ruta física en Papelera");
+        let index_path =
+            naygo_core::recycle_index::recycle_index_path(&trashed).expect("forma $R…");
+        let index = naygo_core::recycle_index::parse_recycle_index(
+            &std::fs::read(&index_path).expect("$I legible"),
+        );
+        restore_from_trash_with_enumerator(&receipts, || {
+            Err("el recibo directo no debe enumerar".to_string())
+        })
+        .expect("restaurar");
+        let index = index.expect("$I válido");
+        use std::os::windows::ffi::OsStringExt;
+        let original = PathBuf::from(std::ffi::OsString::from_wide(&index.original_path));
+        assert!(windows_paths_equal(&original, &receipts[0].original));
+        assert_eq!(index.original_size, 5);
+    }
+
+    /// La ruta original de un recibo puede venir con prefijo extendido (`\\?\`, `\\?\UNC\`) y la
+    /// del `$I` sin él (o al revés): ambas se comparan en su forma de parsing habitual.
+    #[cfg(windows)]
+    #[test]
+    fn el_original_del_i_se_compara_sin_prefijos_extendidos() {
+        let same =
+            |a: &str, b: &str| same_original_path(std::path::Path::new(a), std::path::Path::new(b));
+        assert!(same(r"\\?\C:\Datos\informe.txt", r"C:\Datos\informe.txt"));
+        assert!(same(r"c:\datos\INFORME.TXT", r"\\?\C:\Datos\informe.txt"));
+        assert!(same(r"\\?\UNC\srv\share\a.txt", r"\\srv\share\a.txt"));
+        assert!(!same(
+            r"\\?\C:\Datos\informe.txt",
+            r"C:\Datos\informe.txt.txt"
+        ));
+    }
+
+    /// Sin ruta física, la clave de la caché es la ruta original: dos borrados del mismo archivo en
+    /// la sesión comparten clave. La caché no puede decir cuál es cuál, así que deja de responder
+    /// por esa clave (la restauración pasa por la enumeración, que comprueba el `$I`).
+    #[cfg(windows)]
+    #[test]
+    fn cache_con_dos_recibos_de_la_misma_clave_no_elige_ninguno() {
+        let mut cache = RecycleItemNames::default();
+        let key = PathBuf::from(r"C:\Datos\informe.txt");
+        cache.insert(key.clone(), "primero".into());
+        assert_eq!(cache.get(&key), Some(&std::ffi::OsString::from("primero")));
+        cache.insert(key.clone(), "segundo".into());
+        assert_eq!(cache.get(&key), None, "clave ambigua");
+        // Restaurar uno no la vuelve confiable: el otro recibo sigue compartiéndola.
+        cache.remove(&key);
+        assert_eq!(cache.get(&key), None);
+        // Otras claves no se ven afectadas.
+        let other = PathBuf::from(r"C:\Datos\otro.txt");
+        cache.insert(other.clone(), "otro".into());
+        assert_eq!(cache.get(&other), Some(&std::ffi::OsString::from("otro")));
+    }
+
+    /// Recibo reconstruido (sin la caché de identidades, p. ej. tras reiniciar): con la ruta
+    /// física se elige esa entrada exacta; sin ella, la única del `$I` con la misma ruta original
+    /// (si hay varias, ninguna). `informe.txt.txt` se ve como `informe.txt` con extensiones
+    /// ocultas, pero su `$I` dice otra cosa.
+    #[cfg(windows)]
+    #[test]
+    fn seleccion_de_entrada_usa_la_ruta_fisica_y_el_indice() {
+        let folder = r"C:\Users\Ana\Documentos";
+        let candidate = |display: &str, fs: &str, index: Option<(&str, u64)>| RecycleCandidate {
+            deleted_from: Some(folder.to_string()),
+            display_name: Some(display.to_string()),
+            fs_path: Some(fs.to_string()),
+            index: index.map(|(path, at)| (PathBuf::from(path), at)),
+        };
+        let candidates = vec![
+            // Con extensiones ocultas se muestra igual que `informe.txt`.
+            candidate(
+                "informe.txt",
+                r"C:\$Recycle.Bin\S-1\$RDOBLE.txt",
+                Some((r"C:\Users\Ana\Documentos\informe.txt.txt", 50)),
+            ),
+            candidate(
+                "informe.txt",
+                r"C:\$Recycle.Bin\S-1\$RVIEJO.txt",
+                Some((r"C:\Users\Ana\Documentos\informe.txt", 10)),
+            ),
+            candidate(
+                "informe.txt",
+                r"C:\$Recycle.Bin\S-1\$RNUEVO.txt",
+                Some((r"c:\users\ana\documentos\INFORME.TXT", 30)),
+            ),
+        ];
+        let original = std::path::Path::new(r"C:\Users\Ana\Documentos\informe.txt");
+        // Ruta física conocida: esa entrada, aunque haya otra más reciente.
+        assert_eq!(
+            select_recycle_entry(
+                &candidates,
+                original,
+                Some(std::path::Path::new(r"C:\$Recycle.Bin\S-1\$RVIEJO.txt"))
+            ),
+            RecycleSelection::Found(1)
+        );
+        // Ruta física que ya no está: no se cae a otra entrada parecida.
+        assert_eq!(
+            select_recycle_entry(
+                &candidates,
+                original,
+                Some(std::path::Path::new(r"C:\$Recycle.Bin\S-1\$RVACIADO.txt"))
+            ),
+            RecycleSelection::Missing
+        );
+        // Recibo sin ruta física y DOS entradas cuyo `$I` dice exactamente la ruta original: no se
+        // adivina cuál (nunca la `.txt.txt`, tampoco «la más reciente»).
+        assert_eq!(
+            select_recycle_entry(&candidates, original, None),
+            RecycleSelection::Uncertain
+        );
+        let doble = std::path::Path::new(r"C:\Users\Ana\Documentos\informe.txt.txt");
+        assert_eq!(
+            select_recycle_entry(&candidates, doble, None),
+            RecycleSelection::Found(0)
+        );
+        // Una sola coincidencia exacta: esa.
+        assert_eq!(
+            select_recycle_entry(&candidates[..2], original, None),
+            RecycleSelection::Found(1)
+        );
+
+        // `$I` ilegible: se mantiene la comparación por carpeta y nombre visible.
+        let unindexed = vec![candidate(
+            "informe.txt",
+            r"C:\$Recycle.Bin\S-1\$RX.txt",
+            None,
+        )];
+        assert_eq!(
+            select_recycle_entry(&unindexed, original, None),
+            RecycleSelection::Found(0)
+        );
+        // Dos sin `$I` legible que calzan por carpeta y nombre: tampoco se adivina.
+        let twice = vec![unindexed[0].clone(), unindexed[0].clone()];
+        assert_eq!(
+            select_recycle_entry(&twice, original, None),
+            RecycleSelection::Uncertain
+        );
+        // Pero un `$I` legible que no coincide descarta la entrada.
+        let other = vec![candidate(
+            "informe.txt",
+            r"C:\$Recycle.Bin\S-1\$RY.txt",
+            Some((r"C:\Users\Ana\Documentos\informe.txt.txt", 1)),
+        )];
+        assert_eq!(
+            select_recycle_entry(&other, original, None),
+            RecycleSelection::Missing
+        );
+    }
+
+    /// `$I` v2 de prueba: versión, tamaño, FILETIME, largo en caracteres (con NUL) y la ruta.
+    #[cfg(windows)]
+    fn fake_recycle_index(original: &str) -> Vec<u8> {
+        let wide: Vec<u16> = original.encode_utf16().chain(Some(0)).collect();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&2u64.to_le_bytes());
+        bytes.extend_from_slice(&5u64.to_le_bytes());
+        bytes.extend_from_slice(&1u64.to_le_bytes());
+        bytes.extend_from_slice(&(wide.len() as u32).to_le_bytes());
+        for unit in wide {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// Defensa ante un `$R…` reutilizado: si el `$I` de la entrada física del recibo no declara
+    /// el mismo original (o no se puede leer), no se restaura nada y se avisa.
+    #[cfg(windows)]
+    #[test]
+    fn entrada_fisica_cuyo_i_no_declara_el_original_no_se_restaura() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("mio.txt");
+        let recycled = dir.path().join("$RABC123.txt");
+        std::fs::write(&recycled, b"otro").unwrap();
+        std::fs::write(
+            dir.path().join("$IABC123.txt"),
+            fake_recycle_index(&dir.path().join("ajeno.txt").to_string_lossy()),
+        )
+        .unwrap();
+        let receipt = TrashReceipt {
+            original: original.clone(),
+            trashed_path: Some(recycled.clone()),
+        };
+        let error = restore_from_trash_with_enumerator(std::slice::from_ref(&receipt), || {
+            panic!("no debe buscar otra entrada")
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            parse_restore_uncertain(&error).is_some(),
+            "detalle estructurado: {error:?}"
+        );
+        assert!(recycled.exists() && !original.exists(), "no se tocó nada");
+
+        // Sin `$I` legible tampoco se arriesga.
+        std::fs::remove_file(dir.path().join("$IABC123.txt")).unwrap();
+        let error = restore_from_trash_with_enumerator(std::slice::from_ref(&receipt), || {
+            panic!("no debe buscar otra entrada")
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(parse_restore_uncertain(&error).is_some(), "{error:?}");
+        assert!(recycled.exists() && !original.exists());
     }
 
     #[cfg(windows)]
@@ -2063,14 +2600,16 @@ mod tests {
         for (index, path) in paths.iter().take(RECYCLE_ITEM_NAME_CAPACITY).enumerate() {
             cache.insert(path.clone(), format!("parsing-{index}").into());
         }
-        // Reinsertar una clave la vuelve reciente antes de que se supere la capacidad.
+        // Reinsertar una clave la vuelve reciente antes de que se supere la capacidad (y ambigua:
+        // dos recibos la comparten).
         cache.insert(paths[0].clone(), "parsing-0-new".into());
         cache.insert(
             paths[RECYCLE_ITEM_NAME_CAPACITY].clone(),
             format!("parsing-{}", RECYCLE_ITEM_NAME_CAPACITY).into(),
         );
 
-        assert!(cache.get(&paths[0]).is_some());
+        assert!(cache.by_original.contains_key(&paths[0]));
+        assert!(cache.get(&paths[0]).is_none());
         assert!(cache.get(&paths[1]).is_none());
         assert!(cache.get(&paths[RECYCLE_ITEM_NAME_CAPACITY]).is_some());
         assert_eq!(cache.by_original.len(), RECYCLE_ITEM_NAME_CAPACITY);

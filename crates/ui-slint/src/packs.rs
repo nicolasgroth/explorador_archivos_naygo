@@ -1219,8 +1219,8 @@ mod tests {
     #[test]
     fn import_config_linux_conserva_rutas_posix_y_no_avisa_si_no_omite_ajustes() {
         let mut settings = serde_json::json!({
-            "home_dir": "/home/nicolas/Trabajo",
-            "task_space_recents": ["/home/nicolas/Fotos"],
+            "home_dir": "/home/usuario/Trabajo",
+            "task_space_recents": ["/home/usuario/Fotos"],
             "autostart": false,
             "global_hotkey_enabled": false
         });
@@ -1228,7 +1228,7 @@ mod tests {
         let skipped = sanitize_imported_settings(&mut settings, ConfigTarget::Linux);
 
         assert!(skipped.is_empty());
-        assert_eq!(settings["home_dir"], "/home/nicolas/Trabajo");
+        assert_eq!(settings["home_dir"], "/home/usuario/Trabajo");
         assert_eq!(settings["task_space_recents"].as_array().unwrap().len(), 1);
     }
 
@@ -1242,7 +1242,7 @@ mod tests {
         let mut zip = zip::ZipWriter::new(file);
         zip.start_file("settings.json", opts()).unwrap();
         zip.write_all(
-            br#"{"home_dir":"C:\\Users\\nicolas","task_space_recents":["C:\\Fotos","/mnt/photos"],"autostart":true,"global_hotkey_enabled":true}"#,
+            br#"{"home_dir":"C:\\Users\\usuario","task_space_recents":["C:\\Fotos","/mnt/photos"],"autostart":true,"global_hotkey_enabled":true}"#,
         )
         .unwrap();
         zip.start_file("keybindings.json", opts()).unwrap();

@@ -117,6 +117,7 @@ impl OpsCtrl {
                     }],
                     bytes_done: plan.total_bytes,
                     elapsed_secs: start.elapsed().as_secs_f64(),
+                    stepwise_dirs: Vec::new(),
                 }),
                 Err(naygo_core::delivery::DeliveryError::Cancelled) => {
                     OpMsg::Cancelled(OpSummary::default())

@@ -577,6 +577,236 @@ fn deshacer_un_rename_revierte_el_nombre_en_disco() {
     assert!(!renombrado.exists(), "el nombre renombrado se fue");
 }
 
+/// Ejecuta un plan ya armado (p. ej. con una decisión de carpeta aplicada) por el motor síncrono.
+fn ejecutar_plan(req: &OpRequest, p: &ops::OpPlan) -> OpSummary {
+    let token = CancellationToken::new();
+    let (tx, _rx) = mpsc::channel();
+    let (_ctx, crx) = mpsc::channel::<ConflictDecision>();
+    run_plan(p, &req.kind, req.conflict, &token, &tx, &crx, None)
+}
+
+#[test]
+fn deshacer_mover_con_reemplazar_devuelve_el_arbol_publicado_por_pasos() {
+    // Mover con Reemplazar publica el árbol paso a paso (un ítem por archivo y por carpeta), así
+    // que el deshacer trae un MoveBack para la carpeta y otro para cada descendiente. La
+    // validación tiene que entender esa secuencia: la carpeta origen la recrea el propio deshacer.
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("carpeta");
+    fs::create_dir_all(src.join("anidada")).unwrap();
+    fs::write(src.join("arriba.txt"), b"arriba").unwrap();
+    fs::write(src.join("anidada/abajo.txt"), b"abajo").unwrap();
+    let dst = dir.path().join("destino");
+    fs::create_dir_all(dst.join("carpeta")).unwrap();
+    fs::write(dst.join("carpeta/viejo.txt"), b"viejo").unwrap();
+
+    let mut req = ops::transfer(true, vec![src.clone()], dst.clone());
+    req.conflict = ConflictPolicy::Skip;
+    let conflicts = ops::folder_conflicts(&req);
+    assert_eq!(conflicts.len(), 1);
+    let mut p = plan(&req).unwrap();
+    ops::apply_folder_decision(
+        &mut p,
+        &conflicts[0].dest_root,
+        ops::FolderDecision::Replace,
+    );
+    let summary = ejecutar_plan(&req, &p);
+    assert_eq!(summary.count_failed(), 0, "{summary:?}");
+    assert!(!src.exists(), "el origen se retiró al publicar");
+
+    let actions = ops::undo::build_undo(&req, &summary).expect("mover es deshacible");
+    ops::undo::validate(&actions).expect("el deshacer por pasos es válido");
+    correr_requests(&ops::undo::to_requests(&actions));
+
+    assert_eq!(leer(&src.join("arriba.txt")), b"arriba");
+    assert_eq!(leer(&src.join("anidada/abajo.txt")), b"abajo");
+    assert!(!dst.join("carpeta/arriba.txt").exists());
+    assert!(!dst.join("carpeta/anidada/abajo.txt").exists());
+}
+
+#[test]
+fn deshacer_mover_fusionado_no_se_lleva_lo_que_ya_estaba_en_el_destino() {
+    // Mover una carpeta DENTRO de otra que ya existía (fusionar) también avanza por pasos. Deshacer
+    // devuelve sólo lo que la operación movió: lo que el usuario ya tenía en la carpeta destino se
+    // queda donde estaba (devolver la carpeta entera se lo llevaría al origen).
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("fotos");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("nueva.jpg"), b"nueva").unwrap();
+    let dst = dir.path().join("archivo");
+    fs::create_dir_all(dst.join("fotos")).unwrap();
+    fs::write(dst.join("fotos/ajena.jpg"), b"ajena").unwrap();
+
+    let mut req = ops::transfer(true, vec![src.clone()], dst.clone());
+    req.conflict = ConflictPolicy::Skip;
+    let (_m, summary) = ejecutar(&req);
+    assert_eq!(summary.count_failed(), 0, "{summary:?}");
+    assert!(!src.exists(), "el origen se retiró al fusionar");
+
+    let actions = ops::undo::build_undo(&req, &summary).expect("mover es deshacible");
+    ops::undo::validate(&actions).expect("el deshacer por pasos es válido");
+    correr_requests(&ops::undo::to_requests(&actions));
+
+    assert_eq!(leer(&src.join("nueva.jpg")), b"nueva");
+    assert!(!dst.join("fotos/nueva.jpg").exists());
+    assert_eq!(
+        leer(&dst.join("fotos/ajena.jpg")),
+        b"ajena",
+        "lo que ya estaba en el destino no se toca"
+    );
+    assert!(!src.join("ajena.jpg").exists());
+}
+
+#[test]
+fn deshacer_fusion_con_subcarpeta_vacia_no_arrastra_la_carpeta_del_usuario() {
+    // El origen trae una subcarpeta VACÍA cuyo nombre choca con una carpeta del usuario en el
+    // destino, que sí tiene contenido. Al fusionar, el paso de esa carpeta sólo "asegura" la que
+    // ya existía. Deshacer no puede devolverla como unidad: se llevaría `mio.docx` al origen.
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("fotos");
+    fs::create_dir_all(src.join("vacia")).unwrap();
+    fs::write(src.join("nueva.jpg"), b"nueva").unwrap();
+    let dst = dir.path().join("archivo");
+    fs::create_dir_all(dst.join("fotos/vacia")).unwrap();
+    fs::write(dst.join("fotos/vacia/mio.docx"), b"del usuario").unwrap();
+
+    let mut req = ops::transfer(true, vec![src.clone()], dst.clone());
+    req.conflict = ConflictPolicy::Skip;
+    let (_m, summary) = ejecutar(&req);
+    assert_eq!(summary.count_failed(), 0, "{summary:?}");
+    assert!(!src.exists(), "el origen se retiró al fusionar");
+
+    let actions = ops::undo::build_undo(&req, &summary).expect("mover es deshacible");
+    ops::undo::validate(&actions).expect("el deshacer es válido");
+    correr_requests(&ops::undo::to_requests(&actions));
+
+    assert_eq!(
+        leer(&dst.join("fotos/vacia/mio.docx")),
+        b"del usuario",
+        "la carpeta del usuario sigue en el destino con su contenido"
+    );
+    assert!(!src.join("vacia/mio.docx").exists());
+    assert_eq!(leer(&src.join("nueva.jpg")), b"nueva");
+    assert!(
+        src.join("vacia").is_dir(),
+        "la subcarpeta vacía vuelve al origen"
+    );
+}
+
+#[test]
+fn deshacer_fusion_de_una_carpeta_vacia_de_primer_nivel_no_arrastra_la_del_usuario() {
+    // Mismo caso en el primer nivel: mover una carpeta vacía sobre una del usuario no vacía.
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("vacia");
+    fs::create_dir(&src).unwrap();
+    let dst = dir.path().join("archivo");
+    fs::create_dir_all(dst.join("vacia")).unwrap();
+    fs::write(dst.join("vacia/mio.docx"), b"del usuario").unwrap();
+
+    let mut req = ops::transfer(true, vec![src.clone()], dst.clone());
+    req.conflict = ConflictPolicy::Skip;
+    let (_m, summary) = ejecutar(&req);
+    assert_eq!(summary.count_failed(), 0, "{summary:?}");
+    assert!(!src.exists());
+
+    let actions = ops::undo::build_undo(&req, &summary).expect("mover es deshacible");
+    ops::undo::validate(&actions).expect("el deshacer es válido");
+    correr_requests(&ops::undo::to_requests(&actions));
+
+    assert_eq!(leer(&dst.join("vacia/mio.docx")), b"del usuario");
+    assert!(src.is_dir() && !src.join("mio.docx").exists());
+}
+
+#[test]
+fn deshacer_dos_origenes_con_el_mismo_nombre_devuelve_el_contenido_de_cada_uno() {
+    // Vista profunda / resultados de búsqueda: dos carpetas `fotos` de distinto origen a la misma
+    // carpeta. La primera podría entrar con un único rename y la segunda fusionarse dentro.
+    // Deshacer tiene que devolver a cada origen exactamente lo suyo.
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a");
+    let primera = a.join("fotos");
+    let segunda = a.join("sub/fotos");
+    fs::create_dir_all(primera.join("viaje")).unwrap();
+    fs::write(primera.join("x.jpg"), b"x").unwrap();
+    fs::write(primera.join("viaje/v.jpg"), b"v").unwrap();
+    fs::create_dir_all(&segunda).unwrap();
+    fs::write(segunda.join("z.jpg"), b"z").unwrap();
+    let dst = a.join("y");
+    fs::create_dir(&dst).unwrap();
+
+    let mut req = ops::transfer(true, vec![primera.clone(), segunda.clone()], dst.clone());
+    req.conflict = ConflictPolicy::Skip;
+    let (_m, summary) = ejecutar(&req);
+    assert_eq!(summary.count_failed(), 0, "{summary:?}");
+    assert_eq!(leer(&dst.join("fotos/x.jpg")), b"x");
+    assert_eq!(leer(&dst.join("fotos/z.jpg")), b"z");
+
+    let actions = ops::undo::build_undo(&req, &summary).expect("mover es deshacible");
+    ops::undo::validate(&actions).expect("el deshacer es válido");
+    correr_requests(&ops::undo::to_requests(&actions));
+
+    assert_eq!(leer(&primera.join("x.jpg")), b"x");
+    assert_eq!(leer(&primera.join("viaje/v.jpg")), b"v");
+    assert_eq!(leer(&segunda.join("z.jpg")), b"z");
+    assert!(!primera.join("z.jpg").exists() && !segunda.join("x.jpg").exists());
+    assert!(!dst.join("fotos/x.jpg").exists() && !dst.join("fotos/z.jpg").exists());
+}
+
+#[test]
+fn deshacer_carpeta_vacia_creada_por_pasos_no_arrastra_lo_agregado_despues() {
+    // Una carpeta vacía que el motor CREÓ con un paso (no con un único rename) no se devuelve
+    // como unidad: lo que el usuario dejó dentro después del movimiento se queda en el destino.
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("vacia");
+    fs::create_dir(&src).unwrap();
+    let dst = dir.path().join("archivo");
+    fs::create_dir(&dst).unwrap();
+    let req = ops::transfer(true, vec![src.clone()], dst.clone());
+    let mut p = plan(&req).unwrap();
+    p.allow_directory_rename = false; // como entre volúmenes: avanza por pasos
+    let summary = ejecutar_plan(&req, &p);
+    assert!(!src.exists() && dst.join("vacia").is_dir());
+    fs::write(dst.join("vacia/nuevo.txt"), b"agregado despues").unwrap();
+
+    let actions = ops::undo::build_undo(&req, &summary).expect("mover es deshacible");
+    ops::undo::validate(&actions).expect("el deshacer es válido");
+    correr_requests(&ops::undo::to_requests(&actions));
+
+    assert!(src.is_dir(), "la carpeta vuelve a existir en el origen");
+    assert!(!src.join("nuevo.txt").exists());
+    assert_eq!(leer(&dst.join("vacia/nuevo.txt")), b"agregado despues");
+}
+
+#[test]
+fn deshacer_fusion_con_conflicto_renombrado_devuelve_el_archivo_a_su_carpeta() {
+    // Al fusionar, `a.txt` chocó con uno del usuario y entró como `a (2).txt`. Deshacer tiene que
+    // devolverlo a `fotos/a.txt` (lo que valida), no renombrarlo dentro del destino.
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("fotos");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("a.txt"), b"movido").unwrap();
+    let dst = dir.path().join("archivo");
+    fs::create_dir_all(dst.join("fotos")).unwrap();
+    fs::write(dst.join("fotos/a.txt"), b"del usuario").unwrap();
+
+    let mut req = ops::transfer(true, vec![src.clone()], dst.clone());
+    req.conflict = ConflictPolicy::Rename;
+    let (_m, summary) = ejecutar(&req);
+    assert_eq!(summary.count_failed(), 0, "{summary:?}");
+    assert_eq!(leer(&dst.join("fotos/a (2).txt")), b"movido");
+
+    let actions = ops::undo::build_undo(&req, &summary).expect("mover es deshacible");
+    ops::undo::validate(&actions).expect("el deshacer es válido");
+    correr_requests(&ops::undo::to_requests(&actions));
+
+    assert_eq!(
+        leer(&src.join("a.txt")),
+        b"movido",
+        "vuelve a su carpeta y nombre"
+    );
+    assert_eq!(leer(&dst.join("fotos/a.txt")), b"del usuario");
+    assert!(!dst.join("fotos/a (2).txt").exists());
+}
+
 #[test]
 fn deshacer_un_delete_no_esta_disponible() {
     // Contrato v1: borrar NO es deshacible (restaurar de papelera requiere Shell API aparte).

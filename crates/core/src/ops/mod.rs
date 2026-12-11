@@ -305,6 +305,44 @@ pub fn is_link_failure(detail: &str) -> bool {
         || detail.starts_with(LEGACY_LINK_NOT_MOVED)
 }
 
+/// Prefijo de los fallos de un Move con reemplazo de árbol cuyo árbol nuevo YA se publicó en el
+/// destino y cuyo origen se conservó (cambió, no se pudo revalidar o no se pudo retirar).
+pub(crate) const PUBLISHED_TREE_SOURCE_KEPT: &str = "árbol publicado; ";
+
+/// Prefijo del fallo de un Move por copia cuyo archivo YA se publicó en el destino pero cuyo
+/// origen no se pudo borrar (se conserva).
+pub(crate) const COPIED_SOURCE_KEPT: &str = "copiado pero no se borró el origen: ";
+
+/// ¿Tiene sentido ofrecer «Reintentar» (volver a copiar/mover el archivo) para este fallo?
+///
+/// No se ofrecen:
+/// - Los enlaces no copiados/movidos: son el resultado previsto (no se recorren ni se recrean);
+///   reintentar daría lo mismo.
+/// - Lo ya publicado en el destino con el origen conservado (`SourceKept*` y sus equivalentes sin
+///   código): el destino ya tiene esa copia, así que reintentar sólo chocaría con ella. Lo que
+///   falta ahí es retirar el origen, no transferirlo de nuevo.
+/// - Las carpetas ilegibles: son carpetas, y la revisión de reintento sólo acepta archivos.
+///
+/// El resto (errores del sistema, publicación fallida, identidad no comprobable) puede ser
+/// transitorio: se ofrece, y el motor vuelve a aplicar sus guardas al reintentar.
+pub fn is_retryable_failure(detail: &str) -> bool {
+    if is_link_failure(detail)
+        || detail.starts_with(PUBLISHED_TREE_SOURCE_KEPT)
+        || detail.starts_with(COPIED_SOURCE_KEPT)
+    {
+        return false;
+    }
+    !matches!(
+        parse_failure(detail),
+        Some(
+            OpFailure::SourceKeptCancelled { .. }
+                | OpFailure::SourceKeptIncomplete { .. }
+                | OpFailure::SourceKeptJournal { .. }
+                | OpFailure::UnreadableFolder { .. }
+        )
+    )
+}
+
 /// Texto de un fallo del motor apto para consumidores SIN traducción (errores de dominio,
 /// logs): quita los códigos estructurados internos y deja el texto del sistema, con el mismo
 /// contexto en español que tenía antes de los códigos. La UI que sí traduce usa
@@ -652,6 +690,13 @@ pub struct OpSummary {
     pub items: Vec<OpItem>,
     pub bytes_done: u64,
     pub elapsed_secs: f64,
+    /// Move: carpetas que el motor recorrió POR PASOS, como pares `(origen, destino)` (uno por
+    /// ítem). El paso sólo crea la carpeta destino o reutiliza la que ya estaba (fusión), y su
+    /// contenido movido tiene ítems propios. Deshacer nunca las devuelve como unidad: recrea la
+    /// carpeta en el origen y deja la del destino, que pudo tener o recibir contenido ajeno. Las
+    /// carpetas movidas con un único rename no figuran aquí: vuelven como unidad.
+    #[serde(default)]
+    pub stepwise_dirs: Vec<(PathBuf, PathBuf)>,
 }
 
 impl OpSummary {
@@ -1028,6 +1073,35 @@ mod conflict_prompt_tests {
         }
         assert!(is_link_failure(old_copy) && is_link_failure(old_move));
         assert!(!is_link_failure("Acceso denegado. (os error 5)"));
+    }
+
+    /// «Reintentar» sólo ofrece fallos que un nuevo intento de copiar/mover puede resolver. Lo
+    /// ya publicado en el destino con el origen conservado chocaría con su propia copia.
+    #[test]
+    fn reintentar_excluye_lo_ya_publicado_los_enlaces_y_las_carpetas() {
+        let src = Path::new(r"C:\src\a.txt");
+        let not_retryable = [
+            source_kept_cancelled_failure(src),
+            source_kept_incomplete_failure(src),
+            source_kept_journal_failure(src, "disco lleno"),
+            link_not_copied_failure(src),
+            link_not_moved_failure(src, "otro volumen"),
+            unreadable_folder_failure("Acceso denegado. (os error 5)"),
+            format!("{PUBLISHED_TREE_SOURCE_KEPT}el origen cambió durante el movimiento"),
+            format!("{COPIED_SOURCE_KEPT}Acceso denegado. (os error 5)"),
+            "enlace no copiado: C:\\src\\l".to_string(),
+        ];
+        for detail in &not_retryable {
+            assert!(!is_retryable_failure(detail), "no reintentable: {detail}");
+        }
+        let retryable = [
+            "Acceso denegado. (os error 5)".to_string(),
+            publish_failed_failure("El proceso no tiene acceso al archivo."),
+            identity_unknown_failure("handle ocupado"),
+        ];
+        for detail in &retryable {
+            assert!(is_retryable_failure(detail), "reintentable: {detail}");
+        }
     }
 
     #[test]

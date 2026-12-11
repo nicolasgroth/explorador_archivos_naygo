@@ -129,9 +129,9 @@ Técnico (sin efecto visible):
 
 - Medir un Mover durable de 5.000 archivos pequeños a un USB (`FlushFileBuffers` +
   `MOVEFILE_WRITE_THROUGH` por archivo) y dejar la cifra en BENCHMARKS.
-- `OpJournal::new` / `JournalWriter::new` corren en el hilo de UI (un `stat` por paso y una
-  escritura JSON síncrona al lanzar o retomar una operación). Preexistente: viola la regla de
-  "el hilo de UI nunca hace I/O".
+- `OpJournal::new` / `JournalWriter::new_without_wait` corren en el hilo de UI (un `stat` por paso
+  y una escritura JSON síncrona al lanzar o retomar una operación; ya sin las esperas por antivirus).
+  Preexistente: viola la regla de "el hilo de UI nunca hace I/O".
 
 - Tests inestables bajo carga: `platform::preview_process` (timeout de procesos hijo).
 - Build: medir A/B el tiempo del release (`line-tables-only` contra `debug = true` en el mismo
@@ -164,14 +164,24 @@ La propuesta visual quedó implementada (ver el CHANGELOG y
 punto se hizo). Quedan estos pendientes, de mayor a menor importancia.
 
 Seguridad de datos y operaciones:
-- **Deshacer bloqueado para carpetas movidas paso a paso** (entre volúmenes o Mover con
-  Reemplazar): `undo::validate` no es secuencial y rechaza el retorno.
-- **«Reintentar» ofrece elementos `SourceKept`**, que chocarían con el árbol ya publicado.
-- **Papelera con entradas repetidas** (el mismo archivo borrado dos veces, o `informe.txt.txt` contra
-  `informe.txt` con extensiones ocultas): hoy gana la primera enumerada; lo robusto es leer el `$I`.
-- **`write_atomic` puede avisar un error espurio** si un antivirus retiene el archivo justo después
-  de reemplazarlo.
-- **`JournalWriter::new` hace I/O en el hilo de UI** (ver sección 2); además hay dos flushes de más.
+- Deshacer un Move de carpeta por pasos deja en el destino las carpetas vacías (no se borran para no
+  arriesgar contenido ajeno; falta un «quitar si quedó vacía» en el motor).
+- Deshacer un Move entre discos cuyo conflicto se resolvió renombrando (`a (2).txt`) falla ese
+  archivo: vuelve con un rename directo a su ruta original, que no cruza volúmenes. No pierde nada
+  (queda en el destino), pero no se devuelve.
+- **`JournalWriter` hace I/O en el hilo de UI** (ver sección 2); además hay dos flushes de más.
+- «Reintentar» reconoce los fallos «ya publicado / origen conservado» por prefijos de texto en
+  español (`PUBLISHED_TREE_SOURCE_KEPT`, `COPIED_SOURCE_KEPT`); migrarlos a `coded_failure`.
+- Restaurar recibos viejos (sin ruta física) lee el `$I` de cada entrada de la Papelera: con una
+  Papelera muy grande puede tardar segundos (corre en un worker, pero el deshacer espera).
+- Deshacer recrea carpetas (`CreateDir`) y hace los renames cruzados con `to_string_lossy`: un
+  nombre con UTF-16 inválido vuelve con U+FFFD en vez del nombre original.
+- `restore_from_trash` corta en el primer recibo incierto y no intenta los siguientes del lote.
+- El deshacer se marca hecho (`undone = true`, `workspace_ctrl/ops.rs` en `undo_entry` y
+  `op_undo_last`) antes de correr los pedidos: si uno falla, la entrada queda deshecha igual.
+  Preexistente.
+- Los motivos con que `undo::validate` bloquea un deshacer (incluido el de
+  `UndoAction::Incomplete`) llegan a la UI en español, sin i18n: falta pasarlos a códigos.
 
 Operaciones y barra de tareas:
 - **«Saltar» el archivo en curso** (ver sección 2): el botón está oculto hasta que el motor lo soporte.
@@ -196,10 +206,6 @@ Interfaz:
   toolbar; con tres grupos plegados a ancho 0 el modo compacto suma ~3 px de espaciado.
 - Breadcrumb: el piso del servidor en rutas UNC angostas muestra «ser…»; falta test del menú «…» en
   UNC y del foco tras elegir una fila del menú «⋯».
-
-Higiene del repositorio:
-- **Rutas personales en documentos viejos.** Ocho planes y specs de `docs/superpowers/` contienen
-  rutas de la carpeta de usuario del autor; hay que limpiarlas antes de difundir el repositorio.
 
 Salieron de paso, sin confirmar: los packs «Dark Teal» y «Light» apuntan a temas que no existen
 entre los de fábrica (`crates/core/src/theme/packs/`); los ajustes `toolbar_icon_style` y

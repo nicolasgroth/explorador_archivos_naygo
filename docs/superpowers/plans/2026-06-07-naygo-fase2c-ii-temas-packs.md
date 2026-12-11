@@ -846,7 +846,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 - [ ] **Step 1: Crear `theme_apply.rs`**
 
-VERIFICAR egui 0.34.3 contra `C:\Users\ngrot\.cargo\registry\src\index.crates.io-*\egui-0.34.3\`: `egui::Visuals::dark()`/`light()`, los campos `panel_fill`, `window_fill`, `extreme_bg_color`, `selection: Selection { bg_fill, stroke }`, `override_text_color: Option<Color32>`, `hyperlink_color`, `widgets: Widgets`. `egui::Color32::from_rgb(u8,u8,u8)`. `ctx.set_visuals(Visuals)`. Ajustar el mapeo a los campos reales de 0.34.
+VERIFICAR egui 0.34.3 contra `C:\Users\<usuario>\.cargo\registry\src\index.crates.io-*\egui-0.34.3\`: `egui::Visuals::dark()`/`light()`, los campos `panel_fill`, `window_fill`, `extreme_bg_color`, `selection: Selection { bg_fill, stroke }`, `override_text_color: Option<Color32>`, `hyperlink_color`, `widgets: Widgets`. `egui::Color32::from_rgb(u8,u8,u8)`. `ctx.set_visuals(Visuals)`. Ajustar el mapeo a los campos reales de 0.34.
 
 Create `crates/ui/src/theme_apply.rs`:
 ```rust

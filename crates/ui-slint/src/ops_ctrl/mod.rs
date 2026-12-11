@@ -938,7 +938,10 @@ impl OpsCtrl {
             let id = format!("op-{}", self.next_journal_seq);
             self.next_journal_seq += 1;
             let j = OpJournal::new(id.clone(), kind.clone(), conflict, plan.clone());
-            (Some(JournalWriter::new(&self.config_dir, j)), Some(id))
+            (
+                Some(JournalWriter::new_without_wait(&self.config_dir, j)),
+                Some(id),
+            )
         } else {
             (None, None)
         };
@@ -1009,7 +1012,10 @@ impl OpsCtrl {
             let jid = format!("op-{}", self.next_journal_seq);
             self.next_journal_seq += 1;
             let j = OpJournal::new(jid.clone(), kind.clone(), conflict, plan.clone());
-            (Some(JournalWriter::new(&self.config_dir, j)), Some(jid))
+            (
+                Some(JournalWriter::new_without_wait(&self.config_dir, j)),
+                Some(jid),
+            )
         } else {
             (None, None)
         };
@@ -2174,9 +2180,10 @@ impl OpsCtrl {
             let OpOutcome::Failed(detail) = &item.outcome else {
                 continue;
             };
-            // Un enlace no copiado/movido es el resultado previsto (no se recorren ni se
-            // recrean): reintentarlo daría lo mismo y `retry::review` rechazaría el lote entero.
-            if naygo_core::ops::is_link_failure(detail) {
+            // Enlaces (resultado previsto), lo ya publicado en el destino con el origen conservado
+            // (chocaría con su propia copia) y carpetas ilegibles no se reintentan: ver
+            // `is_retryable_failure`.
+            if !naygo_core::ops::is_retryable_failure(detail) {
                 continue;
             }
             let Some(source) = &item.src else {
@@ -2770,6 +2777,7 @@ fn zip_summary(items: Vec<naygo_core::archive_ops::ArchiveOpItem>) -> OpSummary 
             .collect(),
         bytes_done: 0,
         elapsed_secs: 0.0,
+        stepwise_dirs: Vec::new(),
     }
 }
 
@@ -3418,7 +3426,9 @@ mod tests {
                 UndoAction::MoveBack { now, .. } => Some(now),
                 // Restaurar una entrada que YA estaba en la Papelera no creó una ruta que este
                 // undo de extracción pueda mandar a la Papelera; no participa en esta aserción.
-                UndoAction::RestoreTrash { .. } => None,
+                UndoAction::RestoreTrash { .. }
+                | UndoAction::RestoreDir { .. }
+                | UndoAction::Incomplete { .. } => None,
             })
             .collect();
         assert!(
@@ -4127,6 +4137,7 @@ mod tests {
                 .collect(),
             bytes_done: 0,
             elapsed_secs: 0.0,
+            stepwise_dirs: Vec::new(),
         });
         for name in ["ok", "skip", "bad"] {
             op.size_map
@@ -4145,6 +4156,56 @@ mod tests {
         assert!(c.retry_files(99).is_none());
         c.active_ops[0].request.as_mut().unwrap().kind = OpKind::Delete { to_trash: true };
         assert!(c.retry_files(42).is_none());
+    }
+
+    #[test]
+    fn retry_no_ofrece_lo_ya_publicado_con_el_origen_conservado() {
+        // Mover con Reemplazar publicó el árbol, pero el origen se conservó: el destino ya tiene
+        // esa copia y reintentar sólo chocaría con ella. El fallo común sí se ofrece.
+        let mut c = OpsCtrl::new(std::env::temp_dir());
+        let mut op = fake_active_op(43);
+        op.rx = None;
+        op.request = Some(naygo_core::ops::transfer(
+            true,
+            vec![],
+            PathBuf::from("D:/dst"),
+        ));
+        let kept = PathBuf::from("D:/src/kept");
+        let rows = [
+            (
+                "kept",
+                OpOutcome::Failed(naygo_core::ops::source_kept_incomplete_failure(&kept)),
+            ),
+            (
+                "copied",
+                OpOutcome::Failed("copiado pero no se borró el origen: denegado".into()),
+            ),
+            ("bad", OpOutcome::Failed("denied".into())),
+        ];
+        op.summary = Some(OpSummary {
+            items: rows
+                .into_iter()
+                .map(|(name, outcome)| OpItem {
+                    src: Some(PathBuf::from(format!("D:/src/{name}"))),
+                    dest: PathBuf::from(format!("D:/dst/{name}")),
+                    outcome,
+                })
+                .collect(),
+            bytes_done: 0,
+            elapsed_secs: 0.0,
+            stepwise_dirs: Vec::new(),
+        });
+        for name in ["kept", "copied", "bad"] {
+            op.size_map
+                .insert(PathBuf::from(format!("D:/src/{name}")), 1);
+        }
+        c.active_ops.push(op);
+        let (_, files, failed) = c.retry_files(43).unwrap();
+        assert_eq!(failed, 3);
+        assert_eq!(
+            files.iter().map(|f| f.source.clone()).collect::<Vec<_>>(),
+            vec![PathBuf::from("D:/src/bad")]
+        );
     }
 
     /// Copia real de una carpeta con un junction: devuelve el controlador con la op terminada
@@ -4668,6 +4729,7 @@ mod tests {
                 .collect(),
             bytes_done: 0,
             elapsed_secs: 0.0,
+            stepwise_dirs: Vec::new(),
         };
         // 0 Done → sin detalle.
         let (s, has, n) = file_summary_of(&mk(vec![("D:/a.txt", OpOutcome::Skipped)]));
@@ -4705,6 +4767,7 @@ mod tests {
                 items: vec![],
                 bytes_done: 0,
                 elapsed_secs: 0.0,
+                stepwise_dirs: Vec::new(),
             });
             op.finished_epoch_secs = Some(ts);
             op
@@ -4771,6 +4834,7 @@ mod tests {
             ],
             bytes_done: 0,
             elapsed_secs: 0.0,
+            stepwise_dirs: Vec::new(),
         });
         let list = c.op_file_list(id);
         assert_eq!(list.len(), 3);
@@ -4842,6 +4906,7 @@ mod tests {
             }],
             bytes_done: 4096,
             elapsed_secs: 0.0,
+            stepwise_dirs: Vec::new(),
         });
         op.size_map.insert(src, 4096);
         c.active_ops.push(op);
@@ -4861,6 +4926,7 @@ mod tests {
             }],
             bytes_done: 0,
             elapsed_secs: 0.0,
+            stepwise_dirs: Vec::new(),
         });
         c.active_ops.push(op2);
         let list2 = c.op_file_list(43);

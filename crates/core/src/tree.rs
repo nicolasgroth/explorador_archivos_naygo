@@ -373,7 +373,7 @@ mod tests {
     #[test]
     fn replace_drives_preserva_raices_fisicas_y_estado_de_unidades_conservadas() {
         let folders = vec![(
-            PathBuf::from("C:\\Users\\ngroth\\Documents"),
+            PathBuf::from("C:\\Users\\usuario\\Documents"),
             "Documentos".to_string(),
             "documents".to_string(),
         )];
@@ -402,8 +402,8 @@ mod tests {
 
     #[test]
     fn folder_toma_el_ultimo_componente_como_nombre() {
-        let n = TreeNode::folder(PathBuf::from("C:\\Users\\ngroth"));
-        assert_eq!(n.name, "ngroth");
+        let n = TreeNode::folder(PathBuf::from("C:\\Users\\usuario"));
+        assert_eq!(n.name, "usuario");
         assert_eq!(n.drive_kind, None);
     }
 
@@ -539,21 +539,21 @@ mod tests {
     #[test]
     fn set_active_fija_path_y_reveal() {
         let mut t = DirTree::from_drives(&drive_list());
-        t.set_active(PathBuf::from("C:\\Users\\ngroth"));
-        assert_eq!(t.active_path, Some(PathBuf::from("C:\\Users\\ngroth")));
-        assert_eq!(t.reveal_to, Some(PathBuf::from("C:\\Users\\ngroth")));
+        t.set_active(PathBuf::from("C:\\Users\\usuario"));
+        assert_eq!(t.active_path, Some(PathBuf::from("C:\\Users\\usuario")));
+        assert_eq!(t.reveal_to, Some(PathBuf::from("C:\\Users\\usuario")));
     }
 
     #[test]
     fn reveal_chain_devuelve_ancestros_desde_la_raiz() {
         let t = DirTree::from_drives(&drive_list());
-        let chain = t.reveal_chain(Path::new("C:\\Users\\ngroth\\Documents"));
+        let chain = t.reveal_chain(Path::new("C:\\Users\\usuario\\Documents"));
         assert_eq!(
             chain,
             vec![
                 PathBuf::from("C:\\"),
                 PathBuf::from("C:\\Users"),
-                PathBuf::from("C:\\Users\\ngroth"),
+                PathBuf::from("C:\\Users\\usuario"),
             ]
         );
     }

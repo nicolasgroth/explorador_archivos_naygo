@@ -16,7 +16,7 @@
 - `crates/ui/src/panes/tree_panel.rs`: `show_node(ui, node, depth, tree, actions, icons, i18n) -> bool`. Pinta una fila con un closure `row_content`: `ui.horizontal(|ui| { ui.add_space(depth*INDENT); if !Empty/Error { let tri = ui.add(Label::new(glyph).sense(click)); if tri.clicked() {Expand/Collapse} } else add_space(INDENT); let tex=icons.texture(key); ui.add(Image::new(tex).fit_to_exact_size(...)); let label = ui.selectable_label(is_active, &node.name); if label.clicked() {Navigate}; if Loading {spinner} }).response`. Luego envuelve `row_content` en un `Frame` si `is_active`. `INDENT`, `ICON_SIZE` constantes. `TreeAction { Expand(PathBuf), Collapse(PathBuf), Navigate(PathBuf) }`.
 - `crates/ui/src/column_menu.rs`: `show_menu(ui, kind, table, sort, ext_counts, i18n, actions)` — el desplegable modo B. NO cambia en esta sub-fase.
 
-**APIs egui 0.34.3 verificadas (contra `C:\Users\ngrot\.cargo\registry\src\index.crates.io-*\egui-0.34.3\` y egui_extras-0.34.3):**
+**APIs egui 0.34.3 verificadas (contra `C:\Users\<usuario>\.cargo\registry\src\index.crates.io-*\egui-0.34.3\` y egui_extras-0.34.3):**
 - `egui::Response::secondary_clicked() -> bool` (response.rs:204).
 - `egui::Response::dnd_hover_payload::<P>() -> Option<Arc<P>>` (487); `dnd_release_payload` (503); `contains_pointer() -> bool` (314).
 - `egui::Painter::vline(x: f32, y: impl Into<Rangef>, stroke: impl Into<Stroke>)` (painter.rs:378).
