@@ -25,7 +25,8 @@ pub enum UndoAction {
     /// Restaurar desde Papelera a la ruta original.
     RestoreTrash {
         original: PathBuf,
-        /// Ubicación interna de Papelera para restaurar sin ambigüedad en Linux.
+        /// Ubicación interna de la entrada en Papelera (Linux: `Trash/files`; Windows: el `$R…`
+        /// físico) para restaurar sin ambigüedad aunque haya otras con el mismo nombre.
         #[serde(default)]
         trashed_path: Option<PathBuf>,
     },

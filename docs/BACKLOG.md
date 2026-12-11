@@ -166,8 +166,6 @@ punto se hizo). Quedan estos pendientes, de mayor a menor importancia.
 Seguridad de datos y operaciones:
 - Deshacer un Move de carpeta por pasos deja en el destino la carpeta vacía (no se borra para no
   arriesgar contenido ajeno; falta un «quitar si quedó vacía» en el motor).
-- **Papelera con entradas repetidas** (el mismo archivo borrado dos veces, o `informe.txt.txt` contra
-  `informe.txt` con extensiones ocultas): hoy gana la primera enumerada; lo robusto es leer el `$I`.
 - **`JournalWriter::new` hace I/O en el hilo de UI** (ver sección 2); además hay dos flushes de más.
 
 Operaciones y barra de tareas:

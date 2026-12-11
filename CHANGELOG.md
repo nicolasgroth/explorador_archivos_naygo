@@ -51,6 +51,10 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Guardar la configuración o el registro de una operación ya no avisa un error falso cuando un
   antivirus revisa el archivo justo después de reemplazarlo. Un bloqueo de un instante se
   reintenta y el guardado sigue siendo seguro ante cortes de luz.
+- Deshacer un envío a la Papelera restaura la entrada exacta aunque haya otras con el mismo
+  nombre: el mismo archivo borrado dos veces, o `informe.txt.txt` frente a `informe.txt` con las
+  extensiones ocultas. Naygo guarda dónde quedó cada elemento en la Papelera y, para el historial
+  anterior, lee la ruta original que Windows anota en la Papelera (si hay varias, la más reciente).
 
 ### Usabilidad
 - Un junction a carpeta se lista como carpeta y se puede abrir con doble clic o Enter.
