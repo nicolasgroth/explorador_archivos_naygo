@@ -48,8 +48,8 @@ $proc.Refresh()
 Start-Sleep -Milliseconds 800
 [FG]::SetForegroundWindow($proc.MainWindowHandle) | Out-Null
 Start-Sleep -Milliseconds 500
-# Clic en el panel ngrot y tipear filtro "k" (condiciones del usuario: filtro activo).
-# Clic en una fila VISIBLE del panel ngrot (activa el panel y selecciona).
+# Clic en el panel de la carpeta personal y tipear filtro "k" (condiciones del usuario: filtro activo).
+# Clic en una fila VISIBLE del panel de la carpeta personal (activa el panel y selecciona).
 [FG]::SetCursorPos(1650, 360) | Out-Null
 Start-Sleep -Milliseconds 300
 [FG]::Click(1650, 360)
