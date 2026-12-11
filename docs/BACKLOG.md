@@ -164,8 +164,8 @@ La propuesta visual quedó implementada (ver el CHANGELOG y
 punto se hizo). Quedan estos pendientes, de mayor a menor importancia.
 
 Seguridad de datos y operaciones:
-- **Deshacer bloqueado para carpetas movidas paso a paso** (entre volúmenes o Mover con
-  Reemplazar): `undo::validate` no es secuencial y rechaza el retorno.
+- Deshacer un Move de carpeta por pasos deja en el destino la carpeta vacía (no se borra para no
+  arriesgar contenido ajeno; falta un «quitar si quedó vacía» en el motor).
 - **«Reintentar» ofrece elementos `SourceKept`**, que chocarían con el árbol ya publicado.
 - **Papelera con entradas repetidas** (el mismo archivo borrado dos veces, o `informe.txt.txt` contra
   `informe.txt` con extensiones ocultas): hoy gana la primera enumerada; lo robusto es leer el `$I`.

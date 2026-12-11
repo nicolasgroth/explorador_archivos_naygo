@@ -42,6 +42,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Si no se puede comprobar si el origen y el destino son el mismo archivo, el paso falla sin tocar nada.
 - Restaurar desde la Papelera ya no pisa un elemento que aparece en el destino durante la operación.
   El elemento restaurado queda con otro nombre y el aviso indica dónde.
+- Deshacer un movimiento de carpeta entre discos, o un Mover con «Reemplazar» o fusionando con una
+  carpeta que ya existía, ya no queda bloqueado. Cada archivo vuelve a su carpeta de origen, que se
+  vuelve a crear; lo que ya estaba en la carpeta de destino se queda donde estaba.
 
 ### Usabilidad
 - Un junction a carpeta se lista como carpeta y se puede abrir con doble clic o Enter.

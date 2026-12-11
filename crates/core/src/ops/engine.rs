@@ -3138,15 +3138,10 @@ mod tests {
                 );
             }
         }
-        // `validate` completo. Ojo: hoy rechaza el deshacer por pasos de un Move de CARPETA
-        // completo (el MoveBack de cada hijo exige que su carpeta origen exista, y la carpeta se
-        // devuelve como otro MoveBack): limitación previa de undo, ajena a este cambio. Lo que
-        // este cambio garantiza es que nunca falle por "ocupado" ni por "ya no existe".
+        // `validate` completo: el deshacer por pasos de un Move de CARPETA también es válido (la
+        // carpeta origen la recrea el propio deshacer al devolver su contenido).
         if let Err(reason) = super::super::undo::validate(&actions) {
-            assert!(
-                reason.starts_with("la carpeta de destino ya no existe"),
-                "el deshacer quedó inconsistente con el disco: {reason}"
-            );
+            panic!("el deshacer quedó inconsistente con el disco: {reason}");
         }
     }
 
