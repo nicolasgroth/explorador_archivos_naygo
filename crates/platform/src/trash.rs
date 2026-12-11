@@ -43,25 +43,40 @@ fn recycle_cache_key(receipt: &TrashReceipt) -> PathBuf {
         .unwrap_or_else(|| receipt.original.clone())
 }
 
+/// Entrada de la caché de identidades.
+#[cfg(windows)]
+enum RecycleCacheEntry {
+    /// Nombre de parsing del elemento reciclado.
+    Name(std::ffi::OsString),
+    /// Dos recibos de la sesión comparten la clave (sin ruta física, la clave es la ruta
+    /// original: el mismo archivo borrado dos veces). No se puede saber cuál es cuál: la caché no
+    /// responde por esa clave y la restauración pasa por la enumeración, que comprueba el `$I`.
+    Ambiguous,
+}
+
 #[cfg(windows)]
 #[derive(Default)]
 struct RecycleItemNames {
-    by_original: HashMap<PathBuf, std::ffi::OsString>,
+    by_original: HashMap<PathBuf, RecycleCacheEntry>,
     insertion_order: VecDeque<PathBuf>,
 }
 
 #[cfg(windows)]
 impl RecycleItemNames {
     fn get(&self, original: &PathBuf) -> Option<&std::ffi::OsString> {
-        self.by_original.get(original)
+        match self.by_original.get(original)? {
+            RecycleCacheEntry::Name(name) => Some(name),
+            RecycleCacheEntry::Ambiguous => None,
+        }
     }
 
     fn insert(&mut self, original: PathBuf, parsing_name: std::ffi::OsString) {
-        if self
-            .by_original
-            .insert(original.clone(), parsing_name)
-            .is_some()
-        {
+        let entry = if self.by_original.contains_key(&original) {
+            RecycleCacheEntry::Ambiguous
+        } else {
+            RecycleCacheEntry::Name(parsing_name)
+        };
+        if self.by_original.insert(original.clone(), entry).is_some() {
             self.insertion_order.retain(|path| path != &original);
         }
         self.insertion_order.push_back(original);
@@ -73,8 +88,14 @@ impl RecycleItemNames {
         }
     }
 
+    /// Olvida la clave tras restaurar. Una clave ambigua se conserva: el otro recibo que la
+    /// comparte sigue sin poder distinguirse por la caché.
     fn remove(&mut self, original: &PathBuf) {
-        if self.by_original.remove(original).is_some() {
+        if matches!(
+            self.by_original.get(original),
+            Some(RecycleCacheEntry::Name(_))
+        ) {
+            self.by_original.remove(original);
             self.insertion_order.retain(|path| path != original);
         }
     }
@@ -778,7 +799,7 @@ fn select_recycle_entry_refs(
                 candidate
                     .index
                     .as_ref()
-                    .is_some_and(|(path, _)| windows_paths_equal(path, original))
+                    .is_some_and(|(path, _)| same_original_path(path, original))
                     .then_some(position)
             }),
     );
@@ -815,6 +836,16 @@ fn select_recycle_entry(
 ) -> RecycleSelection {
     let refs: Vec<&RecycleCandidate> = candidates.iter().collect();
     select_recycle_entry_refs(&refs, original, trashed_path)
+}
+
+/// ¿Dos rutas originales son la misma? Compara su forma de parsing habitual (sin `\\?\` ni
+/// `\\?\UNC\`): un recibo y el `$I` de su entrada pueden anotarla con o sin prefijo.
+#[cfg(windows)]
+fn same_original_path(left: &std::path::Path, right: &std::path::Path) -> bool {
+    windows_paths_equal(
+        &shell_parsing_path(left.to_path_buf()),
+        &shell_parsing_path(right.to_path_buf()),
+    )
 }
 
 /// El Shell necesita la forma de parsing habitual, no el prefijo extendido `\\?\\`; en UNC se
@@ -1118,7 +1149,7 @@ fn restore_from_trash_with_enumerator(
                 // se restaura nada.
                 if let Some(trashed) = &receipt.trashed_path {
                     let confirmed = read_recycle_index(&trashed.to_string_lossy())
-                        .is_some_and(|(path, _)| windows_paths_equal(&path, &receipt.original));
+                        .is_some_and(|(path, _)| same_original_path(&path, &receipt.original));
                     if !confirmed {
                         return Err(TrashError::Failed(restore_uncertain_detail(
                             &receipt.original,
@@ -2153,29 +2184,29 @@ mod tests {
     #[test]
     fn recibo_reconstruido_empareja_carpeta_shell_con_caja_y_separadores_distintos() {
         assert_ne!(
-            std::path::Path::new("c:/users/nicolas/documentos"),
-            std::path::Path::new(r"C:\Users\Nicolas\Documentos"),
+            std::path::Path::new("c:/users/usuario/documentos"),
+            std::path::Path::new(r"C:\Users\Usuario\Documentos"),
             "la igualdad léxica de Path es demasiado estricta para una ruta Windows"
         );
         assert!(recycle_bin_entry_matches(
-            Some("c:/users/nicolas/documentos"),
+            Some("c:/users/usuario/documentos"),
             Some("informe.txt"),
             None,
-            std::path::Path::new(r"C:\Users\Nicolas\Documentos"),
+            std::path::Path::new(r"C:\Users\Usuario\Documentos"),
             std::ffi::OsStr::new("informe.txt"),
         ));
         assert!(!recycle_bin_entry_matches(
-            Some(r"C:\Users\Nicolas\Otra carpeta"),
+            Some(r"C:\Users\Usuario\Otra carpeta"),
             Some("informe.txt"),
             None,
-            std::path::Path::new(r"C:\Users\Nicolas\Documentos"),
+            std::path::Path::new(r"C:\Users\Usuario\Documentos"),
             std::ffi::OsStr::new("informe.txt"),
         ));
         assert!(!recycle_bin_entry_matches(
-            Some(r"C:\Users\Nicolas\Documentos"),
+            Some(r"C:\Users\Usuario\Documentos"),
             Some("otro.txt"),
             None,
-            std::path::Path::new(r"C:\Users\Nicolas\Documentos"),
+            std::path::Path::new(r"C:\Users\Usuario\Documentos"),
             std::ffi::OsStr::new("informe.txt"),
         ));
     }
@@ -2183,8 +2214,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn entrada_de_papelera_con_extension_oculta_se_empareja_por_la_ruta_fisica() {
-        let parent = std::path::Path::new(r"C:\Users\Nicolas\Documentos");
-        let folder = Some(r"C:\Users\Nicolas\Documentos");
+        let parent = std::path::Path::new(r"C:\Users\Usuario\Documentos");
+        let folder = Some(r"C:\Users\Usuario\Documentos");
         let matches = |display: &str, fs_path: Option<&str>, name: &str| {
             recycle_bin_entry_matches(
                 folder,
@@ -2195,7 +2226,7 @@ mod tests {
             )
         };
         // Nombre para mostrar como ruta completa y sin extensión (extensiones ocultas).
-        let hidden = r"C:\Users\Nicolas\Documentos\informe";
+        let hidden = r"C:\Users\Usuario\Documentos\informe";
         let physical = Some(r"C:\$Recycle.Bin\S-1-5-21-1\$RABCDEF.txt");
         assert!(matches(hidden, physical, "informe.txt"));
         assert!(matches(
@@ -2207,17 +2238,17 @@ mod tests {
         assert!(matches("informe.txt", None, "informe.txt"));
         // Entrada `a` con otra extensión real: no es `a.txt`.
         assert!(!matches(
-            r"C:\Users\Nicolas\Documentos\a",
+            r"C:\Users\Usuario\Documentos\a",
             Some(r"C:\$Recycle.Bin\S-1-5-21-1\$R000001.dat"),
             "a.txt"
         ));
         // Entrada cuyo nombre real no tiene extensión: no es `a.txt`.
         assert!(!matches(
-            r"C:\Users\Nicolas\Documentos\a",
+            r"C:\Users\Usuario\Documentos\a",
             Some(r"C:\$Recycle.Bin\S-1-5-21-1\$R000002"),
             "a.txt"
         ));
-        assert!(!matches(r"C:\Users\Nicolas\Documentos\a", None, "a.txt"));
+        assert!(!matches(r"C:\Users\Usuario\Documentos\a", None, "a.txt"));
         // Carpeta distinta: nunca coincide aunque el nombre reconstruido sea igual.
         assert!(!recycle_bin_entry_matches(
             Some(r"C:\Otra"),
@@ -2348,9 +2379,46 @@ mod tests {
         assert_eq!(index.original_size, 5);
     }
 
+    /// La ruta original de un recibo puede venir con prefijo extendido (`\\?\`, `\\?\UNC\`) y la
+    /// del `$I` sin él (o al revés): ambas se comparan en su forma de parsing habitual.
+    #[cfg(windows)]
+    #[test]
+    fn el_original_del_i_se_compara_sin_prefijos_extendidos() {
+        let same =
+            |a: &str, b: &str| same_original_path(std::path::Path::new(a), std::path::Path::new(b));
+        assert!(same(r"\\?\C:\Datos\informe.txt", r"C:\Datos\informe.txt"));
+        assert!(same(r"c:\datos\INFORME.TXT", r"\\?\C:\Datos\informe.txt"));
+        assert!(same(r"\\?\UNC\srv\share\a.txt", r"\\srv\share\a.txt"));
+        assert!(!same(
+            r"\\?\C:\Datos\informe.txt",
+            r"C:\Datos\informe.txt.txt"
+        ));
+    }
+
+    /// Sin ruta física, la clave de la caché es la ruta original: dos borrados del mismo archivo en
+    /// la sesión comparten clave. La caché no puede decir cuál es cuál, así que deja de responder
+    /// por esa clave (la restauración pasa por la enumeración, que comprueba el `$I`).
+    #[cfg(windows)]
+    #[test]
+    fn cache_con_dos_recibos_de_la_misma_clave_no_elige_ninguno() {
+        let mut cache = RecycleItemNames::default();
+        let key = PathBuf::from(r"C:\Datos\informe.txt");
+        cache.insert(key.clone(), "primero".into());
+        assert_eq!(cache.get(&key), Some(&std::ffi::OsString::from("primero")));
+        cache.insert(key.clone(), "segundo".into());
+        assert_eq!(cache.get(&key), None, "clave ambigua");
+        // Restaurar uno no la vuelve confiable: el otro recibo sigue compartiéndola.
+        cache.remove(&key);
+        assert_eq!(cache.get(&key), None);
+        // Otras claves no se ven afectadas.
+        let other = PathBuf::from(r"C:\Datos\otro.txt");
+        cache.insert(other.clone(), "otro".into());
+        assert_eq!(cache.get(&other), Some(&std::ffi::OsString::from("otro")));
+    }
+
     /// Recibo reconstruido (sin la caché de identidades, p. ej. tras reiniciar): con la ruta
-    /// física se elige esa entrada exacta; sin ella (historial anterior), la del `$I` con la misma
-    /// ruta original más reciente. `informe.txt.txt` se ve como `informe.txt` con extensiones
+    /// física se elige esa entrada exacta; sin ella, la única del `$I` con la misma ruta original
+    /// (si hay varias, ninguna). `informe.txt.txt` se ve como `informe.txt` con extensiones
     /// ocultas, pero su `$I` dice otra cosa.
     #[cfg(windows)]
     #[test]
@@ -2532,14 +2600,16 @@ mod tests {
         for (index, path) in paths.iter().take(RECYCLE_ITEM_NAME_CAPACITY).enumerate() {
             cache.insert(path.clone(), format!("parsing-{index}").into());
         }
-        // Reinsertar una clave la vuelve reciente antes de que se supere la capacidad.
+        // Reinsertar una clave la vuelve reciente antes de que se supere la capacidad (y ambigua:
+        // dos recibos la comparten).
         cache.insert(paths[0].clone(), "parsing-0-new".into());
         cache.insert(
             paths[RECYCLE_ITEM_NAME_CAPACITY].clone(),
             format!("parsing-{}", RECYCLE_ITEM_NAME_CAPACITY).into(),
         );
 
-        assert!(cache.get(&paths[0]).is_some());
+        assert!(cache.by_original.contains_key(&paths[0]));
+        assert!(cache.get(&paths[0]).is_none());
         assert!(cache.get(&paths[1]).is_none());
         assert!(cache.get(&paths[RECYCLE_ITEM_NAME_CAPACITY]).is_some());
         assert_eq!(cache.by_original.len(), RECYCLE_ITEM_NAME_CAPACITY);
