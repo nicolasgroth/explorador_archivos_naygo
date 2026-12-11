@@ -31,6 +31,11 @@ el detalle va al CHANGELOG o a `docs/evidencia/`.
   `.exe`; luego "Ejecutar como administrador" (aceptar y cancelar el UAC), "Abrir con…", una
   extensión sin asociación, y abrir carpeta en Explorer y en cada terminal. Cada documento debe
   abrirse cargado y sin esperas; la terminal, en la carpeta correcta.
+- **Lote visual 0.5.7, en la build instalada** (los tests headless no lo cubren): progreso verde,
+  amarillo, indeterminado y rojo en la barra de tareas de Windows (también tras sacar la ventana de
+  la bandeja); clic en las filas del menú «⋯» y del menú «…» del breadcrumb; el punto de «nuevo»
+  con su tooltip tras copiar archivos a una carpeta abierta; tooltips de Propiedades y del
+  historial plegable del panel de Operaciones con el mouse real.
 - **Memoria en ejecución, escenarios 5 y 6** de la línea base de
   [BENCHMARKS.md](BENCHMARKS.md): tras 20 previews (medición solo indicativa) y con el panel de
   operaciones con historial (no medido).
@@ -73,6 +78,9 @@ Primero lo que nota el usuario:
   fallida esos motivos todavía salen en español aunque la interfaz esté en otro idioma.
 - **Progreso de una operación con un fallo planificado de archivo:** el total de archivos lo
   cuenta pero el contador de hechos nunca lo suma, así que la barra no llega al total.
+- **«Saltar» el archivo en curso.** El botón se ocultó del panel de operaciones (V8) porque
+  `skip_op` es un no-op: el motor no sabe abortar el archivo actual y seguir con el siguiente.
+  Volver a mostrarlo cuando exista una señal "saltar actual" en el motor (análoga a pausar/cancelar).
 - **Reemplazar una carpeta que contiene un enlace o una subcarpeta ilegible** copia todo el árbol
   a la carpeta temporal y después lo descarta (no publica nada, no se pierde nada). Rechazarlo
   antes de copiar se implementó y se revirtió, porque el primer intento tenía tres defectos que
@@ -149,22 +157,51 @@ Técnico (sin efecto visible):
 - Código: `return` redundante de `--shutdown` con `NAYGO_DEBUG_MULTI_INSTANCE`; el log de
   `batch_delete.rs` escribe el detalle crudo; helper de test duplicado en `config_ctrl.rs`.
 
-## 3. Fase 5 — propuesta visual (requiere visto bueno de Nicolás)
+## 3. Pendientes tras el lote visual 0.5.7
 
-La propuesta está escrita, con maquetas y una decisión pendiente por punto, en
-[`propuestas/propuesta-visual-0.5.7.html`](propuestas/propuesta-visual-0.5.7.html) (2026-11-24).
-Nada se implementa hasta que Nicolás responda cada punto:
+La propuesta visual quedó implementada (ver el CHANGELOG y
+[`propuestas/propuesta-visual-0.5.7.html`](propuestas/propuesta-visual-0.5.7.html), que marca qué
+punto se hizo). Quedan estos pendientes, de mayor a menor importancia.
 
-- toolbar agrupada, con íconos de un solo tono y tooltips con el atajo;
-- un asa de arrastre en lugar del texto "mover" en los headers de panel;
-- una sola barra de ruta (tres caminos posibles; es el único punto que cambia un hábito);
-- breadcrumb sin huecos;
-- contraste: el texto ya cumple AA en los 15 temas; fallan cuatro usos concretos (secundario
-  sobre selección y sobre fila reciente, "mover" sobre el header activo en los temas claros, y
-  los bordes de controles);
-- Propiedades sin truncar por defecto.
+Seguridad de datos y operaciones:
+- **Deshacer bloqueado para carpetas movidas paso a paso** (entre volúmenes o Mover con
+  Reemplazar): `undo::validate` no es secuencial y rechaza el retorno.
+- **«Reintentar» ofrece elementos `SourceKept`**, que chocarían con el árbol ya publicado.
+- **Papelera con entradas repetidas** (el mismo archivo borrado dos veces, o `informe.txt.txt` contra
+  `informe.txt` con extensiones ocultas): hoy gana la primera enumerada; lo robusto es leer el `$I`.
+- **`write_atomic` puede avisar un error espurio** si un antivirus retiene el archivo justo después
+  de reemplazarlo.
+- **`JournalWriter::new` hace I/O en el hilo de UI** (ver sección 2); además hay dos flushes de más.
 
-Salieron de paso, sin confirmar: los packs "Dark Teal" y "Light" apuntan a temas que no existen
+Operaciones y barra de tareas:
+- **«Saltar» el archivo en curso** (ver sección 2): el botón está oculto hasta que el motor lo soporte.
+- **Barra de tareas sin el aviso `TaskbarButtonCreated`**: si Explorer se reinicia con una operación
+  en curso, el progreso no reaparece solo (se reaplica al mostrar la ventana). Falta un hook en winit.
+- **El porcentaje global excluye las operaciones en cola** y no entiende rutas `\\?\Volume{GUID}\` ni `\\.\`.
+- `PREVIEW_RULES_REVISION` se sube a mano: olvidarlo no re-agrega reglas de preview nuevas.
+- Panel de Operaciones: las carpetas vacías cuentan como «terminadas»; el plegado del historial no
+  persiste y su encabezado no se alcanza con Tab; bajo 200 px de alto se recorta; a 520 px con
+  idiomas largos no hay render de prueba.
+
+Interfaz:
+- **La tarjeta de la galería de temas** todavía muestra la muestra del color de resaltado, que ya
+  no pinta nada (el campo salió del editor de temas).
+- **El tooltip de la insignia «nuevo»** requiere salir y volver a entrar con el mouse cuando cambia
+  el texto sin cambiar la cantidad (reorden con el mismo conteo).
+- Propiedades: el tooltip puede parpadear si la información se actualiza sin parar (por ejemplo
+  mientras avanza «Calcular tamaño»); cerrar el panel entero con el mouse encima no limpia el tip.
+- El tooltip de maximizar dice «Maximizar/restaurar panel» (clave compartida con el atajo) y no
+  «Maximizar o restaurar».
+- Toolbar: las marcas ▾ de historial y de menús usan el color de texto general y no el de la
+  toolbar; con tres grupos plegados a ancho 0 el modo compacto suma ~3 px de espaciado.
+- Breadcrumb: el piso del servidor en rutas UNC angostas muestra «ser…»; falta test del menú «…» en
+  UNC y del foco tras elegir una fila del menú «⋯».
+
+Higiene del repositorio:
+- **Rutas personales en documentos viejos.** Ocho planes y specs de `docs/superpowers/` contienen
+  rutas de la carpeta de usuario del autor; hay que limpiarlas antes de difundir el repositorio.
+
+Salieron de paso, sin confirmar: los packs «Dark Teal» y «Light» apuntan a temas que no existen
 entre los de fábrica (`crates/core/src/theme/packs/`); los ajustes `toolbar_icon_style` y
 `bar_position` se guardan pero la interfaz no los lee; `path-bar.slint` se importa y no se usa;
 los colores por defecto de `theme.slint` ya no coinciden con `dark-blue.json`.
@@ -195,7 +232,6 @@ Las etiquetas (T-4, RP-…, E-…, secciones A, B, D y E) son las del
   conflicto y cancelación. La fixture existe (`scripts/prepare-e2-7zip-fixture.ps1`).
 - **Aceptación visual pendiente:** selector de Espacios con rutas ausentes o remotas (E-4), orden de la toolbar (E-5) y toolbar adaptable en ancho
   compacto/amplio, con UIA/Narrador (E-6).
-- **Ícono propio para Espacios:** hoy usa el de paneles clonados del set activo (E-6).
 
 ### Por confirmar con Nicolás
 

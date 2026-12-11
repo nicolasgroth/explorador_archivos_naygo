@@ -10,6 +10,22 @@ const MAX_LINUX_FOOTER_DISK_CACHE_ENTRIES: usize = 128;
 #[cfg(target_os = "linux")]
 const MAX_LINUX_FOOTER_DISK_QUERIES_IN_FLIGHT: usize = 8;
 
+/// Texto del tooltip de una fila que llegó hace `age`: «Nuevo · llegó hace 2 min». Los textos
+/// vienen traducidos (`arrived` lleva `{when}`, `minutes` lleva `{n}`); bajo un minuto se usa
+/// `just_now`. Pura: el reloj lo pone quien llama.
+fn new_row_arrival_tip(
+    age: std::time::Duration,
+    arrived: String,
+    just_now: String,
+    minutes: String,
+) -> String {
+    let when = match age.as_secs() / 60 {
+        0 => just_now,
+        n => minutes.replace("{n}", &n.to_string()),
+    };
+    arrived.replace("{when}", &when)
+}
+
 fn insert_bounded_disk_usage(
     cache: &mut std::collections::HashMap<PathBuf, naygo_core::disk::DiskUsage>,
     root: PathBuf,
@@ -917,20 +933,101 @@ impl WorkspaceCtrl {
             self.visit_highlights.remove(&id);
         } else {
             self.visit_changes.insert(id, changes);
-            self.visit_highlights.insert(id, highlights);
+            self.visit_highlights.insert(
+                id,
+                VisitHighlights {
+                    paths: highlights,
+                    since: Instant::now(),
+                },
+            );
         }
         self.visit_changes_revision = self.visit_changes_revision.wrapping_add(1);
     }
 
-    /// Segundos que dura el resaltado de archivos nuevos, según el ajuste. `FadeSeconds(n)`→n;
-    /// `UntilInteract`/`UntilRefresh` se aproximan con un tope generoso (el resaltado es una
-    /// pista transitoria; modelar "hasta interactuar" exactamente no aporta y complica).
+    /// Segundos que dura el ícono de «nuevo» (vigilante, creaciones propias y novedades desde la
+    /// última visita comparten la misma ventana). `FadeSeconds(n)`→n; `UntilInteract` y
+    /// `UntilRefresh` se aproximan con `NEW_ROW_SECS` (el ícono es una pista transitoria;
+    /// modelar "hasta interactuar" exactamente no aporta y complica).
     pub fn highlight_secs(&self) -> u64 {
         use naygo_core::config::HighlightDuration::*;
         match self.config.settings.highlight_duration {
             FadeSeconds(n) => n as u64,
-            UntilInteract | UntilRefresh => 8,
+            UntilInteract | UntilRefresh => NEW_ROW_SECS,
         }
+    }
+
+    /// Rutas «nuevas desde la última visita» del panel `id` que siguen vigentes en `now`.
+    pub(crate) fn visit_live(
+        &self,
+        id: PaneId,
+        highlight_secs: u64,
+        now: Instant,
+    ) -> Option<&HashSet<PathBuf>> {
+        self.visit_highlights
+            .get(&id)
+            .filter(|visit| visit.is_live(highlight_secs, now))
+            .map(|visit| &visit.paths)
+    }
+
+    /// Tiempo hasta el próximo vencimiento de un ícono de «nuevo» (vigilante o visita) de
+    /// cualquier panel. `None` si no hay ninguno vigente: el tick puede dormir hasta ese instante.
+    pub(crate) fn next_new_expiry(
+        &self,
+        highlight_secs: u64,
+        now: Instant,
+    ) -> Option<std::time::Duration> {
+        let visit = self
+            .visit_highlights
+            .values()
+            .filter(|visit| visit.is_live(highlight_secs, now))
+            .map(|visit| {
+                (visit.since + std::time::Duration::from_secs(highlight_secs))
+                    .saturating_duration_since(now)
+            })
+            .min();
+        match (self.watchers.next_fresh_expiry(highlight_secs, now), visit) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Texto del tooltip del ícono de «nuevo» de la fila en `position` (posición de vista) del
+    /// panel `id`, calculado AL PASAR el mouse (sin repintado periódico). Vacío si la fila ya no
+    /// está marcada. El vigilante y las creaciones propias dicen hace cuánto llegó el archivo; el
+    /// resaltado de visita no conoce ese instante y dice solo «nuevo o modificado desde tu última
+    /// visita».
+    pub fn new_row_tip(
+        &self,
+        id: PaneId,
+        position: usize,
+        highlight_secs: u64,
+        now: Instant,
+    ) -> String {
+        let Some(files) = self.ws.pane(id).and_then(|pane| pane.files.as_ref()) else {
+            return String::new();
+        };
+        let view = files.view_indices_shared();
+        let Some(entry) = view.get(position).and_then(|&real| files.entries.get(real)) else {
+            return String::new();
+        };
+        if let Some(age) = self
+            .watchers
+            .fresh_age(id.0, &entry.path, highlight_secs, now)
+        {
+            return new_row_arrival_tip(
+                age,
+                self.config.t("rownew.tip_arrived"),
+                self.config.t("rownew.ago_now"),
+                self.config.t("rownew.ago_min"),
+            );
+        }
+        if self
+            .visit_live(id, highlight_secs, now)
+            .is_some_and(|paths| paths.contains(&entry.path))
+        {
+            return self.config.t("rownew.tip_visit");
+        }
+        String::new()
     }
 
     /// Filas a pintar del panel `id` (marca las cortadas para atenuarlas y las recién
@@ -1073,7 +1170,7 @@ impl WorkspaceCtrl {
             }
         }
         if let (Some(highlights), Some(files)) = (
-            self.visit_highlights.get(&id),
+            self.visit_live(id, highlight_secs, now),
             self.ws.pane(id).and_then(|pane| pane.files.as_ref()),
         ) {
             let view = files.view_indices_shared();
@@ -1142,7 +1239,7 @@ impl WorkspaceCtrl {
             }
         }
         if let (Some(highlights), Some(f)) = (
-            self.visit_highlights.get(&id),
+            self.visit_live(id, highlight_secs, now),
             self.ws.pane(id).and_then(|pane| pane.files.as_ref()),
         ) {
             let view = f.view_indices_shared();
@@ -1433,7 +1530,21 @@ impl WorkspaceCtrl {
         if self.is_deep_active(id) {
             return 0;
         }
-        self.watchers.fresh_signature(id.0, highlight_secs, now)
+        // Que el conjunto de visita siga vigente también cambia las filas pintadas: su vencimiento
+        // entra en la firma igual que el del vigilante.
+        let visit_live = u64::from(self.visit_live(id, highlight_secs, now).is_some());
+        self.watchers.fresh_signature(id.0, highlight_secs, now) ^ (visit_live << 1)
+    }
+
+    /// Clave escalar de lo que decide qué fila lleva el ícono de «nuevo» bajo el puntero: firma
+    /// del conjunto fresco (y de visita) + cantidad de filas visibles. El FilePanel cierra el
+    /// tooltip del ícono cuando cambia (el resaltado vence o el vigilante inserta o quita filas
+    /// arriba), sin Timer y sin `changed rows` (que no dispara con set_vec). O(1) por tick.
+    pub(crate) fn new_tip_key(&self, id: PaneId, highlight_secs: u64, now: Instant) -> i32 {
+        let rows = self.row_source_count(id).unwrap_or(0) as u64;
+        let key = self.fresh_signature_of(id, highlight_secs, now)
+            ^ rows.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        (key ^ (key >> 32)) as i32
     }
 
     /// Claves (identidad + contenido) de las filas de la vista normal en `positions`, o de todas
@@ -1478,10 +1589,7 @@ impl WorkspaceCtrl {
         };
         let fresh = PathProbe::new(self.watchers.fresh_paths(id.0, highlight_secs, now));
         let marks = self.comparison.get(&id).filter(|marks| !marks.is_empty());
-        let visits = self
-            .visit_highlights
-            .get(&id)
-            .filter(|visits| !visits.is_empty());
+        let visits = self.visit_live(id, highlight_secs, now);
         let any_cut = !self.ops.cut_set.is_empty();
         let key_at = |position: usize| -> Option<RowKey> {
             let e = f.entries.get(*view.get(position)?)?;
@@ -1604,9 +1712,19 @@ impl WorkspaceCtrl {
 
     /// Copia el contenido textual ya cargado al portapapeles de Windows. No se pre-copia al
     /// enfocar: copiar debe ser una acción explícita y no debe pisar el portapapeles del usuario.
-    pub fn copy_preview_text(&mut self, text: &str) {
-        if !text.is_empty() {
-            let _ = self.ops.write_clipboard_text(text);
+    /// `notice` (Propiedades: «Copiado al portapapeles») sale solo si el SO confirma la
+    /// escritura. Devuelve si quedó encolada (hay que despertar el tick para recoger el aviso).
+    pub(crate) fn copy_preview_text(
+        &mut self,
+        text: &str,
+        notice: Option<crate::ops_ctrl::ClipboardNotice>,
+    ) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        match notice {
+            Some(notice) => self.ops.write_clipboard_text_with_notice(text, notice),
+            None => self.ops.write_clipboard_text(text),
         }
     }
 

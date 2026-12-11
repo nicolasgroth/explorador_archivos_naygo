@@ -82,17 +82,39 @@ recuperación cubre la terminación del proceso; no se ha validado pérdida de e
 
 La ventana se divide en:
 
-- **Barra de herramientas** (arriba), organizada de izquierda a derecha por grupos:
-  navegación y ruta actual; búsqueda, visibilidad, recientes y favoritos; controles de
-  paneles y disposiciones; acciones; unidades de disco; y Configuración al extremo derecho.
-  Los separadores finos marcan cada grupo. En modo de solo iconos, los tooltips conservan
-  el nombre y la función de cada botón.
+- **Barra de herramientas** (arriba), organizada de izquierda a derecha en cinco grupos con
+  separadores finos: navegar (atrás, adelante, inicio, subir); buscar y ver (búsqueda,
+  visibilidad, recientes y favoritos); paneles (dividir, intercambiar, clonar, apilar,
+  disposiciones y Espacios); crear (nueva carpeta, terminal); y sistema (refrescar, unidades y
+  Configuración, al extremo derecho). Los íconos de la barra son de un solo tono, con el color
+  de la barra, aunque uses un set de íconos multicolor. La barra ya no tiene campo de ruta: la
+  ruta se ve y se edita en la barra de cada panel (ver §3). En modo de solo iconos, los tooltips
+  conservan el nombre y la función de cada botón.
 - **Paneles**: el área principal. Empieza con un panel de archivos; puedes dividir
   en varios (dual-pane y más).
 - **Barra de estado** (abajo): ruta del panel activo y conteo de elementos.
 
 El **panel activo** lleva un borde de color de acento. Casi todo (teclado,
 operaciones) actúa sobre el panel activo.
+
+**Título de la ventana y barra de tareas:** por defecto el título muestra la carpeta del panel
+activo y el nombre de la aplicación, por ejemplo «Documentos — Naygo» (en la raíz de un disco,
+«D:\ — Naygo»). En *Configuración → Avanzado → Título de la ventana* puedes elegir otro modo:
+solo Naygo, Naygo + ruta del panel, solo la ruta o carpeta + Naygo.
+Mientras copias o mueves, el título lleva delante el porcentaje total («42 % · Documentos —
+Naygo») y el botón de Naygo en la barra de tareas de Windows muestra el progreso sobre el ícono:
+
+| Estado de la barra de tareas | Cuándo |
+|------------------------------|--------|
+| Verde, con el avance | Hay operaciones en curso. |
+| Amarilla | Todas las operaciones en curso están en pausa. |
+| Indeterminada (animación) | Se está planificando o calculando y aún no hay porcentaje. |
+| Roja, 3 segundos | Una operación terminó con fallos; luego la barra se apaga. |
+
+El porcentaje sale de los bytes (o, si no hay bytes, de los archivos) de las operaciones activas;
+no cuenta las que esperan en cola. Si actualizaste desde una versión anterior que usaba «Naygo»
+como título, Naygo lo cambió una sola vez al nuevo valor por defecto; si prefieres el anterior,
+vuelve a elegir «Solo Naygo».
 
 **Tamaño y posición:** Naygo recuerda el tamaño, la posición y el estado
 maximizado de la ventana entre sesiones, así la próxima vez arranca tal como
@@ -127,7 +149,7 @@ Cada panel puede ser de un **tipo**:
 |------|----------------|
 | **Archivos** | Lista navegable de una carpeta. Es el panel principal. |
 | **Árbol** | Árbol de carpetas; puede seguir al último panel de archivos activo o quedar enlazado a uno específico. |
-| **Propiedades** | Datos del ítem enfocado (nombre, tipo, tamaño, fechas). |
+| **Propiedades** | Datos del ítem enfocado (nombre, tipo, tamaño, fechas). Un valor cortado se expande con un clic (ver abajo). |
 | **Historial de acciones** | Operaciones hechas, con botón de deshacer. |
 | **Favoritos** | Carpetas ancladas + recientes. |
 | **Vista previa** | Vista liviana del archivo enfocado: texto, imagen, …o el contenido de un comprimido (`.zip`, `.tar`, `.tar.gz`) como árbol con totales. |
@@ -136,6 +158,16 @@ Cada panel puede ser de un **tipo**:
 En cada espacio hay una sola Bandeja temporal, Favoritos, Vista previa y Operaciones: el menú
 deshabilita agregar otro mientras exista. Si una disposición anterior ya contiene duplicados,
 puedes cerrarlos sin que Naygo elimine automáticamente ninguno.
+
+**Propiedades — valores largos.** Cuando un valor no cabe (una ruta larga, por ejemplo) aparece
+cortado con «…». Tienes tres formas de verlo completo:
+
+- **Clic en el valor:** se expande en varias líneas (hasta 6; una ruta se parte donde haga falta).
+  Otro clic lo vuelve a una línea. Solo se expande la fila en la que hiciste clic, y la expansión
+  se reinicia al cambiar de ítem.
+- **Pasar el mouse:** un tooltip muestra el valor completo, en varias líneas si hace falta.
+- **Ícono de copiar:** al pasar el mouse por una fila aparece a la derecha un ícono de copiar; copia
+  el valor al portapapeles y avisa «Copiado al portapapeles».
 
 **Dividir y reorganizar:**
 
@@ -156,7 +188,8 @@ puedes cerrarlos sin que Naygo elimine automáticamente ninguno.
   Cuando vuelva a estar disponible, el panel y el árbol recuperan la carpeta al pulsar **Reintentar**.
 - El menú contextual de la zona vacía utiliza la ruta del panel incluso si la carpeta deja de
   estar disponible. Las acciones pueden informar un error si ya no es posible operar en ella.
-- **Arrastra la barra de título** de un panel sobre otro para reacomodar (los bordes
+- **Arrastra el encabezado** de un panel (tiene un **asa de seis puntos** a la izquierda del
+  título; se puede agarrar desde cualquier punto del encabezado) sobre otro para reacomodar (los bordes
   dividen; el centro apila como pestaña).
 - **Arrastra las barras divisorias** para redimensionar: mientras arrastras verás una
   barra-fantasma de acento que marca dónde quedará el borde; al soltar se aplica. Mover
@@ -271,6 +304,11 @@ espacio libre/total del disco de su unidad. Se muestra u oculta y se da formato 
 - Tras renombrar uno o varios elementos, cada uno conserva su posición y sus marcas en la
   lista. El teclado sigue en la fila enfocada. **F5** u ordenar por una columna integra los
   nombres nuevos en el orden de la vista.
+- **Ícono de «nuevo».** Un archivo que llega a la carpeta (copiado, creado o detectado por el
+  vigilante) o que es nuevo desde tu última visita muestra un **punto de acento junto al nombre**;
+  la fila no cambia de color. Al pasar el mouse sobre el punto, un tooltip dice cuánto hace que
+  llegó («Nuevo · llegó hace 2 min») o «Nuevo o modificado desde tu última visita». El punto dura
+  **5 minutos** y se apaga solo, sin consumir CPU mientras tanto.
 - Los elementos nuevos se agregan al final en el orden en que Naygo los detecta. Siguen ahí
   cuando desaparece el resaltado, hasta que actualices u ordenes la lista. Puedes desactivar
   **Archivos nuevos al final del listado** en **Configuración → Avanzado**.
@@ -296,24 +334,36 @@ tiene tres botones de navegación que actúan sobre el panel activo:
   se define en **Configuración → Avanzado → "Carpeta de inicio (Home)"**; si la dejas
   vacía, se usa tu carpeta personal (la de tu perfil de usuario).
 
-**Barra de ruta (breadcrumbs):** muestra segmentos clicables con ancho natural. Edita
-desde el **lápiz**, **… → Editar ruta**, **Ctrl+L** o **F4** (atajos predeterminados).
-Puedes editar en medio, seleccionar, pegar y deshacer sin perder la posición del cursor.
-**Enter** comprueba la carpeta sin bloquear la interfaz: si falla, conserva el texto y
-muestra el motivo bajo el campo. **Esc** (tecla o botón) descarta el borrador; la **×** interna
-del campo sólo vacía el texto. Las rutas relativas
-parten desde la carpeta de ese panel; se admiten rutas pegadas entre comillas.
-El autocompletado aparece al pausar la escritura; ↑/↓ y Enter permiten elegir sugerencias.
-Si una carpeta de red no responde, la espera visible vence a los cinco segundos. Una
-consulta bloqueada puede impedir nuevas sugerencias hasta que Windows la libere.
-A la derecha están **★** (favoritos) y **📋** (copiar la ruta confirmada completa).
-**Ruta superior:** haz clic en el texto o su lápiz para editar. Mientras escribes, el
-editor ocupa el ancho de la barra superior; debajo aparecen sugerencias o el error de
-validación. Enter confirma, las flechas recorren sugerencias y Esc descarta. Copiar y
-favorito siguen disponibles a la derecha y usan la carpeta confirmada, no el borrador.
-El destino queda fijado al panel donde empezaste: seleccionar otro no cambia el destino.
-Si cierras ese panel o navegas su carpeta por otra vía, se cancela la edición pendiente.
-Los atajos Ctrl+L/F4 mantienen la edición dentro del panel, sin añadir atajos globales.
+**Barra de ruta (breadcrumbs):** cada panel de archivos tiene su barra de ruta, con atrás,
+adelante, sus historiales y subir a la izquierda, y editar, refrescar, favorito, copiar ruta y
+vista profunda a la derecha.
+
+- *Segmentos.* Cada carpeta es un botón: clic para ir ahí, clic derecho para su menú y tooltip con
+  la ruta completa. Un «›» de ancho fijo separa los segmentos. La primera ficha es la raíz, con
+  ícono de disco: «D:» para una unidad o «servidor › recurso» para una ruta de red (las rutas
+  `\\?\` se muestran sin ese prefijo). La carpeta actual va en negrita.
+- *Cuando no cabe.* Se agrupan las carpetas del medio en una ficha **«…»**: al abrirla ves las
+  carpetas superiores y puedes saltar a cualquiera. Siempre quedan visibles la raíz, la carpeta
+  actual y tantas carpetas finales como quepan; ningún nombre se corta a media letra.
+- *Panel angosto.* Alrededor de los 280 px de ancho, **refrescar**, **vista profunda** y **editar**
+  se pliegan en un menú **«⋯»** al final de la barra (el menú indica si la vista profunda está
+  activa). Con más ancho vuelven a ser botones.
+- *Editar la ruta.* Haz clic en la **zona vacía** a la derecha del último segmento, en el
+  **lápiz**, en **… → Editar ruta**, o presiona **Ctrl+L** / **F4** (atajos predeterminados). Es el
+  único editor de ruta: ya no hay campo de ruta en la toolbar. Puedes editar en medio, seleccionar,
+  pegar y deshacer sin perder la posición del cursor. **Enter** comprueba la carpeta sin bloquear
+  la interfaz: si falla, conserva el texto y muestra el motivo bajo el campo, y si funciona el foco
+  vuelve al listado. **Esc** (tecla o botón) descarta el borrador; la **×** interna del campo sólo
+  vacía el texto. Las rutas relativas parten desde la carpeta de ese panel; se admiten rutas
+  pegadas entre comillas. El autocompletado aparece al pausar la escritura; ↑/↓ y Enter permiten
+  elegir sugerencias. Si una carpeta de red no responde, la espera visible vence a los cinco
+  segundos.
+- *Favorito y copiar, también al editar.* Mientras escribes siguen a la derecha **★** (favorito) y
+  el botón de **copiar la ruta**; actúan sobre la carpeta confirmada, no sobre el borrador. Al
+  copiar, el ícono muestra un ✓ durante 1,2 s, vuelve a ser el ícono de copiar y un aviso confirma
+  que la ruta quedó en el portapapeles.
+- El destino de la edición queda fijado al panel donde empezaste: seleccionar otro no lo cambia.
+  Si cierras ese panel o navegas su carpeta por otra vía, se cancela la edición pendiente.
 
 La actualización automática depende de notificaciones de Windows/proveedor. Si una ruta
 de red no se actualiza o se reconecta, usa refresco manual; no hay sondeo global.
@@ -322,7 +372,7 @@ de red no se actualiza o se reconecta, usa refresco manual; no hay sondeo global
 En una ventana angosta, abre **Más** para ver las unidades, refrescarlas o expulsar con seguridad
 las extraíbles.
 
-**Barra adaptable:** al reducir el ancho, la navegación, la ruta, búsqueda, favoritos, **Espacios**
+**Barra adaptable:** al reducir el ancho, la navegación, búsqueda, favoritos, **Espacios**
 y **Disposiciones** permanecen visibles en una sola fila. **Espacios** abre el selector de perfiles
 de trabajo y mantiene sus recientes; **Disposiciones** contiene las plantillas de paneles. Las
 acciones secundarias, unidades y Configuración quedan dentro de **Más** hasta que la ventana tenga
@@ -623,20 +673,29 @@ estar disponible; Naygo no reemplaza ese destino por la carpeta de otro panel.
 
 **Panel de Operaciones:** muestra las copias y movimientos en curso. Aparece solo al
 iniciar una operación (también se puede agregar a mano desde el menú **Panel ▾**).
-Tiene tres zonas:
+Tiene cuatro zonas:
 
 - **Calculando…:** antes de copiar una carpeta, Naygo la recorre para saber cuánto pesa.
   Eso ahora ocurre **en segundo plano** (la aplicación no se congela) y se muestra como
   *"Calculando… N archivos, M GB"* con su propio botón **Cancelar**.
   Si el sistema impide enumerar una entrada, la operación se detiene antes de copiar o mover
   elementos y señala la carpeta afectada; así no se omiten archivos de forma silenciosa.
-- **En curso:** la operación que se está ejecutando. Muestra el archivo actual, una
-  **barra de progreso**, *"Copiado X de Y"*, la **velocidad** (media y pico), el
-  **tiempo transcurrido** y el **restante** estimado. Trae botones **Pausar/Reanudar**,
-  **Saltar** y **Cancelar**.
+- **En curso:** la operación que se está ejecutando, en una tarjeta compacta. La primera línea
+  trae el ícono del tipo, el verbo, el archivo actual y el **porcentaje**, con **Pausar/Reanudar**
+  y **Cancelar** como botones de ícono (con tooltip). Debajo: **«Archivo N de M»** con la carpeta
+  donde está trabajando, la **barra de progreso** y los datos, cada uno en una línea con la
+  etiqueta a la izquierda y el valor a la derecha («Copiado 8,2 GB / 100 GB», velocidad, pico,
+  transcurrido, restante). Al final, **Terminados** lista los últimos tres archivos que ya pasaron
+  (no afirma que hayan salido bien: los fallos se ven en el historial).
+  La disposición depende del **ancho del panel**: con 520 px o más, los cinco datos van en una
+  fila; entre 320 y 520 px, en dos columnas; con menos, como lista de líneas. El botón **Saltar**
+  está oculto porque todavía no puede saltar el archivo en curso; volverá cuando exista.
 - **En cola:** las operaciones que esperan su turno.
-- **Historial reciente:** las últimas operaciones terminadas con su resultado (cuántos
-  archivos se copiaron, se saltaron o fallaron).
+- **Historial reciente (N):** las últimas operaciones terminadas con su resultado (cuántos
+  archivos se copiaron, se saltaron o fallaron). Haz clic en el encabezado para **plegarlo** o
+  desplegarlo; plegado, la operación en curso gana el espacio. Si el panel es bajo, el historial
+  conserva al menos unas filas visibles, y una franja difuminada al pie avisa cuando hay más
+  contenido por desplazar. **Solo fallidos** filtra las que tuvieron errores.
 
 Cómo se muestra el progreso (panel, ventana modal o ambos) también depende de
 *Configuración → Avanzado → progreso de operaciones* (ver §9).

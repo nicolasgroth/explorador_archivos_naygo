@@ -17,6 +17,8 @@ use std::sync::mpsc::{Receiver, SyncSender};
 // solo contiene íconos del set vigente. Evita clonar el `String` del set en cada `get` (camino
 // caliente, una vez por fila), a cambio de re-decodificar al cambiar de set (acción rara).
 type CacheKey = (IconKey, (u8, u8, u8), bool);
+/// Clave del teñido de toolbar: (clave del ícono, color de toolbar).
+type CacheKeyToolbar = (IconKey, (u8, u8, u8));
 type PickerCacheKey = (String, IconKey, (u8, u8, u8), bool);
 
 #[derive(Clone)]
@@ -61,6 +63,10 @@ pub(crate) struct IconPump {
 /// `legacy_config_dir` conserva la lectura de assets importados por versiones anteriores.
 pub struct IconCache {
     control_map: HashMap<CacheKey, Image>,
+    /// Íconos de la toolbar siempre de un solo tono: (clave, tinte) → (imagen de origen, teñida).
+    /// Guardar el origen permite reutilizar el teñido mientras `get` devuelva la misma imagen
+    /// (y rehacerlo cuando llega la versión de disco de un pack o cambia el set).
+    toolbar_map: HashMap<CacheKeyToolbar, (Image, Image)>,
     /// Clave: (set_activo, clave_ícono, color_tinte, tintable). Incluye el tinte para
     /// que al cambiar el color del tema se fuerce re-decodificación sin limpiar el cache.
     map: HashMap<CacheKey, Image>,
@@ -147,6 +153,7 @@ impl IconCache {
             .is_ok();
         IconCache {
             control_map: HashMap::new(),
+            toolbar_map: HashMap::new(),
             map: HashMap::new(),
             picker_map: HashMap::new(),
             ft_map: HashMap::new(),
@@ -201,6 +208,7 @@ impl IconCache {
         self.tint = rgb;
         self.map.clear();
         self.control_map.clear();
+        self.toolbar_map.clear();
         self.advance_generation();
     }
 
@@ -323,6 +331,27 @@ impl IconCache {
         let img = decode(&bytes);
         self.map.insert(ck, img.clone());
         img
+    }
+
+    /// Ícono de la barra de herramientas: siempre de un solo tono con el color de toolbar
+    /// (`theme_text_rgb`), aunque el set activo sea multicolor. Los sets tintables ya llegan
+    /// teñidos desde `get`; los multicolor pasan a ese color con el detalle en la opacidad
+    /// (`tint_image`). Las filas de archivos y carpetas siguen usando `get` y conservan los
+    /// colores del set.
+    pub fn get_toolbar(&mut self, key: IconKey) -> Image {
+        let source = self.get(key);
+        if self.tintable {
+            return source;
+        }
+        let cache_key = (key, self.tint);
+        if let Some((cached_source, tinted)) = self.toolbar_map.get(&cache_key) {
+            if *cached_source == source {
+                return tinted.clone();
+            }
+        }
+        let tinted = tint_image(&source, self.tint);
+        self.toolbar_map.insert(cache_key, (source, tinted.clone()));
+        tinted
     }
 
     /// Controles nuevos: resolver solo assets embebidos, nunca leer PNGs de disco en el
@@ -646,6 +675,42 @@ pub(crate) fn decode(bytes: &[u8]) -> Image {
     }
 }
 
+/// Opacidad mínima de la zona más clara de un ícono multicolor pasado a un solo tono.
+const MONO_LIGHT_ALPHA: f32 = 0.3;
+
+/// Pasa una imagen multicolor a un solo tono `(r,g,b)`. Una silueta plana (solo alfa) convierte
+/// íconos con relleno en manchas (un reloj en un círculo lleno), así que el detalle interno se
+/// conserva en la opacidad: lo más oscuro del ícono queda opaco y lo más claro al
+/// `MONO_LIGHT_ALPHA`, en proporción a la luminancia. Un ícono de un solo color queda como
+/// silueta.
+fn tint_image(image: &Image, rgb: (u8, u8, u8)) -> Image {
+    let Some(source) = image.to_rgba8() else {
+        return image.clone();
+    };
+    let luminance = |p: &slint::Rgba8Pixel| {
+        (0.2126 * f32::from(p.r) + 0.7152 * f32::from(p.g) + 0.0722 * f32::from(p.b)) / 255.0
+    };
+    let (mut darkest, mut lightest) = (1.0_f32, 0.0_f32);
+    for pixel in source.as_slice().iter().filter(|p| p.a >= 128) {
+        let l = luminance(pixel);
+        darkest = darkest.min(l);
+        lightest = lightest.max(l);
+    }
+    let spread = lightest - darkest;
+    let mut out = SharedPixelBuffer::<slint::Rgba8Pixel>::new(source.width(), source.height());
+    for (dst, src) in out.make_mut_slice().iter_mut().zip(source.as_slice()) {
+        let weight = if spread < 0.2 {
+            1.0
+        } else {
+            let darkness = ((lightest - luminance(src)) / spread).clamp(0.0, 1.0);
+            MONO_LIGHT_ALPHA + (1.0 - MONO_LIGHT_ALPHA) * darkness
+        };
+        let alpha = (f32::from(src.a) * weight).round() as u8;
+        *dst = slint::Rgba8Pixel::new(rgb.0, rgb.1, rgb.2, alpha);
+    }
+    Image::from_rgba8(out)
+}
+
 /// Recolorea un PNG (máscara) al color `(r,g,b)` conservando su canal alfa.
 /// Para sets tintables: el glifo blanco se vuelve del color del tema.
 pub fn tint_png(bytes: &[u8], rgb: (u8, u8, u8)) -> Vec<u8> {
@@ -675,6 +740,71 @@ mod tests {
 
     fn cache() -> IconCache {
         IconCache::new("lucide", std::path::PathBuf::new())
+    }
+
+    #[test]
+    fn toolbar_es_de_un_solo_tono_aunque_el_set_sea_multicolor() {
+        use naygo_core::icon_kind::ActionIcon;
+        let mut c = IconCache::new("flat-color", std::path::PathBuf::new());
+        c.set_tint(false, (10, 20, 30));
+        let key = IconKey::Action(ActionIcon::Settings);
+        let colored = c.get(key).to_rgba8().unwrap();
+        // El set multicolor conserva varios colores en las filas.
+        let colors: HashSet<(u8, u8, u8)> = colored
+            .as_slice()
+            .iter()
+            .filter(|p| p.a > 0)
+            .map(|p| (p.r, p.g, p.b))
+            .collect();
+        assert!(colors.len() > 1, "flat-color debe ser multicolor");
+        let toolbar = c.get_toolbar(key);
+        let pixels = toolbar.to_rgba8().unwrap();
+        assert_eq!(pixels.width(), colored.width());
+        for (tinted, original) in pixels.as_slice().iter().zip(colored.as_slice()) {
+            assert!(tinted.a <= original.a, "nunca pinta fuera de la silueta");
+            if tinted.a > 0 {
+                assert_eq!((tinted.r, tinted.g, tinted.b), (10, 20, 30));
+            }
+        }
+        // Reutiliza el teñido mientras el origen no cambie; un tinte nuevo lo rehace.
+        assert!(c.get_toolbar(key) == toolbar);
+        c.set_tint(false, (200, 210, 220));
+        let retinted = c.get_toolbar(key).to_rgba8().unwrap();
+        let p = retinted.as_slice().iter().find(|p| p.a > 0).unwrap();
+        assert_eq!((p.r, p.g, p.b), (200, 210, 220));
+        // Un set tintable devuelve exactamente lo de `get` (ya teñido).
+        let mut l = cache();
+        l.set_tint(true, (1, 2, 3));
+        assert!(l.get_toolbar(key) == l.get(key));
+    }
+
+    #[test]
+    fn un_solo_tono_conserva_el_detalle_en_la_opacidad() {
+        let px = |r, g, b, a| slint::Rgba8Pixel::new(r, g, b, a);
+        let image = |pixels: &[slint::Rgba8Pixel]| {
+            let mut buffer = SharedPixelBuffer::<slint::Rgba8Pixel>::new(3, 1);
+            buffer.make_mut_slice().copy_from_slice(pixels);
+            Image::from_rgba8(buffer)
+        };
+        // Multicolor: lo oscuro opaco, lo claro tenue, lo transparente sigue transparente.
+        let mono = tint_image(
+            &image(&[px(0, 0, 0, 255), px(255, 255, 255, 255), px(9, 9, 9, 0)]),
+            (1, 2, 3),
+        )
+        .to_rgba8()
+        .unwrap();
+        let alphas: Vec<u8> = mono.as_slice().iter().map(|p| p.a).collect();
+        assert_eq!(alphas, vec![255, 77, 0]);
+        assert!(mono.as_slice().iter().all(|p| (p.r, p.g, p.b) == (1, 2, 3)));
+        // Un solo color: silueta intacta.
+        let flat = tint_image(
+            &image(&[px(200, 40, 40, 255), px(200, 40, 40, 128), px(0, 0, 0, 0)]),
+            (1, 2, 3),
+        )
+        .to_rgba8()
+        .unwrap();
+        let alphas: Vec<u8> = flat.as_slice().iter().map(|p| p.a).collect();
+        assert_eq!(alphas, vec![255, 128, 0]);
     }
 
     #[test]

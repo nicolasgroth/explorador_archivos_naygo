@@ -414,9 +414,12 @@ export component ConfigWindow inherits Window {
     ];
     // Orden visual del editor. Los índices siguen siendo los índices estables del tema para que
     // los perfiles existentes y el callback `theme-set-token` no cambien de significado.
+    // El 9 (`highlight`, «Fondo de archivos recién añadidos») ya no pinta nada en la ventana
+    // principal (las novedades llevan un ícono con `icon-accent`): se oculta del editor para no
+    // ofrecer un color que no cambia nada. El campo sigue en los temas (compatibilidad).
     property <[int]> token-order: [
         1, 14, 10, 12, 13, // superficies y paneles
-        2, 3, 11, 9,       // filas y tablas, incluidas novedades
+        2, 3, 11,          // filas y tablas
         4, 5, 15,          // texto y énfasis de íconos
         0, 6, 7,           // interacción y foco
         8,                 // alertas
@@ -656,7 +659,7 @@ export component ConfigWindow inherits Window {
                                     tip: Tr.cfg-tip-window-title;
                                     ThemeCombo {
                                         width: root.ctl-w;
-                                        model: [Tr.cfg-title-app, Tr.cfg-title-app-path, Tr.cfg-title-path];
+                                        model: [Tr.cfg-title-app, Tr.cfg-title-app-path, Tr.cfg-title-path, Tr.cfg-title-folder-app];
                                         current-index: root.vm.window-title-mode;
                                         selected => { root.set-window-title-mode(self.current-index); }
                                     }

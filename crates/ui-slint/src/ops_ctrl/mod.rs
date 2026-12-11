@@ -24,8 +24,10 @@ mod archive;
 mod batch_delete;
 mod clipboard_io;
 mod delivery;
+mod finished;
 mod resume;
 
+pub(crate) use clipboard_io::ClipboardNotice;
 use clipboard_io::{ClipboardIo, ClipboardIoHandle, ClipboardWriteKind, PendingClipboardWrite};
 
 /// Para qué se pide un nombre en el modal `NameInput`. (El rename pasó a ser inline en 6D;
@@ -204,6 +206,9 @@ pub struct ActiveOp {
     /// que su guard RAII limpie los temporales en un worker; durante planificación/cola/conflicto
     /// mantienen los orígenes disponibles.
     pub staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
+    /// Últimos archivos terminados de esta op (se derivan de los cambios de `current` en cada
+    /// `OpProgress`; ver `finished.rs`). Es por op: una operación nueva arranca vacía.
+    pub finished: finished::FinishedFiles,
 }
 
 /// Mapa origen → bytes de un plan (solo archivos; las carpetas no muestran tamaño). Excluye los
@@ -278,6 +283,8 @@ pub struct OpsCtrl {
     clipboard_io: Option<ClipboardIo>,
     pending_clipboard_writes: VecDeque<PendingClipboardWrite>,
     pending_clipboard_errors: VecDeque<String>,
+    /// Avisos de escrituras de texto que el SO ya confirmó (el «copiado» sale solo si es cierto).
+    clipboard_notices: VecDeque<ClipboardNotice>,
     /// Notificaciones terminales, no snapshots del historial: se consumen una sola vez.
     completed_changes: Vec<(OpRequest, bool, Option<PathBuf>)>,
     /// `false` en modo multi-instancia de depuración: los journals del directorio de
@@ -352,6 +359,7 @@ impl OpsCtrl {
             clipboard_io: None,
             pending_clipboard_writes: VecDeque::new(),
             pending_clipboard_errors: VecDeque::new(),
+            clipboard_notices: VecDeque::new(),
             completed_changes: Vec::new(),
             journal_resume_enabled: true,
         }
@@ -511,11 +519,27 @@ impl OpsCtrl {
 
     /// Recibe el resultado de un worker sin duplicar un CSV grande en el hilo de UI.
     pub(crate) fn write_clipboard_owned(&mut self, text: String) -> bool {
+        self.enqueue_clipboard_text(text, None)
+    }
+
+    /// Como `write_clipboard_text`, pero `notice` se publica (ver `take_clipboard_notice`) solo
+    /// cuando el worker confirma la escritura. Si falla, encolar o escribir, el error sigue el
+    /// camino de siempre (`take_clipboard_error` → toast de error) y el aviso no sale nunca.
+    pub(crate) fn write_clipboard_text_with_notice(
+        &mut self,
+        text: &str,
+        notice: ClipboardNotice,
+    ) -> bool {
+        self.enqueue_clipboard_text(text.to_string(), Some(notice))
+    }
+
+    fn enqueue_clipboard_text(&mut self, text: String, notice: Option<ClipboardNotice>) -> bool {
         match self
             .clipboard_io_handle()
             .and_then(|io| io.write_text(text))
         {
-            Ok(pending) => {
+            Ok(mut pending) => {
+                pending.notice = notice;
                 self.pending_clipboard_writes.push_back(pending);
                 true
             }
@@ -544,6 +568,9 @@ impl OpsCtrl {
             match front.receiver.try_recv() {
                 Ok(Ok(())) => {
                     let completed = self.pending_clipboard_writes.pop_front().unwrap();
+                    if let Some(notice) = completed.notice {
+                        self.clipboard_notices.push_back(notice);
+                    }
                     if let ClipboardWriteKind::Files { paths, cut } = completed.kind {
                         self.remember_clipboard(&paths, cut);
                         if cut {
@@ -569,6 +596,11 @@ impl OpsCtrl {
 
     pub fn take_clipboard_error(&mut self) -> Option<String> {
         self.pending_clipboard_errors.pop_front()
+    }
+
+    /// Siguiente aviso de una escritura de texto confirmada por el SO (lo muestra el tick).
+    pub(crate) fn take_clipboard_notice(&mut self) -> Option<ClipboardNotice> {
+        self.clipboard_notices.pop_front()
     }
 
     pub(crate) fn report_clipboard_error(&mut self, error: String) {
@@ -777,6 +809,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
+            finished: Default::default(),
         });
     }
 
@@ -824,6 +857,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
+            finished: Default::default(),
         });
     }
 
@@ -870,6 +904,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
+            finished: Default::default(),
         });
     }
 
@@ -948,6 +983,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
+            finished: Default::default(),
         });
     }
 
@@ -1016,6 +1052,48 @@ impl OpsCtrl {
         self.active_ops.iter().any(|o| {
             o.started && (o.rx.is_some() || o.plan_rx.is_some() || o.awaiting_folders.is_some())
         })
+    }
+
+    /// Muestras de las operaciones ACTIVAS para el progreso global (título y barra de tareas).
+    /// Se excluyen las terminadas (historial) y las que esperan turno en la cola. Las que
+    /// recorren el árbol o esperan la decisión de carpetas cuentan como «planificando».
+    fn progress_samples(&self) -> impl Iterator<Item = crate::taskbar_progress::OpSample> + '_ {
+        use crate::taskbar_progress::{OpPhase, OpSample};
+        self.active_ops
+            .iter()
+            .filter(|o| o.summary.is_none() && o.started)
+            .filter_map(|o| {
+                let phase = if o.is_planning() || o.awaiting_folders.is_some() {
+                    OpPhase::Planning
+                } else if o.rx.is_some() {
+                    OpPhase::Transferring
+                } else {
+                    return None;
+                };
+                let p = o.progress.as_ref();
+                Some(OpSample {
+                    phase,
+                    paused: o.token.is_paused(),
+                    bytes_done: p.map_or(0, |p| p.bytes_done),
+                    bytes_total: p.map_or(0, |p| p.bytes_total),
+                    files_done: p.map_or(0, |p| p.files_done as u64),
+                    files_total: p.map_or(0, |p| p.files_total as u64),
+                })
+            })
+    }
+
+    /// Progreso global de las operaciones activas (sin I/O; se recalcula por tick).
+    pub(crate) fn global_progress(&self) -> crate::taskbar_progress::GlobalProgress {
+        crate::taskbar_progress::aggregate(self.progress_samples())
+    }
+
+    /// Ids de las operaciones del historial que terminaron con algún fallo.
+    pub(crate) fn failed_op_ids(&self) -> Vec<u64> {
+        self.active_ops
+            .iter()
+            .filter(|o| o.summary.as_ref().is_some_and(|s| s.count_failed() > 0))
+            .map(|o| o.id)
+            .collect()
     }
 
     /// Drena el canal de planificación (`spawn_plan`) de cada op en fase "Calculando…".
@@ -1154,10 +1232,16 @@ impl OpsCtrl {
             let mut finished: Option<OpSummary> = None;
             let mut last_progress: Option<OpProgress> = None;
             let mut new_conflict: Option<ConflictPrompt> = None;
-            if let Some(rx) = self.active_ops[i].rx.as_ref() {
+            let op = &mut self.active_ops[i];
+            if let Some(rx) = op.rx.as_ref() {
                 while let Ok(msg) = rx.try_recv() {
                     match msg {
-                        OpMsg::Progress(p) => last_progress = Some(p),
+                        OpMsg::Progress(p) => {
+                            // Cada `current` (no solo el último del tick) alimenta la lista de
+                            // terminados: en un tick pueden pasar varios archivos chicos.
+                            op.finished.note_current(&p.current, op.request.as_ref());
+                            last_progress = Some(p);
+                        }
                         OpMsg::Conflict(prompt) => new_conflict = Some(prompt),
                         OpMsg::Done(s) | OpMsg::Cancelled(s) => {
                             finished = Some(s);
@@ -1166,7 +1250,7 @@ impl OpsCtrl {
                         OpMsg::Failed(error) => {
                             // Un fallo fatal debe conservar su detalle en el historial. No se
                             // registra origen para reintento: el estado parcial puede ser incierto.
-                            let dest = self.active_ops[i]
+                            let dest = op
                                 .request
                                 .as_ref()
                                 .and_then(|req| req.dest_dir.clone())
@@ -1999,6 +2083,24 @@ impl OpsCtrl {
                     known_files,
                     known_directories,
                     unknown_entries,
+                    // Solo la tarjeta EN CURSO muestra la carpeta del archivo actual y los
+                    // últimos terminados; en las demás filas quedan vacíos.
+                    current_folder: if kind == 0 {
+                        o.finished.current_folder()
+                    } else {
+                        String::new()
+                    },
+                    recent_finished: if kind == 0 {
+                        o.finished.recent_names()
+                    } else {
+                        Vec::new()
+                    },
+                    file_position_n: file_position_n(
+                        files_done,
+                        o.finished.finished_count(),
+                        files_total,
+                        o.summary.is_some(),
+                    ),
                 }
             })
             .collect();
@@ -2617,6 +2719,32 @@ pub struct OpRowData {
     pub known_files: i32,
     pub known_directories: i32,
     pub unknown_entries: i32,
+    /// Carpeta del archivo en curso, relativa a la raíz de la op ("fotos\2024"); vacía en la raíz
+    /// o fuera de la tarjeta en curso.
+    pub current_folder: String,
+    /// Últimos archivos terminados (más reciente primero, máx. 3) de la op en curso. "Terminados",
+    /// no "copiados": el resultado por archivo se conoce recién en el resumen final.
+    pub recent_finished: Vec<String>,
+    /// N de «Archivo N de M» (ver `file_position_n`); 0 si la op no conoce su total.
+    pub file_position_n: i32,
+}
+
+/// N de «Archivo N de M»: el archivo que se procesa ahora. El `files_done` del motor solo cuenta
+/// los archivos HECHOS (saltados y fallidos no lo mueven), así que se toma el mayor entre él y los
+/// terminados que deriva la UI de los cambios de `current` (cualquier resultado), más uno, sin
+/// pasar del total. Al terminar la op es M. 0 si no hay total.
+pub fn file_position_n(files_done: i32, finished_count: u64, files_total: i32, ended: bool) -> i32 {
+    if files_total <= 0 {
+        return 0;
+    }
+    if ended {
+        return files_total;
+    }
+    let finished = i32::try_from(finished_count).unwrap_or(i32::MAX);
+    files_done
+        .max(finished)
+        .saturating_add(1)
+        .clamp(1, files_total)
 }
 
 /// Convierte el resultado del worker de zip (`ArchiveOpItem` por entrada) en un `OpSummary` para
@@ -2705,6 +2833,49 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+    }
+
+    /// M-7: el aviso «copiado» sale solo cuando el worker confirma la escritura; si el SO la
+    /// rechaza, sale el error (toast de error del tick) y el aviso nunca.
+    #[test]
+    fn aviso_de_copiado_solo_si_la_escritura_tuvo_exito() {
+        let notice = ClipboardNotice {
+            toast: "Copiado".to_string(),
+            status: true,
+        };
+        let wait = |c: &mut OpsCtrl| {
+            for _ in 0..2000 {
+                c.pump_clipboard_writes();
+                if c.pending_clipboard_writes.is_empty() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            panic!("el worker de prueba no respondió");
+        };
+
+        let mut ok = OpsCtrl::new(std::env::temp_dir());
+        ok.clipboard_io = Some(ClipboardIo::fake_text_writer(Ok(())));
+        assert!(ok.write_clipboard_text_with_notice("C:/x", notice.clone()));
+        assert_eq!(
+            ok.take_clipboard_notice(),
+            None,
+            "no antes de la confirmación"
+        );
+        wait(&mut ok);
+        assert_eq!(ok.take_clipboard_notice(), Some(notice.clone()));
+        assert_eq!(ok.take_clipboard_error(), None);
+        // Una escritura sin aviso (menú contextual, CSV) no publica nada.
+        assert!(ok.write_clipboard_text("sin aviso"));
+        wait(&mut ok);
+        assert_eq!(ok.take_clipboard_notice(), None);
+
+        let mut fail = OpsCtrl::new(std::env::temp_dir());
+        fail.clipboard_io = Some(ClipboardIo::fake_text_writer(Err("ocupado".to_string())));
+        assert!(fail.write_clipboard_text_with_notice("C:/x", notice));
+        wait(&mut fail);
+        assert_eq!(fail.take_clipboard_notice(), None, "sin «copiado» falso");
+        assert_eq!(fail.take_clipboard_error().as_deref(), Some("ocupado"));
     }
 
     #[test]
@@ -3620,7 +3791,72 @@ mod tests {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards: Vec::new(),
+            finished: Default::default(),
         }
+    }
+
+    fn with_progress(mut op: ActiveOp, done: u64, total: u64) -> ActiveOp {
+        op.progress = Some(OpProgress {
+            bytes_done: done,
+            bytes_total: total,
+            files_done: 0,
+            files_total: 1,
+            current: PathBuf::from("x"),
+        });
+        op
+    }
+
+    #[test]
+    fn progreso_global_mezcla_en_curso_pausada_planificando_cola_e_historial() {
+        let mut c = OpsCtrl::new(std::env::temp_dir());
+        assert_eq!(
+            c.global_progress(),
+            crate::taskbar_progress::GlobalProgress::default()
+        );
+        // En curso: 10 de 100. Pausada: 70 de 900. Total 80 de 1000 → 8 %.
+        c.active_ops.push(with_progress(fake_active_op(1), 10, 100));
+        let paused = with_progress(fake_active_op(2), 70, 900);
+        paused.token.pause();
+        c.active_ops.push(paused);
+        // Planificando: no aporta bytes.
+        let mut planning = fake_active_op(3);
+        planning.rx = None;
+        let (_plan_tx, plan_rx) = std::sync::mpsc::channel::<PlanMsg>();
+        planning.plan_rx = Some(plan_rx);
+        c.active_ops.push(planning);
+        // En cola (aún no arrancó) e historial terminado: fuera del cálculo.
+        let mut queued = with_progress(fake_active_op(4), 0, 5_000);
+        queued.started = false;
+        c.active_ops.push(queued);
+        let mut finished = with_progress(fake_active_op(5), 0, 5_000);
+        finished.rx = None;
+        finished.summary = Some(OpSummary {
+            items: vec![OpItem {
+                dest: PathBuf::from("dest/a"),
+                src: Some(PathBuf::from("src/a")),
+                outcome: OpOutcome::Failed("acceso denegado".into()),
+            }],
+            ..Default::default()
+        });
+        c.active_ops.push(finished);
+
+        let g = c.global_progress();
+        assert!(g.active);
+        assert_eq!(g.percent, Some(8));
+        assert!(!g.all_paused, "solo una de las activas está pausada");
+        assert_eq!(c.failed_op_ids(), vec![5]);
+
+        // Con todas las activas en pausa (también la que planifica), la pausa es global.
+        for op in &c.active_ops {
+            op.token.pause();
+        }
+        assert!(c.global_progress().all_paused);
+
+        // Solo planificando → indeterminada (sin porcentaje).
+        c.active_ops.retain(|o| o.id == 3);
+        let g = c.global_progress();
+        assert!(g.active);
+        assert_eq!(g.percent, None);
     }
 
     #[test]
@@ -3715,6 +3951,130 @@ mod tests {
         assert!(!controller.pump_type_counts());
         let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
         assert_eq!((row.known_files, row.unknown_entries), (1025, 0));
+    }
+
+    /// Progreso de prueba con el `current` dado (el resto de los contadores da igual aquí).
+    fn progress_at(current: &str) -> OpMsg {
+        OpMsg::Progress(OpProgress {
+            bytes_done: 1,
+            bytes_total: 10,
+            files_done: 0,
+            files_total: 4,
+            current: PathBuf::from(current),
+        })
+    }
+
+    /// Progreso con contadores explícitos (para «Archivo N de M»).
+    fn progress_with(current: &str, files_done: usize, files_total: usize) -> OpMsg {
+        OpMsg::Progress(OpProgress {
+            bytes_done: 0,
+            bytes_total: 10,
+            files_done,
+            files_total,
+            current: PathBuf::from(current),
+        })
+    }
+
+    #[test]
+    fn file_position_advances_with_skips_and_never_exceeds_total() {
+        let mut controller = OpsCtrl::new(std::env::temp_dir());
+        let mut op = fake_active_op(61);
+        let (tx, rx) = std::sync::mpsc::channel();
+        op.rx = Some(rx);
+        op.request = Some(OpRequest {
+            kind: OpKind::Copy,
+            sources: ["a", "b", "c", "d"]
+                .iter()
+                .map(|name| PathBuf::from("src").join(name))
+                .collect(),
+            dest_dir: Some(PathBuf::from("dst")),
+            conflict: ConflictPolicy::Skip,
+        });
+        controller.active_ops.push(op);
+        let position = |controller: &OpsCtrl| {
+            controller.op_rows(naygo_core::format::DateFormat::default())[0].file_position_n
+        };
+        // Todo se salta: el motor deja `files_done` en 0, pero N avanza archivo a archivo.
+        // El vaivén destino/origen del mismo archivo no cuenta dos veces.
+        for (i, name) in ["a", "b", "c", "d"].iter().enumerate() {
+            tx.send(progress_with(&format!("dst/{name}"), 0, 4))
+                .unwrap();
+            tx.send(progress_with(&format!("src/{name}"), 0, 4))
+                .unwrap();
+            controller.pump_ops();
+            assert_eq!(position(&controller), i as i32 + 1, "archivo {name}");
+        }
+        // Volver a archivos ya vistos no lleva N más allá de M.
+        for name in ["a", "b", "c"] {
+            tx.send(progress_with(&format!("dst/{name}"), 0, 4))
+                .unwrap();
+        }
+        controller.pump_ops();
+        assert_eq!(position(&controller), 4);
+        drop(tx);
+    }
+
+    #[test]
+    fn file_position_n_rules() {
+        assert_eq!(file_position_n(0, 0, 0, false), 0, "sin total");
+        assert_eq!(file_position_n(37, 0, 120, false), 38);
+        assert_eq!(file_position_n(0, 37, 120, false), 38, "saltados/fallidos");
+        assert_eq!(
+            file_position_n(120, 500, 120, false),
+            120,
+            "nunca pasa de M"
+        );
+        assert_eq!(file_position_n(3, 3, 120, true), 120, "al terminar es M");
+    }
+
+    #[test]
+    fn running_row_lists_files_finished_when_current_changes() {
+        let mut controller = OpsCtrl::new(std::env::temp_dir());
+        let mut op = fake_active_op(51);
+        let (tx, rx) = std::sync::mpsc::channel();
+        op.rx = Some(rx);
+        op.request = Some(OpRequest {
+            kind: OpKind::Copy,
+            sources: vec![PathBuf::from("src/a.txt"), PathBuf::from("src/fotos")],
+            dest_dir: Some(PathBuf::from("dst")),
+            conflict: ConflictPolicy::Overwrite,
+        });
+        controller.active_ops.push(op);
+        // Varios `current` en un mismo tick: no se pierde ninguno aunque solo el último quede
+        // como progreso. El vaivén destino/origen del mismo archivo no lo da por terminado.
+        for current in ["dst/a.txt", "src/a.txt", "dst/fotos", "dst/fotos/b.jpg"] {
+            tx.send(progress_at(current)).unwrap();
+        }
+        controller.pump_ops();
+        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        assert_eq!(row.kind, 0);
+        assert_eq!(row.recent_finished, vec!["a.txt"]);
+        assert_eq!(row.current_file, "b.jpg");
+        assert_eq!(row.current_folder, "fotos");
+        // Repetir el mismo archivo en el tick siguiente no agrega nada.
+        tx.send(progress_at("src/fotos/b.jpg")).unwrap();
+        tx.send(progress_at("src/fotos/b.jpg")).unwrap();
+        controller.pump_ops();
+        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        assert_eq!(row.recent_finished, vec!["a.txt"]);
+        tx.send(progress_at("dst/fotos/c.jpg")).unwrap();
+        controller.pump_ops();
+        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        assert_eq!(row.recent_finished, vec!["b.jpg", "a.txt"]);
+
+        // Una operación nueva no hereda la lista de la anterior.
+        let mut other = fake_active_op(52);
+        let (other_tx, other_rx) = std::sync::mpsc::channel();
+        other.rx = Some(other_rx);
+        controller.active_ops.push(other);
+        other_tx.send(progress_at("x/primero.bin")).unwrap();
+        controller.pump_ops();
+        let rows = controller.op_rows(naygo_core::format::DateFormat::default());
+        let fresh = rows.iter().find(|row| row.index == 52).unwrap();
+        assert!(fresh.recent_finished.is_empty());
+        assert_eq!(fresh.current_file, "primero.bin");
+        drop(tx);
+        drop(other_tx);
     }
 
     #[test]

@@ -46,6 +46,7 @@ export struct ColumnVm {
     align-right: bool,     // Size se alinea a la derecha
     sort-dir: int,         // orden en esta columna: 0=ninguno 1=asc (▲) 2=desc (▼) (F2)
     has-filter: bool,      // hay un filtro activo en esta columna → embudo (F2)
+    x: length,             // desplazamiento de la columna dentro de la fila (suma de anchos previos)
 }
 
 // Una entrada del menú "Columnas…" (6C): TODAS las columnas con su estado de visibilidad.
@@ -156,6 +157,24 @@ export struct FavTreeRow {
 export struct PathSeg {
     label: string,
     path: string,
+}
+
+// Un segmento del breadcrumb de la barra de ruta del panel. `root` marca las fichas de raíz
+// («C:», o «servidor» y «recurso» en rutas de red), que se ven siempre. `width` lo escribe la
+// propia ficha al medirse (0 = aún sin medir) y lo lee Rust para decidir cuántas carpetas finales
+// caben (`BreadcrumbFit`).
+export struct CrumbSeg {
+    label: string,
+    path: string,
+    root: bool,
+    width: length,
+}
+
+// Qué mostrar del breadcrumb tras la raíz (lo calcula `naygo_core::path_segments::visible_tail`):
+// cuántas carpetas finales y si va la ficha «…» en lugar de las ocultas del medio.
+export struct CrumbFitVm {
+    tail: int,
+    ellipsis: bool,
 }
 
 // --- Operaciones de archivo (Fase 3) ---
@@ -377,6 +396,14 @@ export struct OpRowVm {
     known-files: int,
     known-directories: int,
     unknown-entries: int,
+    // Solo en la tarjeta EN CURSO (vacíos en las demás filas):
+    file-position: string,  // «Archivo N de M» ya traducido y formateado; vacío si no hay total
+    current-folder: string, // carpeta del archivo actual relativa a la raíz de la op ("fotos4")
+    // Últimos archivos terminados (más reciente primero). "Terminados", no "copiados": el
+    // resultado por archivo se conoce recién en el resumen final.
+    finished-1: string,
+    finished-2: string,
+    finished-3: string,
 }
 
 // Una fila del popup "Archivos de la operación": ruta relativa + tamaño + estado (PUNTO 3).
@@ -598,7 +625,7 @@ export struct SettingsVm {
     icon-only: bool,
     show-parent: bool,
     ops-mode: int,            // 0=cola 1=paralelo
-    window-title-mode: int,   // 0=solo app 1=app+ruta del panel 2=solo ruta
+    window-title-mode: int,   // 0=solo app 1=app+ruta del panel 2=solo ruta 3=carpeta+app
     confirm-trash: bool,
     confirm-drop-between-panes: bool,
     confirm-external-drops: bool,
@@ -718,6 +745,9 @@ export struct PaneVm {
     // Fila que debe quedar en el borde superior al volver por historial (-1 = sin restauración).
     // Se calcula por la ruta del ancla guardada, por lo que tolera reordenamientos del listado.
     restore-scroll-row: int,
+    // Files: clave del conjunto fresco + cantidad de filas. Al cambiar, el FilePanel cierra el
+    // tooltip del ícono de «nuevo» (la fila bajo el puntero puede ya no llevarlo).
+    new-tip-key: int,
     columns: [ColumnVm],      // Files: columnas visibles (orden/ancho/alineación)
     col-menu: [ColumnToggleVm],// Files: TODAS las columnas para el menú "Columnas…"
     is-favorite: bool,        // Files: la carpeta actual está en favoritos (★ de la path-bar)
@@ -747,7 +777,7 @@ export struct PaneVm {
     filter-label: string,
     // El filtro visual dejó fuera de la vista las no-coincidencias.
     filter-hiding: bool,
-    segments: [PathSeg],      // Files: breadcrumbs de la barra de ruta
+    segments: [CrumbSeg],     // Files: breadcrumbs de la barra de ruta
     tree-rows: [TreeRow],     // Tree
     favs: [NavRow],           // Favorites (sección favoritos — sin usar; reemplazado por fav-tree)
     recents: [NavRow],        // Historial global de carpetas recientes

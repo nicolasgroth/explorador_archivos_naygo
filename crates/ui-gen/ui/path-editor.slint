@@ -34,8 +34,8 @@ export component PathEditor inherits Rectangle {
     min-width: 0px;
     preferred-width: 0px;
     horizontal-stretch: 1;
-    border-width: root.error != "" ? 1px : 0px;
-    border-color: Theme.error;
+    border-width: 1px;
+    border-color: root.error != "" ? Theme.error : Theme.control-border;
     accessible-role: groupbox;
     accessible-description: root.error;
     Timer {

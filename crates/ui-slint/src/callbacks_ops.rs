@@ -109,7 +109,29 @@ pub(crate) fn wire_ops(ui: &AppWindow, ctx: &WireCtx) {
     {
         let ctrl = ctrl.clone();
         ui.on_preview_copy_text(move |text| {
-            ctrl.borrow_mut().copy_preview_text(text.as_str());
+            ctrl.borrow_mut().copy_preview_text(text.as_str(), None);
+        });
+    }
+    // Propiedades (V6): copiar un valor. El toast «Copiado al portapapeles» sale solo cuando el
+    // SO confirma la escritura (lo publica el tick); si falla, sale el toast de error.
+    {
+        let ctrl = ctrl.clone();
+        let ui_weak = ui.as_weak();
+        let start_timer = start_timer.clone();
+        ui.on_inspector_copy_text(move |text| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let notice = ops_ctrl::ClipboardNotice {
+                toast: ui.global::<Tr>().get_copied_clipboard().to_string(),
+                status: false,
+            };
+            if ctrl
+                .borrow_mut()
+                .copy_preview_text(text.as_str(), Some(notice))
+            {
+                start_timer();
+            }
         });
     }
     {

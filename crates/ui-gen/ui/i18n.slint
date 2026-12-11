@@ -108,7 +108,10 @@ export global Tr {
     // Tooltips de los íconos de la barra de ruta + aviso de copiado.
     in property <string> pathbar-fav-tip: "Anclar/quitar esta carpeta de favoritos";
     in property <string> pathbar-copy-tip: "Copiar la ruta al portapapeles";
-    in property <string> pathbar-copied: "Ruta copiada";
+    in property <string> pathbar-copied: "Ruta copiada al portapapeles";
+    in property <string> copied-clipboard: "Copiado al portapapeles";
+    in property <string> pathbar-ancestors-tip: "Ver las carpetas de la ruta";
+    in property <string> pathbar-more-tip: "Más acciones";
     // Expulsión segura de unidades extraíbles (USB).
     in property <string> drive-eject-tip: "Expulsar de forma segura";
     in property <string> drive-eject: "Expulsar";
@@ -244,9 +247,14 @@ export global Tr {
     in property <string> ops-cancel: "Cancelar";
     in property <string> ops-copied: "Copiado";
     in property <string> ops-speed: "Velocidad";
-    in property <string> ops-peak: "pico";
+    in property <string> ops-peak: "Pico";
     in property <string> ops-elapsed: "Transcurrido";
     in property <string> ops-remaining: "Restante";
+    // Tarjeta en curso compacta (V8): rótulo de la lista corta de terminados y tooltips del
+    // encabezado plegable del historial. «Archivo N de M» se formatea en Rust (ops.file_position).
+    in property <string> ops-finished-recent: "Terminados";
+    in property <string> ops-history-fold: "Plegar historial";
+    in property <string> ops-history-unfold: "Desplegar historial";
     in property <string> ops-waiting: "en espera";
     in property <string> ops-calculating: "Calculando…";
     // Verbos de operación en gerundio (cabecera de las tarjetas del panel de operaciones).
@@ -549,7 +557,8 @@ export global Tr {
 
     // Otros.
     in property <string> fav-pin: "Anclar";
-    in property <string> drag-move: "mover";
+    in property <string> pane-drag-tip: "Arrastra para mover el panel";
+    in property <string> pane-close-tip: "Cerrar panel (clic derecho en el encabezado también lo cierra)";
     in property <string> drop-as-tab: "pestaña";
 
     // Ventana de configuración.
@@ -678,6 +687,7 @@ export global Tr {
     in property <string> cfg-title-app: "Solo Naygo";
     in property <string> cfg-title-app-path: "Naygo + ruta del panel";
     in property <string> cfg-title-path: "Solo la ruta";
+    in property <string> cfg-title-folder-app: "Carpeta del panel + Naygo";
     in property <string> cfg-confirm-trash: "Confirmar envío a papelera";
     in property <string> cfg-confirm-drop: "Preguntar al arrastrar entre paneles";
     in property <string> cfg-confirm-external-drop: "Preguntar al arrastrar desde otras aplicaciones";
@@ -803,7 +813,7 @@ export global Tr {
     in property <string> cfg-tip-default-table: "Usa las columnas del panel activo como predeterminadas para los paneles nuevos.";
     // Operaciones (cat 1).
     in property <string> cfg-tip-ops-mode: "En cola ejecuta una operación a la vez; En paralelo permite varias simultáneas.";
-    in property <string> cfg-tip-window-title: "Qué muestra la barra de título: solo la app, la app con la ruta del panel activo, o solo la ruta.";
+    in property <string> cfg-tip-window-title: "Qué muestra la barra de título: solo la app, la app con la ruta del panel activo, solo la ruta, o la carpeta del panel activo con la app. Con operaciones en curso, delante va el porcentaje total";
     in property <string> cfg-tip-confirm-trash: "Pide confirmación antes de enviar archivos a la papelera.";
     in property <string> cfg-tip-confirm-drop: "Pregunta qué hacer (copiar/mover) al arrastrar archivos entre paneles.";
     in property <string> cfg-tip-confirm-external-drop: "Pregunta antes de aceptar archivos o carpetas arrastrados desde Explorer, 7-Zip u otra aplicación. Los conflictos siguen mostrando su propio diálogo.";

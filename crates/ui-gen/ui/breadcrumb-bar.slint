@@ -1,13 +1,41 @@
-// Naygo — ruta acotada con acceso a todos los ancestros, sin I/O ni medidas de disco.
+// Naygo — breadcrumb del panel: raíz y carpeta actual siempre visibles, el medio se colapsa en «…».
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 import { Button, ListView } from "std-widgets.slint";
-import { PathSeg } from "types.slint";
+import { CrumbSeg, CrumbFitVm } from "types.slint";
 import { Theme } from "theme.slint";
 import { Tr } from "i18n.slint";
 
+// Cuántas carpetas finales caben, y si va «…», lo decide Rust
+// (`naygo_core::path_segments::visible_tail`) con los anchos que cada ficha mide y guarda en su
+// fila. En Slint no se puede: no hay forma de sumar los anchos de las instancias de un `for`, y
+// ocultar una ficha según su posición en el layout es un bucle de bindings (la posición depende de
+// lo que se oculta). Rust lee las filas con seguimiento de cambios, así que el resultado se
+// recalcula al medir y al cambiar el ancho. Sin respaldo registrado devuelve {0, false}: se ve la
+// raíz y la carpeta actual.
+export global BreadcrumbFit {
+    pure callback visible-tail(/* fichas */ [CrumbSeg], /* ancho disponible */ length,
+        /* separador */ length, /* ficha «…» */ length,
+        /* ancho mínimo de la raíz */ length) -> CrumbFitVm;
+}
+
+// Disco: caja baja con la tapa en trapecio (mismo dibujo que la propuesta visual).
+component DriveIcon inherits Rectangle {
+    in property <color> tint: Theme.text-dim;
+    Path {
+        width: 100%;
+        height: 100%;
+        stroke: root.tint;
+        stroke-width: 1.3px;
+        fill: transparent;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M3 13h18v7H3z M5 13l2-8h10l2 8 M7 16.5h2";
+    }
+}
+
 export component BreadcrumbBar inherits Rectangle {
-    in property <[PathSeg]> segments;
+    in property <[CrumbSeg]> segments;
     in property <length> available-height;
     callback navigate(string);
     callback context(string, length, length);
@@ -17,59 +45,262 @@ export component BreadcrumbBar inherits Rectangle {
     preferred-width: 0px;
     horizontal-stretch: 1;
     clip: true;
-        Button {
-            x: 0px; y: 0px; width: 28px; height: root.height;
-            text: "…";
-            clicked => { ancestors.show(); }
-        }
-        // Anchos naturales: el espacio sobrante queda al final, no entre los nombres.
-        // Si no cabe la ruta, conservar visible su extremo actual; … ofrece todos los ancestros.
-        viewport := Rectangle {
-            x: 30px; width: max(0px, root.width - 30px); height: root.height; clip: true;
-            trail := HorizontalLayout {
-                x: min(0px, viewport.width - self.width);
-                width: self.preferred-width; height: root.height;
-                spacing: 0px; alignment: start;
-        for seg in root.segments: Rectangle {
-            height: root.height;
-            width: min(label.preferred-width + 8px, viewport.width);
-            horizontal-stretch: 0;
-            clip: true;
-            background: touch.has-hover ? Theme.hover-bg : transparent;
-            label := Text {
-                x: 4px; width: max(0px, parent.width - 8px);
-                text: "› " + seg.label;
-                color: Theme.text; vertical-alignment: center; overflow: elide;
-            }
-            touch := TouchArea {
-                clicked => { root.navigate(seg.path); }
-                pointer-event(ev) => {
-                    if ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right {
-                        root.context(seg.path, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+
+    // Medidas fijas: separador «›», ficha «…», relleno de ficha e ícono de disco.
+    property <length> sep-w: 12px;
+    property <length> dots-w: 20px;
+    property <length> pad: 6px;
+    property <length> icon-w: 13px;
+    property <length> icon-gap: 5px;
+    property <length> chip-h: 22px;
+    property <int> count: root.segments.length;
+    // Ruta de red: «servidor» y «recurso» son dos fichas de raíz.
+    property <bool> unc: root.count > 1 && root.segments[0].root && root.segments[1].root;
+    // Qué cabe tras la raíz: prioridad raíz > carpeta actual > «…» > demás carpetas finales.
+    // `root-min`: hasta dónde puede ceder la raíz (servidor recortado, sin recurso) antes de que se
+    // pierda «…»; con holgura (`roomy`) la raíz no cede y vale su ancho natural.
+    property <CrumbFitVm> fit: BreadcrumbFit.visible-tail(root.segments, root.width, root.sep-w, root.dots-w,
+        root.roomy ? root.root-natural : root.floor0);
+    // Primera carpeta final visible. Las fichas de raíz se ven siempre; la actual también.
+    property <int> first-visible: root.count - max(1, root.fit.tail);
+
+    // --- Raíz y carpeta actual cuando ni las dos solas caben («apretado») ---
+    // Anchos naturales medidos (los escribe cada ficha en su fila; 0 = aún sin medir).
+    property <length> nat0: root.count > 0 && root.segments[0].root ? root.segments[0].width : 0px;
+    property <length> nat1: root.unc ? root.segments[1].width : 0px;
+    property <length> root-natural: root.nat0 + (root.unc ? root.sep-w + root.nat1 : 0px);
+    property <bool> has-current: root.count > 0 && !root.segments[root.count - 1].root;
+    property <length> cur-nat: root.has-current ? root.segments[root.count - 1].width : 0px;
+    property <bool> squeeze: root.nat0 > 0px && root.fit.tail <= 1
+        && root.root-natural + (root.has-current ? root.sep-w + root.cur-nat : 0px) > root.width + 0.5px;
+    // Lo mínimo de una ficha recortada: ícono (si lo lleva), dos caracteres y «…».
+    floor-probe := Text { x: 0px; y: 0px; visible: false; text: "00…"; }
+    property <length> floor0: min(root.nat0, 2 * root.pad + root.icon-w + root.icon-gap + floor-probe.preferred-width);
+    property <length> floor1: min(root.nat1, 2 * root.pad + floor-probe.preferred-width);
+    property <length> root-floor: root.floor0 + (root.unc ? root.sep-w + root.floor1 : 0px);
+    property <length> cur-floor: min(root.cur-nat, 2 * root.pad + floor-probe.preferred-width);
+    // Mínimo garantizado de la carpeta actual frente a la raíz.
+    property <length> cur-target: min(root.cur-nat, max(56px, root.width * 0.4));
+    // ¿Caben la raíz en su mínimo y la actual en el suyo? Si no (p. ej. una ruta de red en un
+    // panel de 280 px), último recurso: el recurso de red se pliega del todo (con su «›»), la
+    // actual baja a lo que deje el servidor en su mínimo y el servidor no baja de su ícono.
+    property <bool> roomy: !root.has-current || root.width - root.sep-w - root.root-floor >= root.cur-floor;
+    // Con «…» en modo apretado (servidor recortado › … › actual) la ficha actual cede su sitio
+    // al «…» y a sus dos separadores.
+    property <length> dots-lead: !root.roomy && root.fit.ellipsis ? root.dots-w + root.sep-w : 0px;
+    // Apretado: el servidor baja a su mínimo y la actual toma lo que sobra hasta su ancho natural;
+    // lo que aún sobre vuelve al servidor (ver `s0`).
+    property <length> cur-w: !root.has-current ? 0px
+        : (root.roomy
+            ? min(root.cur-nat, max(root.width - root.sep-w - root.root-natural,
+                min(root.cur-target, max(root.cur-floor, root.width - root.sep-w - root.root-floor))))
+            : min(root.cur-nat, max(0px, root.width - root.sep-w - root.dots-lead - root.floor0)));
+    // La raíz se queda con el resto: primero se recorta el servidor (o la unidad) hasta su mínimo
+    // y después el recurso; el «›» entre ambos se conserva.
+    property <length> root-budget: root.width - (root.has-current ? root.sep-w + root.dots-lead + root.cur-w : 0px);
+    property <length> s0-step: max(root.floor0,
+        min(root.nat0, root.root-budget - (root.unc ? root.sep-w + root.nat1 : 0px)));
+    property <length> s0: root.roomy ? root.s0-step
+        : min(root.nat0, max(2 * root.pad + root.icon-w, root.root-budget));
+    property <length> share-w: root.unc && root.roomy
+        ? min(root.nat1, max(0px, root.root-budget - root.sep-w - root.s0-step)) : 0px;
+
+    // Clic en la zona vacía a la derecha del último segmento: editar la ruta (como ✎ y Ctrl+L).
+    // Va ANTES que las fichas: así sus TouchArea quedan encima y conservan sus clics.
+    edit-touch := TouchArea {
+        x: min(root.width, crumbs.preferred-width);
+        width: max(0px, root.width - self.x);
+        mouse-cursor: text;
+        clicked => { root.edit(); }
+    }
+
+    // Con `x`/`y` explícitos el layout interno NO aporta su tamaño mínimo a la barra: el ancho de
+    // la barra lo pone el padre y de él depende qué se oculta (sin bucle de bindings).
+    crumbs := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 0px;
+            for seg[i] in root.segments: crumb := Rectangle {
+                property <bool> is-current: i == root.count - 1;
+                property <bool> shown: seg.root || i >= root.first-visible;
+                // Servidor y recurso forman una sola ficha de raíz.
+                property <bool> joins-prev: seg.root && i > 0 && root.segments[i - 1].root;
+                property <bool> joins-next: seg.root && i + 1 < root.count && root.segments[i + 1].root
+                    && !(root.squeeze && root.share-w <= 0px);
+                // «…» va delante de la primera carpeta visible si hay carpetas ocultas antes y cabe
+                // (si no, se omite antes que recortar la carpeta actual).
+                property <bool> dots: root.fit.ellipsis && !seg.root && i == root.first-visible
+                    && i > 0 && !root.segments[i - 1].root;
+                property <bool> with-icon: seg.root && i == 0;
+                property <length> lead: (i > 0 ? root.sep-w : 0px) + (self.dots ? root.dots-w + root.sep-w : 0px);
+                property <length> text-x: root.pad + (self.with-icon ? root.icon-w + root.icon-gap : 0px);
+                property <length> natural: self.text-x + label.preferred-width + root.pad;
+                // Ancho de la ficha. Apretado: el reparto de arriba (raíz y actual recortadas con
+                // elipsis al final; el resto oculto). Si no, su ancho natural; la actual (stretch 1)
+                // puede encogerse con elipsis mientras se mide, sin quitarle sitio a la raíz.
+                property <length> squeezed-w: i == 0 && seg.root ? root.s0
+                    : (seg.root ? (root.share-w > 0px ? root.sep-w + root.share-w : 0px)
+                        : (self.is-current ? self.lead + root.cur-w : 0px));
+                property <length> min-w: root.squeeze ? self.squeezed-w
+                    : (self.is-current && !seg.root
+                        ? self.lead + min(self.natural, max(0px, root.width - root.root-natural - self.lead))
+                        : self.lead + self.natural);
+                property <length> pref-w: root.squeeze ? self.squeezed-w : self.lead + self.natural;
+                visible: self.shown;
+                clip: true;
+                min-width: self.shown ? self.min-w : 0px;
+                preferred-width: self.shown ? self.pref-w : 0px;
+                max-width: self.shown ? self.pref-w : 0px;
+                horizontal-stretch: self.is-current ? 1 : 0;
+
+                // Guarda el ancho natural en la fila para que Rust decida qué cabe. Diferido con
+                // un timer de 0 ms: escribir el modelo durante el layout se perdería.
+                Timer {
+                    interval: 0ms;
+                    running: abs(seg.width - crumb.natural) > 0.5px;
+                    triggered => { seg.width = crumb.natural; }
+                }
+
+                // Fondo de ficha para la raíz (servidor y recurso unidos, sin borde entre ambos).
+                if seg.root: Rectangle {
+                    x: crumb.joins-prev ? 0px : crumb.lead;
+                    width: max(0px, parent.width - self.x);
+                    height: root.chip-h;
+                    y: (parent.height - self.height) / 2;
+                    background: Theme.surface-raised;
+                    // Sin borde en la raíz UNC (servidor+recurso unidos): evita una costura.
+                    border-width: crumb.joins-prev || crumb.joins-next ? 0px : 1px;
+                    border-color: Theme.control-border;
+                    border-top-left-radius: crumb.joins-prev ? 0px : Theme.radius-sm;
+                    border-bottom-left-radius: crumb.joins-prev ? 0px : Theme.radius-sm;
+                    border-top-right-radius: crumb.joins-next ? 0px : Theme.radius-sm;
+                    border-bottom-right-radius: crumb.joins-next ? 0px : Theme.radius-sm;
+                }
+                // Separador «›» de ancho fijo entre fichas; nunca antes de la primera.
+                if i > 0: Text {
+                    x: 0px;
+                    width: root.sep-w;
+                    height: parent.height;
+                    text: "›";
+                    color: Theme.text-dim;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if crumb.dots: Rectangle {
+                    x: root.sep-w;
+                    width: root.dots-w;
+                    height: root.chip-h;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: Theme.radius-sm;
+                    background: dots-touch.has-hover ? Theme.hover-bg : Theme.surface-raised;
+                    border-width: 1px;
+                    border-color: Theme.control-border;
+                    accessible-role: button;
+                    accessible-label: Tr.pathbar-ancestors-tip;
+                    accessible-action-default => { ancestors.show(); }
+                    Text {
+                        text: "…";
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    dots-touch := TouchArea {
+                        clicked => { ancestors.show(); }
+                        changed has-hover => {
+                            root.hover-tip(self.has-hover ? Tr.pathbar-ancestors-tip : "",
+                                self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height);
+                        }
                     }
                 }
-                changed has-hover => { root.hover-tip(self.has-hover ? seg.path : "", self.absolute-position.x, self.absolute-position.y + self.height); }
-            }
-        }
-            }
-        }
-    ancestors := PopupWindow {
-        x: 0; y: root.height;
-        width: max(180px, root.width);
-        height: min(max(64px, root.available-height - 60px), min(320px, (root.segments.length + 1) * 32px));
-        close-policy: close-on-click-outside;
-        Rectangle {
-            background: Theme.panel-bg; border-width: 1px; border-color: Theme.border;
-            VerticalLayout {
-            spacing: 0px;
-            Button { text: Tr.edit-path; height: 32px; clicked => { ancestors.close(); root.edit(); } }
-            ListView {
-                min-height: 0px;
-                for seg in root.segments: Button {
-                    height: 32px; text: seg.path;
-                    clicked => { ancestors.close(); root.navigate(seg.path); }
+                if crumb.dots: Text {
+                    x: root.sep-w + root.dots-w;
+                    width: root.sep-w;
+                    height: parent.height;
+                    text: "›";
+                    color: Theme.text-dim;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                // La ficha: ícono de disco (raíz), nombre y su TouchArea.
+                Rectangle {
+                    x: crumb.lead;
+                    width: max(0px, parent.width - self.x);
+                    height: root.chip-h;
+                    y: (parent.height - self.height) / 2;
+                    clip: true;
+                    border-radius: Theme.radius-sm;
+                    background: seg-touch.has-hover ? Theme.hover-bg : transparent;
+                    accessible-role: button;
+                    accessible-label: seg.path;
+                    accessible-action-default => { root.navigate(seg.path); }
+                    if crumb.with-icon: DriveIcon {
+                        x: root.pad;
+                        width: root.icon-w;
+                        height: root.icon-w;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    label := Text {
+                        x: crumb.text-x;
+                        width: max(0px, parent.width - self.x - root.pad);
+                        height: parent.height;
+                        text: seg.label;
+                        color: Theme.text;
+                        font-weight: crumb.is-current ? 600 : 400;
+                        vertical-alignment: center;
+                        // Elipsis al final por glifo: nunca se corta una letra por la mitad.
+                        overflow: elide;
+                    }
+                    seg-touch := TouchArea {
+                        clicked => { root.navigate(seg.path); }
+                        pointer-event(ev) => {
+                            if ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right {
+                                root.context(seg.path, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                        changed has-hover => {
+                            root.hover-tip(self.has-hover ? seg.path : "", self.absolute-position.x, self.absolute-position.y + self.height);
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    // Menú de carpetas superiores. En una ruta de red se omite la fila del servidor: lleva a la
+    // misma carpeta que la del recurso.
+    property <int> popup-skip: root.unc ? 1 : 0;
+    property <int> popup-rows: max(0, root.count - root.popup-skip);
+    ancestors := PopupWindow {
+        x: 0;
+        y: root.height;
+        width: max(180px, root.width);
+        height: min(max(64px, root.available-height - 60px), min(320px, (root.popup-rows + 1) * 32px));
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.panel-bg;
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                spacing: 0px;
+                Button {
+                    text: Tr.edit-path;
+                    height: 32px;
+                    clicked => { ancestors.close(); root.edit(); }
+                }
+                ListView {
+                    min-height: 0px;
+                    // Alto fijo por fila: el ListView virtualiza con el alto de las filas.
+                    for n in root.popup-rows: Button {
+                        property <string> target: root.segments[n + root.popup-skip].path;
+                        height: 32px;
+                        text: self.target;
+                        clicked => { ancestors.close(); root.navigate(self.target); }
+                    }
+                }
             }
         }
     }

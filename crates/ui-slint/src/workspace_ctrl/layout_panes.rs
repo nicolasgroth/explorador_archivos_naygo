@@ -255,22 +255,21 @@ impl WorkspaceCtrl {
         self.ws.linked_files(id).is_some()
     }
 
-    /// Título de la ventana principal según `Settings.window_title_mode`: solo la app,
-    /// la app con la ruta del panel activo, o solo la ruta. Sin panel Files activo
-    /// (p. ej. solo árbol/ayuda), cae a "Naygo" para no quedar vacío.
+    /// Título de la ventana principal según `Settings.window_title_mode`: carpeta del panel
+    /// activo + app, solo la app, la app con la ruta, o solo la ruta. Sin panel Files activo
+    /// (p. ej. solo árbol/ayuda), cae a "Naygo" para no quedar vacío. Con operaciones en curso
+    /// lleva delante el porcentaje global («8 % · Documentos — Naygo»). Sin I/O: se recalcula en
+    /// cada sync y la UI solo lo escribe si cambió.
     pub fn window_title(&self) -> String {
         let path = self
             .ws
             .active_files()
             .map(|f| f.current_dir.display().to_string());
-        match self.config.settings.window_title_mode {
-            naygo_core::WindowTitleMode::AppOnly => "Naygo".to_string(),
-            naygo_core::WindowTitleMode::AppAndPath => match path {
-                Some(p) => format!("Naygo — {p}"),
-                None => "Naygo".to_string(),
-            },
-            naygo_core::WindowTitleMode::PathOnly => path.unwrap_or_else(|| "Naygo".to_string()),
-        }
+        naygo_core::window_title::compose(
+            self.config.settings.window_title_mode,
+            path.as_deref(),
+            self.ops.global_progress().percent,
+        )
     }
 
     /// Texto de la barra de estado: carpeta activa + recuento de ítems y de selección.
