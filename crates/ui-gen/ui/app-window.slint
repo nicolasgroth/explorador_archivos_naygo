@@ -991,6 +991,14 @@ export component AppWindow inherits Window {
         running: false;
         triggered => { root.toast-text = ""; self.running = false; }
     }
+    // Guarda de un disparo tras cerrar una pestaña con su «x»: solo corre esos 400 ms.
+    tab-close-guard := Timer {
+        interval: 400ms;
+        running: false;
+        triggered => { self.running = false; }
+    }
+    // Panel cuya barra de pestañas (recién recreada) debe tomar el foco de teclado; -1 = ninguno.
+    property <int> tab-focus-pane: -1;
     // Área de contenido que Rust usa para repartir los paneles (sin padding global aquí:
     // el contenido empieza en 0,0 dentro de `content`).
     out property <length> content-w: content.width;
@@ -1372,8 +1380,23 @@ export component AppWindow inherits Window {
                     height: parent.bar-h;
                     tabs: p.tabs;
                     active-tab-index: p.active-tab-index;
-                    select(id) => { root.tab-select(id); }
+                    // Elegir OTRA pestaña recrea esta barra (cambia el panel visible del grupo):
+                    // la barra nueva del panel elegido recupera el foco de teclado al crearse.
+                    take-focus-on-init: root.tab-focus-pane == p.id;
+                    focus-taken() => { root.tab-focus-pane = -1; }
+                    select(id) => {
+                        if (id != p.id) { root.tab-focus-pane = id; }
+                        root.tab-select(id);
+                    }
                     close(id) => { root.tab-close(id); }
+                    // Tras cerrar con la «x», la de la pestaña siguiente queda bajo el puntero
+                    // (anchos parejos): un segundo clic inmediato se ignora durante la guarda.
+                    close-clicked(id) => {
+                        if (!tab-close-guard.running) {
+                            tab-close-guard.running = true;
+                            root.tab-close(id);
+                        }
+                    }
                     detach(id) => { root.tab-detach(id); }
                     // La barra está en (0,0) del panel: sus coords + el origen del panel = contenido.
                     drag-move(id, x, y) => { root.pane-drag-move(id, p.x + x, p.y + y); }

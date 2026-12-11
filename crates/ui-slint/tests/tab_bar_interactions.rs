@@ -46,23 +46,25 @@ fn tab(id: i32, label: &str, active: bool) -> TabVm {
     }
 }
 
-fn setup() -> (Rc<MinimalSoftwareWindow>, AppWindow, Log) {
-    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
-    // Cada test corre en su propio hilo y la plataforma de Slint es por hilo.
-    slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
-    let ui = AppWindow::new().unwrap();
-    ui.set_panes(ModelRc::new(VecModel::from(vec![
+/// Los paneles como los arma `sync_layout`: el grupo `[7, 8, 9]` se pinta como el panel de su
+/// pestaña activa (`active`), que lleva la barra; a la derecha, el panel suelto 5.
+fn panes_with_active(active: i32) -> Vec<PaneVm> {
+    let members = [(7, "canciones"), (8, "sodimac"), (9, "Descargas")];
+    let index = members.iter().position(|(id, _)| *id == active).unwrap();
+    vec![
         PaneVm {
-            id: 7,
+            id: active,
             w: 560.0,
             h: 300.0,
             active: true,
-            title: "canciones".into(),
-            tabs: ModelRc::new(VecModel::from(vec![
-                tab(7, "canciones", true),
-                tab(8, "sodimac", false),
-                tab(9, "Descargas", false),
-            ])),
+            title: members[index].1.into(),
+            tabs: ModelRc::new(VecModel::from(
+                members
+                    .iter()
+                    .map(|(id, label)| tab(*id, label, *id == active))
+                    .collect::<Vec<_>>(),
+            )),
+            active_tab_index: index as i32,
             ..Default::default()
         },
         PaneVm {
@@ -73,7 +75,15 @@ fn setup() -> (Rc<MinimalSoftwareWindow>, AppWindow, Log) {
             title: "Documentos".into(),
             ..Default::default()
         },
-    ])));
+    ]
+}
+
+fn setup() -> (Rc<MinimalSoftwareWindow>, AppWindow, Log) {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    // Cada test corre en su propio hilo y la plataforma de Slint es por hilo.
+    slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+    let ui = AppWindow::new().unwrap();
+    ui.set_panes(ModelRc::new(VecModel::from(panes_with_active(7))));
     let log: Log = Rc::default();
     ui.on_tab_select({
         let log = log.clone();
@@ -144,6 +154,15 @@ fn taken(log: &Log) -> Vec<String> {
 #[test]
 fn la_x_de_una_pestana_cierra_esa_pestana_sin_seleccionarla() {
     let (window, _ui, log) = setup();
+    click(&window, SECOND_TAB_CLOSE_X, BAR_Y, PointerEventButton::Left);
+    assert_eq!(taken(&log), vec!["close 8"]);
+    // Un segundo clic inmediato en la misma «x» (en la app real, la de la pestaña siguiente,
+    // que quedó bajo el puntero) se ignora durante la guarda de 400 ms…
+    click(&window, SECOND_TAB_CLOSE_X, BAR_Y, PointerEventButton::Left);
+    assert!(taken(&log).is_empty(), "doble clic no cierra dos pestañas");
+    // …y pasada la guarda la «x» vuelve a responder.
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    slint::platform::update_timers_and_animations();
     click(&window, SECOND_TAB_CLOSE_X, BAR_Y, PointerEventButton::Left);
     assert_eq!(taken(&log), vec!["close 8"]);
     // Un clic en el resto de la pestaña la selecciona (y no la cierra).
@@ -280,4 +299,50 @@ fn con_un_panel_maximizado_las_pestanas_no_se_arrastran() {
             .any(|c| c.starts_with("move") || c.starts_with("drop")),
         "sin arrastre con un panel maximizado: {calls:?}"
     );
+}
+
+/// Elegir una pestaña inactiva con el mouse reconstruye los paneles (como `sync_layout`, con
+/// `set_vec`): la barra nueva debe recuperar el foco para que Shift+F10 / Menú / ←/→ sigan
+/// funcionando sin otro clic.
+#[test]
+fn tras_elegir_una_pestana_inactiva_la_barra_conserva_el_foco() {
+    let (window, ui, log) = setup();
+    let panes = Rc::new(VecModel::from(panes_with_active(7)));
+    ui.set_panes(ModelRc::from(panes.clone()));
+    ui.on_tab_select({
+        let log = log.clone();
+        let panes = panes.clone();
+        move |id| {
+            log.borrow_mut().push(format!("select {id}"));
+            panes.set_vec(panes_with_active(id));
+        }
+    });
+    window.request_redraw();
+    window.draw_if_needed(|_| {});
+
+    click(&window, SECOND_TAB_X, BAR_Y, PointerEventButton::Left);
+    assert_eq!(taken(&log), vec!["select 8"]);
+    // Pintar instancia la barra recreada (su `init` toma el foco).
+    window.request_redraw();
+    window.draw_if_needed(|_| {});
+
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    key(&window, Key::F10);
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
+    key(&window, Key::DownArrow);
+    key(&window, Key::Return);
+    assert_eq!(
+        taken(&log),
+        vec!["detach 8"],
+        "el menú se abre por teclado sobre la pestaña recién elegida"
+    );
+
+    // ← mueve el foco a la 1.ª pestaña y Enter la elige (otra reconstrucción, mismo foco).
+    key(&window, Key::LeftArrow);
+    key(&window, Key::Return);
+    assert_eq!(taken(&log), vec!["select 7"]);
 }

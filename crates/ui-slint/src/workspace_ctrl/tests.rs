@@ -4986,6 +4986,38 @@ fn con_un_panel_maximizado_el_arrastre_no_reacomoda() {
     assert_eq!(c.ws.layout, before);
 }
 
+/// Cerrar con la «x» una pestaña inactiva de un grupo de 3 no cambia el ancho de los paneles
+/// hermanos ni el del grupo (no se tocan los pesos del split padre).
+#[test]
+fn cerrar_una_pestana_inactiva_no_cambia_los_anchos_de_los_hermanos() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = WorkspaceCtrl::new(tmp.path().to_path_buf());
+    assert!(drain(&mut c));
+    let sibling = c.active_id().unwrap();
+    let mut ids = Vec::new();
+    for _ in 0..3 {
+        c.add_pane_split(area());
+        assert!(drain(&mut c));
+        ids.push(c.active_id().unwrap());
+    }
+    let (host, hidden, top) = (ids[0], ids[1], ids[2]);
+    c.stack_into(hidden, host);
+    c.stack_into(top, host);
+    assert_eq!(c.tab_groups(), vec![(vec![host, hidden, top], 2)]);
+    let rect_of = |c: &WorkspaceCtrl, id: PaneId| {
+        c.pane_rects(area())
+            .into_iter()
+            .find(|(p, _)| *p == id)
+            .unwrap()
+            .1
+    };
+    let (sibling_before, group_before) = (rect_of(&c, sibling), rect_of(&c, top));
+    c.close_tab(hidden);
+    assert_eq!(c.tab_groups(), vec![(vec![host, top], 1)]);
+    assert_eq!(rect_of(&c, sibling), sibling_before);
+    assert_eq!(rect_of(&c, top), group_before);
+}
+
 /// Esc (vía pick_cancel) cierra el selector sin actuar.
 #[test]
 fn cancelar_selector() {

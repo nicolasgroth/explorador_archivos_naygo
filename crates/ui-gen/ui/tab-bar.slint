@@ -12,15 +12,24 @@ import { MenuRow } from "context-menu.slint";
 // de 6 puntos que el encabezado de un panel: arrastrarla mueve ESE panel (sale del grupo y se
 // acopla donde se suelte). Clic derecho (o la tecla Menú / Shift+F10 con el foco en la barra)
 // abre un menú con «Cerrar pestaña» y «Separar pestaña», operable también solo con teclado
-// (↑/↓, Enter/Espacio, Esc). No hay I/O en esta capa.
+// (↑/↓, Enter, Esc). No hay I/O en esta capa.
 export component TabBar inherits Rectangle {
     in property <[TabVm]> tabs;
     in property <int> active-tab-index: 0;
     // Con un panel maximizado no se reacomoda por arrastre: lo que se ve no es el layout real
     // y desmaximizar a mitad del gesto recrearía esta barra (perdiendo el arrastre).
     in property <bool> drag-enabled: true;
+    // Elegir otra pestaña reconstruye los paneles y con ellos esta barra: la instancia nueva
+    // toma el foco al crearse si la ventana se lo pide (y avisa con `focus-taken`), así ←/→,
+    // Menú y Shift+F10 siguen funcionando tras un clic en una pestaña inactiva.
+    in property <bool> take-focus-on-init: false;
+    callback focus-taken();
     callback select(int);
+    // Cerrar por menú, teclado o acción accesible.
     callback close(int);
+    // Clic en la «x» de una pestaña. Va aparte de `close` para que la ventana pueda ignorar
+    // un segundo clic inmediato (la «x» de la pestaña siguiente queda bajo el puntero).
+    callback close-clicked(int);
     // Separar la pestaña (PaneId) de su grupo a un panel propio junto al grupo.
     callback detach(int);
     // Arrastre de una pestaña: (PaneId, x, y) en coordenadas de ESTA barra.
@@ -48,10 +57,22 @@ export component TabBar inherits Rectangle {
         root.menu-by-keyboard = by-keyboard;
         tab-menu.show();
     }
+    // Al cerrar el menú con el teclado el foco vuelve a la barra, para seguir con ←/→.
+    function refocus() {
+        tab-focus.focus();
+    }
     // Índice enfocado acotado a las pestañas actuales: el modelo puede encogerse (cerrar una
     // pestaña) sin que `focused-tab` se entere.
     function focused-index() -> int {
         return Math.max(0, Math.min(tab-focus.focused-tab, root.tabs.length - 1));
+    }
+
+    init => {
+        if (root.take-focus-on-init) {
+            tab-focus.focused-tab = root.active-tab-index;
+            tab-focus.focus();
+            root.focus-taken();
+        }
     }
 
     height: 26px;
@@ -66,11 +87,11 @@ export component TabBar inherits Rectangle {
         height: 0px;
         key-pressed(event) => {
             if (event.text == Key.LeftArrow) {
-                self.focused-tab = Math.max(self.focused-tab - 1, 0);
+                self.focused-tab = Math.max(root.focused-index() - 1, 0);
                 return accept;
             }
             if (event.text == Key.RightArrow) {
-                self.focused-tab = Math.min(self.focused-tab + 1, root.tabs.length - 1);
+                self.focused-tab = Math.max(0, Math.min(root.focused-index() + 1, root.tabs.length - 1));
                 return accept;
             }
             if (event.text == "\n" && root.tabs.length > 0) {
@@ -220,7 +241,7 @@ export component TabBar inherits Rectangle {
                     // La pestaña desaparece al cerrarse: su `has-hover` nunca bajaría.
                     clicked => {
                         root.hover-tip("", 0px, 0px);
-                        root.close(t.id);
+                        root.close-clicked(t.id);
                     }
                     changed has-hover => {
                         root.hover-tip(self.has-hover ? Tr.tab-menu-close : "",
@@ -236,7 +257,8 @@ export component TabBar inherits Rectangle {
         x: max(0px, min(root.menu-x, root.width - self.width));
         y: root.height;
         width: 190px;
-        height: menu-items.preferred-height + 8px;
+        // El relleno de 4 px arriba y abajo ya viene en el `padding` del layout de las filas.
+        height: menu-items.preferred-height;
         close-policy: close-on-click-outside;
         Rectangle {
             background: Theme.surface-floating;
@@ -258,6 +280,7 @@ export component TabBar inherits Rectangle {
                     }
                     if (event.text == Key.Return && self.selected >= 0) {
                         tab-menu.close();
+                        root.refocus();
                         if (self.selected == 0) {
                             root.close(root.menu-tab);
                         } else {
@@ -267,6 +290,7 @@ export component TabBar inherits Rectangle {
                     }
                     if (event.text == Key.Escape) {
                         tab-menu.close();
+                        root.refocus();
                         return accept;
                     }
                     reject
@@ -277,11 +301,14 @@ export component TabBar inherits Rectangle {
                     MenuRow {
                         label: Tr.tab-menu-close;
                         highlighted: menu-keys.selected == 0;
+                        // El mouse mueve la marca de teclado: nunca hay dos filas resaltadas.
+                        hover-changed(hovered) => { if (hovered) { menu-keys.selected = 0; } }
                         clicked => { tab-menu.close(); root.close(root.menu-tab); }
                     }
                     MenuRow {
                         label: Tr.tab-menu-detach;
                         highlighted: menu-keys.selected == 1;
+                        hover-changed(hovered) => { if (hovered) { menu-keys.selected = 1; } }
                         clicked => { tab-menu.close(); root.detach(root.menu-tab); }
                     }
                 }

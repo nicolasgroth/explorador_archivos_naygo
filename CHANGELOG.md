@@ -143,6 +143,10 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   Esc. Separar deja el panel junto al grupo, del lado más
   largo: a la derecha si el grupo es más ancho que alto, debajo si es más alto.
 - Quitar una pestaña anterior a la activa ya no cambia cuál pestaña se ve.
+- Tras elegir una pestaña con el mouse, la barra conserva el foco: ←/→, Menú y Shift+F10 siguen
+  funcionando sin otro clic.
+- Un doble clic en la «x» ya no cierra dos pestañas: tras cerrar una, la «x» de la siguiente (que
+  queda bajo el puntero) ignora clics durante un instante.
 
 ### Correcciones (lote visual 0.5.7)
 - Expulsar un USB con éxito ya no cierra Naygo de golpe. El mismo error caía al fallar un pegado

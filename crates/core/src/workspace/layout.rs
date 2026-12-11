@@ -2007,6 +2007,42 @@ mod tests {
     }
 
     #[test]
+    fn quitar_una_pestana_no_toca_los_pesos_del_split_padre() {
+        // [10 (18%) | grupo 1,2,3 (82%)]: cerrar una pestaña inactiva conserva el reparto.
+        let mut l = SerializableDockLayout {
+            root: Some(DockNode::Split {
+                dir: SplitDir::Horizontal,
+                children: vec![
+                    DockNode::Leaf(PaneId(10)),
+                    DockNode::Tabs {
+                        members: vec![PaneId(1), PaneId(2), PaneId(3)],
+                        active: 0,
+                    },
+                ],
+                weights: vec![0.18, 0.82],
+            }),
+        };
+        let area = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1000.0,
+            h: 600.0,
+        };
+        let before = l.pane_rects(area);
+        l.remove_leaf(PaneId(2));
+        match &l.root {
+            Some(DockNode::Split { weights, .. }) => assert_eq!(weights, &vec![0.18, 0.82]),
+            other => panic!("debe seguir siendo split: {other:?}"),
+        }
+        let after = l.pane_rects(area);
+        let rect_of = |rects: &[(PaneId, Rect)], id: u64| {
+            rects.iter().find(|(p, _)| *p == PaneId(id)).unwrap().1
+        };
+        assert_eq!(rect_of(&before, 10), rect_of(&after, 10));
+        assert_eq!(rect_of(&before, 1), rect_of(&after, 1));
+    }
+
+    #[test]
     fn mover_panel_inexistente_es_noop() {
         let mut l = leaf_beside_group(&[2, 3], 0);
         let before = l.clone();
