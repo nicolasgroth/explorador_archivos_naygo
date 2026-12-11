@@ -11,13 +11,32 @@
 
 use std::path::Path;
 
+/// Esperas entre reintentos del rename cuando otro proceso (típicamente un antivirus) retiene
+/// un instante el temporal o el destino. Total acotado: ~0,4 s antes de rendirse.
+const RENAME_RETRY_DELAYS_MS: [u64; 5] = [10, 25, 50, 100, 200];
+
 /// Escribe `contents` en `path` de forma atómica (tmp + rename) y DURABLE: el `.tmp` llega a
 /// disco antes del rename, y el rename antes de volver (Unix: fsync de la carpeta; Windows:
-/// `FlushFileBuffers` del archivo final, que confirma también su entrada). Si la escritura o
-/// el rename fallan, limpia el `.tmp` best-effort y devuelve el error. Un error al asegurar el
-/// rename ya hecho también se devuelve: quien llama (p. ej. el journal de ops) decide si es
-/// seguro seguir.
+/// `FlushFileBuffers` del archivo ya renombrado, que confirma también su entrada). Si la
+/// escritura o el rename fallan, limpia el `.tmp` best-effort y devuelve el error. Un error al
+/// asegurar el rename ya hecho también se devuelve: quien llama (p. ej. el journal de ops)
+/// decide si es seguro seguir.
+///
+/// Tolerante a antivirus: un bloqueo pasajero del temporal o del destino durante el rename se
+/// reintenta con esperas cortas y acotadas ([`RENAME_RETRY_DELAYS_MS`]), y la confirmación a
+/// disco usa el MISMO handle con el que se escribió el temporal (sigue apuntando al archivo
+/// tras el rename): no se vuelve a abrir el archivo publicado, que un antivirus puede estar
+/// escaneando sin compartir escritura justo después del reemplazo.
 pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
+    write_atomic_with(path, contents, &mut |from, to| std::fs::rename(from, to))
+}
+
+/// [`write_atomic`] con el rename inyectado: las pruebas simulan bloqueos de un antivirus.
+fn write_atomic_with(
+    path: &Path,
+    contents: &str,
+    rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -30,28 +49,79 @@ pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
     let mut tmp_name = path.as_os_str().to_owned();
     tmp_name.push(".tmp");
     let tmp = std::path::PathBuf::from(tmp_name);
-    let result = write_synced(&tmp, contents).and_then(|()| std::fs::rename(&tmp, path));
-    if result.is_err() {
+    // El handle queda abierto durante el rename: std abre compartiendo borrado, así que el
+    // rename (y el reemplazo del destino) funcionan con él abierto.
+    let file = match write_synced(&tmp, contents) {
+        Ok(file) => file,
+        Err(error) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(error);
+        }
+    };
+    if let Err(error) = rename_with_retry(&tmp, path, rename) {
         // No dejar el .tmp huérfano si el rename no llegó a hacerse (best-effort).
+        drop(file);
         let _ = std::fs::remove_file(&tmp);
-        return result;
+        return Err(error);
     }
-    sync_renamed(path)
+    sync_renamed(path, &file)
 }
 
-/// Crea (o trunca) `path`, escribe `contents` y fuerza el contenido a disco.
-fn write_synced(path: &Path, contents: &str) -> std::io::Result<()> {
+/// Crea (o trunca) `path`, escribe `contents`, fuerza el contenido a disco y devuelve el handle
+/// abierto para confirmar después el rename sin reabrir el archivo.
+fn write_synced(path: &Path, contents: &str) -> std::io::Result<std::fs::File> {
     use std::io::Write;
     let mut file = std::fs::File::create(path)?;
     file.write_all(contents.as_bytes())?;
-    file.sync_all()
+    file.sync_all()?;
+    Ok(file)
 }
 
-/// Asegura en disco el rename que dejó `path` en su lugar.
-fn sync_renamed(path: &Path) -> std::io::Result<()> {
-    // Unix: la entrada nueva vive en la carpeta; sincronizarla hace durable el rename.
+/// Renombra reintentando, con esperas cortas y un total acotado, sólo los errores que deja un
+/// proceso que tiene el archivo abierto un instante (ver [`is_transient_lock`]).
+fn rename_with_retry(
+    from: &Path,
+    to: &Path,
+    rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let mut delays = RENAME_RETRY_DELAYS_MS.iter();
+    loop {
+        match rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) if is_transient_lock(&error) => match delays.next() {
+                Some(ms) => std::thread::sleep(std::time::Duration::from_millis(*ms)),
+                None => return Err(error),
+            },
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// ¿El error es el de un archivo retenido por otro proceso (antivirus, indexador, sync)?
+/// Windows: `ERROR_ACCESS_DENIED` (5; el destino en proceso de borrado o abierto sin compartir
+/// borrado), `ERROR_SHARING_VIOLATION` (32) y `ERROR_LOCK_VIOLATION` (33). Un acceso denegado
+/// permanente (permisos) sólo cuesta la espera acotada antes de devolver el mismo error. En
+/// POSIX el rename no choca con archivos abiertos: nada se reintenta.
+fn is_transient_lock(error: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(5 | 32 | 33))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+/// Asegura en disco el rename que dejó `path` en su lugar. `file` es el handle del temporal,
+/// que tras el rename es el archivo publicado.
+fn sync_renamed(path: &Path, file: &std::fs::File) -> std::io::Result<()> {
+    // Unix: la entrada nueva vive en la carpeta; sincronizarla hace durable el rename (los datos
+    // ya se sincronizaron con `file` antes del rename).
     #[cfg(unix)]
     {
+        let _ = file;
         let parent = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -69,14 +139,14 @@ fn sync_renamed(path: &Path) -> std::io::Result<()> {
             other => other,
         }
     }
-    // Windows: `FlushFileBuffers` exige acceso de escritura; abrir sin truncar no cambia el
-    // contenido. En NTFS confirma el journal del volumen hasta este punto, rename incluido.
+    // Windows: `FlushFileBuffers` sobre el handle de escritura que ya teníamos (apunta al archivo
+    // renombrado). En NTFS confirma el journal del volumen hasta este punto, rename incluido.
+    // No se reabre `path`: un antivirus que lo escanea sin compartir escritura haría fallar la
+    // apertura con un error espurio aunque el reemplazo ya ocurrió.
     #[cfg(not(unix))]
     {
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(path)?
-            .sync_all()
+        let _ = path;
+        file.sync_all()
     }
 }
 
@@ -125,5 +195,92 @@ mod tests {
         assert!(r.is_err());
         assert!(!path.exists());
         assert!(!parent.join("x.json.tmp").exists());
+    }
+
+    /// Error del sistema que deja un antivirus que tiene abierto el archivo sin compartirlo.
+    #[cfg(windows)]
+    fn sharing_violation() -> std::io::Error {
+        std::io::Error::from_raw_os_error(32)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn antivirus_que_retiene_el_archivo_recien_reemplazado_no_da_error_espurio() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.json");
+        std::fs::write(&path, b"viejo").unwrap();
+        // Justo después del reemplazo otro proceso abre el archivo compartiendo sólo lectura,
+        // como hace un antivirus al escanear el archivo nuevo.
+        let mut scanner = None;
+        let result = write_atomic_with(&path, "nuevo", &mut |from, to| {
+            std::fs::rename(from, to)?;
+            scanner = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1) // FILE_SHARE_READ
+                .open(to)
+                .ok();
+            Ok(())
+        });
+        drop(scanner);
+        assert!(result.is_ok(), "el reemplazo ya ocurrió: {result:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "nuevo");
+        assert!(!dir.path().join("journal.json.tmp").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rename_bloqueado_un_momento_se_reintenta() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, b"viejo").unwrap();
+        let mut attempts = 0;
+        write_atomic_with(&path, "nuevo", &mut |from, to| {
+            attempts += 1;
+            if attempts <= 2 {
+                return Err(sharing_violation());
+            }
+            std::fs::rename(from, to)
+        })
+        .expect("el bloqueo pasajero se reintenta");
+        assert_eq!(attempts, 3);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "nuevo");
+        assert!(!dir.path().join("settings.json.tmp").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rename_bloqueado_siempre_falla_acotado_y_limpia_el_tmp() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, b"viejo").unwrap();
+        let mut attempts = 0;
+        let error = write_atomic_with(&path, "nuevo", &mut |_, _| {
+            attempts += 1;
+            Err(sharing_violation())
+        })
+        .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(32));
+        assert_eq!(
+            attempts,
+            RENAME_RETRY_DELAYS_MS.len() + 1,
+            "reintentos acotados"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "viejo");
+        assert!(!dir.path().join("settings.json.tmp").exists());
+    }
+
+    #[test]
+    fn error_no_transitorio_no_se_reintenta() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut attempts = 0;
+        let result = write_atomic_with(&path, "nuevo", &mut |_, _| {
+            attempts += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        });
+        assert!(result.is_err());
+        assert_eq!(attempts, 1);
+        assert!(!dir.path().join("settings.json.tmp").exists());
     }
 }

@@ -168,8 +168,6 @@ Seguridad de datos y operaciones:
   arriesgar contenido ajeno; falta un «quitar si quedó vacía» en el motor).
 - **Papelera con entradas repetidas** (el mismo archivo borrado dos veces, o `informe.txt.txt` contra
   `informe.txt` con extensiones ocultas): hoy gana la primera enumerada; lo robusto es leer el `$I`.
-- **`write_atomic` puede avisar un error espurio** si un antivirus retiene el archivo justo después
-  de reemplazarlo.
 - **`JournalWriter::new` hace I/O en el hilo de UI** (ver sección 2); además hay dos flushes de más.
 
 Operaciones y barra de tareas:

@@ -48,6 +48,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - «Reintentar» ya no ofrece los archivos que ya quedaron en el destino con el origen conservado
   (por ejemplo, un Mover con «Reemplazar» que publicó la carpeta pero no pudo retirar el origen).
   Reintentarlos solo chocaba con su propia copia; el resto de los fallos se sigue ofreciendo.
+- Guardar la configuración o el registro de una operación ya no avisa un error falso cuando un
+  antivirus revisa el archivo justo después de reemplazarlo. Un bloqueo de un instante se
+  reintenta y el guardado sigue siendo seguro ante cortes de luz.
 
 ### Usabilidad
 - Un junction a carpeta se lista como carpeta y se puede abrir con doble clic o Enter.
