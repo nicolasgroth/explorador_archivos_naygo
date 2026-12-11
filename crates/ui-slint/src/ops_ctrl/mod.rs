@@ -2777,7 +2777,7 @@ fn zip_summary(items: Vec<naygo_core::archive_ops::ArchiveOpItem>) -> OpSummary 
             .collect(),
         bytes_done: 0,
         elapsed_secs: 0.0,
-        merged_dirs: Vec::new(),
+        stepwise_dirs: Vec::new(),
     }
 }
 
@@ -3426,7 +3426,9 @@ mod tests {
                 UndoAction::MoveBack { now, .. } => Some(now),
                 // Restaurar una entrada que YA estaba en la Papelera no creó una ruta que este
                 // undo de extracción pueda mandar a la Papelera; no participa en esta aserción.
-                UndoAction::RestoreTrash { .. } | UndoAction::RestoreDir { .. } => None,
+                UndoAction::RestoreTrash { .. }
+                | UndoAction::RestoreDir { .. }
+                | UndoAction::Incomplete { .. } => None,
             })
             .collect();
         assert!(
@@ -4135,7 +4137,7 @@ mod tests {
                 .collect(),
             bytes_done: 0,
             elapsed_secs: 0.0,
-            merged_dirs: Vec::new(),
+            stepwise_dirs: Vec::new(),
         });
         for name in ["ok", "skip", "bad"] {
             op.size_map
@@ -4191,7 +4193,7 @@ mod tests {
                 .collect(),
             bytes_done: 0,
             elapsed_secs: 0.0,
-            merged_dirs: Vec::new(),
+            stepwise_dirs: Vec::new(),
         });
         for name in ["kept", "copied", "bad"] {
             op.size_map
@@ -4727,7 +4729,7 @@ mod tests {
                 .collect(),
             bytes_done: 0,
             elapsed_secs: 0.0,
-            merged_dirs: Vec::new(),
+            stepwise_dirs: Vec::new(),
         };
         // 0 Done → sin detalle.
         let (s, has, n) = file_summary_of(&mk(vec![("D:/a.txt", OpOutcome::Skipped)]));
@@ -4765,7 +4767,7 @@ mod tests {
                 items: vec![],
                 bytes_done: 0,
                 elapsed_secs: 0.0,
-                merged_dirs: Vec::new(),
+                stepwise_dirs: Vec::new(),
             });
             op.finished_epoch_secs = Some(ts);
             op
@@ -4832,7 +4834,7 @@ mod tests {
             ],
             bytes_done: 0,
             elapsed_secs: 0.0,
-            merged_dirs: Vec::new(),
+            stepwise_dirs: Vec::new(),
         });
         let list = c.op_file_list(id);
         assert_eq!(list.len(), 3);
@@ -4904,7 +4906,7 @@ mod tests {
             }],
             bytes_done: 4096,
             elapsed_secs: 0.0,
-            merged_dirs: Vec::new(),
+            stepwise_dirs: Vec::new(),
         });
         op.size_map.insert(src, 4096);
         c.active_ops.push(op);
@@ -4924,7 +4926,7 @@ mod tests {
             }],
             bytes_done: 0,
             elapsed_secs: 0.0,
-            merged_dirs: Vec::new(),
+            stepwise_dirs: Vec::new(),
         });
         c.active_ops.push(op2);
         let list2 = c.op_file_list(43);

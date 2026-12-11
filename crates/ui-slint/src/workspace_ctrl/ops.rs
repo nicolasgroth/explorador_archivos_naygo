@@ -1336,6 +1336,10 @@ impl WorkspaceCtrl {
                 naygo_core::ops::undo::UndoAction::MoveBack { now, back_to } => {
                     format!("{} {} {}", file_name(now), to_arrow, folder_of(back_to))
                 }
+                // Bloquea `validate`: una entrada así nunca llega a la vista previa.
+                naygo_core::ops::undo::UndoAction::Incomplete { path } => {
+                    path.display().to_string()
+                }
                 naygo_core::ops::undo::UndoAction::RestoreDir { back_to } => {
                     format!("{} {} {}", file_name(back_to), to_arrow, folder_of(back_to))
                 }

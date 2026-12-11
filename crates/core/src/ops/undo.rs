@@ -25,6 +25,10 @@ pub enum UndoAction {
     /// o contener lo que el usuario agregó después. Su contenido movido vuelve con sus propios
     /// `MoveBack`.
     RestoreDir { back_to: PathBuf },
+    /// Carpeta movida como unidad que después recibió contenido de otro origen de la misma
+    /// operación: su contenido propio no quedó registrado, así que no hay un inverso seguro.
+    /// `validate` siempre la rechaza con el motivo.
+    Incomplete { path: PathBuf },
     /// Mandar a la papelera algo que la op creó (inverso de copiar/crear).
     TrashCreated { path: PathBuf },
     /// Restaurar desde Papelera a la ruta original.
@@ -79,15 +83,20 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
             // carpeta produce un paso por descendiente, así que hay muchos más ítems que `sources`
             // y el índice se desincronizaba, emitiendo MoveBack a rutas cruzadas).
             //
-            // Carpetas de un Move POR PASOS (las que contienen otros ítems movidos, y las que ya
-            // existían en el destino y sólo se fusionaron): `RestoreDir`, nunca `MoveBack`. Sólo
-            // una carpeta movida con un único rename (sin ítems hijos y sin fusión) vuelve como
-            // unidad.
+            // Carpetas de un Move POR PASOS (`summary.stepwise_dirs`, por par origen/destino):
+            // `RestoreDir`, nunca `MoveBack`. Sólo una carpeta movida con un único rename vuelve
+            // como unidad. Si una de ésas tiene ítems de la misma operación dentro (otro origen
+            // se fusionó en ella), su contenido propio no está registrado y no se puede separar:
+            // `Incomplete` bloquea el deshacer con el motivo, en vez de dejarlo a medias.
             //
             // Orden INVERSO al de ejecución: para árboles anidados, devolver primero los
             // descendientes y al final la carpeta contenedora es lo más seguro.
             let key = |p: &Path| crate::path_identity::key(p);
-            let merged: HashSet<_> = summary.merged_dirs.iter().map(|p| key(p)).collect();
+            let stepwise: HashSet<_> = summary
+                .stepwise_dirs
+                .iter()
+                .map(|(from, to)| (key(from), key(to)))
+                .collect();
             let mut ancestors = HashSet::new();
             for item in done.iter().filter(|item| item.src.is_some()) {
                 for ancestor in item.dest.ancestors().skip(1) {
@@ -102,16 +111,18 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
                 .filter_map(|item| {
                     let back_to = item.src.clone()?;
                     let dest_key = key(&item.dest);
-                    Some(
-                        if merged.contains(&dest_key) || ancestors.contains(&dest_key) {
-                            UndoAction::RestoreDir { back_to }
-                        } else {
-                            UndoAction::MoveBack {
-                                now: item.dest.clone(),
-                                back_to,
-                            }
-                        },
-                    )
+                    Some(if stepwise.contains(&(key(&back_to), dest_key.clone())) {
+                        UndoAction::RestoreDir { back_to }
+                    } else if ancestors.contains(&dest_key) {
+                        UndoAction::Incomplete {
+                            path: item.dest.clone(),
+                        }
+                    } else {
+                        UndoAction::MoveBack {
+                            now: item.dest.clone(),
+                            back_to,
+                        }
+                    })
                 })
                 .collect();
             acts.reverse();
@@ -196,6 +207,17 @@ fn recreated_dirs(actions: &[UndoAction]) -> HashSet<crate::path_identity::PathI
 /// carpeta a recrear exige que su ruta esté libre o sea ya una carpeta real (no un archivo ni un
 /// enlace). Si no se puede consultar la ruta, se bloquea (fail-closed).
 pub fn validate(actions: &[UndoAction]) -> Result<(), String> {
+    // Sin inverso seguro: el motivo va primero, antes que cualquier traba de rutas.
+    if let Some(UndoAction::Incomplete { path }) = actions
+        .iter()
+        .find(|action| matches!(action, UndoAction::Incomplete { .. }))
+    {
+        return Err(format!(
+            "no se puede deshacer con seguridad: {} recibió contenido de otro origen de la \
+             misma operación",
+            path.display()
+        ));
+    }
     let key = |p: &Path| crate::path_identity::key(p);
     let recreated = recreated_dirs(actions);
     let parent_ready = |back_to: &Path| {
@@ -244,6 +266,8 @@ pub fn validate(actions: &[UndoAction]) -> Result<(), String> {
                     return Err(format!("ya no existe: {}", path.display()));
                 }
             }
+            // Ya se rechazó antes de recorrer la secuencia.
+            UndoAction::Incomplete { .. } => {}
             UndoAction::RestoreTrash { original, .. } => {
                 if original.exists() {
                     return Err(format!("el destino está ocupado: {}", original.display()));
@@ -331,7 +355,7 @@ pub fn to_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
     let mut trash: Vec<PathBuf> = Vec::new();
     for a in actions {
         match a {
-            UndoAction::RestoreDir { .. } => {}
+            UndoAction::RestoreDir { .. } | UndoAction::Incomplete { .. } => {}
             UndoAction::MoveBack { now, back_to } => {
                 let same_name = now.file_name() == back_to.file_name();
                 if same_name {
@@ -518,8 +542,8 @@ mod tests {
             conflict: ConflictPolicy::Skip,
         };
         // Pasos tal como los emite el motor para una carpeta: el dir y luego sus archivos, cada uno
-        // con su `src` real.
-        let s = summary_move(vec![
+        // con su `src` real; la carpeta, anotada como recorrida por pasos.
+        let mut s = summary_move(vec![
             ("D:/destino/dir", OpOutcome::Done, "D:/origen/dir"),
             (
                 "D:/destino/dir/a.txt",
@@ -532,6 +556,7 @@ mod tests {
                 "D:/origen/dir/b.txt",
             ),
         ]);
+        s.stepwise_dirs = vec![(p("D:/origen/dir"), p("D:/destino/dir"))];
         let acts = build_undo(&req, &s).expect("deshacible");
         // Cada archivo (y la carpeta) vuelve EXACTAMENTE a su origen; en orden inverso de ejecución
         // (los archivos antes que el contenedor).
@@ -746,6 +771,37 @@ mod tests {
         // La carpeta del destino desapareció → bloqueado.
         std::fs::remove_dir_all(dest.join("dir")).unwrap();
         assert!(validate(&acts).unwrap_err().starts_with("ya no existe"));
+    }
+
+    #[test]
+    fn carpeta_movida_como_unidad_que_recibio_otra_fusion_bloquea_el_deshacer() {
+        // Defensa: el motor ya no usa el rename único en este caso, pero si un resumen lo trajera,
+        // el contenido propio de `D:/a/fotos` no está registrado y no se puede separar.
+        let req = OpRequest {
+            kind: OpKind::Move,
+            sources: vec![p("D:/a/fotos"), p("D:/a/sub/fotos")],
+            dest_dir: Some(p("D:/y")),
+            conflict: ConflictPolicy::Skip,
+        };
+        let mut s = summary_move(vec![
+            ("D:/y/fotos", OpOutcome::Done, "D:/a/fotos"),
+            ("D:/y/fotos/z.jpg", OpOutcome::Done, "D:/a/sub/fotos/z.jpg"),
+            ("D:/y/fotos", OpOutcome::Done, "D:/a/sub/fotos"),
+        ]);
+        s.stepwise_dirs = vec![(p("D:/a/sub/fotos"), p("D:/y/fotos"))];
+        let acts = build_undo(&req, &s).expect("deshacible");
+        assert!(acts.contains(&UndoAction::Incomplete {
+            path: p("D:/y/fotos")
+        }));
+        assert!(acts.contains(&UndoAction::RestoreDir {
+            back_to: p("D:/a/sub/fotos")
+        }));
+        assert!(validate(&acts)
+            .unwrap_err()
+            .starts_with("no se puede deshacer con seguridad"));
+        assert!(to_requests(&acts)
+            .iter()
+            .all(|r| !r.sources.contains(&p("D:/y/fotos"))));
     }
 
     #[test]

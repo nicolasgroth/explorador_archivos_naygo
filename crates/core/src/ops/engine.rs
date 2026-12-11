@@ -273,12 +273,6 @@ pub fn run_plan_with_no_replace_rename(
         } else {
             kind.clone()
         };
-        // Carpeta de un Move por pasos cuyo destino ya existe (fusión; también un enlace): el
-        // paso sólo la "asegura". Se anota para que deshacer no la devuelva como unidad.
-        let merged_dir = step.is_dir
-            && matches!(kind, OpKind::Move)
-            && !staged_move
-            && std::fs::symlink_metadata(&step.to).is_ok();
         // Aunque el paso corra como Copy, pertenece a un Move: sus orígenes se borran al
         // finalizar el árbol, así que la copia debe quedar en disco antes (corte de luz).
         let (record_path, outcome, bytes_added, counts_as_file) = exec_step(
@@ -307,8 +301,13 @@ pub fn run_plan_with_no_replace_rename(
                 rebase_path(&record_path, &replacement.staging, &replacement.destination)
             })
             .unwrap_or(record_path);
-        if merged_dir && matches!(outcome, OpOutcome::Done) {
-            summary.merged_dirs.push(record_path.clone());
+        // Carpeta de un Move recorrida por pasos: deshacer la recrea, no la mueve como unidad.
+        if original_step.is_dir && matches!(kind, OpKind::Move) && outcome == OpOutcome::Done {
+            if let Some(from) = &original_step.from {
+                summary
+                    .stepwise_dirs
+                    .push((from.clone(), record_path.clone()));
+            }
         }
         step_item_indices.push(Some(summary.items.len()));
         summary.items.push(OpItem {
@@ -618,7 +617,40 @@ fn sync_published_tree(replacement: &TreeReplacementStage, steps: &[OpStep], ind
 
 /// Localiza los bloques en postorden que mueven una carpeta hacia una subcarpeta de su
 /// propio panel. Validar el mapeo relativo deja otros planes y reemplazos en el motor normal.
+///
+/// Un árbol cuyo destino recibe además pasos de OTRO origen de la misma operación (vista
+/// profunda o búsqueda: dos carpetas con el mismo nombre hacia la misma carpeta) no se mueve
+/// como unidad: el rename no registra sus hijos, y deshacer no podría separar lo suyo de lo que
+/// el otro origen fusionó dentro. Avanza por pasos, con un ítem por elemento.
 fn local_move_trees(plan: &OpPlan) -> Vec<std::ops::Range<usize>> {
+    let trees = local_move_tree_candidates(plan);
+    if trees.is_empty() {
+        return trees;
+    }
+    let key = |path: &Path| crate::path_identity::key(path);
+    let roots: std::collections::HashMap<_, usize> = trees
+        .iter()
+        .enumerate()
+        .map(|(position, tree)| (key(&plan.steps[tree.end - 1].to), position))
+        .collect();
+    let mut shared = vec![false; trees.len()];
+    for (idx, step) in plan.steps.iter().enumerate() {
+        for target in step.to.ancestors() {
+            if let Some(position) = roots.get(&key(target)) {
+                if !trees[*position].contains(&idx) {
+                    shared[*position] = true;
+                }
+            }
+        }
+    }
+    trees
+        .into_iter()
+        .zip(shared)
+        .filter_map(|(tree, shared)| (!shared).then_some(tree))
+        .collect()
+}
+
+fn local_move_tree_candidates(plan: &OpPlan) -> Vec<std::ops::Range<usize>> {
     let mut trees = Vec::new();
     let mut end = plan.steps.len();
     while end > 0 {

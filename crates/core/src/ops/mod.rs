@@ -690,11 +690,13 @@ pub struct OpSummary {
     pub items: Vec<OpItem>,
     pub bytes_done: u64,
     pub elapsed_secs: f64,
-    /// Move por pasos: destinos de carpeta que YA existían y en los que el paso sólo fusionó
-    /// (no los creó la operación; pueden tener contenido del usuario). Deshacer nunca los
-    /// devuelve como unidad: sólo recrea la carpeta en el origen.
+    /// Move: carpetas que el motor recorrió POR PASOS, como pares `(origen, destino)` (uno por
+    /// ítem). El paso sólo crea la carpeta destino o reutiliza la que ya estaba (fusión), y su
+    /// contenido movido tiene ítems propios. Deshacer nunca las devuelve como unidad: recrea la
+    /// carpeta en el origen y deja la del destino, que pudo tener o recibir contenido ajeno. Las
+    /// carpetas movidas con un único rename no figuran aquí: vuelven como unidad.
     #[serde(default)]
-    pub merged_dirs: Vec<PathBuf>,
+    pub stepwise_dirs: Vec<(PathBuf, PathBuf)>,
 }
 
 impl OpSummary {
