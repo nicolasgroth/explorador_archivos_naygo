@@ -27,14 +27,36 @@ const RENAME_RETRY_DELAYS_MS: [u64; 5] = [10, 25, 50, 100, 200];
 /// disco usa el MISMO handle con el que se escribió el temporal (sigue apuntando al archivo
 /// tras el rename): no se vuelve a abrir el archivo publicado, que un antivirus puede estar
 /// escaneando sin compartir escritura justo después del reemplazo.
+///
+/// Las esperas suman hasta ~0,4 s: NO llamar desde el hilo de UI (usar
+/// [`write_atomic_no_wait`]).
 pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
-    write_atomic_with(path, contents, &mut |from, to| std::fs::rename(from, to))
+    write_atomic_with(path, contents, RetryPolicy::Wait, &mut |from, to| {
+        std::fs::rename(from, to)
+    })
+}
+
+/// Como [`write_atomic`] (mismo tmp + rename durable, sin reabrir el archivo publicado), pero
+/// sin esperas: un bloqueo pasajero en el rename falla al primer intento. Para el hilo de UI,
+/// que nunca debe dormir.
+pub fn write_atomic_no_wait(path: &Path, contents: &str) -> std::io::Result<()> {
+    write_atomic_with(path, contents, RetryPolicy::NoWait, &mut |from, to| {
+        std::fs::rename(from, to)
+    })
+}
+
+/// ¿El rename espera y reintenta ante un bloqueo pasajero?
+#[derive(Clone, Copy)]
+enum RetryPolicy {
+    Wait,
+    NoWait,
 }
 
 /// [`write_atomic`] con el rename inyectado: las pruebas simulan bloqueos de un antivirus.
 fn write_atomic_with(
     path: &Path,
     contents: &str,
+    policy: RetryPolicy,
     rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     if let Some(parent) = path
@@ -58,7 +80,11 @@ fn write_atomic_with(
             return Err(error);
         }
     };
-    if let Err(error) = rename_with_retry(&tmp, path, rename) {
+    let delays: &[u64] = match policy {
+        RetryPolicy::Wait => &RENAME_RETRY_DELAYS_MS,
+        RetryPolicy::NoWait => &[],
+    };
+    if let Err(error) = rename_with_retry(&tmp, path, delays, rename) {
         // No dejar el .tmp huérfano si el rename no llegó a hacerse (best-effort).
         drop(file);
         let _ = std::fs::remove_file(&tmp);
@@ -82,9 +108,10 @@ fn write_synced(path: &Path, contents: &str) -> std::io::Result<std::fs::File> {
 fn rename_with_retry(
     from: &Path,
     to: &Path,
+    delays: &[u64],
     rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let mut delays = RENAME_RETRY_DELAYS_MS.iter();
+    let mut delays = delays.iter();
     loop {
         match rename(from, to) {
             Ok(()) => return Ok(()),
@@ -213,7 +240,7 @@ mod tests {
         // Justo después del reemplazo otro proceso abre el archivo compartiendo sólo lectura,
         // como hace un antivirus al escanear el archivo nuevo.
         let mut scanner = None;
-        let result = write_atomic_with(&path, "nuevo", &mut |from, to| {
+        let result = write_atomic_with(&path, "nuevo", RetryPolicy::Wait, &mut |from, to| {
             std::fs::rename(from, to)?;
             scanner = std::fs::OpenOptions::new()
                 .read(true)
@@ -235,7 +262,7 @@ mod tests {
         let path = dir.path().join("settings.json");
         std::fs::write(&path, b"viejo").unwrap();
         let mut attempts = 0;
-        write_atomic_with(&path, "nuevo", &mut |from, to| {
+        write_atomic_with(&path, "nuevo", RetryPolicy::Wait, &mut |from, to| {
             attempts += 1;
             if attempts <= 2 {
                 return Err(sharing_violation());
@@ -255,7 +282,7 @@ mod tests {
         let path = dir.path().join("settings.json");
         std::fs::write(&path, b"viejo").unwrap();
         let mut attempts = 0;
-        let error = write_atomic_with(&path, "nuevo", &mut |_, _| {
+        let error = write_atomic_with(&path, "nuevo", RetryPolicy::Wait, &mut |_, _| {
             attempts += 1;
             Err(sharing_violation())
         })
@@ -270,12 +297,31 @@ mod tests {
         assert!(!dir.path().join("settings.json.tmp").exists());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn sin_espera_un_bloqueo_falla_al_primer_intento_y_limpia_el_tmp() {
+        // Variante para el hilo de UI: nunca duerme esperando a un antivirus.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.json");
+        std::fs::write(&path, b"viejo").unwrap();
+        let mut attempts = 0;
+        let error = write_atomic_with(&path, "nuevo", RetryPolicy::NoWait, &mut |_, _| {
+            attempts += 1;
+            Err(sharing_violation())
+        })
+        .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(32));
+        assert_eq!(attempts, 1, "sin reintentos ni esperas");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "viejo");
+        assert!(!dir.path().join("journal.json.tmp").exists());
+    }
+
     #[test]
     fn error_no_transitorio_no_se_reintenta() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         let mut attempts = 0;
-        let result = write_atomic_with(&path, "nuevo", &mut |_, _| {
+        let result = write_atomic_with(&path, "nuevo", RetryPolicy::Wait, &mut |_, _| {
             attempts += 1;
             Err(std::io::Error::from(std::io::ErrorKind::NotFound))
         });

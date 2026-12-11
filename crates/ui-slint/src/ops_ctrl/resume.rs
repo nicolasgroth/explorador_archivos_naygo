@@ -50,7 +50,7 @@ impl OpsCtrl {
         let label = journal.label();
         let token = CancellationToken::new();
         let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
-        let writer = JournalWriter::new(
+        let writer = JournalWriter::new_without_wait(
             &self.config_dir,
             OpJournal::new(
                 journal.id.clone(),
