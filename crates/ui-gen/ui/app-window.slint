@@ -998,7 +998,15 @@ export component AppWindow inherits Window {
         triggered => { self.running = false; }
     }
     // Panel cuya barra de pestañas (recién recreada) debe tomar el foco de teclado; -1 = ninguno.
+    // La petición vale solo para la recreación inmediata que provoca el `select`: si esta no
+    // ocurre (Rust ignora el select, actualización en sitio…), `tab-focus-expiry` la anula a los
+    // 250 ms para que una recreación posterior de esa barra no le robe el foco al listado.
     property <int> tab-focus-pane: -1;
+    tab-focus-expiry := Timer {
+        interval: 250ms;
+        running: false;
+        triggered => { self.running = false; root.tab-focus-pane = -1; }
+    }
     // Área de contenido que Rust usa para repartir los paneles (sin padding global aquí:
     // el contenido empieza en 0,0 dentro de `content`).
     out property <length> content-w: content.width;
@@ -1383,9 +1391,15 @@ export component AppWindow inherits Window {
                     // Elegir OTRA pestaña recrea esta barra (cambia el panel visible del grupo):
                     // la barra nueva del panel elegido recupera el foco de teclado al crearse.
                     take-focus-on-init: root.tab-focus-pane == p.id;
-                    focus-taken() => { root.tab-focus-pane = -1; }
+                    focus-taken() => {
+                        root.tab-focus-pane = -1;
+                        tab-focus-expiry.running = false;
+                    }
                     select(id) => {
-                        if (id != p.id) { root.tab-focus-pane = id; }
+                        if (id != p.id) {
+                            root.tab-focus-pane = id;
+                            tab-focus-expiry.running = true;
+                        }
                         root.tab-select(id);
                     }
                     close(id) => { root.tab-close(id); }

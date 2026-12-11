@@ -18,12 +18,31 @@ use slint::{
     },
     ComponentHandle, LogicalPosition, ModelRc, VecModel,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
+
+thread_local! {
+    /// Reloj manual de la plataforma (uno por hilo, como la plataforma de Slint): los Timers
+    /// de la ventana vencen solo cuando el test lo adelanta con `advance`, sin `sleep`.
+    static CLOCK: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+/// Adelanta el reloj de la plataforma y procesa los Timers vencidos.
+fn advance(ms: u64) {
+    CLOCK.with(|clock| clock.set(clock.get() + Duration::from_millis(ms)));
+    slint::platform::update_timers_and_animations();
+}
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 impl Platform for Headless {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
         Ok(self.0.clone())
+    }
+    fn duration_since_start(&self) -> Duration {
+        CLOCK.with(Cell::get)
     }
 }
 
@@ -161,8 +180,7 @@ fn la_x_de_una_pestana_cierra_esa_pestana_sin_seleccionarla() {
     click(&window, SECOND_TAB_CLOSE_X, BAR_Y, PointerEventButton::Left);
     assert!(taken(&log).is_empty(), "doble clic no cierra dos pestañas");
     // …y pasada la guarda la «x» vuelve a responder.
-    std::thread::sleep(std::time::Duration::from_millis(450));
-    slint::platform::update_timers_and_animations();
+    advance(450);
     click(&window, SECOND_TAB_CLOSE_X, BAR_Y, PointerEventButton::Left);
     assert_eq!(taken(&log), vec!["close 8"]);
     // Un clic en el resto de la pestaña la selecciona (y no la cierra).
@@ -345,4 +363,39 @@ fn tras_elegir_una_pestana_inactiva_la_barra_conserva_el_foco() {
     key(&window, Key::LeftArrow);
     key(&window, Key::Return);
     assert_eq!(taken(&log), vec!["select 7"]);
+}
+
+/// Si el `select` no recrea la barra (Rust lo ignoró, panel maximizado, actualización en sitio),
+/// la petición de foco expira: una recreación POSTERIOR de esa barra no le roba el foco a nadie.
+#[test]
+fn la_peticion_de_foco_de_un_select_sin_recreacion_expira() {
+    let (window, ui, log) = setup();
+    let panes = Rc::new(VecModel::from(panes_with_active(7)));
+    ui.set_panes(ModelRc::from(panes.clone()));
+    window.request_redraw();
+    window.draw_if_needed(|_| {});
+
+    // El handler de `setup` solo registra: la barra NO se recrea.
+    click(&window, SECOND_TAB_X, BAR_Y, PointerEventButton::Left);
+    assert_eq!(taken(&log), vec!["select 8"]);
+    advance(300);
+
+    // Más tarde el grupo pasa a mostrar el panel 8 por otro motivo: la barra nueva no toma el
+    // foco, así que Shift+F10 → ↓ → Enter no llega a ningún menú.
+    panes.set_vec(panes_with_active(8));
+    window.request_redraw();
+    window.draw_if_needed(|_| {});
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Shift.into(),
+    });
+    key(&window, Key::F10);
+    window.dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Shift.into(),
+    });
+    key(&window, Key::DownArrow);
+    key(&window, Key::Return);
+    assert!(
+        !taken(&log).iter().any(|c| c.starts_with("detach")),
+        "una petición de foco vencida no debe aplicarse"
+    );
 }
