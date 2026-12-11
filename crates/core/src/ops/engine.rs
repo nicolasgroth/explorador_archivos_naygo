@@ -623,31 +623,96 @@ fn sync_published_tree(replacement: &TreeReplacementStage, steps: &[OpStep], ind
 /// como unidad: el rename no registra sus hijos, y deshacer no podría separar lo suyo de lo que
 /// el otro origen fusionó dentro. Avanza por pasos, con un ítem por elemento.
 fn local_move_trees(plan: &OpPlan) -> Vec<std::ops::Range<usize>> {
+    local_move_trees_counting(plan).0
+}
+
+/// [`local_move_trees`] más la cantidad de pasos examinados al buscar destinos compartidos (para
+/// fijar en tests que el caso común, un solo origen, no recorre nada).
+///
+/// Un paso de un árbol sólo puede caer bajo la raíz de OTRO árbol si las raíces están anidadas
+/// (o son iguales): eso se detecta comparando las raíces entre sí, y únicamente entonces se
+/// examinan los pasos de dentro. Fuera de eso, sólo se recorren los pasos que no pertenecen a
+/// ningún árbol, y de cada uno sólo los ancestros con la profundidad de alguna raíz (una clave
+/// por profundidad distinta, no una por ancestro).
+fn local_move_trees_counting(plan: &OpPlan) -> (Vec<std::ops::Range<usize>>, usize) {
     let trees = local_move_tree_candidates(plan);
     if trees.is_empty() {
-        return trees;
+        return (trees, 0);
     }
     let key = |path: &Path| crate::path_identity::key(path);
-    let roots: std::collections::HashMap<_, usize> = trees
-        .iter()
-        .enumerate()
-        .map(|(position, tree)| (key(&plan.steps[tree.end - 1].to), position))
-        .collect();
+    // Varias raíces pueden compartir destino (el mismo origen repetido en `sources`): cada clave
+    // guarda todos sus árboles.
+    let mut roots: std::collections::HashMap<_, Vec<usize>> = std::collections::HashMap::new();
+    let mut root_depths = std::collections::BTreeSet::new();
+    for (position, tree) in trees.iter().enumerate() {
+        let root = &plan.steps[tree.end - 1].to;
+        roots.entry(key(root)).or_default().push(position);
+        root_depths.insert(root.components().count());
+    }
     let mut shared = vec![false; trees.len()];
-    for (idx, step) in plan.steps.iter().enumerate() {
-        for target in step.to.ancestors() {
-            if let Some(position) = roots.get(&key(target)) {
-                if !trees[*position].contains(&idx) {
-                    shared[*position] = true;
+    let mut examined = 0;
+    // Marca como compartido todo árbol cuya raíz es `to` o un ancestro suyo, salvo el que
+    // contiene al propio paso `idx`.
+    let mut check = |idx: usize, to: &Path, shared: &mut [bool]| {
+        examined += 1;
+        for ancestor in to.ancestors() {
+            let depth = ancestor.components().count();
+            if !root_depths.contains(&depth) {
+                continue;
+            }
+            if let Some(positions) = roots.get(&key(ancestor)) {
+                for position in positions {
+                    if !trees[*position].contains(&idx) {
+                        shared[*position] = true;
+                    }
+                }
+            }
+        }
+    };
+    // Raíces anidadas o iguales: la del ancestro recibe la raíz del otro árbol (que queda fuera
+    // de su rango), y los pasos del árbol ancestro pueden caer bajo la raíz anidada: sólo en ese
+    // caso se examinan sus pasos.
+    let mut scan_inside = vec![false; trees.len()];
+    for (position, tree) in trees.iter().enumerate() {
+        let root = &plan.steps[tree.end - 1].to;
+        for ancestor in root.ancestors() {
+            if !root_depths.contains(&ancestor.components().count()) {
+                continue;
+            }
+            for other in roots.get(&key(ancestor)).into_iter().flatten() {
+                if *other != position {
+                    shared[*other] = true;
+                    scan_inside[*other] = true;
                 }
             }
         }
     }
-    trees
+    for (position, tree) in trees.iter().enumerate() {
+        if scan_inside[position] {
+            for idx in tree.clone() {
+                check(idx, &plan.steps[idx].to, &mut shared);
+            }
+        }
+    }
+    // Pasos fuera de todo árbol (los rangos son disjuntos).
+    let mut ranges: Vec<std::ops::Range<usize>> = trees.clone();
+    ranges.sort_by_key(|range| range.start);
+    let mut cursor = 0;
+    for range in ranges {
+        for idx in cursor..range.start {
+            check(idx, &plan.steps[idx].to, &mut shared);
+        }
+        cursor = cursor.max(range.end);
+    }
+    for idx in cursor..plan.steps.len() {
+        check(idx, &plan.steps[idx].to, &mut shared);
+    }
+    let kept = trees
         .into_iter()
         .zip(shared)
         .filter_map(|(tree, shared)| (!shared).then_some(tree))
-        .collect()
+        .collect();
+    (kept, examined)
 }
 
 fn local_move_tree_candidates(plan: &OpPlan) -> Vec<std::ops::Range<usize>> {
@@ -2684,6 +2749,71 @@ mod tests {
     use super::*;
     use std::fs;
     use std::sync::mpsc;
+
+    fn tree_step(from: &str, to: &str, is_dir: bool) -> OpStep {
+        OpStep {
+            from: Some(PathBuf::from(from)),
+            to: PathBuf::from(to),
+            bytes: 0,
+            is_dir,
+            planned_failure: None,
+        }
+    }
+
+    fn tree_plan(steps: Vec<OpStep>) -> OpPlan {
+        OpPlan {
+            steps,
+            total_bytes: 0,
+            total_files: 0,
+            allow_directory_rename: true,
+            pre_delete: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn arbol_de_un_solo_origen_no_examina_ningun_paso() {
+        // El rename rápido de un árbol enorme no puede pagar un recorrido de todos sus pasos.
+        let plan = tree_plan(vec![
+            tree_step("/a/fotos/viaje/v.jpg", "/a/y/fotos/viaje/v.jpg", false),
+            tree_step("/a/fotos/viaje", "/a/y/fotos/viaje", true),
+            tree_step("/a/fotos/x.jpg", "/a/y/fotos/x.jpg", false),
+            tree_step("/a/fotos", "/a/y/fotos", true),
+        ]);
+        let (trees, examined) = local_move_trees_counting(&plan);
+        assert_eq!(trees, vec![0..4]);
+        assert_eq!(examined, 0);
+    }
+
+    #[test]
+    fn arbol_cuyo_destino_recibe_otro_origen_no_se_mueve_como_unidad() {
+        // Un archivo de otro origen entra en la carpeta del árbol: el árbol va por pasos.
+        let plan = tree_plan(vec![
+            tree_step("/a/fotos/x.jpg", "/a/y/fotos/x.jpg", false),
+            tree_step("/a/fotos", "/a/y/fotos", true),
+            tree_step("/a/sub/fotos/z.jpg", "/a/y/fotos/z.jpg", false),
+            tree_step("/a/sub/fotos", "/a/y/fotos", true),
+            tree_step("/a/suelto.txt", "/a/y/suelto.txt", false),
+        ]);
+        let (trees, examined) = local_move_trees_counting(&plan);
+        assert!(trees.is_empty(), "{trees:?}");
+        // Sólo los pasos fuera del árbol candidato.
+        assert_eq!(examined, 3);
+    }
+
+    #[test]
+    fn dos_arboles_con_la_misma_raiz_no_se_pierden_en_el_indice() {
+        // El mismo origen repetido, separado por otro paso: dos candidatos con igual destino.
+        // Ninguno puede moverse como unidad (cada uno recibe los pasos del otro).
+        let plan = tree_plan(vec![
+            tree_step("/a/fotos/x.jpg", "/a/y/fotos/x.jpg", false),
+            tree_step("/a/fotos", "/a/y/fotos", true),
+            tree_step("/b/otro.txt", "/a/y/otro.txt", false),
+            tree_step("/a/fotos/x.jpg", "/a/y/fotos/x.jpg", false),
+            tree_step("/a/fotos", "/a/y/fotos", true),
+        ]);
+        assert_eq!(local_move_tree_candidates(&plan), vec![3..5, 0..2]);
+        assert!(local_move_trees(&plan).is_empty());
+    }
 
     fn run(req: OpRequest) -> (Vec<OpMsg>, OpSummary) {
         let p = plan(&req).unwrap();

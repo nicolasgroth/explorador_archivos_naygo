@@ -180,6 +180,8 @@ Seguridad de datos y operaciones:
 - El deshacer se marca hecho (`undone = true`, `workspace_ctrl/ops.rs` en `undo_entry` y
   `op_undo_last`) antes de correr los pedidos: si uno falla, la entrada queda deshecha igual.
   Preexistente.
+- Los motivos con que `undo::validate` bloquea un deshacer (incluido el de
+  `UndoAction::Incomplete`) llegan a la UI en español, sin i18n: falta pasarlos a códigos.
 
 Operaciones y barra de tareas:
 - **«Saltar» el archivo en curso** (ver sección 2): el botón está oculto hasta que el motor lo soporte.
