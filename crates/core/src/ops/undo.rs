@@ -172,15 +172,91 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
     }
 }
 
-/// Error estándar de "la carpeta de destino ya no existe" para `back_to`.
-fn missing_parent(back_to: &Path) -> String {
-    format!(
-        "la carpeta de destino ya no existe: {}",
-        back_to
-            .parent()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default()
-    )
+/// Motivo por el que un deshacer no se puede aplicar (la PRIMERA traba que encontró
+/// [`validate`]). El core no conoce el idioma de la interfaz: la UI arma el texto con
+/// [`UndoBlock::i18n_key`], que lleva los marcadores `{path}` (y `{error}` en
+/// `CheckFailed`). `Display` da una versión en español sólo para logs y tests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UndoBlock {
+    /// Una carpeta movida como unidad recibió contenido de otro origen de la misma operación.
+    Incomplete { path: PathBuf },
+    /// La ruta a la que algo debe volver ya está ocupada.
+    Occupied { path: PathBuf },
+    /// Lo que había que devolver (o mandar a Papelera) ya no existe.
+    Gone { path: PathBuf },
+    /// No se pudo consultar la ruta (fail-closed). `detail` es el error del sistema.
+    CheckFailed { path: PathBuf, detail: String },
+    /// La carpeta que debe recibir lo que vuelve ya no existe (`path` es esa carpeta).
+    MissingParent { path: PathBuf },
+    /// Un nombre a recrear no es Unicode válido (UTF-16 con sustitutos sueltos en Windows,
+    /// bytes no UTF-8 en Unix). Los pedidos del motor llevan los nombres nuevos como texto:
+    /// recrearlo daría OTRO nombre (con U+FFFD) y un deshacer que dice haber funcionado.
+    UnrepresentableName { path: PathBuf },
+}
+
+impl UndoBlock {
+    /// Clave i18n del texto para el usuario.
+    pub fn i18n_key(&self) -> &'static str {
+        match self {
+            Self::Incomplete { .. } => "undo.block.incomplete",
+            Self::Occupied { .. } => "undo.block.occupied",
+            Self::Gone { .. } => "undo.block.gone",
+            Self::CheckFailed { .. } => "undo.block.check_failed",
+            Self::MissingParent { .. } => "undo.block.missing_parent",
+            Self::UnrepresentableName { .. } => "undo.block.unrepresentable_name",
+        }
+    }
+
+    /// Ruta a la que se refiere el motivo (el `{path}` del texto).
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Incomplete { path }
+            | Self::Occupied { path }
+            | Self::Gone { path }
+            | Self::CheckFailed { path, .. }
+            | Self::MissingParent { path }
+            | Self::UnrepresentableName { path } => path,
+        }
+    }
+
+    /// Error del sistema (el `{error}` del texto), sólo en `CheckFailed`.
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::CheckFailed { detail, .. } => Some(detail),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for UndoBlock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let path = self.path().display();
+        match self {
+            Self::Incomplete { .. } => write!(
+                f,
+                "no se puede deshacer con seguridad: {path} recibió contenido de otro origen de \
+                 la misma operación"
+            ),
+            Self::Occupied { .. } => write!(f, "el destino está ocupado: {path}"),
+            Self::Gone { .. } => write!(f, "ya no existe: {path}"),
+            Self::CheckFailed { detail, .. } => {
+                write!(f, "no se pudo comprobar el destino {path}: {detail}")
+            }
+            Self::MissingParent { .. } => {
+                write!(f, "la carpeta de destino ya no existe: {path}")
+            }
+            Self::UnrepresentableName { .. } => {
+                write!(f, "el nombre no se puede recrear sin cambiarlo: {path}")
+            }
+        }
+    }
+}
+
+/// Traba estándar de "la carpeta de destino ya no existe" para `back_to`.
+fn missing_parent(back_to: &Path) -> UndoBlock {
+    UndoBlock::MissingParent {
+        path: back_to.parent().map(Path::to_path_buf).unwrap_or_default(),
+    }
 }
 
 /// Carpetas que este deshacer recrea en el origen (las `back_to` de sus `RestoreDir`).
@@ -194,7 +270,8 @@ fn recreated_dirs(actions: &[UndoAction]) -> HashSet<crate::path_identity::PathI
         .collect()
 }
 
-/// ¿El inverso aún aplica? Devuelve `Err(motivo)` con la PRIMERA traba encontrada.
+/// ¿El inverso aún aplica? Devuelve `Err(motivo)` con la PRIMERA traba encontrada
+/// (ver [`UndoBlock`]).
 /// Es la guarda que hace seguro deshacer fuera de orden: si un paso intermedio dejó
 /// las rutas en otro estado, acá se detecta y el deshacer se bloquea con explicación.
 /// Es consciente de la SECUENCIA:
@@ -206,17 +283,17 @@ fn recreated_dirs(actions: &[UndoAction]) -> HashSet<crate::path_identity::PathI
 /// Nunca acepta pisar nada: cada elemento que vuelve exige su ruta original libre, y una
 /// carpeta a recrear exige que su ruta esté libre o sea ya una carpeta real (no un archivo ni un
 /// enlace). Si no se puede consultar la ruta, se bloquea (fail-closed).
-pub fn validate(actions: &[UndoAction]) -> Result<(), String> {
+pub fn validate(actions: &[UndoAction]) -> Result<(), UndoBlock> {
     // Sin inverso seguro: el motivo va primero, antes que cualquier traba de rutas.
     if let Some(UndoAction::Incomplete { path }) = actions
         .iter()
         .find(|action| matches!(action, UndoAction::Incomplete { .. }))
     {
-        return Err(format!(
-            "no se puede deshacer con seguridad: {} recibió contenido de otro origen de la \
-             misma operación",
-            path.display()
-        ));
+        return Err(UndoBlock::Incomplete { path: path.clone() });
+    }
+    // Un nombre que el motor no puede recibir sin perderlo: se bloquea en vez de recrear otro.
+    if let Some(path) = unrepresentable_name(actions) {
+        return Err(UndoBlock::UnrepresentableName { path });
     }
     let key = |p: &Path| crate::path_identity::key(p);
     let recreated = recreated_dirs(actions);
@@ -233,14 +310,16 @@ pub fn validate(actions: &[UndoAction]) -> Result<(), String> {
                     // Ya hay una carpeta real: el contenido vuelve dentro de ella.
                     Ok(meta) if meta.is_dir() && !super::plan::is_link_like(&meta) => {}
                     Ok(_) => {
-                        return Err(format!("el destino está ocupado: {}", back_to.display()));
+                        return Err(UndoBlock::Occupied {
+                            path: back_to.clone(),
+                        });
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => {
-                        return Err(format!(
-                            "no se pudo comprobar el destino {}: {error}",
-                            back_to.display()
-                        ));
+                        return Err(UndoBlock::CheckFailed {
+                            path: back_to.clone(),
+                            detail: error.to_string(),
+                        });
                     }
                 }
                 if !parent_ready(back_to) {
@@ -249,12 +328,14 @@ pub fn validate(actions: &[UndoAction]) -> Result<(), String> {
             }
             UndoAction::MoveBack { now, back_to } => {
                 if !now.exists() {
-                    return Err(format!("ya no existe: {}", now.display()));
+                    return Err(UndoBlock::Gone { path: now.clone() });
                 }
                 // Ocupado de verdad: existe Y no lo libera un paso previo de esta
                 // misma secuencia Y no es el propio archivo (cambio de mayúsculas).
                 if back_to.exists() && !freed.contains(&key(back_to)) && key(now) != key(back_to) {
-                    return Err(format!("el destino está ocupado: {}", back_to.display()));
+                    return Err(UndoBlock::Occupied {
+                        path: back_to.clone(),
+                    });
                 }
                 freed.insert(key(now));
                 if !parent_ready(back_to) {
@@ -263,14 +344,16 @@ pub fn validate(actions: &[UndoAction]) -> Result<(), String> {
             }
             UndoAction::TrashCreated { path } => {
                 if !path.exists() {
-                    return Err(format!("ya no existe: {}", path.display()));
+                    return Err(UndoBlock::Gone { path: path.clone() });
                 }
             }
             // Ya se rechazó antes de recorrer la secuencia.
             UndoAction::Incomplete { .. } => {}
             UndoAction::RestoreTrash { original, .. } => {
                 if original.exists() {
-                    return Err(format!("el destino está ocupado: {}", original.display()));
+                    return Err(UndoBlock::Occupied {
+                        path: original.clone(),
+                    });
                 }
                 if !original.parent().is_some_and(|p| p.exists()) {
                     return Err(missing_parent(original));
@@ -281,11 +364,14 @@ pub fn validate(actions: &[UndoAction]) -> Result<(), String> {
     Ok(())
 }
 
-/// `CreateDir` para las carpetas a recrear que nada más del deshacer crea por su cuenta (las que
-/// no contienen el destino de otra acción: esas las crea el `Move` de su contenido). Cada una se
-/// crea desde su ancestro más alto que NO se recrea (ya existe: lo comprobó `validate`), con el
-/// tramo faltante como nombre anidado; así los pedidos no dependen del orden en que corran.
-fn restore_dir_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
+/// Carpetas a recrear que nada más del deshacer crea por su cuenta (las que no contienen el
+/// destino de otra acción: esas las crea el `Move` de su contenido). Cada una se crea desde su
+/// ancestro más alto que NO se recrea (ya existe: lo comprobó `validate`), con el tramo faltante
+/// como componentes nativos; así los pedidos no dependen del orden en que corran.
+///
+/// Devuelve `(base, componentes)`. `validate` y [`restore_dir_requests`] usan este mismo cálculo,
+/// así lo que se valida es exactamente lo que se pide.
+fn restore_dir_plans(actions: &[UndoAction]) -> Vec<(PathBuf, Vec<std::ffi::OsString>)> {
     let key = |p: &Path| crate::path_identity::key(p);
     let recreated = recreated_dirs(actions);
     let mut has_inner = HashSet::new();
@@ -300,7 +386,7 @@ fn restore_dir_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
             }
         }
     }
-    let mut reqs = Vec::new();
+    let mut plans = Vec::new();
     for action in actions {
         let UndoAction::RestoreDir { back_to } = action else {
             continue;
@@ -311,7 +397,7 @@ fn restore_dir_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
         let mut base = back_to.as_path();
         let mut parts = Vec::new();
         while let (Some(parent), Some(name)) = (base.parent(), base.file_name()) {
-            parts.push(name.to_string_lossy().into_owned());
+            parts.push(name.to_os_string());
             base = parent;
             if !recreated.contains(&key(base)) {
                 break;
@@ -321,19 +407,58 @@ fn restore_dir_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
             continue;
         }
         parts.reverse();
-        reqs.push(OpRequest {
-            kind: OpKind::CreateDir {
-                name: parts.join("/"),
-            },
-            sources: Vec::new(),
-            dest_dir: Some(base.to_path_buf()),
-            conflict: ConflictPolicy::Skip,
-        });
+        plans.push((base.to_path_buf(), parts));
     }
-    reqs
+    plans
 }
 
-/// Re-emite el inverso como `OpRequest`s normales para el motor de ops:
+/// Nombre nuevo de un `MoveBack` que vuelve con OTRO nombre (deshacer un rename): el motor lo
+/// recibe como texto. `None` si conserva el nombre (viaja como ruta nativa en un `Move`).
+fn renamed_back_name(now: &Path, back_to: &Path) -> Option<std::ffi::OsString> {
+    if now.file_name() == back_to.file_name() {
+        None
+    } else {
+        back_to.file_name().map(std::ffi::OsStr::to_os_string)
+    }
+}
+
+/// Primera ruta cuyo nombre el deshacer tendría que pasar como texto al motor y no es Unicode
+/// válido. Las rutas que viajan nativas (orígenes y carpetas de un `Move`, Papelera) no cuentan.
+fn unrepresentable_name(actions: &[UndoAction]) -> Option<PathBuf> {
+    for (base, parts) in restore_dir_plans(actions) {
+        if parts.iter().any(|part| part.to_str().is_none()) {
+            return Some(parts.iter().fold(base, |path, part| path.join(part)));
+        }
+    }
+    actions.iter().find_map(|action| match action {
+        UndoAction::MoveBack { now, back_to } => renamed_back_name(now, back_to)
+            .filter(|name| name.to_str().is_none())
+            .map(|_| back_to.clone()),
+        _ => None,
+    })
+}
+
+/// `CreateDir` para cada plan de [`restore_dir_plans`]. Un plan con un nombre que no es Unicode
+/// válido no se pide: crearía otra carpeta (`validate` ya bloquea ese deshacer).
+fn restore_dir_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
+    restore_dir_plans(actions)
+        .into_iter()
+        .filter_map(|(base, parts)| {
+            let names: Option<Vec<&str>> = parts.iter().map(|part| part.to_str()).collect();
+            Some(OpRequest {
+                kind: OpKind::CreateDir {
+                    name: names?.join("/"),
+                },
+                sources: Vec::new(),
+                dest_dir: Some(base),
+                conflict: ConflictPolicy::Skip,
+            })
+        })
+        .collect()
+}
+
+/// Re-emite el inverso como `OpRequest`s normales para el motor de ops (nada si
+/// [`validate`] lo bloquearía por un nombre que no es Unicode válido):
 /// - `MoveBack` con el MISMO nombre → Move agrupado por carpeta de destino.
 /// - `MoveBack` con nombre distinto en la misma carpeta (deshacer renames) → UN `BatchRename`
 ///   con todos los pares EN ORDEN (build_undo ya los emitió en orden seguro; con uno solo,
@@ -348,6 +473,11 @@ fn restore_dir_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
 ///
 /// Conflictos: `Skip` (deshacer jamás pisa nada; `validate` ya chequeó).
 pub fn to_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
+    // Todo o nada: si un nombre no se puede pedir sin cambiarlo, no se pide ninguna parte (un
+    // deshacer a medias es peor que uno bloqueado). `validate` ya lo rechaza con el motivo.
+    if unrepresentable_name(actions).is_some() {
+        return Vec::new();
+    }
     let mut moves: std::collections::BTreeMap<PathBuf, Vec<PathBuf>> =
         std::collections::BTreeMap::new();
     let mut rename_pairs: Vec<(PathBuf, String)> = Vec::new();
@@ -357,16 +487,21 @@ pub fn to_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
         match a {
             UndoAction::RestoreDir { .. } | UndoAction::Incomplete { .. } => {}
             UndoAction::MoveBack { now, back_to } => {
-                let same_name = now.file_name() == back_to.file_name();
-                if same_name {
+                let new_name = renamed_back_name(now, back_to);
+                if new_name.is_none() {
                     if let Some(parent) = back_to.parent() {
                         moves
                             .entry(parent.to_path_buf())
                             .or_default()
                             .push(now.clone());
                     }
-                } else if let (Some(name), Some(parent)) = (back_to.file_name(), back_to.parent()) {
-                    let name = name.to_string_lossy().into_owned();
+                } else if let (Some(name), Some(parent)) = (
+                    // Un nombre que no es Unicode válido no se pide (renombraría a otro nombre;
+                    // `validate` ya bloquea ese deshacer).
+                    new_name.as_deref().and_then(std::ffi::OsStr::to_str),
+                    back_to.parent(),
+                ) {
+                    let name = name.to_string();
                     if now.parent().map(crate::path_identity::key)
                         == Some(crate::path_identity::key(parent))
                     {
@@ -745,24 +880,21 @@ mod tests {
         let acts = stepwise_folder_undo(dir.path());
 
         // Sin la carpeta padre del origen (nadie la recrea) → bloqueado.
-        assert!(validate(&acts)
-            .unwrap_err()
-            .starts_with("la carpeta de destino ya no existe"));
+        assert!(matches!(
+            validate(&acts),
+            Err(UndoBlock::MissingParent { .. })
+        ));
 
         // Un ARCHIVO ocupa la ruta de la carpeta contenedora → bloqueado.
         std::fs::create_dir(&origin).unwrap();
         std::fs::write(origin.join("dir"), b"archivo ajeno").unwrap();
-        assert!(validate(&acts)
-            .unwrap_err()
-            .starts_with("el destino está ocupado"));
+        assert!(matches!(validate(&acts), Err(UndoBlock::Occupied { .. })));
 
         // La carpeta origen existe y ya tiene un archivo con el nombre de uno que vuelve → bloqueado.
         std::fs::remove_file(origin.join("dir")).unwrap();
         std::fs::create_dir(origin.join("dir")).unwrap();
         std::fs::write(origin.join("dir/a.txt"), b"nuevo del usuario").unwrap();
-        assert!(validate(&acts)
-            .unwrap_err()
-            .starts_with("el destino está ocupado"));
+        assert!(matches!(validate(&acts), Err(UndoBlock::Occupied { .. })));
 
         // Sin ese choque, volver dentro de la carpeta existente es válido.
         std::fs::remove_file(origin.join("dir/a.txt")).unwrap();
@@ -770,7 +902,7 @@ mod tests {
 
         // La carpeta del destino desapareció → bloqueado.
         std::fs::remove_dir_all(dest.join("dir")).unwrap();
-        assert!(validate(&acts).unwrap_err().starts_with("ya no existe"));
+        assert!(matches!(validate(&acts), Err(UndoBlock::Gone { .. })));
     }
 
     #[test]
@@ -796,9 +928,12 @@ mod tests {
         assert!(acts.contains(&UndoAction::RestoreDir {
             back_to: p("D:/a/sub/fotos")
         }));
-        assert!(validate(&acts)
-            .unwrap_err()
-            .starts_with("no se puede deshacer con seguridad"));
+        assert_eq!(
+            validate(&acts),
+            Err(UndoBlock::Incomplete {
+                path: p("D:/y/fotos")
+            })
+        );
         assert!(to_requests(&acts)
             .iter()
             .all(|r| !r.sources.contains(&p("D:/y/fotos"))));
@@ -976,5 +1111,166 @@ mod tests {
         // Papelera al final.
         assert!(matches!(reqs[2].kind, OpKind::Delete { to_trash: true }));
         assert_eq!(reqs[2].sources, vec![p("D:/c/copia.txt")]);
+    }
+
+    /// Nombre con una unidad que no es Unicode válido: un sustituto UTF-16 suelto en Windows,
+    /// un byte no UTF-8 en Unix.
+    fn non_unicode_name() -> std::ffi::OsString {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            std::ffi::OsString::from_wide(&[0x61, 0xD800, 0x62])
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            std::ffi::OsString::from_vec(vec![b'a', 0xff, b'b'])
+        }
+    }
+
+    #[test]
+    fn carpeta_vacia_con_nombre_no_unicode_bloquea_en_vez_de_recrear_otra() {
+        let bad = p("D:/a").join(non_unicode_name());
+        let acts = vec![UndoAction::RestoreDir {
+            back_to: bad.clone(),
+        }];
+        assert_eq!(
+            validate(&acts),
+            Err(UndoBlock::UnrepresentableName { path: bad })
+        );
+        assert!(
+            to_requests(&acts).is_empty(),
+            "no se pide un CreateDir con un nombre cambiado"
+        );
+    }
+
+    #[test]
+    fn subcarpeta_recreada_bajo_un_nombre_no_unicode_tambien_bloquea() {
+        // `sub` se crea desde `D:/a` con el tramo `<raro>/sub`: el nombre raro va en el pedido.
+        let bad = p("D:/a").join(non_unicode_name());
+        let acts = vec![
+            UndoAction::RestoreDir {
+                back_to: bad.clone(),
+            },
+            UndoAction::RestoreDir {
+                back_to: bad.join("sub"),
+            },
+        ];
+        assert_eq!(
+            validate(&acts),
+            Err(UndoBlock::UnrepresentableName {
+                path: bad.join("sub")
+            })
+        );
+        assert!(to_requests(&acts).is_empty());
+    }
+
+    #[test]
+    fn contenido_con_nombre_no_unicode_vuelve_nativo_por_move() {
+        // La carpeta la recrea el Move de su contenido (rutas nativas): no hay nombre de texto.
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("destino");
+        std::fs::create_dir(&dest).unwrap();
+        std::fs::write(dest.join("a.txt"), b"a").unwrap();
+        let bad = dir.path().join(non_unicode_name());
+        let acts = vec![
+            UndoAction::RestoreDir {
+                back_to: bad.clone(),
+            },
+            UndoAction::MoveBack {
+                now: dest.join("a.txt"),
+                back_to: bad.join("a.txt"),
+            },
+        ];
+        assert_eq!(validate(&acts), Ok(()));
+        let reqs = to_requests(&acts);
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].kind, OpKind::Move);
+        assert_eq!(reqs[0].dest_dir.as_deref(), Some(bad.as_path()));
+    }
+
+    #[test]
+    fn renombre_de_vuelta_a_un_nombre_no_unicode_bloquea() {
+        let back_to = p("D:/x").join(non_unicode_name());
+        let acts = vec![UndoAction::MoveBack {
+            now: p("D:/x/nuevo.txt"),
+            back_to: back_to.clone(),
+        }];
+        assert_eq!(
+            validate(&acts),
+            Err(UndoBlock::UnrepresentableName { path: back_to })
+        );
+        assert!(to_requests(&acts).is_empty());
+    }
+
+    #[test]
+    fn nombre_no_unicode_no_deja_un_deshacer_a_medias() {
+        // Junto al renombre imposible va un Move normal: tampoco se pide.
+        let acts = vec![
+            UndoAction::MoveBack {
+                now: p("D:/x/nuevo.txt"),
+                back_to: p("D:/x").join(non_unicode_name()),
+            },
+            UndoAction::MoveBack {
+                now: p("D:/y/a.txt"),
+                back_to: p("D:/z/a.txt"),
+            },
+        ];
+        assert!(to_requests(&acts).is_empty());
+    }
+
+    #[test]
+    fn claves_de_los_motivos_existen_en_todos_los_idiomas() {
+        let blocks = [
+            UndoBlock::Incomplete { path: p("D:/a") },
+            UndoBlock::Occupied { path: p("D:/a") },
+            UndoBlock::Gone { path: p("D:/a") },
+            UndoBlock::CheckFailed {
+                path: p("D:/a"),
+                detail: String::new(),
+            },
+            UndoBlock::MissingParent { path: p("D:/a") },
+            UndoBlock::UnrepresentableName { path: p("D:/a") },
+        ];
+        let catalogs = [
+            ("es", include_str!("../i18n/es.json")),
+            ("en", include_str!("../i18n/en.json")),
+            ("pt", include_str!("../i18n/pt.json")),
+            ("fr", include_str!("../i18n/fr.json")),
+            ("de", include_str!("../i18n/de.json")),
+            ("it", include_str!("../i18n/it.json")),
+            ("zh", include_str!("../i18n/zh.json")),
+            ("ja", include_str!("../i18n/ja.json")),
+            ("ko", include_str!("../i18n/ko.json")),
+            ("hi", include_str!("../i18n/hi.json")),
+        ];
+        for (lang, json) in catalogs {
+            let catalog = crate::i18n::Catalog::from_json(lang, json);
+            for block in &blocks {
+                let text = catalog
+                    .get(block.i18n_key())
+                    .unwrap_or_else(|| panic!("falta {} en {lang}", block.i18n_key()));
+                assert!(text.contains("{path}"), "{lang}: {text}");
+                assert_eq!(
+                    text.contains("{error}"),
+                    block.detail().is_some(),
+                    "{lang}: {text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn motivo_expone_clave_ruta_y_detalle_para_traducir() {
+        let block = UndoBlock::CheckFailed {
+            path: p("D:/a"),
+            detail: "acceso denegado".into(),
+        };
+        assert_eq!(block.i18n_key(), "undo.block.check_failed");
+        assert_eq!(block.path(), Path::new("D:/a"));
+        assert_eq!(block.detail(), Some("acceso denegado"));
+        let gone = UndoBlock::Gone { path: p("D:/b") };
+        assert_eq!(gone.i18n_key(), "undo.block.gone");
+        assert_eq!(gone.detail(), None);
     }
 }

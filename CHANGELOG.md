@@ -60,6 +60,12 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   extensiones ocultas. Naygo guarda dónde quedó cada elemento en la Papelera y comprueba con la
   ruta original que Windows anota ahí que la entrada sea la correcta. Si no se puede confirmar (por
   ejemplo, hay varias entradas con la misma ruta), no restaura nada y avisa para hacerlo a mano.
+- El historial de deshacer explica en tu idioma por qué no se puede deshacer una operación (destino
+  ocupado, algo que ya no existe, carpeta de destino que desapareció…). Antes esos motivos salían
+  siempre en español.
+- Deshacer ya no recrea una carpeta o un nombre con otro nombre. Si el nombre original tiene
+  caracteres que no son Unicode válido, el deshacer se bloquea con el motivo en vez de crear una
+  carpeta con «�» y darse por bueno.
 
 ### Usabilidad
 - Un junction a carpeta se lista como carpeta y se puede abrir con doble clic o Enter.

@@ -82,6 +82,7 @@ impl WorkspaceCtrl {
             &self.ops.undo_history,
             self.config.settings.date_format,
             self.tz_offset_secs(),
+            |block| crate::bridge::undo_block_text(|key| self.config.t(key), block),
         )
     }
 

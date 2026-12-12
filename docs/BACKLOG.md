@@ -174,14 +174,15 @@ Seguridad de datos y operaciones:
   español (`PUBLISHED_TREE_SOURCE_KEPT`, `COPIED_SOURCE_KEPT`); migrarlos a `coded_failure`.
 - Restaurar recibos viejos (sin ruta física) lee el `$I` de cada entrada de la Papelera: con una
   Papelera muy grande puede tardar segundos (corre en un worker, pero el deshacer espera).
-- Deshacer recrea carpetas (`CreateDir`) y hace los renames cruzados con `to_string_lossy`: un
-  nombre con UTF-16 inválido vuelve con U+FFFD en vez del nombre original.
 - `restore_from_trash` corta en el primer recibo incierto y no intenta los siguientes del lote.
+- `undo::validate` no rechaza nombres que `is_valid_name` rechaza (p. ej. `informe.`): el pedido
+  falla al planificarse, con la entrada ya marcada deshecha. No crea otro nombre, pero el deshacer
+  queda a medias.
+- Restaurar desde Papelera (`platform/src/trash.rs`) todavía manda sus motivos en español al panel
+  de operaciones. La clave `undo.invalid` quedó sin uso.
 - El deshacer se marca hecho (`undone = true`, `workspace_ctrl/ops.rs` en `undo_entry` y
   `op_undo_last`) antes de correr los pedidos: si uno falla, la entrada queda deshecha igual.
   Preexistente.
-- Los motivos con que `undo::validate` bloquea un deshacer (incluido el de
-  `UndoAction::Incomplete`) llegan a la UI en español, sin i18n: falta pasarlos a códigos.
 
 Operaciones y barra de tareas:
 - **«Saltar» el archivo en curso** (ver sección 2): el botón está oculto hasta que el motor lo soporte.

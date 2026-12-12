@@ -619,6 +619,15 @@ pub struct HistRow {
     pub reason: String,
 }
 
+/// Texto para el usuario del motivo que traba un deshacer: la plantilla de su clave i18n
+/// (obtenida con `t`) con `{path}` y `{error}` reemplazados.
+pub fn undo_block_text(t: impl Fn(&str) -> String, block: &undo::UndoBlock) -> String {
+    // `{error}` primero: un error del sistema no debe ver reemplazado un `{path}` que traiga.
+    t(block.i18n_key())
+        .replace("{error}", block.detail().unwrap_or_default())
+        .replace("{path}", &block.path().display().to_string())
+}
+
 /// Convierte el historial de deshacer a filas, validando cada entrada contra el disco
 /// (igual que el panel egui: deshabilita "Deshacer" y muestra el motivo si ya no aplica).
 /// Las entradas ya deshechas no se ofrecen (undoable = false, `undone = true`).
@@ -631,6 +640,7 @@ pub fn history_rows(
     entries: &[UndoEntry],
     date_fmt: naygo_core::format::DateFormat,
     tz_offset_secs: i64,
+    reason_text: impl Fn(&undo::UndoBlock) -> String,
 ) -> Vec<HistRow> {
     entries
         .iter()
@@ -644,7 +654,7 @@ pub fn history_rows(
             } else {
                 match undo::validate(&e.actions) {
                     Ok(()) => (true, String::new()),
-                    Err(why) => (false, why),
+                    Err(why) => (false, reason_text(&why)),
                 }
             };
             HistRow {
@@ -1074,7 +1084,11 @@ mod tests {
 
     #[test]
     fn historial_vacio_da_filas_vacias() {
-        assert!(history_rows(&[], naygo_core::format::DateFormat::IsoMinute, 0).is_empty());
+        assert!(
+            history_rows(&[], naygo_core::format::DateFormat::IsoMinute, 0, |b| b
+                .to_string())
+            .is_empty()
+        );
     }
 
     #[test]
@@ -1086,7 +1100,9 @@ mod tests {
             actions: vec![],
             undone: false,
         };
-        let rows = history_rows(&[e], naygo_core::format::DateFormat::IsoMinute, 0);
+        let rows = history_rows(&[e], naygo_core::format::DateFormat::IsoMinute, 0, |b| {
+            b.to_string()
+        });
         assert!(
             rows[0].when.contains('-') && rows[0].when.contains(':'),
             "when debe ser una fecha legible (IsoMinute), no el epoch crudo: {}",
@@ -1138,6 +1154,8 @@ mod tests {
             &[deshacible, ya_deshecho, trabada],
             naygo_core::format::DateFormat::IsoMinute,
             0,
+            // Traductor de prueba: deja ver qué clave y qué ruta llegaron a la fila.
+            |block| undo_block_text(|key| format!("[{key}] {{path}}"), block),
         );
         assert_eq!(rows.len(), 3);
         // Deshacible (id1, ahora al final por el orden invertido).
@@ -1153,6 +1171,22 @@ mod tests {
             "id3 no es deshacible por estado, NO por haberse deshecho"
         );
         assert!(!rows[0].reason.is_empty(), "la trabada explica el motivo");
+        assert!(
+            rows[0].reason.starts_with("[undo.block.gone] ")
+                && rows[0].reason.ends_with("no_existe.txt"),
+            "el motivo sale de la clave i18n con la ruta: {}",
+            rows[0].reason
+        );
+    }
+
+    #[test]
+    fn motivo_de_deshacer_rellena_ruta_y_error() {
+        let block = undo::UndoBlock::CheckFailed {
+            path: PathBuf::from("D:/a"),
+            detail: "acceso denegado".into(),
+        };
+        let text = undo_block_text(|key| format!("{key}: {{path}} / {{error}}"), &block);
+        assert_eq!(text, "undo.block.check_failed: D:/a / acceso denegado");
     }
 
     #[test]
