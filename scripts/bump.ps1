@@ -69,7 +69,10 @@ if ($dirty -and -not $DryRun) {
 }
 
 # 1) Version actual desde Cargo.toml (la linea de [workspace.package]).
-$cargoRaw = Get-Content $cargoPath -Raw
+# Leer como UTF-8 explicito: Get-Content en PS 5.1 usa la pagina ANSI y, al reescribir en
+# UTF-8, los acentos quedaban doblemente codificados (mojibake en el CHANGELOG).
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+$cargoRaw = [System.IO.File]::ReadAllText($cargoPath, $utf8)
 if ($cargoRaw -notmatch '(?m)^\s*version\s*=\s*"([^"]+)"') {
     throw "No pude leer la version de Cargo.toml."
 }
@@ -128,11 +131,11 @@ $cargoNew = [regex]::Replace(
 [System.IO.File]::WriteAllText($cargoPath, $cargoNew, (New-Object System.Text.UTF8Encoding($false)))
 
 # 6) Mover "## [Sin publicar]" -> "## [X.Y.Z] - fecha" y crear un "Sin publicar" vacio.
-$cl = Get-Content $changelogPath -Raw
+$cl = [System.IO.File]::ReadAllText($changelogPath, $utf8)
 if ($cl -notmatch '## \[Sin publicar\]') {
     throw "No encontre '## [Sin publicar]' en el CHANGELOG."
 }
-$replacement = "## [Sin publicar]`r`n`r`n## [$new] - $today"
+$replacement = "## [Sin publicar]`n`n## [$new] - $today"
 $cl = [regex]::Replace($cl, '## \[Sin publicar\]', $replacement, 1)
 # UTF-8 SIN BOM (el parser de core tolera BOM, pero evitamos cambiarlo en cada run).
 [System.IO.File]::WriteAllText($changelogPath, $cl, (New-Object System.Text.UTF8Encoding($false)))
