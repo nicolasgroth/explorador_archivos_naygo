@@ -37,10 +37,24 @@ separa avances locales por bloque de mejoras pendientes, sin anunciarlas como ya
 [Code signing policy (política de firma de código)](docs/POLITICA-DE-FIRMA.md) describe el estado de
 la solicitud OSS y el procedimiento previsto para firmar las descargas.
 
-## Novedades de 0.5.7 (en preparación)
+## Novedades de 0.5.7
 
-Esta versión aún no está publicada; la última publicada es 0.5.6.
+Es la primera versión publicada en GitHub desde la 0.3.0. Lo que trajeron las versiones 0.4.0 a
+0.5.6 está en el [changelog](CHANGELOG.md).
 
+- **Pestañas de paneles.** La «x» cierra la pestaña; el clic derecho (o Shift+F10) ofrece cerrarla
+  o separarla; y cada pestaña tiene un asa de seis puntos para arrastrarla a otro lugar.
+- **Deshacer más seguro.** Deshacer un movimiento de carpeta entre discos, o uno que fusionó con
+  una carpeta existente, ya funciona y no se lleva lo que ya había en el destino. Restaurar desde
+  la Papelera recupera la entrada exacta aunque haya otras con el mismo nombre, y si no puede
+  confirmarla, avisa en vez de adivinar. Los motivos por los que algo no se puede deshacer salen en
+  tu idioma.
+- **Barra de ruta y paneles más limpios.** Una sola barra de ruta por panel, con breadcrumb, botón
+  de copiar ruta y un menú «⋯» cuando el panel es angosto. Los archivos recién llegados se marcan
+  con un punto discreto en vez de pintar la fila.
+- **Progreso a la vista.** El título de la ventana y el ícono de la barra de tareas muestran el
+  avance de las copias (verde, amarillo en pausa, rojo si algo falla). El panel de operaciones es
+  más compacto.
 - **Copiar y mover con enlaces.** Naygo ya no recorre junctions ni symlinks
   dentro de las carpetas que copia o mueve: no hay bucles ni se borra el contenido al que apunta
   un enlace. Ver [enlaces, nube y rutas largas](#enlaces-nube-y-rutas-largas).
@@ -56,8 +70,8 @@ Esta versión aún no está publicada; la última publicada es 0.5.6.
 - **OneDrive.** La búsqueda por contenido y los puntos de comparación no descargan los archivos
   que están solo en línea.
 - **Interfaz que no se congela.** Abrir archivos, la terminal o el Explorador corre en segundo
-  plano. El menú «Más opciones de Windows…» muestra completos «Enviar a» y «Abrir con», con
-  íconos (implementado; pendiente de validación manual).
+  plano. El menú «Más opciones de Windows…» muestra completos «Enviar a», «Abrir con» y los
+  submenús de las extensiones instaladas, con sus íconos.
 - **Menos CPU y memoria.** Medido en el PC de desarrollo ([benchmarks](docs/BENCHMARKS.md)):
 
   | Medida | 0.5.6 | 0.5.7 |
@@ -76,7 +90,7 @@ Esta versión aún no está publicada; la última publicada es 0.5.6.
   (1 min 02 s → 1 min 27 s) y el build release completo tardó unos 10 minutos más que la línea
   base anterior, sin causa confirmada (esa línea base es de otro commit).
 
-Los cambios completos están en el [changelog](CHANGELOG.md) y el estado de la rama en el
+Los cambios completos están en el [changelog](CHANGELOG.md) y el estado del proyecto en el
 [estado actual](docs/ESTADO-ACTUAL.md).
 
 ## Enlaces, nube y rutas largas
@@ -243,8 +257,8 @@ Regla de diseño: el hilo de la interfaz no hace I/O de disco. Detalle en
 
 **[⬇ Descargar Naygo (portable)](https://github.com/nicolasgroth/explorador_archivos_naygo/releases/latest/download/Naygo-portable.zip)** — siempre apunta a la última versión publicada. También está el [instalador](https://github.com/nicolasgroth/explorador_archivos_naygo/releases/latest/download/Naygo-setup.exe).
 
-El código de esta rama está en la versión 0.5.6 y prepara 0.5.7, aún sin publicar. Los enlaces
-de descarga corresponden a la última publicación de GitHub Releases.
+Los enlaces entregan la última versión publicada en GitHub Releases (0.5.7). Cada descarga trae
+`SHA256SUMS.txt` para verificarla.
 
 ## Instalación
 

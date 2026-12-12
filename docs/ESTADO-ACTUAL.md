@@ -9,14 +9,14 @@ Solo lo vigente. El historial de entregas, gates y hashes anteriores está en el
 
 ## Versión
 
-- **Publicada:** 0.5.6.
-- **En preparación:** 0.5.7, en la rama `fix/integridad-build-0.5.7`, sin publicar. El cambio de
-  versión y el encabezado `[0.5.7]` del CHANGELOG los crea Nicolás con
-  `scripts\bump.ps1 -Level patch`; hasta entonces las novedades están en `## [Sin publicar]`.
-  Sin `-Level`, el script propone 0.6.0: el último tag local es `v0.3.0` y entre los commits
-  posteriores hay varios `feat`. La rama parte de `codex/naygo-0.5.6` (commit `82db92d5`) y no
-  tiene rama remota.
-- Plan del lote: [integridad, build y documentación](plans/2026-11-21-integridad-build-y-docs.md).
+- **Publicada:** 0.5.7 (tag `v0.5.7`, 2026-12-12), en GitHub Releases. Es la primera publicación
+  en GitHub desde la 0.3.0: las versiones 0.4.0 a 0.5.6 fueron builds locales y sus novedades están
+  en el [CHANGELOG](../CHANGELOG.md).
+- **En desarrollo:** lo nuevo va a `## [Sin publicar]` del CHANGELOG. La versión siguiente se crea
+  con `scripts\bump.ps1 -Level patch` (sin `-Level`, el script infiere el nivel desde el último
+  tag). Después se suben solo `main` y el tag nuevo (`git push origin main v<versión>`): `-Push`
+  también subiría los tags locales `archive/*`.
+- Rama única: `main`. Los PR #2 a #8 están fusionados.
 
 ## Resumen del lote 0.5.7
 
@@ -40,6 +40,14 @@ Solo lo vigente. El historial de entregas, gates y hashes anteriores está en el
    listados grandes. Build: el código Slint generado vive en el crate `naygo-ui-gen` y el release
    usa `debug = "line-tables-only"`.
 9. Textos que faltaban por traducir, en los 10 idiomas.
+10. Lote visual: una sola barra de ruta por panel (breadcrumb, copiar ruta, menú «⋯» en paneles
+    angostos), punto de archivos nuevos, panel de operaciones compacto y progreso en el título y
+    en la barra de tareas.
+11. Pestañas de paneles: la «x» cierra, menú contextual con cerrar y separar, asa para arrastrar y
+    foco de teclado estable.
+12. Deshacer y Papelera: deshacer un Move de carpeta por pasos, «Reintentar» sin lo ya publicado,
+    restauración por el `$I` de la Papelera (sin adivinar si hay duplicados), `write_atomic`
+    tolerante al antivirus y motivos de bloqueo traducidos.
 
 ## Cifras del lote
 
@@ -68,28 +76,24 @@ medida como compromiso del Job y no como working set.
 
 ## Gate
 
-`scripts/test-all.ps1` sobre el commit `d68cee5e`, 2026-11-24: 1790 tests pasaron, 0 fallaron y 12
-quedaron ignorados; clippy sin warnings y formato correcto. `scripts/check_i18n_lang.py` dio OK en
-los nueve idiomas distintos del español (`en`, `fr`, `de`, `it`, `pt`, `ja`, `ko`, `zh`, `hi`).
+`scripts/test-all.ps1` sobre el árbol de `main` en `36668cfa` (PR #8), 2026-12-12: 1972 tests
+pasaron, 0 fallaron y 12 quedaron ignorados; clippy sin warnings y formato correcto. El CI de
+GitHub (`gate`) pasó en los PR #6, #7 y #8.
 
 ## Distribución
 
-Distribución local de avance, generada el 2026-11-24 con `scripts/build-release-guarded.ps1` desde
-el commit `d68cee5e`. El binario se identifica como `0.5.6+build.202611240518`: la versión pasa a
-0.5.7 cuando el autor ejecute `scripts\bump.ps1 -Level patch`. Los artefactos no llevan firma
-Authenticode.
+- **Publicación:** los artefactos de 0.5.7 los genera `release.yml` al subir el tag `v0.5.7`:
+  portable, instalador y `SHA256SUMS.txt`. Van sin firma Authenticode (SignPath no está activado
+  en el repositorio).
+- **Build local validada:** `dist/` generado el 2026-12-12 con `scripts/build-release-guarded.ps1`
+  desde el mismo árbol (todavía con el número 0.5.6). Nicolás lo instaló sobre su versión anterior
+  y validó en vivo:
+  - las pestañas (cerrar, menú, separar);
+  - los menús, incluido «Más opciones de Windows…», que tarda más con muchas extensiones
+    instaladas;
+  - las pruebas rápidas de la [lista de validación](evidencia/VALIDACION-0.5.7.md).
 
-| Artefacto | Tamaño | SHA-256 |
-|---|---|---|
-| `dist/Naygo-0.5.6-portable.zip` | 14,3 MiB | `db3e6d337c68590630572c97d1cbcfcf4a234ca0409d195fd3cf698c5ab78b9c` |
-| `dist/Naygo-0.5.6-setup.exe` | 32,6 MiB | `0b444cbb931cb7a2fd146139a0c6c936540d4f53af43a62ff6f967a4a0c8c0db` |
-
-El build release tardó 21 min 02 s con un pico contable del Job de 6,14 GiB. El instalador bajó de
-65,8 MiB a 32,6 MiB porque incluye el PDB como componente opcional de símbolos, y el PDB bajó de
-473 MB a 177 MB con `debug = "line-tables-only"`.
-
-Sin validar en vivo todavía (ver `BACKLOG.md`, sección 1): abrir archivos a través del hilo del
-Shell, el menú contextual nativo y la copia de un archivo descargado a un USB FAT32/exFAT.
+  Queda pendiente la copia grande con pausa y la barra de tareas.
 
 ## Medición final y decisiones
 
