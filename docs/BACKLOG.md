@@ -6,7 +6,12 @@ el detalle va al CHANGELOG o a `docs/evidencia/`.
 
 ## 1. Validaciones manuales pendientes (Nicolás)
 
-- **Menú contextual nativo ("Más opciones de Windows…").** Con una build de desarrollo
+0.5.7 se publicó el 2026-12-12 tras validar en vivo la instalación, las pestañas y los menús (ver
+[VALIDACION-0.5.7](evidencia/VALIDACION-0.5.7.md)). Lo de esta sección sigue abierto para la
+versión siguiente.
+
+- **Menú contextual nativo ("Más opciones de Windows…").** Validado en lo general el 2026-12-12:
+  funciona completo y tarda más con muchas extensiones instaladas. Quedan los puntos finos:** Con una build de desarrollo
   (`cargo build -p naygo-ui-slint --bin naygo`) lanzada con `$env:NAYGO_DEBUG_MULTI_INSTANCE="1"`
   para no chocar con la instancia instalada:
   1. Clic derecho sobre un archivo (por ejemplo un `.txt`) → "Más opciones de Windows…".

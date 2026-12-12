@@ -5,6 +5,18 @@ Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 Lo que las pruebas automáticas (render sin pantalla) no pueden confirmar y hay que mirar en el PC real
 con el build de `dist/`. Las capturas del antes y del después están en `target/agent-out/lote-visual/<tarea>/`.
 
+## Estado al 2026-12-12
+
+Nicolás instaló el `dist/` del 2026-12-12 sobre su versión anterior y confirmó:
+- la instalación funcionó y la app se ve bien;
+- las pestañas (sección del final) cierran, abren su menú y se separan;
+- los menús, incluido «Más opciones de Windows…»: funciona completo, pero tarda más que el resto
+  porque carga las extensiones instaladas;
+- las pruebas rápidas de esta lista.
+
+Queda pendiente la copia grande (barra de tareas, pausa, colores). Con esa validación se publicó
+0.5.7.
+
 ## Actualización (hacer primero, sobre la instalación anterior)
 
 - [ ] Al abrir, el título dice «<carpeta> — Naygo». Si antes habías elegido «Naygo + ruta», se respeta.
@@ -63,3 +75,16 @@ con el build de `dist/`. Las capturas del antes y del después están en `target
 - [ ] Maximizar o cerrar un panel con el mouse sobre un botón: no queda un tooltip huérfano.
 - [ ] Pendientes de lotes anteriores: abrir archivos con el Shell, menú contextual nativo, copia a USB
       FAT32/exFAT, copiar `.git` dos veces con «Sobrescribir».
+
+## Pestañas, deshacer y Papelera (agregado el 2026-12-12)
+
+- [x] La «x» de una pestaña la cierra; un doble clic rápido no cierra también la siguiente.
+- [x] Clic derecho en una pestaña: «Cerrar pestaña» y «Separar pestaña» funcionan.
+- [ ] Arrastrar una pestaña por su asa de seis puntos a otro lugar del área de paneles.
+- [ ] Tras elegir una pestaña con el mouse, ←/→ y Shift+F10 siguen funcionando en la barra.
+- [ ] Mover a otro disco una carpeta con subcarpetas y deshacerlo: todo vuelve, y lo que ya había en
+      el destino se queda.
+- [ ] Mandar a la Papelera dos veces un archivo con el mismo nombre y deshacer la primera: vuelve
+      esa versión, no la otra.
+- [ ] Con la interfaz en inglés, una operación que ya no se puede deshacer muestra el motivo en inglés
+      en el historial.
