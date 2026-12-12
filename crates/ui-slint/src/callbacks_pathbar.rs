@@ -282,6 +282,27 @@ pub(crate) fn wire_pathbar(ui: &AppWindow, ctx: &WireCtx) {
             }
         });
     }
+    // Botón «Menú de Windows» de la barra de ruta: el menú nativo del Shell para la selección del
+    // panel (o la carpeta, si no hay nada elegido), anclado bajo el botón.
+    {
+        let ctrl = ctrl.clone();
+        let ui_weak = ui.as_weak();
+        let sync_rows = sync_rows.clone();
+        ui.on_pane_shell_menu(move |id, x, y| {
+            let Some(ui) = ui_weak.upgrade() else {
+                return;
+            };
+            let targets = ctrl.borrow_mut().shell_menu_targets(PaneId(id as u64));
+            if ctrl.borrow_mut().take_deep_selection_notice() {
+                let message = ctrl.borrow().config.t("slint.deep.selection_unavailable");
+                ui.invoke_show_toast(message.into());
+            }
+            sync_rows();
+            if let Some(targets) = targets {
+                crate::callbacks_ctx::show_shell_menu(&ui, &ctrl, &targets, x, y);
+            }
+        });
+    }
     {
         let ui_weak = ui.as_weak();
         ui.on_path_suggestion_clicked(move |id, name| {

@@ -1002,6 +1002,8 @@
   "slint.cfg.search": "Search setting…",
   "slint.pathbar.fav_tip": "Pin/unpin this folder from favorites",
   "slint.pathbar.copy_tip": "Copy the path to the clipboard",
+  "slint.pathbar.shell_menu_tip": "Windows menu for the selection (or for the folder, if nothing is selected)",
+  "slint.pathbar.shell_menu": "Windows menu…",
   "slint.pathbar.copied": "Path copied to the clipboard",
   "slint.copied_clipboard": "Copied to the clipboard",
   "slint.pathbar.ancestors_tip": "Show the folders in this path",

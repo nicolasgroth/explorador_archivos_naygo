@@ -16,6 +16,47 @@ use naygo_core::workspace::PaneId;
 use slint::{ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
+/// Muestra el menú contextual nativo del Shell para `targets`, anclado en el punto `(x, y)` de
+/// la ventana (coordenadas lógicas de Slint). Lo usan «Más opciones de Windows…» del menú propio y
+/// el botón «Menú de Windows» de la barra de ruta. Un fallo se registra y se avisa con un toast.
+///
+/// El menú es modal y bombea mensajes: no se debe llamar con un préstamo de `ctrl` activo.
+pub(crate) fn show_shell_menu(
+    ui: &AppWindow,
+    ctrl: &Rc<std::cell::RefCell<crate::workspace_ctrl::WorkspaceCtrl>>,
+    targets: &[std::path::PathBuf],
+    x: f32,
+    y: f32,
+) {
+    let Some(hwnd) = naygo_hwnd(ui) else {
+        ui.invoke_show_toast(ctrl.borrow().config.t("shell.error").into());
+        return;
+    };
+    // El punto llega en píxeles lógicos relativos al área de cliente: se pasa a físicos con la
+    // escala de pantalla y a coords de pantalla con ClientToScreen. `position()` es la esquina
+    // EXTERIOR (incluye marco y barra de título): sumarle el punto dejaba el menú corrido hacia
+    // arriba y a la izquierda. Solo si ClientToScreen falla se usa esa aproximación.
+    let scale = ui.window().scale_factor();
+    let cx = (x * scale).round() as i32;
+    let cy = (y * scale).round() as i32;
+    let (sx, sy) = naygo_platform::window::client_to_screen(hwnd, cx, cy).unwrap_or_else(|| {
+        let pos = ui.window().position();
+        (pos.x + cx, pos.y + cy)
+    });
+    if let Err(error) =
+        naygo_platform::context_menu::show_native_context_menu(hwnd, targets, sx, sy)
+    {
+        use naygo_platform::context_menu::ShellError;
+        crate::logging::log_line(&format!("menú Shell falló: {error:?}"));
+        let key = match error {
+            ShellError::NoItems | ShellError::IncompleteSelection => "shell.context.incomplete",
+            ShellError::DifferentParents => "shell.context.different_parents",
+            ShellError::NotSupported | ShellError::Failed(_) => "shell.error",
+        };
+        ui.invoke_show_toast(ctrl.borrow().config.t(key).into());
+    }
+}
+
 fn start_listing_file_export(
     ctrl: &Rc<std::cell::RefCell<crate::workspace_ctrl::WorkspaceCtrl>>,
     separator: char,
@@ -651,28 +692,7 @@ pub(crate) fn wire_ctx_menu(ui: &AppWindow, ctx: &WireCtx) {
             };
             ctrl.borrow_mut().close_context_menu();
             sync_rows();
-            if let Some(hwnd) = naygo_hwnd(&ui) {
-                // Coords de pantalla = posición de la ventana + posición del clic en la ventana.
-                let pos = ui.window().position();
-                let sx = pos.x + x as i32;
-                let sy = pos.y + y as i32;
-                if let Err(error) =
-                    naygo_platform::context_menu::show_native_context_menu(hwnd, &targets, sx, sy)
-                {
-                    use naygo_platform::context_menu::ShellError;
-                    crate::logging::log_line(&format!("menú Shell falló: {error:?}"));
-                    let key = match error {
-                        ShellError::NoItems | ShellError::IncompleteSelection => {
-                            "shell.context.incomplete"
-                        }
-                        ShellError::DifferentParents => "shell.context.different_parents",
-                        ShellError::NotSupported | ShellError::Failed(_) => "shell.error",
-                    };
-                    ui.invoke_show_toast(ctrl.borrow().config.t(key).into());
-                }
-            } else {
-                ui.invoke_show_toast(ctrl.borrow().config.t("shell.error").into());
-            }
+            show_shell_menu(&ui, &ctrl, &targets, x, y);
         });
     }
     {

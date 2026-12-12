@@ -567,6 +567,7 @@ export component AppWindow inherits Window {
     callback path-suggestion-clicked(int, string);
     callback fav-toggle(int);             // (pane-id) ★ anclar/quitar favorito de la carpeta
     callback copy-path(int);              // (pane-id) 📋 copiar la ruta al portapapeles
+    callback pane-shell-menu(int, length, length); // (pane-id, x, y) menú de Windows de la selección
     callback sort-by(int, string);
     callback sort-by-kind(int, int);      // (pane-id, kind) ordenar por columna dinámica
     callback column-toggle(int, int);     // (pane-id, kind) mostrar/ocultar columna
@@ -1661,6 +1662,7 @@ export component AppWindow inherits Window {
                         fav-toggle(id) => { root.fav-toggle(id); }
                         // El toast «Ruta copiada» lo muestra Rust cuando el SO confirma (M-7).
                         copy-path(id) => { root.copy-path(id); }
+                        shell-menu(id, x, y) => { root.pane-shell-menu(id, x, y); }
                         hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                         rename-pos: root.rename-pane == p.id ? root.rename-pos : -1;
                         rename-text: root.rename-pane == p.id ? root.rename-text : "";

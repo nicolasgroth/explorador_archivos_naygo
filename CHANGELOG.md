@@ -7,6 +7,15 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Barra de ruta
+- Nuevo botón **Menú de Windows** (cuatro cuadros), a la derecha de la vista profunda: abre el
+  menú contextual de Windows («Más opciones de Windows…») para la selección del panel, uno o
+  varios elementos, o para la carpeta del panel si no hay nada seleccionado. En paneles angostos
+  aparece en el menú «⋯».
+- El menú nativo de Windows («Más opciones de Windows…» y el botón nuevo) se abre justo en el
+  punto pedido: antes quedaba corrido unos 30 px hacia arriba y a la izquierda (más con escala de
+  pantalla mayor que 100 %).
+
 ## [0.5.7] - 2026-12-12
 
 ### Operaciones de archivos

@@ -2508,6 +2508,135 @@ fn selected_paths_of_toma_el_panel_pedido_no_el_activo() {
     assert!(desde_a[0].ends_with("en_a.txt"));
 }
 
+/// Botón «Menú de Windows» de la barra de ruta: toma la selección del panel del botón (y lo
+/// activa); sin nada que elegir, la carpeta del panel; un panel que no existe no pide nada.
+#[test]
+fn menu_de_windows_de_la_barra_usa_la_seleccion_o_la_carpeta() {
+    let cfg = tempfile::tempdir().unwrap();
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let vacia = tempfile::tempdir().unwrap();
+    std::fs::write(a.path().join("uno.txt"), b"1").unwrap();
+    std::fs::write(b.path().join("dos.txt"), b"2").unwrap();
+    std::fs::write(b.path().join("tres.txt"), b"3").unwrap();
+    let mut c = WorkspaceCtrl::new_in(a.path().to_path_buf(), cfg.path().to_path_buf());
+    assert!(drain(&mut c));
+    let pane_a = c.ws.active_id().unwrap();
+    let pane_b = c.split_for_target().unwrap();
+    c.open_in_pane(pane_b, b.path().to_path_buf());
+    assert!(drain(&mut c));
+    c.ws.pane_mut(pane_b)
+        .and_then(|p| p.files.as_mut())
+        .unwrap()
+        .selected = vec![0, 1];
+    c.ws.set_active(pane_a);
+
+    let targets = c.shell_menu_targets(pane_b).expect("panel de archivos");
+    assert_eq!(
+        targets.len(),
+        2,
+        "los dos archivos seleccionados: {targets:?}"
+    );
+    let mut nombres: Vec<_> = targets
+        .iter()
+        .map(|t| t.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    nombres.sort();
+    assert_eq!(
+        nombres,
+        ["dos.txt", "tres.txt"],
+        "son los del panel B, no los de A"
+    );
+    assert_eq!(c.ws.active_id(), Some(pane_b), "el botón activa su panel");
+    assert!(c.context_menu.is_none());
+
+    // Sin nada marcado, el foco que el listado puso solo en la primera fila NO cuenta: el menú
+    // nativo no dice a qué elemento corresponde, así que va el de la carpeta.
+    let f =
+        c.ws.pane_mut(pane_b)
+            .and_then(|p| p.files.as_mut())
+            .unwrap();
+    f.selected.clear();
+    f.focused = Some(0);
+    let carpeta_b = f.current_dir.clone();
+    assert_eq!(c.shell_menu_targets(pane_b), Some(vec![carpeta_b]));
+
+    // Carpeta vacía: no hay selección ni foco → el menú es el de la carpeta del panel.
+    c.open_in_pane(pane_b, vacia.path().to_path_buf());
+    assert!(drain(&mut c));
+    let carpeta =
+        c.ws.pane(pane_b)
+            .and_then(|p| p.files.as_ref())
+            .unwrap()
+            .current_dir
+            .clone();
+    assert_eq!(c.shell_menu_targets(pane_b), Some(vec![carpeta]));
+
+    assert_eq!(c.shell_menu_targets(PaneId(9_999)), None);
+}
+
+/// En vista profunda el botón «Menú de Windows» usa lo marcado; sin marcar, la carpeta raíz
+/// del recorrido (aunque haya una fila enfocada); con una selección que todavía no se puede
+/// resolver, no abre nada y deja el aviso pendiente.
+#[test]
+fn menu_de_windows_en_vista_profunda_usa_lo_marcado_o_la_carpeta() {
+    use naygo_core::fs_model::{Entry, EntryKind};
+    let root = tempfile::tempdir().unwrap();
+    let cfg = tempfile::tempdir().unwrap();
+    let mut c = WorkspaceCtrl::new_in(root.path().to_path_buf(), cfg.path().to_path_buf());
+    assert!(drain(&mut c));
+    let pane = c.active_id().unwrap();
+    let carpeta =
+        c.ws.pane(pane)
+            .and_then(|p| p.files.as_ref())
+            .unwrap()
+            .current_dir
+            .clone();
+    c.deep_start(pane);
+    let path = root.path().join("sub").join("hondo.txt");
+    let job = c.deep_job.as_mut().unwrap();
+    *job.items = vec![(
+        Entry {
+            name: "hondo.txt".into(),
+            path: path.clone(),
+            kind: EntryKind::File,
+            size: Some(1),
+            modified: None,
+            created: None,
+            hidden: false,
+            system: false,
+        },
+        1,
+    )];
+    job.focused_path = Some(path.clone());
+
+    assert_eq!(
+        c.shell_menu_targets(pane),
+        Some(vec![carpeta]),
+        "el foco solo no basta: sin marcar, la carpeta"
+    );
+
+    c.deep_job
+        .as_mut()
+        .unwrap()
+        .selected_paths
+        .insert(path.clone());
+    assert_eq!(c.shell_menu_targets(pane), Some(vec![path]));
+    assert!(!c.take_deep_selection_notice());
+
+    // Una ruta marcada que ya no está entre las filas: la selección no está completa.
+    c.deep_job
+        .as_mut()
+        .unwrap()
+        .selected_paths
+        .insert(root.path().join("ya-no-esta.txt"));
+    assert_eq!(c.shell_menu_targets(pane), None);
+    assert!(
+        c.take_deep_selection_notice(),
+        "avisa en vez de abrir un menú parcial"
+    );
+}
+
 /// Regresión del Shift/Ctrl "pegado": tras un modal o el bucle de un arrastre, el key-release de
 /// un modificador puede NO llegar y `shift_down`/`ctrl_down` quedan en true. El bug que veía el
 /// usuario: al hacer clic en una fila "se marcaban varios" (selección por rango fantasma). El fix

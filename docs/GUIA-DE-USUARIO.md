@@ -341,8 +341,8 @@ tiene tres botones de navegación que actúan sobre el panel activo:
   vacía, se usa tu carpeta personal (la de tu perfil de usuario).
 
 **Barra de ruta (breadcrumbs):** cada panel de archivos tiene su barra de ruta, con atrás,
-adelante, sus historiales y subir a la izquierda, y editar, refrescar, favorito, copiar ruta y
-vista profunda a la derecha.
+adelante, sus historiales y subir a la izquierda, y editar, refrescar, favorito, copiar ruta,
+vista profunda y menú de Windows a la derecha.
 
 - *Segmentos.* Cada carpeta es un botón: clic para ir ahí, clic derecho para su menú y tooltip con
   la ruta completa. Un «›» de ancho fijo separa los segmentos. La primera ficha es la raíz, con
@@ -351,9 +351,16 @@ vista profunda a la derecha.
 - *Cuando no cabe.* Se agrupan las carpetas del medio en una ficha **«…»**: al abrirla ves las
   carpetas superiores y puedes saltar a cualquiera. Siempre quedan visibles la raíz, la carpeta
   actual y tantas carpetas finales como quepan; ningún nombre se corta a media letra.
-- *Panel angosto.* Alrededor de los 280 px de ancho, **refrescar**, **vista profunda** y **editar**
-  se pliegan en un menú **«⋯»** al final de la barra (el menú indica si la vista profunda está
-  activa). Con más ancho vuelven a ser botones.
+- *Menú de Windows.* El último botón (cuatro cuadros) abre el menú contextual de Windows, el mismo
+  de **clic derecho → Más opciones de Windows…**: con 7-Zip, «Abrir con», «Enviar a» y las demás
+  entradas que instalan tus programas. Actúa sobre lo marcado en ese panel (uno o varios
+  elementos); si no hay nada marcado, sobre la carpeta del panel, como el Explorador (el cursor
+  solo, sin marcar, no cuenta). En vista profunda usa la selección completa, y avisa si la
+  selección todavía no se puede resolver.
+  Windows tarda un poco en armar este menú la primera vez, igual que en el Explorador.
+- *Panel angosto.* Con 440 px de ancho o menos, **refrescar**, **vista profunda**, **editar** y
+  **menú de Windows** se pliegan en un menú **«⋯»** al final de la barra (el menú indica si la
+  vista profunda está activa). Con más ancho vuelven a ser botones.
 - *Editar la ruta.* Haz clic en la **zona vacía** a la derecha del último segmento, en el
   **lápiz**, en **… → Editar ruta**, o presiona **Ctrl+L** / **F4** (atajos predeterminados). Es el
   único editor de ruta: ya no hay campo de ruta en la toolbar. Puedes editar en medio, seleccionar,

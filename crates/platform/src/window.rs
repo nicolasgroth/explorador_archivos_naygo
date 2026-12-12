@@ -64,6 +64,39 @@ pub fn screen_to_client(_hwnd: isize, _screen_x: i32, _screen_y: i32) -> Option<
     None
 }
 
+/// Convierte el punto `(client_x, client_y)` del área de CLIENTE de `hwnd` (píxeles físicos) a
+/// coordenadas de PANTALLA con `ClientToScreen`. Es la inversa de [`screen_to_client`]: suma el
+/// marco y la barra de título nativos, que la posición exterior de la ventana no descuenta (un
+/// menú anclado con esa posición quedaba unos 8 px a la izquierda y 31 px arriba a 100 %).
+///
+/// `None` si `hwnd` es nulo o la llamada falla; en no-Windows siempre `None`.
+#[cfg(windows)]
+pub fn client_to_screen(hwnd: isize, client_x: i32, client_y: i32) -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+
+    if hwnd == 0 {
+        return None;
+    }
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    let mut pt = POINT {
+        x: client_x,
+        y: client_y,
+    };
+    let ok = unsafe { ClientToScreen(hwnd, &mut pt).as_bool() };
+    if ok {
+        Some((pt.x, pt.y))
+    } else {
+        None
+    }
+}
+
+/// Stub no-Windows: la conversión de coordenadas de ventana no existe fuera de Windows.
+#[cfg(not(windows))]
+pub fn client_to_screen(_hwnd: isize, _client_x: i32, _client_y: i32) -> Option<(i32, i32)> {
+    None
+}
+
 /// Trae la ventana `hwnd` al frente y le da el foco del teclado de verdad. Lo necesita el flujo
 /// de drag&drop: tras el bucle modal de `DoDragDrop` (OLE), la ventana de Naygo deja de ser la
 /// *foreground window* del SO, así que el primer clic en un modal de operación solo REACTIVA la
