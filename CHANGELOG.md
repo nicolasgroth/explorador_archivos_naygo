@@ -7,6 +7,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.5.7] - 2026-12-12
+
 ### Operaciones de archivos
 - Copiar y mover ya no recorren enlaces (junctions y symlinks) dentro de las carpetas.
   No hay bucles ni se borra nada a través de un enlace. Copiar un enlace a carpeta que el usuario
