@@ -10,8 +10,13 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 ### Barra de ruta
 - Nuevo botón **Menú de Windows** (cuatro cuadros), a la derecha de la vista profunda: abre el
   menú contextual de Windows («Más opciones de Windows…») para la selección del panel, uno o
-  varios elementos, o para la carpeta del panel si no hay nada seleccionado. En paneles angostos
-  aparece en el menú «⋯».
+  varios elementos, o para la carpeta del panel si no hay nada seleccionado.
+- La barra de ruta queda en tres zonas: atrás, adelante, sus historiales y subir a la izquierda,
+  más compactos; favorito, copiar ruta, vista profunda y menú de Windows a la derecha, siempre
+  visibles; la ruta ocupa el ancho del medio. Refrescar y editar ruta pasan al menú «⋯» (siguen
+  F5, Ctrl+L y el clic en el hueco de la ruta). Los ⌄ de historial se dibujan de nuevo (el
+  carácter no estaba en la fuente y dejaba un hueco), se ven atenuados cuando aún no hay
+  historial y solo se ocultan en paneles de 300 px o menos.
 - El menú nativo de Windows («Más opciones de Windows…» y el botón nuevo) se abre justo en el
   punto pedido: antes quedaba corrido unos 30 px hacia arriba y a la izquierda (más con escala de
   pantalla mayor que 100 %).

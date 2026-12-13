@@ -1003,7 +1003,6 @@
   "slint.pathbar.fav_tip": "Aggiungi/rimuovi questa cartella dai preferiti",
   "slint.pathbar.copy_tip": "Copia il percorso negli appunti",
   "slint.pathbar.shell_menu_tip": "Menu di Windows della selezione (o della cartella, se non è selezionato nulla)",
-  "slint.pathbar.shell_menu": "Menu di Windows…",
   "slint.pathbar.copied": "Percorso copiato negli appunti",
   "slint.copied_clipboard": "Copiato negli appunti",
   "slint.pathbar.ancestors_tip": "Mostra le cartelle del percorso",

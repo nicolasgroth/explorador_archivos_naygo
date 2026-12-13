@@ -2,9 +2,9 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 //! El cuarto botón de la barra (tras favorito, copiar ruta y vista profunda) pide el menú nativo
-//! del Shell con el id del panel y un ancla bajo el botón. En un panel angosto el botón se pliega
-//! en «⋯», que gana la entrada «Menú de Windows…». El botón se ubica por su tooltip, recorriendo la
-//! fila de la barra con el mouse, para no depender de medidas fijas.
+//! del Shell con el id del panel y un ancla bajo el botón. Los botones de los extremos de la barra
+//! no se pliegan: la ruta del medio cede el ancho. Cada botón se ubica por su tooltip, recorriendo
+//! la fila de la barra con el mouse, para no depender de medidas fijas.
 use slint::{
     platform::{
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
@@ -26,6 +26,8 @@ slint::slint! {
         FilePanel {
             x: 0px; y: 0px; width: root.panel-width; height: 220px;
             pane-id: 7; active: true;
+            // Con historial: los botones deshabilitados no muestran tooltip.
+            can-go-back: true; can-go-forward: true;
             segments: [{label:"D:\\",path:"D:\\"},{label:"Ejemplo",path:"D:\\Ejemplo"}];
             shell-menu(id, x, y) => { root.shell-menu(id, x, y); }
             hover-tip(t, x, y) => { root.tip(t); }
@@ -164,34 +166,45 @@ fn boton_pide_el_menu_de_windows_anclado_bajo_el_boton() {
     );
 }
 
+/// Barra en tres zonas: navegación a la izquierda y ☆, copiar, vista profunda y menú de Windows
+/// a la derecha siguen visibles y en orden en paneles angostos; la ruta ocupa el medio. Solo en un
+/// panel de 300 px o menos se pliegan los ⌄ de historial.
 #[test]
-fn panel_angosto_pliega_el_menu_de_windows_en_mas_acciones() {
-    let p = probe(388.0);
-    let tip = p.ui.global::<Tr>().get_pathbar_shell_menu_tip().to_string();
-    assert!(
-        find_by_tip(&p.window, &p.tips, 388.0, &tip).is_none(),
-        "en panel angosto el botón no ocupa la barra"
-    );
-    let more_tip = p.ui.global::<Tr>().get_pathbar_more_tip().to_string();
-    let more_x = find_by_tip(&p.window, &p.tips, 388.0, &more_tip).expect("aparece el menú «⋯»");
-    click(&p.window, more_x, BAR_Y);
-    pump(&p.window);
-    // El menú «⋯» (190 px, filas de 32 px desde y = 28) queda alineado a la derecha de su
-    // botón; «Menú de Windows…» es la cuarta fila.
-    let fourth_row_y = 28.0 + 3.0 * 32.0 + 16.0;
-    let menu_right = more_x + 10.0;
-    click(&p.window, menu_right - 95.0, fourth_row_y);
-    let requests = p.requests.borrow();
-    assert_eq!(
-        requests.len(),
-        1,
-        "la entrada del menú «⋯» pide el menú de Windows"
-    );
-    let (id, ax, ay) = requests[0];
-    assert_eq!(id, 7);
-    // El ancla sale del menú «⋯»: dentro del panel y bajo la barra.
-    assert!((0.0..388.0).contains(&ax), "ancla x {ax} dentro del panel");
-    assert!(ay > BAR_Y, "ancla bajo la barra");
+fn zonas_fijas_de_la_barra_siguen_visibles_en_panel_angosto() {
+    // Una sola sonda por hilo (la plataforma de Slint se fija una vez): cambia el ancho del panel.
+    let p = probe(640.0);
+    for (width, history_visible) in [(388.0, true), (320.0, true), (300.0, false), (240.0, false)] {
+        p.ui.set_panel_width(width);
+        pump(&p.window);
+        let tr = p.ui.global::<Tr>();
+        let find = |tip: String| find_by_tip(&p.window, &p.tips, width, &tip);
+        let back = find(tr.get_nav_back_tip().to_string());
+        let forward = find(tr.get_nav_forward_tip().to_string());
+        let up = find(tr.get_toolbar_up_tip().to_string());
+        let more = find(tr.get_pathbar_more_tip().to_string());
+        let fav = find(tr.get_pathbar_fav_tip().to_string());
+        let copy = find(tr.get_pathbar_copy_tip().to_string());
+        let deep = find(tr.get_deep_view_tip().to_string());
+        let shell = find(tr.get_pathbar_shell_menu_tip().to_string());
+        let order = [back, forward, up, more, fav, copy, deep, shell];
+        assert!(
+            order.iter().all(Option::is_some),
+            "a {width} px todos los botones fijos se ven: {order:?}"
+        );
+        let xs: Vec<f32> = order.iter().map(|x| x.unwrap()).collect();
+        assert!(
+            xs.windows(2).all(|pair| pair[0] < pair[1]),
+            "a {width} px van en orden: {xs:?}"
+        );
+        let history = find(tr.get_nav_back_history_tip().to_string());
+        assert_eq!(
+            history.is_some(),
+            history_visible,
+            "⌄ de historial a {width} px"
+        );
+        // La navegación de la izquierda es compacta: ‹ ⌄ › ⌄ ↑ caben en ~75 px.
+        assert!(up.unwrap() < 80.0, "↑ termina antes de 80 px: {up:?}");
+    }
 }
 
 #[test]

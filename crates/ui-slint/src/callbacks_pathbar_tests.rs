@@ -74,7 +74,7 @@ fn pane_editor_keeps_captured_pane_and_discards_cancelled_or_closed_destinations
         pending_undo: Default::default(),
     };
     wire_pathbar(&ui, &ctx);
-    // Ctrl+L / ✎ abren el editor del panel activo: el destino queda capturado al abrir.
+    // Ctrl+L / «⋯ → Editar ruta» abren el editor del panel activo: el destino queda capturado al abrir.
     ui.invoke_path_edit_start(first.0 as i32);
     assert_eq!(ui.get_edit_pane(), first.0 as i32);
     let confirmed = ui.get_edit_base();

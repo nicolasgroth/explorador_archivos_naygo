@@ -1003,7 +1003,6 @@
   "slint.pathbar.fav_tip": "このフォルダーをお気に入りにピン留め／解除",
   "slint.pathbar.copy_tip": "パスをクリップボードにコピー",
   "slint.pathbar.shell_menu_tip": "選択項目の Windows メニュー (何も選択していないときはフォルダーのメニュー)",
-  "slint.pathbar.shell_menu": "Windows メニュー…",
   "slint.pathbar.copied": "パスをクリップボードにコピーしました",
   "slint.copied_clipboard": "クリップボードにコピーしました",
   "slint.pathbar.ancestors_tip": "パスのフォルダーを表示",

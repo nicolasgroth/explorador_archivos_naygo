@@ -124,10 +124,8 @@ fn breadcrumb_renders_narrow_and_wide_with_long_and_network_paths() {
             save(&out.join(format!("{stage}-{name}-{theme_id}.png")), &pixels);
             if stage == "after" {
                 let text = ui.global::<Theme>().get_text();
-                // A 280 px la ruta larga y la de red conservan «…» entre la raíz y la actual.
-                if name != "verbatim" {
-                    assert_dots_used(&fits, &format!("{name}/{theme_id}"));
-                }
+                // A 280 px la ruta toma el ancho que dejan las zonas fijas de la barra.
+                assert_narrow_width(&fits, &format!("{name}/{theme_id}"));
                 assert_root_and_current_visible(
                     &pixels,
                     &narrow_crumbs,
@@ -136,6 +134,24 @@ fn breadcrumb_renders_narrow_and_wide_with_long_and_network_paths() {
                 );
             }
         }
+        // Con ancho medio la ruta larga (400 px) y la de red (480 px: su raíz «servidor › recurso»
+        // ocupa más) ponen «…» entre la raíz y la actual.
+        let dots_width = match name {
+            "larga" => Some(400.0),
+            "unc" => Some(480.0),
+            _ => None,
+        };
+        if let (Some(width), "after") = (dots_width, stage.as_str()) {
+            fits.borrow_mut().clear();
+            ui.set_panes(ModelRc::new(VecModel::from(vec![pane(
+                0, 0.0, width, path,
+            )])));
+            save(
+                &out.join(format!("{stage}-{name}-{width}.png")),
+                &render(&window),
+            );
+            assert_dots_used(&fits, name, width);
+        }
     }
     if stage == "after" {
         interactions(&ui, &window, &out);
@@ -143,11 +159,16 @@ fn breadcrumb_renders_narrow_and_wide_with_long_and_network_paths() {
     ui.hide().unwrap();
 }
 
-// Panel angosto (280 px): el breadcrumb empieza tras el borde, el relleno y ‹ › ↑ (20 px c/u).
-const NARROW_CRUMBS_X: f32 = 1.0 + 4.0 + 3.0 * 20.0;
-// Ancho del breadcrumb a 280 px: le quitan ‹ › ↑ (60), «⋯» (20), ☆ (24), copiar (26), el relleno (4)
-// y los bordes (2). Refrescar, vista profunda y editar viven plegados en «⋯».
-const NARROW_CRUMBS_W: f32 = 280.0 - 2.0 - 4.0 - 60.0 - 20.0 - 24.0 - 26.0;
+// Navegación compacta: ‹ y › de 16 px, ↑ de 18 px y cada ⌄ de historial de 11 px.
+const NAV_TINY_W: f32 = 16.0 + 16.0 + 18.0;
+const NAV_FULL_W: f32 = NAV_TINY_W + 2.0 * 11.0;
+// Zona derecha fija: «⋯» (20), ☆ (24), copiar, vista profunda y menú de Windows (26 c/u).
+const RIGHT_W: f32 = 20.0 + 24.0 + 3.0 * 26.0;
+// Panel angosto (280 px, ≤ 300): sin los ⌄; el breadcrumb empieza tras el borde, el relleno y ‹ › ↑.
+const NARROW_CRUMBS_X: f32 = 1.0 + 4.0 + NAV_TINY_W;
+// Ancho del breadcrumb a 280 px: le quitan la navegación, la zona derecha, el relleno (4) y los
+// bordes (2). Refrescar y editar viven en «⋯».
+const NARROW_CRUMBS_W: f32 = 280.0 - 2.0 - 4.0 - NAV_TINY_W - RIGHT_W;
 // Ficha de raíz: relleno 6 px + ícono 13 px + 5 px antes del texto.
 const ROOT_TEXT_X: f32 = 6.0 + 13.0 + 5.0;
 
@@ -212,15 +233,32 @@ fn log_fits(ui: &AppWindow) -> FitLog {
     log
 }
 
-/// A 280 px (breadcrumb de ~144 px) la ruta larga y la de red usan «…» entre la raíz y la actual:
-/// la última decisión tomada para el panel angosto debe llevar `ellipsis`.
-fn assert_dots_used(log: &FitLog, what: &str) {
+/// A 280 px la ruta recibe exactamente el ancho que dejan las zonas fijas (~102 px): la última
+/// decisión del panel angosto se tomó con ese ancho. Ahí no cabe «…»: quedan la raíz y la
+/// carpeta actual (lo comprueba `assert_root_and_current_visible`).
+fn assert_narrow_width(log: &FitLog, what: &str) {
     let log = log.borrow();
-    let last = log.iter().rev().find(|(available, _)| *available < 250.0);
+    let last = log.iter().rev().find(|(available, _)| *available < 150.0);
+    let available = last.map(|(available, _)| *available);
+    assert!(
+        available.is_some_and(|a| (a - NARROW_CRUMBS_W).abs() <= 4.0),
+        "{what}: a 280 px la ruta debe ocupar el ancho del medio ({NARROW_CRUMBS_W} px; consultas: {log:?})"
+    );
+}
+
+/// En un panel de `width` px (con los ⌄ visibles) la ruta usa «…» entre la raíz y la actual: la
+/// última decisión tomada con el ancho del medio de ese panel lleva `ellipsis`.
+fn assert_dots_used(log: &FitLog, what: &str, width: f32) {
+    let crumbs_w = width - 2.0 - 4.0 - NAV_FULL_W - RIGHT_W;
+    let log = log.borrow();
+    let last = log
+        .iter()
+        .rev()
+        .find(|(available, _)| (*available - crumbs_w).abs() <= 4.0);
     assert_eq!(
         last.map(|(_, ellipsis)| *ellipsis),
         Some(true),
-        "{what}: a 280 px el breadcrumb debe mostrar «…» (consultas: {log:?})"
+        "{what}: a {width} px el breadcrumb debe mostrar «…» (consultas: {log:?})"
     );
 }
 
@@ -240,10 +278,13 @@ fn click(window: &MinimalSoftwareWindow, x: f32, y: f32) {
 
 // Fila de la barra de ruta de los paneles (bajo el encabezado del panel, medido en el render).
 const BAR_Y: f32 = 74.0;
-const WIDE_USERS_X: f32 = 469.0;
-const WIDE_EMPTY_X: f32 = 1080.0;
-// Panel de 400 px: la ruta larga cabe como «C: › … › final»; «…» va tras la raíz y su «›».
-const MID_DOTS_X: f32 = NARROW_CRUMBS_X + 44.0 + 12.0 + 10.0;
+// Panel ancho en x = 290 (900 px): «Users» a 74 px del inicio del breadcrumb; la zona vacía,
+// antes de la zona derecha fija (que empieza en 290 + 900 − 1 − RIGHT_W).
+const WIDE_CRUMBS_X: f32 = 290.0 + 1.0 + 4.0 + NAV_FULL_W;
+const WIDE_USERS_X: f32 = WIDE_CRUMBS_X + 74.0;
+const WIDE_EMPTY_X: f32 = 290.0 + 900.0 - 1.0 - RIGHT_W - 30.0;
+// Panel de 400 px (con ⌄): la ruta larga cabe como «C: › … › final»; «…» va tras la raíz y su «›».
+const MID_DOTS_X: f32 = 1.0 + 4.0 + NAV_FULL_W + 44.0 + 12.0 + 10.0;
 // Menú de «…» bajo la barra (y = 88): «Editar ruta» ocupa sus primeros 32 px.
 const POPUP_X: f32 = 120.0;
 const POPUP_EDIT_Y: f32 = 88.0 + 16.0;
@@ -298,15 +339,17 @@ fn interactions(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path:
     );
 }
 
-// Botón «⋯» del panel de 280 px: centro (x) y entradas del menú (y) bajo la barra (bottom = 88).
-const MORE_X: f32 = 219.0;
-const MORE_MENU_X: f32 = 130.0;
+// Panel de 280 px: centros (x) de «⋯» y de la vista profunda en la barra, y entradas del menú
+// «⋯» (y) bajo la barra (bottom = 88). A la derecha de «⋯» van ☆ (24), copiar, vista profunda y
+// menú de Windows (26 cada uno); el menú, de 190 px, se ajusta al borde izquierdo del panel.
+const MORE_X: f32 = 167.0;
+const DEEP_X: f32 = 240.0;
+const MORE_MENU_X: f32 = 95.0;
 const MORE_REFRESH_Y: f32 = 88.0 + 16.0;
-const MORE_DEEP_Y: f32 = 88.0 + 48.0;
-const MORE_EDIT_Y: f32 = 88.0 + 80.0;
+const MORE_EDIT_Y: f32 = 88.0 + 48.0;
 
-/// A 280 px refrescar, vista profunda y editar se pliegan en «⋯»: cada entrada del menú dispara
-/// el mismo callback que el botón original y el menú se cierra al elegir.
+/// Refrescar y editar viven en «⋯»: cada entrada del menú dispara el mismo callback que el
+/// atajo y el menú se cierra al elegir. La vista profunda sigue como botón aun a 280 px.
 fn fold_menu(
     ui: &AppWindow,
     window: &MinimalSoftwareWindow,
@@ -352,9 +395,10 @@ fn fold_menu(
     click(window, MORE_X, BAR_Y);
     click(window, MORE_MENU_X, MORE_REFRESH_Y);
     assert_eq!(*refreshes.borrow(), vec![0], "«Refrescar» del menú «⋯»");
-    click(window, MORE_X, BAR_Y);
-    click(window, MORE_MENU_X, MORE_DEEP_Y);
-    assert_eq!(*deeps.borrow(), vec![0], "«Vista profunda» del menú «⋯»");
+    click(window, DEEP_X, BAR_Y);
+    assert_eq!(*deeps.borrow(), vec![0], "botón de vista profunda a 280 px");
+    click(window, DEEP_X, BAR_Y);
+    assert_eq!(deeps.borrow().len(), 2);
     let before = edits.borrow().len();
     click(window, MORE_X, BAR_Y);
     click(window, MORE_MENU_X, MORE_EDIT_Y);

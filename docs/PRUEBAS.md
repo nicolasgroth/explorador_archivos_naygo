@@ -90,7 +90,8 @@ componente real con el renderer por software; las imágenes quedan en
 | `pane_copy_path.rs` | El ✓ de copiar ruta se apaga en cada clic y vuelve el ícono original. |
 | `pane_header_render.rs` | Asa de arrastre, botón de maximizar dibujado y tooltips del encabezado. |
 | `pane_path_editor.rs` | Editor de ruta del panel a 280 px: Ctrl+L, Esc, Enter, foco y favorito/copiar. |
-| `pane_breadcrumb_render.rs` | Breadcrumb a 280 y 900 px (ruta larga, de red y `\\?\`), «…», «⋯» y clic en la zona vacía. |
+| `pane_breadcrumb_render.rs` | Breadcrumb a 280, 400 y 900 px (ruta larga, de red y `\\?\`), «…» a 400 px, «⋯» (refrescar y editar), vista profunda a 280 px y clic en la zona vacía. |
+| `pane_shell_menu.rs` | Botón «Menú de Windows»: pide el menú con el id del panel y el ancla bajo el botón; zonas fijas de la barra visibles y en orden de 240 a 388 px; ⌄ de historial ocultos en ≤ 300 px. |
 | `toolbar_render.rs` | Cinco grupos de la toolbar, íconos de un solo tono y paso a compacto con 4 y 6 unidades. |
 | `new_row_badge_render.rs` | Punto de «nuevo» junto al nombre y su tooltip. |
 | `v7_contrast_render.rs` | Texto de fila seleccionada y borde de controles en temas claros y oscuros. |

@@ -305,7 +305,7 @@ espacio libre/total del disco de su unidad. Se muestra u oculta y se da formato 
 - **Doble clic** en una carpeta entra; **Enter** entra a la enfocada.
 - **Backspace** o **←** suben un nivel.
 - **Alt+←** / **Alt+→**: atrás / adelante en el historial (como un navegador).
-- **F5**: refresca el panel activo. El botón local refresca su panel sin cambiar el foco;
+- **F5**: refresca el panel activo. **«⋯» → Refrescar** de la barra refresca su panel;
   el botón global refresca todos los paneles, ramas abiertas y unidades.
 - Tras renombrar uno o varios elementos, cada uno conserva su posición y sus marcas en la
   lista. El teclado sigue en la fila enfocada. **F5** u ordenar por una columna integra los
@@ -340,9 +340,12 @@ tiene tres botones de navegación que actúan sobre el panel activo:
   se define en **Configuración → Avanzado → "Carpeta de inicio (Home)"**; si la dejas
   vacía, se usa tu carpeta personal (la de tu perfil de usuario).
 
-**Barra de ruta (breadcrumbs):** cada panel de archivos tiene su barra de ruta, con atrás,
-adelante, sus historiales y subir a la izquierda, y editar, refrescar, favorito, copiar ruta,
-vista profunda y menú de Windows a la derecha.
+**Barra de ruta (breadcrumbs):** cada panel de archivos tiene su barra de ruta en tres zonas. A
+la izquierda, **atrás ‹**, su historial **⌄**, **adelante ›**, su historial **⌄** y **subir ↑**.
+A la derecha, **«⋯»** (refrescar y editar ruta), **favorito ☆**, **copiar ruta**, **vista
+profunda** y **menú de Windows**. Los botones de los extremos están siempre visibles; la ruta
+ocupa el ancho que queda al medio. Un ⌄ atenuado indica que todavía no hay historial en esa
+dirección.
 
 - *Segmentos.* Cada carpeta es un botón: clic para ir ahí, clic derecho para su menú y tooltip con
   la ruta completa. Un «›» de ancho fijo separa los segmentos. La primera ficha es la raíz, con
@@ -358,11 +361,13 @@ vista profunda y menú de Windows a la derecha.
   solo, sin marcar, no cuenta). En vista profunda usa la selección completa, y avisa si la
   selección todavía no se puede resolver.
   Windows tarda un poco en armar este menú la primera vez, igual que en el Explorador.
-- *Panel angosto.* Con 440 px de ancho o menos, **refrescar**, **vista profunda**, **editar** y
-  **menú de Windows** se pliegan en un menú **«⋯»** al final de la barra (el menú indica si la
-  vista profunda está activa). Con más ancho vuelven a ser botones.
-- *Editar la ruta.* Haz clic en la **zona vacía** a la derecha del último segmento, en el
-  **lápiz**, en **… → Editar ruta**, o presiona **Ctrl+L** / **F4** (atajos predeterminados). Es el
+- *Panel angosto.* La ruta cede el ancho: agrupa carpetas en «…» y, al final, deja la raíz y la
+  carpeta actual. Con 300 px de ancho o menos se ocultan además los dos **⌄** de historial; el
+  historial sigue a mano con un **clic sostenido** o un **clic derecho** sobre ‹ o ›. Bajo unos
+  270 px la ruta solo alcanza a mostrar la raíz (la carpeta actual sigue en el título del panel),
+  y en un panel de menos de unos 180 px los últimos botones de la derecha quedan recortados.
+- *Editar la ruta.* Haz clic en la **zona vacía** a la derecha del último segmento, en
+  **«⋯» → Editar ruta**, o presiona **Ctrl+L** / **F4** (atajos predeterminados). Es el
   único editor de ruta: ya no hay campo de ruta en la toolbar. Puedes editar en medio, seleccionar,
   pegar y deshacer sin perder la posición del cursor. **Enter** comprueba la carpeta sin bloquear
   la interfaz: si falla, conserva el texto y muestra el motivo bajo el campo, y si funciona el foco

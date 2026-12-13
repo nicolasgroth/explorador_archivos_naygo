@@ -1003,7 +1003,6 @@
   "slint.pathbar.fav_tip": "इस फ़ोल्डर को पसंदीदा से पिन/अनपिन करें",
   "slint.pathbar.copy_tip": "पथ क्लिपबोर्ड पर कॉपी करें",
   "slint.pathbar.shell_menu_tip": "चयन का Windows मेनू (कुछ भी चयनित न हो तो फ़ोल्डर का मेनू)",
-  "slint.pathbar.shell_menu": "Windows मेनू…",
   "slint.pathbar.copied": "पथ क्लिपबोर्ड पर कॉपी किया गया",
   "slint.copied_clipboard": "क्लिपबोर्ड पर कॉपी किया गया",
   "slint.pathbar.ancestors_tip": "पथ के फ़ोल्डर दिखाएँ",

@@ -11,7 +11,7 @@ el detalle va al CHANGELOG o a `docs/evidencia/`.
 versión siguiente.
 
 - **Menú contextual nativo ("Más opciones de Windows…").** Validado en lo general el 2026-12-12:
-  funciona completo y tarda más con muchas extensiones instaladas. Quedan los puntos finos:** Con una build de desarrollo
+  funciona completo y tarda más con muchas extensiones instaladas. Quedan los puntos finos. Con una build de desarrollo
   (`cargo build -p naygo-ui-slint --bin naygo`) lanzada con `$env:NAYGO_DEBUG_MULTI_INSTANCE="1"`
   para no chocar con la instancia instalada:
   1. Clic derecho sobre un archivo (por ejemplo un `.txt`) → "Más opciones de Windows…".
@@ -21,6 +21,19 @@ versión siguiente.
   4. Si están instalados 7-Zip, Git o TortoiseGit: sus submenús muestran entradas e íconos.
   5. Teclado: la letra subrayada de un ítem de extensión funciona dentro del menú.
   6. "Enviar a → Escritorio (crear acceso directo)" se ejecuta de verdad.
+- **Barra de ruta en tres zonas y botón «Menú de Windows»** (rama `feat/menu-windows-barra`),
+  en la build instalada:
+  1. Marcar dos o tres archivos y pulsar el botón de cuatro cuadros: el menú de Windows es el de
+     esos archivos (por ejemplo, 7-Zip ofrece comprimir los marcados) y se abre justo bajo el botón.
+  2. Sin nada marcado: el menú es el de la carpeta del panel, aunque haya una fila con el cursor.
+  3. En vista profunda, con archivos marcados de subcarpetas distintas: el menú los incluye.
+  4. Clic derecho → «Más opciones de Windows…»: el menú aparece donde se hizo el clic (antes
+     quedaba corrido unos 30 px hacia arriba y a la izquierda), también con escala de pantalla
+     de 125 % o 150 %.
+  5. Achicar un panel de a poco: ‹ ⌄ › ⌄ ↑ a la izquierda y ☆, copiar, vista profunda y menú de
+     Windows a la derecha siguen visibles; los ⌄ desaparecen a los 300 px y la ruta cede el ancho.
+  6. «⋯» → Refrescar y «⋯» → Editar ruta funcionan; el ⌄ se ve atenuado sin historial y abre la
+     lista cuando lo hay.
 - **Copia hacia un USB FAT32/exFAT** de un archivo descargado de internet (tiene el flujo
   alternativo `Zone.Identifier`): confirmar que la copia termina bien y no falla por el flujo.
 - **Política EFS → FAT.** Hoy un archivo cifrado con EFS copiado a un volumen sin EFS sale
