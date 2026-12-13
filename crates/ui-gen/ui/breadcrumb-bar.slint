@@ -105,7 +105,7 @@ export component BreadcrumbBar inherits Rectangle {
     property <length> share-w: root.unc && root.roomy
         ? min(root.nat1, max(0px, root.root-budget - root.sep-w - root.s0-step)) : 0px;
 
-    // Clic en la zona vacía a la derecha del último segmento: editar la ruta (como ✎ y Ctrl+L).
+    // Clic en la zona vacía a la derecha del último segmento: editar la ruta (como «⋯ → Editar ruta» y Ctrl+L).
     // Va ANTES que las fichas: así sus TouchArea quedan encima y conservan sus clics.
     edit-touch := TouchArea {
         x: min(root.width, crumbs.preferred-width);

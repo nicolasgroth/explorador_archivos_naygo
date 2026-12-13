@@ -1002,6 +1002,7 @@
   "slint.cfg.search": "설정 검색…",
   "slint.pathbar.fav_tip": "이 폴더를 즐겨찾기에 고정/고정 해제",
   "slint.pathbar.copy_tip": "경로를 클립보드에 복사",
+  "slint.pathbar.shell_menu_tip": "선택 항목의 Windows 메뉴(선택한 항목이 없으면 폴더 메뉴)",
   "slint.pathbar.copied": "경로를 클립보드에 복사함",
   "slint.copied_clipboard": "클립보드에 복사함",
   "slint.pathbar.ancestors_tip": "경로의 폴더 표시",

@@ -178,12 +178,16 @@ component HeaderCell inherits Rectangle {
 }
 
 // Botón de navegación compacto de cada FilePanel. Mantiene los controles junto a la ruta a la
-// que pertenecen sin duplicar una barra completa; 20px conserva un blanco cómodo aun en layouts
-// densos. Los glifos se limitan a flechas básicas que el renderer por software maneja bien.
+// que pertenecen sin duplicar una barra completa; cada instancia fija su ancho (16-18 px las
+// flechas, 11 px los ⌄). Los glifos se limitan a flechas básicas que el renderer por software
+// maneja bien; el ⌄ se dibuja con Path.
 component PanelNavButton inherits Rectangle {
     in property <string> glyph;
     in property <string> tip;
     in property <bool> enabled: true;
+    // Chevron ⌄ dibujado (como el de la toolbar): el carácter «⌄» no está en la fuente de los
+    // paneles y no se pintaba, así que el botón de historial quedaba como un hueco.
+    in property <bool> chevron: false;
     callback clicked();
     callback history-menu(length);
     callback hover-tip(string, length, length);
@@ -195,9 +199,24 @@ component PanelNavButton inherits Rectangle {
     height: 22px;
     border-radius: Theme.radius-sm;
     background: nav-touch.has-hover && root.enabled ? Theme.hover-bg : transparent;
-    Text {
+    if root.chevron: Path {
+        width: 8px;
+        height: 8px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        stroke: root.enabled ? Theme.text : Theme.text-dim.with-alpha(0.75);
+        stroke-width: 1.3px;
+        fill: transparent;
+        viewbox-width: 8;
+        viewbox-height: 8;
+        MoveTo { x: 1.5; y: 3; }
+        LineTo { x: 4; y: 5.5; }
+        LineTo { x: 6.5; y: 3; }
+    }
+    if !root.chevron: Text {
         text: root.glyph;
-        color: root.enabled ? Theme.text : Theme.text-dim.with-alpha(0.45);
+        // Deshabilitado sigue visible (atenuado).
+        color: root.enabled ? Theme.text : Theme.text-dim.with-alpha(0.75);
         font-size: 15px;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -319,6 +338,61 @@ component PaneCopyButton inherits Rectangle {
     }
 }
 
+// Cuatro ventanas en cuadrícula de 2×2: el menú de Windows (el del Explorador) de la selección.
+// Trazo de 1,2 px como el ícono de copiar, para que los botones de la barra pesen lo mismo.
+component ShellMenuIcon inherits Rectangle {
+    in property <color> tint: Theme.text-dim;
+    in property <length> size: 14px;
+    Path {
+        width: root.size;
+        height: root.size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        stroke: root.tint;
+        stroke-width: 1.2px;
+        fill: transparent;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        MoveTo { x: 2; y: 2; }     LineTo { x: 7; y: 2; }    LineTo { x: 7; y: 7; }    LineTo { x: 2; y: 7; }    Close { }
+        MoveTo { x: 9; y: 2; }     LineTo { x: 14; y: 2; }   LineTo { x: 14; y: 7; }   LineTo { x: 9; y: 7; }    Close { }
+        MoveTo { x: 2; y: 9; }     LineTo { x: 7; y: 9; }    LineTo { x: 7; y: 14; }   LineTo { x: 2; y: 14; }   Close { }
+        MoveTo { x: 9; y: 9; }     LineTo { x: 14; y: 9; }   LineTo { x: 14; y: 14; }  LineTo { x: 9; y: 14; }   Close { }
+    }
+}
+
+// Botón «Menú de Windows» de la barra de ruta. `open(x, y)` entrega la esquina inferior izquierda
+// del botón en coords de ventana: ahí se ancla el menú nativo. El tooltip se apaga antes de abrir,
+// porque el menú es modal y lo dejaría flotando encima.
+component PaneShellMenuButton inherits Rectangle {
+    callback open(length, length);
+    callback hover-tip(string, length, length);
+    width: 26px;
+    background: shell-touch.has-hover ? Theme.hover-bg : transparent;
+    border-radius: Theme.radius-sm;
+    accessible-role: button;
+    accessible-label: Tr.pathbar-shell-menu-tip;
+    accessible-action-default => {
+        root.open(self.absolute-position.x, self.absolute-position.y + self.height);
+    }
+    ShellMenuIcon {
+        width: 100%;
+        height: 100%;
+        tint: shell-touch.has-hover ? Theme.text : Theme.text-dim;
+    }
+    shell-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.hover-tip("", 0px, 0px);
+            root.open(root.absolute-position.x, root.absolute-position.y + root.height);
+        }
+        changed has-hover => {
+            root.hover-tip(self.has-hover ? Tr.pathbar-shell-menu-tip : "",
+                self.absolute-position.x + self.width / 2,
+                self.absolute-position.y + self.height);
+        }
+    }
+}
+
 // Una opción del aviso "carpeta no encontrada" (reintentar / subir / elegir / cerrar).
 // Encapsula el recuadro con hover + texto + TouchArea para no duplicar el markup entre el
 // `for` de las opciones y el botón "subir" que va aparte (condicionado por missing-has-ancestor).
@@ -380,9 +454,11 @@ export component FilePanel inherits FocusScope {
     // Otros overlays de la ventana también poseen el teclado, sin alterar body-touch.
     in property <bool> focus-blocked: false;
     property <int> path-focus-revision: 0;
-    // Barra de ruta angosta: se pliegan los ⌄ de historial. Un único punto de decisión para
-    // plegar más controles en angosto si hace falta.
-    property <bool> narrow-bar: root.width <= 440px;
+    // Barra de ruta en tres zonas: navegación a la izquierda y ☆, copiar, vista profunda y menú
+    // de Windows a la derecha, siempre visibles; la ruta toma el ancho que sobra. Solo en un
+    // panel de 300 px o menos se pliegan los ⌄ de historial (sigue el clic sostenido o derecho
+    // en ‹ y ›): a 280 px, con ellos, la ruta se quedaría con unos 80 px.
+    property <bool> tiny-bar: root.width <= 300px;
     changed focus-blocked => {
         if !root.focus-blocked { refocus-after-rename.running = true; }
     }
@@ -606,6 +682,9 @@ export component FilePanel inherits FocusScope {
     callback missing-close(int);             // (pane-id) cerrar el panel
     callback fav-toggle(int);                // (pane-id) anclar/quitar la carpeta de favoritos
     callback copy-path(int);                 // (pane-id) copiar la ruta al portapapeles
+    // (pane-id, x, y) menú de Windows de la selección (o de la carpeta), anclado en (x, y) de
+    // ventana: bajo el botón de la barra, o bajo «⋯» en panel angosto.
+    callback shell-menu(int, length, length);
     // Tooltip de los íconos de la path-bar: (texto-o-vacío, x-centro, y-borde-inferior) en coords
     // de ventana. La AppWindow lo pinta en su overlay JUSTO debajo del ícono. Vacío al salir el mouse.
     callback hover-tip(string, length, length);
@@ -838,6 +917,7 @@ export component FilePanel inherits FocusScope {
                     // sitúan junto a la ruta para que un panel secundario no obligue a mirar la
                     // toolbar global ni a activarlo antes de usar Atrás/Adelante.
                     PanelNavButton {
+                        width: 16px;
                         glyph: "‹";
                         tip: Tr.nav-back-tip;
                         enabled: root.can-go-back;
@@ -845,14 +925,16 @@ export component FilePanel inherits FocusScope {
                         history-menu(x) => { root.open-back-history(root.pane-id, x); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    if !root.narrow-bar: PanelNavButton {
-                        glyph: "⌄";
+                    if !root.tiny-bar: PanelNavButton {
+                        width: 11px;
+                        chevron: true;
                         tip: Tr.nav-back-history-tip;
                         enabled: root.can-go-back;
                         clicked => { root.open-back-history(root.pane-id, self.absolute-position.x + self.width / 2); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
                     PanelNavButton {
+                        width: 16px;
                         glyph: "›";
                         tip: Tr.nav-forward-tip;
                         enabled: root.can-go-forward;
@@ -860,14 +942,16 @@ export component FilePanel inherits FocusScope {
                         history-menu(x) => { root.open-forward-history(root.pane-id, x); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    if !root.narrow-bar: PanelNavButton {
-                        glyph: "⌄";
+                    if !root.tiny-bar: PanelNavButton {
+                        width: 11px;
+                        chevron: true;
                         tip: Tr.nav-forward-history-tip;
                         enabled: root.can-go-forward;
                         clicked => { root.open-forward-history(root.pane-id, self.absolute-position.x + self.width / 2); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
                     PanelNavButton {
+                        width: 18px;
                         glyph: "↑";
                         tip: Tr.toolbar-up-tip;
                         clicked => { root.nav-up(root.pane-id); }
@@ -881,30 +965,14 @@ export component FilePanel inherits FocusScope {
                         edit() => { root.activate(root.pane-id); root.path-edit-start(root.pane-id); }
                         hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
-                    if !root.narrow-bar: PanelNavButton {
-                        glyph: "✎";
-                        tip: Tr.edit-path-tip;
-                        clicked => { root.activate(root.pane-id); root.path-edit-start(root.pane-id); }
-                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
-                    }
-                    if !root.narrow-bar: PanelNavButton {
-                        glyph: "⟳";
-                        tip: Tr.refresh-panel;
-                        clicked => { root.refresh-panel(root.pane-id); }
-                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
-                    }
-                    // Panel angosto: refrescar, vista profunda y editar ruta se pliegan aquí para
-                    // devolverle el ancho al breadcrumb. Cada entrada ejecuta el mismo callback
-                    // que el botón que reemplaza.
+                    // «⋯»: refrescar y editar ruta, acciones que también tienen atajo (F5, Ctrl+L) o
+                    // clic en el hueco de la ruta. Así la barra deja el ancho a la ruta.
                     // Tres puntos dibujados (no dependen de que la fuente tenga «⋯»).
-                    if root.narrow-bar: Rectangle {
+                    Rectangle {
                         width: 20px;
                         height: 22px;
                         border-radius: Theme.radius-sm;
-                        // Mismo fondo «activo» que tenía el botón de vista profunda en la barra.
-                        background: root.deep-active
-                            ? Theme.pressed-bg
-                            : (more-touch.has-hover ? Theme.hover-bg : transparent);
+                        background: more-touch.has-hover ? Theme.hover-bg : transparent;
                         accessible-role: button;
                         accessible-label: Tr.pathbar-more-tip;
                         accessible-action-default => { root.open-more-menu(self.absolute-position.x + self.width); }
@@ -940,7 +1008,7 @@ export component FilePanel inherits FocusScope {
                     }
                     // Botón toggle de vista profunda: tres líneas escalonadas. Se pinta con
                     // fondo de acento cuando está activo o al pasar el cursor.
-                    if !root.narrow-bar: Rectangle {
+                    Rectangle {
                         width: 26px;
                         height: 22px;
                         border-radius: Theme.radius-sm;
@@ -970,6 +1038,11 @@ export component FilePanel inherits FocusScope {
                                     self.absolute-position.y + self.height);
                             }
                         }
+                    }
+                    // Cuarto botón: el menú de Windows de la selección.
+                    PaneShellMenuButton {
+                        open(x, y) => { root.activate(root.pane-id); root.shell-menu(root.pane-id, x, y); }
+                        hover-tip(t, x, y) => { root.hover-tip(t, x, y); }
                     }
                     Rectangle {
                         width: root.width >= 480px && (root.comparison-active || root.comparison-link-available)
@@ -1027,13 +1100,13 @@ export component FilePanel inherits FocusScope {
                             }
                         }
                     }
-                // Menú «⋯» del modo angosto. Esc lo cierra (PopupWindow) y al elegir devuelve el
+                // Menú «⋯». Esc lo cierra (PopupWindow) y al elegir devuelve el
                 // foco al listado; «Editar ruta» lo deja al editor, que lo toma por su cuenta.
                 more-menu := PopupWindow {
                     x: root.more-menu-x;
                     y: 28px;
                     width: 190px;
-                    height: 3 * 32px;
+                    height: 2 * 32px;
                     close-policy: close-on-click-outside;
                     Rectangle {
                         background: Theme.panel-bg;
@@ -1045,11 +1118,6 @@ export component FilePanel inherits FocusScope {
                                 text: Tr.refresh-panel;
                                 height: 32px;
                                 clicked => { more-menu.close(); root.refresh-panel(root.pane-id); root.focus(); }
-                            }
-                            Button {
-                                text: (root.deep-active ? "✓ " : "") + Tr.deep-view-tip;
-                                height: 32px;
-                                clicked => { more-menu.close(); root.toggle-deep(root.pane-id); root.focus(); }
                             }
                             Button {
                                 text: Tr.edit-path-tip;

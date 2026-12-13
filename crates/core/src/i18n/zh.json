@@ -1002,6 +1002,7 @@
   "slint.cfg.search": "搜索设置…",
   "slint.pathbar.fav_tip": "将此文件夹固定到收藏夹或取消固定",
   "slint.pathbar.copy_tip": "将路径复制到剪贴板",
+  "slint.pathbar.shell_menu_tip": "所选项目的 Windows 菜单（未选择任何项目时为文件夹菜单）",
   "slint.pathbar.copied": "路径已复制到剪贴板",
   "slint.copied_clipboard": "已复制到剪贴板",
   "slint.pathbar.ancestors_tip": "显示路径中的文件夹",

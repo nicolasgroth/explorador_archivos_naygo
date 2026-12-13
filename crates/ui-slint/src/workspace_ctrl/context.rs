@@ -243,6 +243,58 @@ impl WorkspaceCtrl {
         });
     }
 
+    /// Objetivos del botón «Menú de Windows» de la barra de ruta del panel `id`: los elementos
+    /// MARCADOS (uno o varios), también en vista profunda; sin nada marcado, la carpeta del
+    /// panel, como en el Explorador. A diferencia de las demás acciones no cae al ítem enfocado:
+    /// al listar, el foco queda solo en la primera fila, y el menú nativo no dice a qué elemento
+    /// corresponde (borrar o comprimir el equivocado pasaría inadvertido). Activa el panel y
+    /// cierra el menú propio que estuviera abierto. `None` si `id` no es un panel de archivos, o
+    /// si la selección de la vista profunda no está completa (deja el aviso pendiente, igual que
+    /// el clic derecho).
+    pub fn shell_menu_targets(&mut self, id: PaneId) -> Option<Vec<PathBuf>> {
+        let current_dir = self
+            .ws
+            .pane(id)
+            .filter(|p| p.purpose == PanePurpose::Files)
+            .and_then(|p| p.files.as_ref())
+            .map(|f| f.current_dir.clone())?;
+        self.close_context_menu();
+        self.set_active(id);
+        if self.is_deep_active(id) {
+            let has_selection = self
+                .deep_job
+                .as_ref()
+                .filter(|job| job.pane == id)
+                .is_some_and(|job| !job.selected_paths.is_empty());
+            if !has_selection {
+                return Some(vec![current_dir]);
+            }
+            return match self
+                .deep_complete_selection(id)
+                .filter(|targets| !targets.is_empty())
+            {
+                Some(targets) => Some(targets),
+                None => {
+                    self.deep_selection_notice = true;
+                    None
+                }
+            };
+        }
+        let f = self.ws.pane(id).and_then(|p| p.files.as_ref())?;
+        let view = f.view_indices();
+        let marked: Vec<PathBuf> = f
+            .selected
+            .iter()
+            .filter_map(|&pos| view.get(pos).and_then(|&real| f.entries.get(real)))
+            .map(|e| e.path.clone())
+            .collect();
+        Some(if marked.is_empty() {
+            vec![current_dir]
+        } else {
+            marked
+        })
+    }
+
     /// Abrir el Explorador de Windows en la carpeta objetivo del menú (modo carpeta).
     pub fn ctx_open_explorer(&mut self) {
         if let Some(dir) = self.terminal_dir() {

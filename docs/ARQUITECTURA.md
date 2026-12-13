@@ -51,7 +51,7 @@ un binding inicial no basta después de editar. Los pegados usan segundos y rese
 - `sync.rs` mantiene modelos y filas; en bandeja no reconstruir `TouchArea` entre down/up.
 - `callbacks_pathbar.rs`, `workspace_ctrl/input.rs`, `breadcrumb-bar.slint` y
   `file-panel.slint` implementan las rutas actuales. Desde 0.5.7 la toolbar no tiene campo
-  de ruta: Ctrl+L, F4 y el lápiz abren el único editor de la sesión dentro de la barra del
+  de ruta: Ctrl+L, F4, «⋯ → Editar ruta» y el clic en el hueco de la ruta abren el único editor de la sesión dentro de la barra del
   panel. Los callbacks usan `edit-pane` capturado, nunca el panel activo al confirmar.
   `path-editor.slint` concentra la edición nativa y
   `path_window_events.rs` adapta AltGr únicamente si ese campo tiene el foco.

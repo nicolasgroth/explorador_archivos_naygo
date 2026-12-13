@@ -1002,6 +1002,7 @@
   "slint.cfg.search": "Buscar opción…",
   "slint.pathbar.fav_tip": "Anclar/quitar esta carpeta de favoritos",
   "slint.pathbar.copy_tip": "Copiar la ruta al portapapeles",
+  "slint.pathbar.shell_menu_tip": "Menú de Windows de la selección (o de la carpeta, si no hay nada seleccionado)",
   "slint.pathbar.copied": "Ruta copiada al portapapeles",
   "slint.copied_clipboard": "Copiado al portapapeles",
   "slint.pathbar.ancestors_tip": "Ver las carpetas de la ruta",

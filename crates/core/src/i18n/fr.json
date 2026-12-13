@@ -1002,6 +1002,7 @@
   "slint.cfg.search": "Rechercher une option…",
   "slint.pathbar.fav_tip": "Épingler/retirer ce dossier des favoris",
   "slint.pathbar.copy_tip": "Copier le chemin dans le presse-papiers",
+  "slint.pathbar.shell_menu_tip": "Menu Windows de la sélection (ou du dossier, si rien n’est sélectionné)",
   "slint.pathbar.copied": "Chemin copié dans le presse-papiers",
   "slint.copied_clipboard": "Copié dans le presse-papiers",
   "slint.pathbar.ancestors_tip": "Afficher les dossiers du chemin",

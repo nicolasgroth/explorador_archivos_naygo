@@ -1002,6 +1002,7 @@
   "slint.cfg.search": "Einstellung suchen…",
   "slint.pathbar.fav_tip": "Diesen Ordner zu Favoriten anheften/davon entfernen",
   "slint.pathbar.copy_tip": "Pfad in die Zwischenablage kopieren",
+  "slint.pathbar.shell_menu_tip": "Windows-Menü der Auswahl (oder des Ordners, wenn nichts ausgewählt ist)",
   "slint.pathbar.copied": "Pfad in die Zwischenablage kopiert",
   "slint.copied_clipboard": "In die Zwischenablage kopiert",
   "slint.pathbar.ancestors_tip": "Ordner des Pfads anzeigen",
