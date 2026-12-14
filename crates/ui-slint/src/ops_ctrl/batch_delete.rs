@@ -23,11 +23,7 @@ fn partial_trash_items(
                 .find(|failure| failure.source_index == source_index)
                 .map(|failure| OpOutcome::Failed(failure.detail.clone()))
                 .unwrap_or(OpOutcome::Done);
-            OpItem {
-                dest: path.clone(),
-                outcome,
-                src: Some(path),
-            }
+            OpItem::new(path.clone(), outcome, Some(path))
         })
         .collect();
     let succeeded = sources.len().saturating_sub(failures.len());
@@ -51,11 +47,7 @@ impl OpsCtrl {
         let (conflict_tx, _conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
         let items: Vec<OpItem> = receipts
             .iter()
-            .map(|receipt| OpItem {
-                dest: receipt.original.clone(),
-                outcome: OpOutcome::Done,
-                src: None,
-            })
+            .map(|receipt| OpItem::new(receipt.original.clone(), OpOutcome::Done, None))
             .collect();
         std::thread::spawn(
             move || match naygo_platform::trash::restore_from_trash(&receipts) {
@@ -129,21 +121,19 @@ impl OpsCtrl {
         let completed_items: Vec<OpItem> = sources
             .iter()
             .cloned()
-            .map(|path| OpItem {
-                dest: path.clone(),
-                outcome: OpOutcome::Done,
-                src: Some(path),
-            })
+            .map(|path| OpItem::new(path.clone(), OpOutcome::Done, Some(path)))
             .collect();
         let failed_sources = sources.clone();
         let failed_items = move |error: &str| {
             failed_sources
                 .iter()
                 .cloned()
-                .map(|path| OpItem {
-                    dest: path.clone(),
-                    outcome: OpOutcome::Failed(error.to_string()),
-                    src: Some(path),
+                .map(|path| {
+                    OpItem::new(
+                        path.clone(),
+                        OpOutcome::Failed(error.to_string()),
+                        Some(path),
+                    )
                 })
                 .collect::<Vec<_>>()
         };

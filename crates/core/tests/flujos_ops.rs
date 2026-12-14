@@ -816,11 +816,11 @@ fn deshacer_un_delete_no_esta_disponible() {
     fs::write(&f, b"x").unwrap();
     let req = ops::delete(vec![f], false);
     let summary = OpSummary {
-        items: vec![ops::OpItem {
-            dest: PathBuf::from("a.txt"),
-            outcome: OpOutcome::Done,
-            src: None,
-        }],
+        items: vec![ops::OpItem::new(
+            PathBuf::from("a.txt"),
+            OpOutcome::Done,
+            None,
+        )],
         ..Default::default()
     };
     assert!(

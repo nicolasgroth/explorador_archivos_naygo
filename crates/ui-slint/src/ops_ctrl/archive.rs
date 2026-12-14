@@ -135,7 +135,10 @@ impl OpsCtrl {
                     if record_undo {
                         // El inverso solo toca el ZIP nuevo; nunca los orígenes.
                         let acts = match &r {
-                            Ok(_) => vec![UndoAction::TrashCreated { path: dest_zip }],
+                            Ok(_) => vec![UndoAction::TrashCreated {
+                                path: dest_zip,
+                                expected: None,
+                            }],
                             Err(_) => Vec::new(),
                         };
                         let _ = undo_tx.send(acts);

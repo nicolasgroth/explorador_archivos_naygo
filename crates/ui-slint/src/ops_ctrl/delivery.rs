@@ -110,11 +110,11 @@ impl OpsCtrl {
             let copier = naygo_platform::move_rename::PlatformNoReplaceRename;
             let message = match naygo_core::delivery::execute(&plan, &token, &tx, &copier) {
                 Ok(destination) => OpMsg::Done(OpSummary {
-                    items: vec![naygo_core::ops::OpItem {
-                        dest: destination,
-                        src: None,
-                        outcome: OpOutcome::Done,
-                    }],
+                    items: vec![naygo_core::ops::OpItem::new(
+                        destination,
+                        OpOutcome::Done,
+                        None,
+                    )],
                     bytes_done: plan.total_bytes,
                     elapsed_secs: start.elapsed().as_secs_f64(),
                     stepwise_dirs: Vec::new(),
@@ -124,11 +124,11 @@ impl OpsCtrl {
                 }
                 // Conservar el fallo por destino: el historial no debe mostrar un falso «hecho: 0».
                 Err(error) => OpMsg::Done(OpSummary {
-                    items: vec![OpItem {
-                        dest: plan.destination.clone(),
-                        src: None,
-                        outcome: OpOutcome::Failed(error.to_string()),
-                    }],
+                    items: vec![OpItem::new(
+                        plan.destination.clone(),
+                        OpOutcome::Failed(error.to_string()),
+                        None,
+                    )],
                     elapsed_secs: start.elapsed().as_secs_f64(),
                     ..Default::default()
                 }),

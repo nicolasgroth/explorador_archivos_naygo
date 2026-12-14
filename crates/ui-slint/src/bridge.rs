@@ -1126,14 +1126,20 @@ mod tests {
             label: "Mover".into(),
             when_epoch_secs: 0,
             // Mandar `real.txt` a la papelera es un inverso válido (el archivo existe).
-            actions: vec![undo::UndoAction::TrashCreated { path: real.clone() }],
+            actions: vec![undo::UndoAction::TrashCreated {
+                path: real.clone(),
+                expected: None,
+            }],
             undone: false,
         };
         let ya_deshecho = UndoEntry {
             id: 2,
             label: "Copiar".into(),
             when_epoch_secs: 0,
-            actions: vec![undo::UndoAction::TrashCreated { path: real }],
+            actions: vec![undo::UndoAction::TrashCreated {
+                path: real,
+                expected: None,
+            }],
             undone: true,
         };
         let trabada = UndoEntry {
@@ -1143,6 +1149,7 @@ mod tests {
             // El inverso apunta a una ruta inexistente → validate falla → no deshacible (no deshecho).
             actions: vec![undo::UndoAction::TrashCreated {
                 path: dir.path().join("no_existe.txt"),
+                expected: None,
             }],
             undone: false,
         };

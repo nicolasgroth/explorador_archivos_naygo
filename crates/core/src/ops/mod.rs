@@ -9,6 +9,7 @@
 
 pub mod actions;
 pub mod engine;
+pub mod fingerprint;
 pub mod journal;
 pub mod names;
 pub mod plan;
@@ -24,6 +25,7 @@ pub use engine::{
     run_plan_with_no_replace_rename, spawn, spawn_with_no_replace_rename, NativeNoReplaceRename,
     NoReplaceRename,
 };
+pub use fingerprint::DestFingerprint;
 pub use journal::{
     journal_path, remove, resume_plan, scan, FileFingerprint, JournalWriter, OpJournal, ResumePlan,
 };
@@ -66,6 +68,11 @@ pub enum OpKind {
     },
     /// Extraer el `.zip` (único source) dentro de `dest_dir` del OpRequest.
     Extract,
+    /// Interno de Deshacer: quitar cada carpeta de `sources` SÓLO si está vacía, en el orden
+    /// dado (de la más profunda a la menos profunda). Una carpeta con contenido, un enlace o una
+    /// ruta que ya no existe se deja como está (`Skipped`): pudo recibir contenido del usuario.
+    /// Nunca borra archivos ni recorre el árbol.
+    RemoveEmptyDirs,
 }
 
 /// Qué hacer ante un nombre que ya existe en el destino.
@@ -698,11 +705,29 @@ pub enum OpOutcome {
     Failed(String),
 }
 
+/// Qué hizo el motor con la ruta destino de un paso terminado. Deshacer lo usa para no mandar a
+/// la Papelera algo que la operación no creó.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DestState {
+    /// La ruta no existía: la creó la operación. Es el valor de los journals y resúmenes previos
+    /// a este campo (que sólo registraban lo creado).
+    #[default]
+    Created,
+    /// Carpeta que ya existía y se reutilizó (fusión, «Nueva carpeta» sobre una existente).
+    Reused,
+    /// Archivo que sobrescribió a otro que ya existía en esa ruta (el anterior ya no existe).
+    Replaced,
+}
+
 /// Un ítem procesado por la operación: a dónde fue (`dest`), con qué resultado
 /// (`outcome`), y de dónde vino (`src`, `None` para "crear carpeta/archivo vacío"). El
 /// `src` permite deshacer un Move emparejando por provenance EXPLÍCITA (no re-derivando
 /// el origen por nombre, heurística que falla con carpetas: una carpeta produce un paso
 /// por descendiente, así que hay muchos más ítems que `sources`).
+///
+/// `dest_state`, `is_dir` y `dest_fingerprint` dicen qué se hizo con el destino y cómo
+/// reconocerlo después; los journals y resúmenes previos los leen con sus valores por defecto
+/// (creado, archivo, sin huella), que reproducen el deshacer de antes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OpItem {
     /// Ruta destino REAL del paso (puede diferir de `step.to` por conflict-rename).
@@ -710,6 +735,31 @@ pub struct OpItem {
     pub outcome: OpOutcome,
     /// Origen del paso que se ejecutó (`step.from`). `None` para crear vacío.
     pub src: Option<PathBuf>,
+    /// Qué se hizo con `dest` (sólo tiene sentido en los ítems `Done`).
+    #[serde(default)]
+    pub dest_state: DestState,
+    /// El paso era de carpeta según el plan (`OpStep::is_dir`).
+    #[serde(default)]
+    pub is_dir: bool,
+    /// Huella del archivo publicado en `dest`, tomada justo después de publicarlo. `None` en
+    /// carpetas, en pasos no terminados y si no se pudo leer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dest_fingerprint: Option<DestFingerprint>,
+}
+
+impl OpItem {
+    /// Ítem de un archivo con destino creado y sin huella: lo que registran los pasos que no
+    /// publican nada (fallidos, omitidos) y los resúmenes armados fuera del motor.
+    pub fn new(dest: PathBuf, outcome: OpOutcome, src: Option<PathBuf>) -> Self {
+        Self {
+            dest,
+            outcome,
+            src,
+            dest_state: DestState::Created,
+            is_dir: false,
+            dest_fingerprint: None,
+        }
+    }
 }
 
 /// Resumen de una operación terminada (o cancelada).

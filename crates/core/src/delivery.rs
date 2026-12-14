@@ -683,13 +683,13 @@ mod tests {
     #[test]
     fn el_detalle_de_fallo_de_entrega_no_expone_codigos_internos() {
         let summary = crate::ops::OpSummary {
-            items: vec![crate::ops::OpItem {
-                dest: PathBuf::from("destino"),
-                src: None,
-                outcome: crate::ops::OpOutcome::Failed(crate::ops::unreadable_folder_failure(
+            items: vec![crate::ops::OpItem::new(
+                PathBuf::from("destino"),
+                crate::ops::OpOutcome::Failed(crate::ops::unreadable_folder_failure(
                     "acceso denegado",
                 )),
-            }],
+                None,
+            )],
             ..Default::default()
         };
         let detail = first_failure_detail(&summary).unwrap();

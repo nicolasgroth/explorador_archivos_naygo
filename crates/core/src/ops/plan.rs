@@ -96,6 +96,25 @@ pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 pre_delete: Vec::new(),
             })
         }
+        // Deshacer: una carpeta por paso, en el orden pedido (la más profunda primero). Sin I/O:
+        // el motor comprueba cada carpeta justo antes de quitarla.
+        OpKind::RemoveEmptyDirs => Ok(OpPlan {
+            steps: req
+                .sources
+                .iter()
+                .map(|dir| OpStep {
+                    from: None,
+                    to: dir.clone(),
+                    bytes: 0,
+                    is_dir: true,
+                    planned_failure: None,
+                })
+                .collect(),
+            total_bytes: 0,
+            total_files: 0,
+            allow_directory_rename: false,
+            pre_delete: Vec::new(),
+        }),
         // Compress/Extract NO pasan por este planificador: las maneja el worker de zip
         // (ui-slint) con su propia lógica. Si llegaran aquí, devolvemos un plan vacío
         // (sin pasos) en vez de inventar semántica del motor de copia.

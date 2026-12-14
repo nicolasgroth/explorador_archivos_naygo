@@ -1276,12 +1276,20 @@ impl WorkspaceCtrl {
         }
         // Las carpetas que sólo se recrean en el origen (`RestoreDir`) no se cuentan ni se listan:
         // lo que vuelve es su contenido. Sólo si el deshacer no devuelve nada más (mover una
-        // carpeta vacía), se muestran ellas.
+        // carpeta vacía), se muestran ellas. Igual con las carpetas que sólo se quitan si quedan
+        // vacías y con los archivos sobrescritos que se dejan (no se mueven ni van a Papelera).
         let shown: Vec<&naygo_core::ops::undo::UndoAction> = {
             let content: Vec<_> = entry
                 .actions
                 .iter()
-                .filter(|a| !matches!(a, naygo_core::ops::undo::UndoAction::RestoreDir { .. }))
+                .filter(|a| {
+                    !matches!(
+                        a,
+                        naygo_core::ops::undo::UndoAction::RestoreDir { .. }
+                            | naygo_core::ops::undo::UndoAction::RemoveDirIfEmpty { .. }
+                            | naygo_core::ops::undo::UndoAction::KeptReplaced { .. }
+                    )
+                })
                 .collect();
             if content.is_empty() {
                 entry.actions.iter().collect()
@@ -1330,10 +1338,10 @@ impl WorkspaceCtrl {
         let lines: Vec<String> = shown
             .iter()
             .map(|a| match a {
-                naygo_core::ops::undo::UndoAction::TrashCreated { path } => {
+                naygo_core::ops::undo::UndoAction::TrashCreated { path, .. } => {
                     format!("{} {} {}", file_name(path), to_arrow, to_trash)
                 }
-                naygo_core::ops::undo::UndoAction::MoveBack { now, back_to } => {
+                naygo_core::ops::undo::UndoAction::MoveBack { now, back_to, .. } => {
                     format!("{} {} {}", file_name(now), to_arrow, folder_of(back_to))
                 }
                 // Bloquea `validate`: una entrada así nunca llega a la vista previa.
@@ -1343,6 +1351,8 @@ impl WorkspaceCtrl {
                 naygo_core::ops::undo::UndoAction::RestoreDir { back_to } => {
                     format!("{} {} {}", file_name(back_to), to_arrow, folder_of(back_to))
                 }
+                naygo_core::ops::undo::UndoAction::RemoveDirIfEmpty { path }
+                | naygo_core::ops::undo::UndoAction::KeptReplaced { path } => file_name(path),
                 naygo_core::ops::undo::UndoAction::RestoreTrash { original, .. } => {
                     format!(
                         "{} {} {}",
@@ -1487,6 +1497,7 @@ mod undo_preview_tests {
                 UndoAction::MoveBack {
                     now: dest.join("nueva.jpg"),
                     back_to: root.path().join("fotos/nueva.jpg"),
+                    expected: None,
                 },
                 UndoAction::RestoreDir {
                     back_to: root.path().join("fotos"),

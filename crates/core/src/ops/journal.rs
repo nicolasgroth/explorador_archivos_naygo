@@ -85,6 +85,7 @@ impl OpJournal {
             // El worker de zip (ui-slint) no usa este journal del motor de copia; arma defensiva.
             OpKind::Compress { .. } => "Comprimir",
             OpKind::Extract => "Extraer",
+            OpKind::RemoveEmptyDirs => "Quitar carpetas vacías",
         };
         format!("{verb} → {dest}")
     }

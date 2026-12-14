@@ -218,13 +218,13 @@ pub struct ActiveOp {
 /// fallido (con el destino, si se conoce) para que el historial lo muestre como error.
 fn worker_stopped_summary(request: Option<&OpRequest>) -> OpSummary {
     OpSummary {
-        items: vec![OpItem {
-            dest: request
+        items: vec![OpItem::new(
+            request
                 .and_then(|req| req.dest_dir.clone())
                 .unwrap_or_default(),
-            src: None,
-            outcome: OpOutcome::Failed(naygo_core::ops::WORKER_STOPPED_FAILURE.to_string()),
-        }],
+            OpOutcome::Failed(naygo_core::ops::WORKER_STOPPED_FAILURE.to_string()),
+            None,
+        )],
         ..Default::default()
     }
 }
@@ -1387,11 +1387,7 @@ impl OpsCtrl {
                                 .and_then(|req| req.dest_dir.clone())
                                 .unwrap_or_default();
                             finished = Some(OpSummary {
-                                items: vec![OpItem {
-                                    dest,
-                                    src: None,
-                                    outcome: OpOutcome::Failed(error),
-                                }],
+                                items: vec![OpItem::new(dest, OpOutcome::Failed(error), None)],
                                 ..Default::default()
                             });
                             break;
@@ -2956,14 +2952,16 @@ fn zip_summary(items: Vec<naygo_core::archive_ops::ArchiveOpItem>) -> OpSummary 
     OpSummary {
         items: items
             .into_iter()
-            .map(|it| OpItem {
-                dest: it.path,
-                outcome: match it.outcome {
-                    ArchiveOutcome::Done => OpOutcome::Done,
-                    ArchiveOutcome::Skipped => OpOutcome::Skipped,
-                    ArchiveOutcome::Failed(s) => OpOutcome::Failed(s),
-                },
-                src: None,
+            .map(|it| {
+                OpItem::new(
+                    it.path,
+                    match it.outcome {
+                        ArchiveOutcome::Done => OpOutcome::Done,
+                        ArchiveOutcome::Skipped => OpOutcome::Skipped,
+                        ArchiveOutcome::Failed(s) => OpOutcome::Failed(s),
+                    },
+                    None,
+                )
             })
             .collect(),
         bytes_done: 0,
@@ -2988,6 +2986,7 @@ fn zip_undo_actions_from_items(
         .filter(|it| it.created && matches!(it.outcome, ArchiveOutcome::Done))
         .map(|it| UndoAction::TrashCreated {
             path: it.path.clone(),
+            expected: None,
         })
         .collect()
 }
@@ -3552,10 +3551,12 @@ mod tests {
             acts,
             vec![
                 UndoAction::TrashCreated {
-                    path: PathBuf::from("D:/d/nuevo.txt")
+                    path: PathBuf::from("D:/d/nuevo.txt"),
+                    expected: None,
                 },
                 UndoAction::TrashCreated {
-                    path: PathBuf::from("D:/d/keepboth (2).txt")
+                    path: PathBuf::from("D:/d/keepboth (2).txt"),
+                    expected: None,
                 },
             ],
             "solo las rutas nuevas creadas por la op se trashean"
@@ -3599,13 +3600,14 @@ mod tests {
         assert_eq!(
             c.undo_history[0].actions,
             vec![UndoAction::TrashCreated {
-                path: zip_path.clone()
+                path: zip_path.clone(),
+                expected: None,
             }],
             "el undo de comprimir trashea SOLO el .zip, nunca los orígenes"
         );
         // Los orígenes NO aparecen en ninguna acción de undo.
         for act in &c.undo_history[0].actions {
-            if let UndoAction::TrashCreated { path } = act {
+            if let UndoAction::TrashCreated { path, .. } = act {
                 assert_ne!(path, &a, "el origen a.txt jamás debe trashearse");
                 assert_ne!(path, &b, "el origen b.txt jamás debe trashearse");
             }
@@ -3665,11 +3667,14 @@ mod tests {
         assert_eq!(c.undo_history.len(), 1, "comprimir registra un undo");
         assert_eq!(
             c.undo_history[0].actions,
-            vec![UndoAction::TrashCreated { path: nuevo }],
+            vec![UndoAction::TrashCreated {
+                path: nuevo,
+                expected: None
+            }],
             "el undo apunta al .zip REALMENTE creado (desambiguado), no al nombre original"
         );
         for act in &c.undo_history[0].actions {
-            if let UndoAction::TrashCreated { path } = act {
+            if let UndoAction::TrashCreated { path, .. } = act {
                 assert_ne!(
                     path, &preexistente,
                     "el undo JAMÁS debe trashear el .zip preexistente del usuario"
@@ -3716,13 +3721,15 @@ mod tests {
             .iter()
             .flat_map(|e| &e.actions)
             .filter_map(|a| match a {
-                UndoAction::TrashCreated { path } => Some(path),
+                UndoAction::TrashCreated { path, .. } => Some(path),
                 UndoAction::MoveBack { now, .. } => Some(now),
                 // Restaurar una entrada que YA estaba en la Papelera no creó una ruta que este
                 // undo de extracción pueda mandar a la Papelera; no participa en esta aserción.
+                UndoAction::RemoveDirIfEmpty { path } => Some(path),
                 UndoAction::RestoreTrash { .. }
                 | UndoAction::RestoreDir { .. }
-                | UndoAction::Incomplete { .. } => None,
+                | UndoAction::Incomplete { .. }
+                | UndoAction::KeptReplaced { .. } => None,
             })
             .collect();
         assert!(
@@ -4183,11 +4190,11 @@ mod tests {
         let mut finished = with_progress(fake_active_op(5), 0, 5_000);
         finished.rx = None;
         finished.summary = Some(OpSummary {
-            items: vec![OpItem {
-                dest: PathBuf::from("dest/a"),
-                src: Some(PathBuf::from("src/a")),
-                outcome: OpOutcome::Failed("acceso denegado".into()),
-            }],
+            items: vec![OpItem::new(
+                PathBuf::from("dest/a"),
+                OpOutcome::Failed("acceso denegado".into()),
+                Some(PathBuf::from("src/a")),
+            )],
             ..Default::default()
         });
         c.active_ops.push(finished);
@@ -4217,26 +4224,22 @@ mod tests {
         let folder = PathBuf::from("source/folder");
         let summary = OpSummary {
             items: vec![
-                OpItem {
-                    dest: PathBuf::from("dest/file.txt"),
-                    src: Some(file.clone()),
-                    outcome: OpOutcome::Done,
-                },
-                OpItem {
-                    dest: PathBuf::from("dest/folder"),
-                    src: Some(folder.clone()),
-                    outcome: OpOutcome::Done,
-                },
-                OpItem {
-                    dest: PathBuf::from("dest/unknown"),
-                    src: None,
-                    outcome: OpOutcome::Done,
-                },
-                OpItem {
-                    dest: PathBuf::from("dest/skipped"),
-                    src: Some(file.clone()),
-                    outcome: OpOutcome::Skipped,
-                },
+                OpItem::new(
+                    PathBuf::from("dest/file.txt"),
+                    OpOutcome::Done,
+                    Some(file.clone()),
+                ),
+                OpItem::new(
+                    PathBuf::from("dest/folder"),
+                    OpOutcome::Done,
+                    Some(folder.clone()),
+                ),
+                OpItem::new(PathBuf::from("dest/unknown"), OpOutcome::Done, None),
+                OpItem::new(
+                    PathBuf::from("dest/skipped"),
+                    OpOutcome::Skipped,
+                    Some(file.clone()),
+                ),
             ],
             ..Default::default()
         };
@@ -4258,20 +4261,20 @@ mod tests {
         for i in 0..259 {
             let path = PathBuf::from(format!("source/file-{i}"));
             files.insert(path.clone(), 0);
-            summary.items.push(OpItem {
-                dest: PathBuf::from(format!("destination/file-{i}")),
-                src: Some(path),
-                outcome: OpOutcome::Done,
-            });
+            summary.items.push(OpItem::new(
+                PathBuf::from(format!("destination/file-{i}")),
+                OpOutcome::Done,
+                Some(path),
+            ));
         }
         for i in 0..5 {
             let path = PathBuf::from(format!("source/folder-{i}"));
             directories.insert(path.clone());
-            summary.items.push(OpItem {
-                dest: PathBuf::from(format!("destination/folder-{i}")),
-                src: Some(path),
-                outcome: OpOutcome::Done,
-            });
+            summary.items.push(OpItem::new(
+                PathBuf::from(format!("destination/folder-{i}")),
+                OpOutcome::Done,
+                Some(path),
+            ));
         }
         assert_eq!(
             done_type_counts(&summary.items, &files, &directories),
@@ -4287,11 +4290,11 @@ mod tests {
         for i in 0..1025 {
             let source = PathBuf::from(format!("source/{i}"));
             op.size_map.insert(source.clone(), 0);
-            summary.items.push(OpItem {
-                dest: PathBuf::from(format!("destination/{i}")),
-                src: Some(source),
-                outcome: OpOutcome::Done,
-            });
+            summary.items.push(OpItem::new(
+                PathBuf::from(format!("destination/{i}")),
+                OpOutcome::Done,
+                Some(source),
+            ));
         }
         op.summary = Some(summary);
         controller.active_ops.push(op);
@@ -4611,10 +4614,12 @@ mod tests {
         op.summary = Some(OpSummary {
             items: rows
                 .into_iter()
-                .map(|(name, outcome)| OpItem {
-                    src: Some(PathBuf::from(format!("D:/src/{name}"))),
-                    dest: PathBuf::from(format!("D:/dst/{name}")),
-                    outcome,
+                .map(|(name, outcome)| {
+                    OpItem::new(
+                        PathBuf::from(format!("D:/dst/{name}")),
+                        outcome,
+                        Some(PathBuf::from(format!("D:/src/{name}"))),
+                    )
                 })
                 .collect(),
             bytes_done: 0,
@@ -4667,10 +4672,12 @@ mod tests {
         op.summary = Some(OpSummary {
             items: rows
                 .into_iter()
-                .map(|(name, outcome)| OpItem {
-                    src: Some(PathBuf::from(format!("D:/src/{name}"))),
-                    dest: PathBuf::from(format!("D:/dst/{name}")),
-                    outcome,
+                .map(|(name, outcome)| {
+                    OpItem::new(
+                        PathBuf::from(format!("D:/dst/{name}")),
+                        outcome,
+                        Some(PathBuf::from(format!("D:/src/{name}"))),
+                    )
                 })
                 .collect(),
             bytes_done: 0,
@@ -5268,11 +5275,7 @@ mod tests {
         let mk = |items: Vec<(&str, OpOutcome)>| OpSummary {
             items: items
                 .into_iter()
-                .map(|(s, o)| naygo_core::ops::OpItem {
-                    dest: PathBuf::from(s),
-                    outcome: o,
-                    src: None,
-                })
+                .map(|(s, o)| naygo_core::ops::OpItem::new(PathBuf::from(s), o, None))
                 .collect(),
             bytes_done: 0,
             elapsed_secs: 0.0,
@@ -5363,21 +5366,13 @@ mod tests {
         let id = c.active_ops[0].id;
         c.active_ops[0].summary = Some(OpSummary {
             items: vec![
-                OpItem {
-                    dest: PathBuf::from("D:/dst/ok.txt"),
-                    outcome: OpOutcome::Done,
-                    src: None,
-                },
-                OpItem {
-                    dest: PathBuf::from("D:/dst/salt.txt"),
-                    outcome: OpOutcome::Skipped,
-                    src: None,
-                },
-                OpItem {
-                    dest: PathBuf::from("D:/dst/mal.txt"),
-                    outcome: OpOutcome::Failed("permiso".into()),
-                    src: None,
-                },
+                OpItem::new(PathBuf::from("D:/dst/ok.txt"), OpOutcome::Done, None),
+                OpItem::new(PathBuf::from("D:/dst/salt.txt"), OpOutcome::Skipped, None),
+                OpItem::new(
+                    PathBuf::from("D:/dst/mal.txt"),
+                    OpOutcome::Failed("permiso".into()),
+                    None,
+                ),
             ],
             bytes_done: 0,
             elapsed_secs: 0.0,
@@ -5446,11 +5441,11 @@ mod tests {
         let src = PathBuf::from("Z:/no/existe/origen.bin");
         let mut op = fake_active_op(42);
         op.summary = Some(OpSummary {
-            items: vec![OpItem {
-                dest: PathBuf::from("Z:/no/existe/destino.bin"),
-                outcome: OpOutcome::Done,
-                src: Some(src.clone()),
-            }],
+            items: vec![OpItem::new(
+                PathBuf::from("Z:/no/existe/destino.bin"),
+                OpOutcome::Done,
+                Some(src.clone()),
+            )],
             bytes_done: 4096,
             elapsed_secs: 0.0,
             stepwise_dirs: Vec::new(),
@@ -5466,11 +5461,11 @@ mod tests {
         // Un ítem sin entrada en el mapa (p. ej. op de zip, sin plan) queda sin tamaño.
         let mut op2 = fake_active_op(43);
         op2.summary = Some(OpSummary {
-            items: vec![OpItem {
-                dest: PathBuf::from("Z:/no/existe/otro.bin"),
-                outcome: OpOutcome::Done,
-                src: None,
-            }],
+            items: vec![OpItem::new(
+                PathBuf::from("Z:/no/existe/otro.bin"),
+                OpOutcome::Done,
+                None,
+            )],
             bytes_done: 0,
             elapsed_secs: 0.0,
             stepwise_dirs: Vec::new(),

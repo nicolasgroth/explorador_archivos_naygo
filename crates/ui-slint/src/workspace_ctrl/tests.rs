@@ -746,7 +746,7 @@ fn entrega_revisada_se_invalida_y_publica_con_deshacer_solo_del_destino() {
     let published = std::fs::canonicalize(&destination).unwrap();
     assert!(
         matches!(c.ops.undo_history.last().unwrap().actions.as_slice(),
-        [naygo_core::ops::undo::UndoAction::TrashCreated { path }] if path == &published)
+        [naygo_core::ops::undo::UndoAction::TrashCreated { path, .. }] if path == &published)
     );
     assert!(!c.delivery.open);
     c.pump_delivery();
