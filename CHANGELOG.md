@@ -39,6 +39,13 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Retomar una operación interrumpida que reemplazaba una carpeta ya no publica una carpeta
   incompleta: si algún archivo de origen cambió o desapareció, esa carpeta de destino queda como
   estaba y sus elementos se informan como omitidos.
+- Con las operaciones en modo «En cola», cancelar una operación que todavía espera su turno ya
+  la cancela de verdad (antes arrancaba igual al llegarle el turno).
+- Si el proceso interno de una operación se detiene de forma inesperada, la operación queda
+  marcada como fallida (antes quedaba «en curso» para siempre) y se puede retomar al volver a
+  abrir Naygo.
+- El panel de Operaciones muestra el verbo e ícono reales al renombrar, crear, comprimir y
+  extraer (antes decía «Copiar»), y sus textos de estado salen en el idioma elegido.
 
 ## [0.5.7] - 2026-12-12
 

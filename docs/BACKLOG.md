@@ -39,7 +39,7 @@ versión siguiente.
 - **Lote A de integridad** (rama `fix/integridad-lote-a`), en la build instalada:
   1. Extraer un ZIP sobre una carpeta que ya tiene un archivo con el mismo nombre: el aviso de
      conflicto dice «Extraer», muestra tamaño y fecha de la entrada del ZIP y solo ofrece
-     Sobrescribir, Saltar y Conservar ambos. Elegir Sobrescribir y cancelar a mitad: el archivo
+     Sobrescribir, Saltar y Mantener ambos. Elegir Sobrescribir y cancelar a mitad: el archivo
      original sigue intacto.
   2. Sincronizar una carpeta con su carpeta padre: aparece el aviso de carpetas anidadas y no se
      propone ninguna acción.
