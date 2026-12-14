@@ -226,8 +226,7 @@ Interfaz:
 - Breadcrumb: el piso del servidor en rutas UNC angostas muestra «ser…»; falta test del menú «…» en
   UNC y del foco tras elegir una fila del menú «⋯».
 
-Salieron de paso, sin confirmar: los packs «Dark Teal» y «Light» apuntan a temas que no existen
-entre los de fábrica (`crates/core/src/theme/packs/`); los ajustes `toolbar_icon_style` y
+Salieron de paso, sin confirmar: los ajustes `toolbar_icon_style` y
 `bar_position` se guardan pero la interfaz no los lee; `path-bar.slint` se importa y no se usa;
 los colores por defecto de `theme.slint` ya no coinciden con `dark-blue.json`.
 

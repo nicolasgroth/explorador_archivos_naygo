@@ -8,7 +8,6 @@
 //! Slint vive en `ui-slint/src/theme_apply.rs`.
 
 pub mod contrast;
-pub mod pack;
 #[cfg(test)]
 mod rp3_tests;
 
