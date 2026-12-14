@@ -267,6 +267,8 @@ pub(crate) fn remaining_after(
 ) -> (Vec<UndoAction>, usize) {
     let mut trashed = HashSet::new();
     let mut moved = HashSet::new();
+    // Carpetas (origen del deshacer) con algo adentro que sí volvió.
+    let mut moved_under: HashSet<PathIdentityKey> = HashSet::new();
     let mut restored = HashSet::new();
     let mut settled_dirs = HashSet::new();
     let mut reached: HashSet<PathIdentityKey> = HashSet::new();
@@ -294,6 +296,11 @@ pub(crate) fn remaining_after(
                 UndoStep::Move if done => {
                     if let Some(src) = &item.src {
                         moved.insert(key(src));
+                        for ancestor in src.ancestors().skip(1) {
+                            if !moved_under.insert(key(ancestor)) {
+                                break;
+                            }
+                        }
                     }
                 }
                 UndoStep::RemoveEmptyDirs
@@ -365,13 +372,29 @@ pub(crate) fn remaining_after(
                     })
                     .unwrap_or_default();
                 if !left.is_empty() {
-                    // Volvió a medias: queda lo que falta, ítem por ítem.
+                    // Volvió a medias: queda lo que falta, ítem por ítem, y al final se quitan las
+                    // carpetas del destino que queden vacías (de la más profunda a `now`).
+                    for &i in &left {
+                        let src = unfinished[i].0;
+                        for ancestor in src.ancestors().skip(1) {
+                            dirs.push(ancestor.to_path_buf());
+                            if key(ancestor) == now_key {
+                                break;
+                            }
+                        }
+                    }
                     pending.extend(left.into_iter().map(|i| UndoAction::MoveBack {
                         now: unfinished[i].0.clone(),
                         back_to: unfinished[i].1.clone(),
                         expected: None,
                     }));
-                } else if !moved.contains(&now_key) {
+                } else if moved.contains(&now_key) {
+                    // Volvió entera.
+                } else if moved_under.contains(&now_key) {
+                    // Todo su contenido volvió pero la carpeta no se pudo retirar: moverla otra
+                    // vez es imposible (su vuelta ya existe). Sólo queda quitarla si está vacía.
+                    dirs.push(now.clone());
+                } else {
                     pending.push(action.clone());
                 }
             }
@@ -1405,23 +1428,63 @@ mod tests {
             summary(vec![
                 done("D:/src/fotos/a.jpg", Some("D:/dst/fotos/a.jpg")),
                 OpItem::new(
-                    p("D:/src/fotos/b.jpg"),
+                    p("D:/src/fotos/viaje/b.jpg"),
                     OpOutcome::Failed("en uso".into()),
-                    Some(p("D:/dst/fotos/b.jpg")),
+                    Some(p("D:/dst/fotos/viaje/b.jpg")),
                 ),
                 root,
             ]),
         )];
         let (remaining, count) = remaining_after(&actions, &results);
-        assert!(count >= 1, "{remaining:?}");
+        assert_eq!(count, 1, "{remaining:?}");
+        assert_eq!(
+            remaining[0],
+            UndoAction::MoveBack {
+                now: p("D:/dst/fotos/viaje/b.jpg"),
+                back_to: p("D:/src/fotos/viaje/b.jpg"),
+                expected: None,
+            }
+        );
+        // Al final se quitan las carpetas que quedan vacías en el destino (si quedan vacías).
+        for dir in ["D:/dst/fotos/viaje", "D:/dst/fotos"] {
+            assert!(
+                remaining.contains(&UndoAction::RemoveDirIfEmpty { path: p(dir) }),
+                "{dir}: {remaining:?}"
+            );
+        }
+        assert_eq!(remaining.len(), 3, "{remaining:?}");
+    }
+
+    #[test]
+    fn carpeta_cuyo_contenido_volvio_pero_la_raiz_fallo_no_queda_imposible() {
+        // Todo lo de adentro volvió; la carpeta del destino no se pudo retirar por otro motivo.
+        // Volver a moverla es imposible (su vuelta ya existe): sólo queda quitarla si está vacía.
+        let actions = vec![UndoAction::MoveBack {
+            now: p("D:/dst/fotos"),
+            back_to: p("D:/src/fotos"),
+            expected: None,
+        }];
+        let mut root = OpItem::new(
+            p("D:/src/fotos"),
+            OpOutcome::Failed("acceso denegado".into()),
+            Some(p("D:/dst/fotos")),
+        );
+        root.is_dir = true;
+        let results = vec![(
+            UndoStep::Move,
+            summary(vec![
+                done("D:/src/fotos/a.jpg", Some("D:/dst/fotos/a.jpg")),
+                root,
+            ]),
+        )];
+        let (remaining, count) = remaining_after(&actions, &results);
         assert_eq!(
             remaining,
-            vec![UndoAction::MoveBack {
-                now: p("D:/dst/fotos/b.jpg"),
-                back_to: p("D:/src/fotos/b.jpg"),
-                expected: None,
+            vec![UndoAction::RemoveDirIfEmpty {
+                path: p("D:/dst/fotos")
             }]
         );
+        assert_eq!(count, 1);
     }
 
     #[test]
