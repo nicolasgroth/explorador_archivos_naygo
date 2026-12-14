@@ -36,6 +36,17 @@ versión siguiente.
      Windows a la derecha siguen visibles; los ⌄ desaparecen a los 300 px y la ruta cede el ancho.
   6. «⋯» → Refrescar y «⋯» → Editar ruta funcionan; el ⌄ se ve atenuado sin historial y abre la
      lista cuando lo hay.
+- **Lote A de integridad** (rama `fix/integridad-lote-a`), en la build instalada:
+  1. Extraer un ZIP sobre una carpeta que ya tiene un archivo con el mismo nombre: el aviso de
+     conflicto dice «Extraer», muestra tamaño y fecha de la entrada del ZIP y solo ofrece
+     Sobrescribir, Saltar y Conservar ambos. Elegir Sobrescribir y cancelar a mitad: el archivo
+     original sigue intacto.
+  2. Sincronizar una carpeta con su carpeta padre: aparece el aviso de carpetas anidadas y no se
+     propone ninguna acción.
+  3. Con las operaciones en modo «En cola» (Configuración), lanzar una copia larga y luego otra; cancelar la
+     segunda mientras espera: nunca arranca.
+  4. El panel de Operaciones muestra el verbo e ícono reales al renombrar, crear, comprimir y
+     extraer, y los textos de estado salen en el idioma elegido.
 - **Copia hacia un USB FAT32/exFAT** de un archivo descargado de internet (tiene el flujo
   alternativo `Zone.Identifier`): confirmar que la copia termina bien y no falla por el flujo.
 - **Política EFS → FAT.** Hoy un archivo cifrado con EFS copiado a un volumen sin EFS sale
@@ -225,6 +236,20 @@ Interfaz:
   «Maximizar o restaurar».
 - Toolbar: las marcas ▾ de historial y de menús usan el color de texto general y no el de la
   toolbar; con tres grupos plegados a ancho 0 el modo compacto suma ~3 px de espaciado.
+Tras el lote A de integridad (revisión externa del 2026-12-13):
+
+- **Lote B, Deshacer** (siguiente): registrar si cada ruta se creó, se reutilizó o se reemplazó
+  (hoy deshacer una copia fusionada manda a la Papelera la carpeta que ya existía); Ctrl+Z dice qué
+  deshace y no salta entradas bloqueadas; marcar deshecho solo al terminar; sacar `undo::validate`
+  del hilo de UI (`history_rows`). Activar los 3 `#[ignore]` de
+  `crates/platform/tests/integridad_operaciones.rs`.
+- Al bloquear un reemplazo interrumpido, lanzar la recuperación del destino apartado (hoy se
+  recupera al listar la carpeta padre).
+- Sobrescribir al extraer reemplaza el archivo (rename): ya no conserva ACL, atributos, fecha de
+  creación ni flujos alternativos del anterior. Documentarlo en la guía.
+- Temporales `.<nombre>.naygo-part-<n>` huérfanos si la app cae a media extracción: nadie los limpia.
+- Sincronizar `\\localhost\C$\carpeta` contra `C:\carpeta\sub` no se detecta como anidado.
+
 - Breadcrumb: el piso del servidor en rutas UNC angostas muestra «ser…»; falta test del menú «…» en
   UNC y del foco tras elegir una fila del menú «⋯».
 
