@@ -747,16 +747,25 @@ contextual ofrece **«Comprimir en .zip»** (pide el nombre del archivo; si ya e
 seleccionado, el menú ofrece **«Extraer aquí»**. Ambas operaciones corren en **segundo
 plano** con progreso y **cancelación** desde el panel de Operaciones (cancelar una
 compresión en curso borra el archivo `.zip` parcial). Si al extraer algún archivo choca
-con uno existente, se abre el mismo **diálogo de conflicto lado a lado** que usan copiar
-y mover. Las dos operaciones se pueden **deshacer** de forma segura: a la papelera va
-solo lo que la operación creó, nunca algo que ya existía antes.
+con uno existente, se abre el **diálogo de conflicto lado a lado**: compara el archivo existente
+con el que viene en el `.zip` (tamaño y fecha guardados en el `.zip`) y ofrece **Saltar**,
+**Mantener ambos** (el extraído entra con «(2)») o **Sobrescribir**. Cada archivo se extrae
+aparte y solo reemplaza al existente cuando está completo: si cancelas o la extracción falla, el
+archivo que ya tenías queda intacto. Si el archivo aparece en el destino mientras se extrae,
+Naygo vuelve a preguntar antes de reemplazarlo. Las dos operaciones se pueden **deshacer** de
+forma segura: a la papelera va solo lo que la operación creó, nunca algo que ya existía antes.
 
 **Sincronizar carpetas:** abre el menú contextual sobre el fondo de un panel y elige
 **Sincronizar con otro panel**. Naygo usa el panel activo y otro panel de archivos abierto,
 compara ambos árboles en segundo plano y muestra el plan antes de tocar datos. Puedes elegir
 izquierda → derecha, derecha → izquierda o bidireccional y desmarcar acciones individuales.
-**Eliminar sobrantes** parte apagado; al activarlo, esas entradas se envían a la papelera.
+**Eliminar sobrantes** parte apagado; al activarlo, esas entradas se envían a la papelera, pero
+solo después de que la copia del mismo plan termina bien: si la copia falla o la cancelas, no se
+borra nada y un aviso dice cuántos elementos quedaron sin enviar.
 Los conflictos donde ambos lados cambiaron se muestran, pero no se eligen automáticamente.
+No se pueden sincronizar dos carpetas donde una está dentro de la otra. El asistente muestra
+hasta 5000 acciones; si el plan tiene más, no se puede aplicar y conviene sincronizar una
+subcarpeta más pequeña.
 
 **Bandeja temporal:** agrega el panel **Bandeja** desde **Panel ▾**. En cualquier panel de
 archivos, selecciona elementos y usa **Agregar a la bandeja** en el menú contextual. La

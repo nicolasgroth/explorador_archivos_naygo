@@ -26,7 +26,9 @@ versión siguiente.
   1. Marcar dos o tres archivos y pulsar el botón de cuatro cuadros: el menú de Windows es el de
      esos archivos (por ejemplo, 7-Zip ofrece comprimir los marcados) y se abre justo bajo el botón.
   2. Sin nada marcado: el menú es el de la carpeta del panel, aunque haya una fila con el cursor.
-  3. En vista profunda, con archivos marcados de subcarpetas distintas: el menú los incluye.
+  3. En vista profunda, con archivos marcados de subcarpetas distintas: el menú de Windows no se
+     abre y aparece el aviso «El menú de Windows requiere elementos de una misma carpeta.» (el
+     Shell no arma un menú con elementos de carpetas distintas).
   4. Clic derecho → «Más opciones de Windows…»: el menú aparece donde se hizo el clic (antes
      quedaba corrido unos 30 px hacia arriba y a la izquierda), también con escala de pantalla
      de 125 % o 150 %.

@@ -21,6 +21,25 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   punto pedido: antes quedaba corrido unos 30 px hacia arriba y a la izquierda (más con escala de
   pantalla mayor que 100 %).
 
+### Integridad
+- Extraer un `.zip` sobre un archivo existente ya no lo destruye si la extracción se cancela o
+  falla: cada archivo se escribe aparte y solo reemplaza al anterior cuando está completo. Si el
+  destino aparece mientras se extrae, Naygo vuelve a preguntar antes de reemplazarlo.
+- El diálogo de conflicto al extraer muestra el tamaño y la fecha del archivo que viene en el
+  `.zip` (antes repetía los del archivo existente) y ofrece solo las opciones que la extracción
+  cumple: Saltar, Mantener ambos y Sobrescribir.
+- Sincronizar rechaza dos carpetas donde una está dentro de la otra. Antes, con «Eliminar
+  sobrantes», el plan podía proponer mandar la carpeta de origen a la Papelera.
+- Al sincronizar, los sobrantes se envían a la Papelera solo si la copia terminó bien. Si la
+  copia falla o se cancela, no se borra nada y un aviso dice cuántos elementos quedaron sin
+  enviar.
+- Un plan de sincronización con más de 5000 acciones ya no se puede aplicar: el asistente solo
+  muestra 5000 y Aplicar habría ejecutado acciones que no se vieron. Un aviso sugiere
+  sincronizar una subcarpeta más pequeña.
+- Retomar una operación interrumpida que reemplazaba una carpeta ya no publica una carpeta
+  incompleta: si algún archivo de origen cambió o desapareció, esa carpeta de destino queda como
+  estaba y sus elementos se informan como omitidos.
+
 ## [0.5.7] - 2026-12-12
 
 ### Operaciones de archivos
