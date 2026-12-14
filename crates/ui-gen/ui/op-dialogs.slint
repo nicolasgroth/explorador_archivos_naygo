@@ -10,6 +10,20 @@ import { OpDialogVm, ResumeRowVm, ClipboardHistoryRowVm } from "types.slint";
 import { Tr } from "i18n.slint";
 import { Theme } from "theme.slint";
 
+// Encabezado del conflicto por ítem: «<verbo> — «nombre» — <pregunta>». El verbo dice QUÉ
+// operación provocó el choque, según `op-kind` (0=Copiar 1=Mover 2=Eliminar 3=Comprimir
+// 4=Extraer, otro=Operación). Global para poder probar el texto sin montar el diálogo.
+export global ConflictText {
+    pure public function headline(op-kind: int, name: string) -> string {
+        return (op-kind == 0 ? Tr.ops-file-kind-copy
+            : (op-kind == 1 ? Tr.ops-file-kind-move
+            : (op-kind == 2 ? Tr.dlg-delete
+            : (op-kind == 3 ? Tr.ops-kind-compress
+            : (op-kind == 4 ? Tr.ops-kind-extract : Tr.ops-file-kind-other)))))
+            + " — «" + name + "» — " + Tr.dlg-conflict-question;
+    }
+}
+
 // Botón de diálogo reutilizable.
 //
 // Estados (mejora visual de los modales de operación):
@@ -299,15 +313,8 @@ export component OpDialogs inherits Rectangle {
             if root.vm.kind == 2: VerticalLayout {
                 spacing: 12px;
                 Text {
-                    // "Copiar — «X» — ¿Qué quieres hacer?": el verbo de la acción en conflicto se
-                    // antepone (según op-kind) para que el usuario sepa QUÉ operación provocó el
-                    // choque (el nombre va inline; el verbo y la pregunta son i18n).
-                    text: (root.vm.op-kind == 0
-                            ? Tr.ops-file-kind-copy
-                            : (root.vm.op-kind == 1
-                                ? Tr.ops-file-kind-move
-                                : (root.vm.op-kind == 2 ? Tr.dlg-delete : Tr.ops-file-kind-other)))
-                        + " — «" + root.vm.conflict-name + "» — " + Tr.dlg-conflict-question;
+                    // "Copiar — «X» — ¿Qué quieres hacer?" (ver `ConflictText.headline`).
+                    text: ConflictText.headline(root.vm.op-kind, root.vm.conflict-name);
                     color: white;
                     wrap: word-wrap;
                 }
