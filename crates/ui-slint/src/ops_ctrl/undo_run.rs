@@ -1,0 +1,1292 @@
+// Naygo — Deshacer en la UI: validez del historial en worker y ejecución por fases.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+//
+// Tres responsabilidades, todas sin I/O en el hilo de UI:
+// - Validez del historial: `undo::validate` (que consulta el disco) corre en un worker cuando
+//   cambia el historial, termina una operación o se abre el panel Historial. El resultado se
+//   cachea por entrada y se descarta si la entrada cambió; mientras, la fila dice «Comprobando…».
+// - Arranque: antes de ejecutar (botón o Ctrl+Z) la entrada se revalida en un worker; recién con
+//   ese resultado se arranca o se avisa el motivo.
+// - Ejecución por fases: cada fase de `undo::to_requests` arranca sólo cuando terminaron todas las
+//   operaciones de la anterior. Una fase con fallos o cancelación no lanza las siguientes. Al
+//   terminar, las acciones completadas salen de la entrada: si no queda ninguna, la entrada queda
+//   deshecha; si quedan, sigue disponible con lo que falta y un aviso dice cuántos pasos faltan.
+
+use super::*;
+use naygo_core::ops::undo::UndoBlock;
+use naygo_core::path_identity::{key, PathIdentityKey};
+use std::sync::Arc;
+
+/// Cómo ve la UI una entrada del historial.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UndoStatus {
+    /// Ya se deshizo entera.
+    Undone,
+    /// Se está revalidando para arrancar o sus operaciones están corriendo.
+    Running,
+    /// Aún no hay un resultado de validez vigente (el worker no respondió).
+    Checking,
+    /// Se puede deshacer (según la última comprobación).
+    Ready,
+    /// No se puede deshacer, con el motivo.
+    Blocked(UndoBlock),
+}
+
+/// Aviso para el usuario; `WorkspaceCtrl` lo traduce a un toast.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UndoNotice {
+    /// Arrancó el deshacer de la entrada `label`.
+    Started { label: String },
+    /// Ctrl+Z sobre una entrada que ya se está deshaciendo.
+    AlreadyRunning { label: String },
+    /// Ctrl+Z sobre una entrada cuya validez aún se está comprobando.
+    Checking { label: String },
+    /// La entrada no se puede deshacer.
+    Blocked { label: String, block: UndoBlock },
+    /// Terminó, pero `remaining` pasos no se pudieron deshacer y quedan en la entrada.
+    Partial { label: String, remaining: usize },
+}
+
+/// Función de validación inyectable (las pruebas cuentan llamadas y el hilo que las hace).
+pub(crate) type UndoValidator = Arc<dyn Fn(&[UndoAction]) -> Result<(), UndoBlock> + Send + Sync>;
+
+/// Tipo de operación de la que viene un resumen, para mapear resultados a acciones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UndoStep {
+    Trash,
+    Move,
+    CreateDir,
+    RemoveEmptyDirs,
+    RestoreTrash,
+}
+
+impl UndoStep {
+    fn of(kind: &OpKind) -> UndoStep {
+        match kind {
+            OpKind::TrashIfUnchanged { .. } | OpKind::Delete { .. } => UndoStep::Trash,
+            OpKind::CreateDir { .. } | OpKind::CreateFile { .. } => UndoStep::CreateDir,
+            OpKind::RemoveEmptyDirs => UndoStep::RemoveEmptyDirs,
+            _ => UndoStep::Move,
+        }
+    }
+}
+
+/// Resultado de validez de una entrada: (sello de la entrada al validar, resultado).
+type Validity = (u64, Result<(), UndoBlock>);
+/// Respuesta del worker de comprobación: (id de entrada, sello, resultado).
+type CheckResult = (u64, u64, Result<(), UndoBlock>);
+
+struct CheckBatch {
+    generation: u64,
+    rx: Receiver<Vec<CheckResult>>,
+}
+
+/// Revalidación previa al arranque de una entrada.
+struct PendingStart {
+    entry_id: u64,
+    stamp: u64,
+    op_label: String,
+    rx: Receiver<Result<(), UndoBlock>>,
+}
+
+/// Una fase pendiente: pedidos al motor y recibos de Papelera a restaurar.
+struct UndoPhase {
+    requests: Vec<OpRequest>,
+    receipts: Vec<naygo_platform::trash::TrashReceipt>,
+}
+
+/// Un deshacer en curso.
+struct UndoRun {
+    entry_id: u64,
+    op_label: String,
+    phases: VecDeque<UndoPhase>,
+    /// Operaciones de la fase actual (id estable y tipo).
+    current: Vec<(u64, UndoStep)>,
+    /// Resúmenes de todas las fases terminadas.
+    results: Vec<(UndoStep, OpSummary)>,
+}
+
+/// Estado del deshacer en la UI (vive dentro de `OpsCtrl`).
+pub struct UndoCoordinator {
+    validity: HashMap<u64, Validity>,
+    /// Sello por entrada: cambia cuando el deshacer modifica sus acciones (lo validado antes
+    /// queda viejo). Las entradas sin sello tienen 0.
+    stamps: HashMap<u64, u64>,
+    next_stamp: u64,
+    /// Sube al invalidar todo (abrir el panel Historial): descarta respuestas en vuelo.
+    generation: u64,
+    check: Option<CheckBatch>,
+    check_requested: bool,
+    /// Con el panel Historial a la vista se comprueban todas las entradas; si no, sólo la más
+    /// reciente no deshecha (la que usaría Ctrl+Z).
+    history_visible: bool,
+    starts: Vec<PendingStart>,
+    runs: Vec<UndoRun>,
+    /// Terminales de las operaciones de un deshacer (id → terminó bien), los anota
+    /// `settle_chained`.
+    terminals: HashMap<u64, bool>,
+    notices: VecDeque<UndoNotice>,
+    validator: UndoValidator,
+}
+
+impl Default for UndoCoordinator {
+    fn default() -> Self {
+        UndoCoordinator {
+            validity: HashMap::new(),
+            stamps: HashMap::new(),
+            next_stamp: 1,
+            generation: 0,
+            check: None,
+            check_requested: false,
+            history_visible: false,
+            starts: Vec::new(),
+            runs: Vec::new(),
+            terminals: HashMap::new(),
+            notices: VecDeque::new(),
+            validator: Arc::new(|actions: &[UndoAction]| undo::validate(actions)),
+        }
+    }
+}
+
+impl UndoCoordinator {
+    fn stamp(&self, id: u64) -> u64 {
+        self.stamps.get(&id).copied().unwrap_or(0)
+    }
+
+    fn is_running(&self, id: u64) -> bool {
+        self.starts.iter().any(|s| s.entry_id == id) || self.runs.iter().any(|r| r.entry_id == id)
+    }
+
+    /// Ids de las operaciones de las fases en curso: no se podan hasta leer su resumen.
+    pub(crate) fn tracked_op_ids(&self) -> HashSet<u64> {
+        self.runs
+            .iter()
+            .flat_map(|run| run.current.iter().map(|(id, _)| *id))
+            .collect()
+    }
+
+    pub(crate) fn is_tracked(&self, op_id: u64) -> bool {
+        self.runs
+            .iter()
+            .any(|run| run.current.iter().any(|(id, _)| *id == op_id))
+    }
+
+    /// Anota el terminal de una operación (sólo si pertenece a un deshacer en curso).
+    pub(crate) fn note_terminal(&mut self, op_id: u64, clean: bool) {
+        if self.is_tracked(op_id) {
+            self.terminals.insert(op_id, clean);
+        }
+    }
+
+    /// La entrada cambió: lo validado antes ya no vale.
+    fn touch(&mut self, id: u64) {
+        let stamp = self.next_stamp;
+        self.next_stamp += 1;
+        self.stamps.insert(id, stamp);
+        self.validity.remove(&id);
+    }
+
+    /// ¿No hay nada del deshacer pendiente? (para dejar dormir el timer).
+    pub(crate) fn idle(&self) -> bool {
+        self.check.is_none()
+            && !self.check_requested
+            && self.starts.is_empty()
+            && self.runs.is_empty()
+    }
+}
+
+/// Recibos de Papelera de las `RestoreTrash` de una entrada. Mantenerlo aquí preserva la
+/// frontera: core no depende de Windows.
+pub(crate) fn trash_restore_receipts(
+    actions: &[UndoAction],
+) -> Vec<naygo_platform::trash::TrashReceipt> {
+    actions
+        .iter()
+        .filter_map(|action| match action {
+            UndoAction::RestoreTrash {
+                original,
+                trashed_path,
+            } => Some(naygo_platform::trash::TrashReceipt {
+                original: original.clone(),
+                trashed_path: trashed_path.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Lo que queda por deshacer de `actions` tras ejecutar sus fases con los resúmenes `results`,
+/// y cuántos pasos se informan como no deshechos (0 = la entrada quedó deshecha entera).
+///
+/// Cada acción se da por completada según lo que informó su operación:
+/// - `TrashCreated`: su ruta quedó `Done` en la Papelera;
+/// - `TrashCreatedTree`: la raíz fue a la Papelera como unidad o, si no, cada archivo y cada
+///   carpeta por separado (lo que falta queda como `TrashCreated`/`RemoveDirIfEmpty`);
+/// - `MoveBack`: su origen (`now`) quedó `Done` en un Move/Rename;
+/// - `RestoreDir`: se creó la carpeta o algo volvió dentro de ella;
+/// - `RemoveDirIfEmpty`: la fase de carpetas vacías la quitó o la dejó a propósito (con contenido
+///   ajeno o ya ausente), salvo que dentro quede algo de esta entrada sin deshacer;
+/// - `RestoreTrash`: volvió a su ruta original.
+///
+/// Un ítem omitido por «cambió desde la operación» (o fallido) queda en la entrada, con lo que
+/// `validate` informará el motivo. Las acciones informativas se conservan sin contarse.
+pub(crate) fn remaining_after(
+    actions: &[UndoAction],
+    results: &[(UndoStep, OpSummary)],
+) -> (Vec<UndoAction>, usize) {
+    let mut trashed = HashSet::new();
+    let mut moved = HashSet::new();
+    let mut restored = HashSet::new();
+    let mut settled_dirs = HashSet::new();
+    let mut reached: HashSet<PathIdentityKey> = HashSet::new();
+    for (step, summary) in results {
+        for item in &summary.items {
+            let done = item.outcome == OpOutcome::Done;
+            match step {
+                UndoStep::Trash if done => {
+                    trashed.insert(key(&item.dest));
+                }
+                UndoStep::Move if done => {
+                    if let Some(src) = &item.src {
+                        moved.insert(key(src));
+                    }
+                }
+                UndoStep::RemoveEmptyDirs
+                    if matches!(item.outcome, OpOutcome::Done | OpOutcome::Skipped) =>
+                {
+                    settled_dirs.insert(key(&item.dest));
+                }
+                UndoStep::RestoreTrash if done => {
+                    restored.insert(key(&item.dest));
+                }
+                _ => {}
+            }
+            if done && matches!(step, UndoStep::Move | UndoStep::CreateDir) {
+                for ancestor in item.dest.ancestors() {
+                    if !reached.insert(key(ancestor)) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut pending: Vec<UndoAction> = Vec::new();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut informative: Vec<UndoAction> = Vec::new();
+    for action in actions {
+        match action {
+            UndoAction::TrashCreated { path, .. } => {
+                if !trashed.contains(&key(path)) {
+                    pending.push(action.clone());
+                }
+            }
+            UndoAction::TrashCreatedTree {
+                root,
+                files,
+                dirs: tree_dirs,
+            } => {
+                if trashed.contains(&key(root)) {
+                    continue;
+                }
+                let any_file_done = files.iter().any(|(file, _)| trashed.contains(&key(file)));
+                let any_dir_settled = tree_dirs.iter().any(|d| settled_dirs.contains(&key(d)));
+                if !any_file_done && !any_dir_settled {
+                    // Nada de la carpeta se tocó (p. ej. falló la Papelera): sigue siendo una
+                    // unidad para el próximo intento.
+                    pending.push(action.clone());
+                    continue;
+                }
+                for (file, fingerprint) in files {
+                    if !trashed.contains(&key(file)) {
+                        pending.push(UndoAction::TrashCreated {
+                            path: file.clone(),
+                            expected: Some(*fingerprint),
+                        });
+                    }
+                }
+                dirs.extend(tree_dirs.iter().cloned());
+            }
+            UndoAction::MoveBack { now, .. } => {
+                if !moved.contains(&key(now)) {
+                    pending.push(action.clone());
+                }
+            }
+            UndoAction::RestoreDir { back_to } => {
+                if !reached.contains(&key(back_to)) {
+                    pending.push(action.clone());
+                }
+            }
+            UndoAction::RestoreTrash { original, .. } => {
+                if !restored.contains(&key(original)) {
+                    pending.push(action.clone());
+                }
+            }
+            UndoAction::RemoveDirIfEmpty { path } => dirs.push(path.clone()),
+            UndoAction::KeptReplaced { .. }
+            | UndoAction::KeptExisting { .. }
+            | UndoAction::Unverifiable { .. }
+            | UndoAction::Incomplete { .. } => informative.push(action.clone()),
+        }
+    }
+
+    // Carpetas que aún contienen algo de esta entrada sin deshacer: deben quedarse para cuando
+    // eso se deshaga.
+    let mut holds_pending = HashSet::new();
+    for action in &pending {
+        let path = match action {
+            UndoAction::TrashCreated { path, .. } => path,
+            UndoAction::TrashCreatedTree { root, .. } => root,
+            UndoAction::MoveBack { now, .. } => now,
+            _ => continue,
+        };
+        for ancestor in path.ancestors().skip(1) {
+            if !holds_pending.insert(key(ancestor)) {
+                break;
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    let kept_dirs: Vec<UndoAction> = dirs
+        .into_iter()
+        .filter(|dir| {
+            let k = key(dir);
+            (!settled_dirs.contains(&k) || holds_pending.contains(&k)) && seen.insert(k)
+        })
+        .map(|path| UndoAction::RemoveDirIfEmpty { path })
+        .collect();
+
+    // Las carpetas vacías acompañan a lo pendiente: se cuentan sólo si es lo único que falta.
+    let count = if pending.is_empty() {
+        kept_dirs.len()
+    } else {
+        pending.len()
+    };
+    let mut remaining = pending;
+    remaining.extend(kept_dirs);
+    if count > 0 {
+        remaining.extend(informative);
+    }
+    (remaining, count)
+}
+
+impl OpsCtrl {
+    /// Estado de deshacer de una entrada, sin tocar el disco.
+    pub fn undo_status(&self, entry: &UndoEntry) -> UndoStatus {
+        if entry.undone {
+            return UndoStatus::Undone;
+        }
+        if self.undo.is_running(entry.id) {
+            return UndoStatus::Running;
+        }
+        match self.undo.validity.get(&entry.id) {
+            Some((stamp, result)) if *stamp == self.undo.stamp(entry.id) => match result {
+                Ok(()) => UndoStatus::Ready,
+                Err(block) => UndoStatus::Blocked(block.clone()),
+            },
+            _ => UndoStatus::Checking,
+        }
+    }
+
+    /// Avisos pendientes para el usuario (se consumen una sola vez).
+    pub fn take_undo_notices(&mut self) -> Vec<UndoNotice> {
+        self.undo.notices.drain(..).collect()
+    }
+
+    /// Pide recomprobar la validez del historial en un worker (el historial cambió o terminó
+    /// una operación que pudo mover rutas). Se agrupa: a lo sumo una comprobación en vuelo.
+    pub(crate) fn request_undo_check(&mut self) {
+        self.undo.check_requested = true;
+    }
+
+    /// El panel Historial está (o no) a la vista. Al aparecer, todo se recomprueba y las filas
+    /// dicen «Comprobando…» hasta que el worker responda.
+    pub fn set_history_visible(&mut self, visible: bool) {
+        if visible && !self.undo.history_visible {
+            self.undo.generation += 1;
+            self.undo.validity.clear();
+            self.undo.check_requested = true;
+        }
+        self.undo.history_visible = visible;
+    }
+
+    /// Reemplaza la validación (sólo pruebas: contar llamadas y el hilo que las hace).
+    #[cfg(test)]
+    pub(crate) fn set_undo_validator(&mut self, validator: UndoValidator) {
+        self.undo.validator = validator;
+    }
+
+    /// Botón «Deshacer» del Historial (tras confirmar): revalida la entrada en un worker y, con
+    /// ese resultado, arranca o avisa. `op_label` es la etiqueta de sus operaciones en el panel.
+    /// Devuelve `true` si quedó algo en marcha.
+    pub fn request_undo(&mut self, id: u64, op_label: String) -> bool {
+        let Some(entry) = self.undo_history.iter().find(|e| e.id == id) else {
+            return false;
+        };
+        if entry.undone || self.undo.is_running(id) {
+            return false;
+        }
+        let actions = entry.actions.clone();
+        let stamp = self.undo.stamp(id);
+        let validator = Arc::clone(&self.undo.validator);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("naygo-undo-validate".into())
+            .spawn(move || {
+                let _ = tx.send(validator(&actions));
+            });
+        if let Err(error) = spawned {
+            crate::logging::log_line(&format!("no se pudo revalidar el deshacer: {error}"));
+            return false;
+        }
+        self.undo.starts.push(PendingStart {
+            entry_id: id,
+            stamp,
+            op_label,
+            rx,
+        });
+        true
+    }
+
+    /// Ctrl+Z: la entrada MÁS RECIENTE no deshecha. Si está bloqueada, comprobándose o ya
+    /// deshaciéndose, sólo avisa (nunca deshace una anterior: para eso está el Historial).
+    /// Devuelve `true` si arrancó la revalidación o dejó un aviso.
+    pub fn request_undo_last(&mut self, op_label: impl Fn(&UndoEntry) -> String) -> bool {
+        let Some(entry) = self.undo_history.iter().rev().find(|e| !e.undone) else {
+            return false;
+        };
+        let label = entry.label.clone();
+        let id = entry.id;
+        match self.undo_status(entry) {
+            UndoStatus::Ready => {
+                let op_label = op_label(entry);
+                self.request_undo(id, op_label)
+            }
+            UndoStatus::Running => {
+                self.undo
+                    .notices
+                    .push_back(UndoNotice::AlreadyRunning { label });
+                true
+            }
+            UndoStatus::Checking => {
+                self.undo.notices.push_back(UndoNotice::Checking { label });
+                self.request_undo_check();
+                true
+            }
+            UndoStatus::Blocked(block) => {
+                self.undo
+                    .notices
+                    .push_back(UndoNotice::Blocked { label, block });
+                // El motivo pudo dejar de existir fuera de Naygo: el próximo Ctrl+Z ve el estado
+                // recomprobado.
+                self.request_undo_check();
+                true
+            }
+            UndoStatus::Undone => false,
+        }
+    }
+
+    /// Lanza un pedido de deshacer. Todos planifican en el worker (`spawn_plan`): ni el plan de
+    /// un renombrado en lote toca el disco en el hilo de UI. Respeta el modo cola.
+    fn start_undo_op(&mut self, req: OpRequest, label: String) -> u64 {
+        self.prune_finished();
+        if self.ops_mode == OpsMode::Queue && self.any_running() {
+            return self.push_queued_req(req, label, false, Vec::new());
+        }
+        let id = self.alloc_op_id();
+        self.start_planning(id, req, label, false, Vec::new());
+        id
+    }
+
+    /// Avanza todo lo del deshacer: respuestas de validez, revalidaciones previas al arranque y
+    /// fases. Lo llama `pump_ops` en cada vuelta; nunca hace I/O.
+    pub(super) fn pump_undo(&mut self) {
+        self.pump_undo_checks();
+        self.pump_undo_starts();
+        self.advance_undo_runs();
+    }
+
+    fn pump_undo_checks(&mut self) {
+        if let Some(batch) = &self.undo.check {
+            match batch.rx.try_recv() {
+                Ok(results) => {
+                    let current = batch.generation == self.undo.generation;
+                    self.undo.check = None;
+                    if current {
+                        for (id, stamp, result) in results {
+                            if stamp == self.undo.stamp(id) {
+                                self.undo.validity.insert(id, (stamp, result));
+                            }
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    // Sin respuesta: las filas siguen en «Comprobando…» y Ctrl+Z no actúa
+                    // (fail-closed). No se reintenta en bucle; el próximo cambio lo vuelve a pedir.
+                    crate::logging::log_line("la comprobación del historial de deshacer se detuvo");
+                    self.undo.check = None;
+                }
+            }
+        }
+        if !self.undo.check_requested || self.undo.check.is_some() {
+            return;
+        }
+        self.undo.check_requested = false;
+        let last_open = self
+            .undo_history
+            .iter()
+            .rev()
+            .find(|e| !e.undone)
+            .map(|e| e.id);
+        let targets: Vec<(u64, u64, Vec<UndoAction>)> = self
+            .undo_history
+            .iter()
+            .filter(|e| !e.undone && !self.undo.is_running(e.id))
+            .filter(|e| self.undo.history_visible || Some(e.id) == last_open)
+            .map(|e| (e.id, self.undo.stamp(e.id), e.actions.clone()))
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let validator = Arc::clone(&self.undo.validator);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("naygo-undo-check".into())
+            .spawn(move || {
+                let results: Vec<CheckResult> = targets
+                    .into_iter()
+                    .map(|(id, stamp, actions)| (id, stamp, validator(&actions)))
+                    .collect();
+                let _ = tx.send(results);
+            });
+        match spawned {
+            Ok(_) => {
+                self.undo.check = Some(CheckBatch {
+                    generation: self.undo.generation,
+                    rx,
+                });
+            }
+            Err(error) => crate::logging::log_line(&format!(
+                "no se pudo comprobar el historial de deshacer: {error}"
+            )),
+        }
+    }
+
+    fn pump_undo_starts(&mut self) {
+        let mut ready = Vec::new();
+        self.undo.starts.retain(|start| match start.rx.try_recv() {
+            Ok(result) => {
+                ready.push((start.entry_id, start.stamp, start.op_label.clone(), result));
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                crate::logging::log_line("la revalidación del deshacer se detuvo sin resultado");
+                false
+            }
+        });
+        for (entry_id, stamp, op_label, result) in ready {
+            // La entrada pudo salir del historial (tope) o cambiar mientras se revalidaba.
+            let Some(entry) = self.undo_history.iter().find(|e| e.id == entry_id) else {
+                continue;
+            };
+            if entry.undone || stamp != self.undo.stamp(entry_id) {
+                continue;
+            }
+            let label = entry.label.clone();
+            self.undo.validity.insert(entry_id, (stamp, result.clone()));
+            match result {
+                Ok(()) => self.begin_undo_run(entry_id, op_label),
+                Err(block) => self
+                    .undo
+                    .notices
+                    .push_back(UndoNotice::Blocked { label, block }),
+            }
+        }
+    }
+
+    /// Arranca el deshacer ya validado de la entrada `entry_id`: arma sus fases y lanza la
+    /// primera.
+    pub(crate) fn begin_undo_run(&mut self, entry_id: u64, op_label: String) {
+        let Some(entry) = self.undo_history.iter().find(|e| e.id == entry_id) else {
+            return;
+        };
+        let label = entry.label.clone();
+        let mut phases: VecDeque<UndoPhase> = undo::to_requests(&entry.actions)
+            .into_iter()
+            .map(|requests| UndoPhase {
+                requests,
+                receipts: Vec::new(),
+            })
+            .collect();
+        let receipts = trash_restore_receipts(&entry.actions);
+        if !receipts.is_empty() {
+            match phases.front_mut() {
+                Some(first) => first.receipts = receipts,
+                None => phases.push_back(UndoPhase {
+                    requests: Vec::new(),
+                    receipts,
+                }),
+            }
+        }
+        self.undo.notices.push_back(UndoNotice::Started { label });
+        self.undo.runs.push(UndoRun {
+            entry_id,
+            op_label,
+            phases,
+            current: Vec::new(),
+            results: Vec::new(),
+        });
+        let idx = self.undo.runs.len() - 1;
+        if !self.start_next_undo_phase(idx) {
+            self.finish_undo_run(idx);
+        }
+    }
+
+    /// Lanza la próxima fase del deshacer `idx`. `false` si no quedaba ninguna.
+    fn start_next_undo_phase(&mut self, idx: usize) -> bool {
+        while let Some(phase) = self.undo.runs[idx].phases.pop_front() {
+            let label = self.undo.runs[idx].op_label.clone();
+            let mut current = Vec::new();
+            for req in phase.requests {
+                let step = UndoStep::of(&req.kind);
+                let id = self.start_undo_op(req, label.clone());
+                current.push((id, step));
+            }
+            if let Some(id) = self.start_trash_restore(phase.receipts, label) {
+                current.push((id, UndoStep::RestoreTrash));
+            }
+            if !current.is_empty() {
+                self.undo.runs[idx].current = current;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Recoge las fases terminadas, lanza las siguientes y cierra los deshacer completos.
+    fn advance_undo_runs(&mut self) {
+        // Primero se leen TODOS los resúmenes (lanzar una fase poda el historial del panel).
+        let mut finished_phases: Vec<(usize, bool)> = Vec::new();
+        for idx in 0..self.undo.runs.len() {
+            if self.undo.runs[idx].current.is_empty() {
+                continue;
+            }
+            let mut collected = Vec::new();
+            let mut all_clean = true;
+            let mut all_ended = true;
+            for (op_id, step) in &self.undo.runs[idx].current {
+                let op = self.active_ops.iter().find(|o| o.id == *op_id);
+                match (self.undo.terminals.get(op_id), op) {
+                    (Some(clean), Some(op)) if op.summary.is_some() => {
+                        all_clean &= *clean;
+                        collected.push((*step, op.summary.clone().unwrap_or_default()));
+                    }
+                    // Cerrada sin terminal anotado (p. ej. un diálogo cancelado): no terminó bien.
+                    (None, Some(op)) if op.summary.is_some() => {
+                        all_clean = false;
+                        collected.push((*step, op.summary.clone().unwrap_or_default()));
+                    }
+                    // Ya no existe: nunca se sabrá qué hizo.
+                    (_, None) => all_clean = false,
+                    _ => all_ended = false,
+                }
+            }
+            if !all_ended {
+                continue;
+            }
+            let run = &mut self.undo.runs[idx];
+            for (op_id, _) in std::mem::take(&mut run.current) {
+                self.undo.terminals.remove(&op_id);
+            }
+            run.results.extend(collected);
+            finished_phases.push((idx, all_clean));
+        }
+        // Después se lanza o se cierra, de atrás hacia adelante (cerrar quita del vector).
+        for (idx, clean) in finished_phases.into_iter().rev() {
+            let launched = clean && self.start_next_undo_phase(idx);
+            if !launched {
+                self.finish_undo_run(idx);
+            }
+        }
+    }
+
+    /// Cierra el deshacer `idx`: lo completado sale de la entrada; si no queda nada, la entrada
+    /// queda deshecha; si queda algo, sigue disponible y se avisa cuántos pasos faltan.
+    fn finish_undo_run(&mut self, idx: usize) {
+        let run = self.undo.runs.remove(idx);
+        for (op_id, _) in &run.current {
+            self.undo.terminals.remove(op_id);
+        }
+        // Lo que hizo el deshacer pudo cambiar la validez de otras entradas.
+        self.request_undo_check();
+        let Some(entry) = self.undo_history.iter_mut().find(|e| e.id == run.entry_id) else {
+            return;
+        };
+        let (remaining, count) = remaining_after(&entry.actions, &run.results);
+        if count == 0 {
+            entry.undone = true;
+            return;
+        }
+        let label = entry.label.clone();
+        entry.actions = remaining;
+        self.undo.touch(run.entry_id);
+        self.undo.notices.push_back(UndoNotice::Partial {
+            label,
+            remaining: count,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use naygo_core::ops::DestFingerprint;
+
+    fn p(s: &str) -> PathBuf {
+        PathBuf::from(s)
+    }
+
+    fn fp() -> DestFingerprint {
+        DestFingerprint::read(std::env::current_exe().unwrap().as_path())
+            .unwrap()
+            .unwrap()
+    }
+
+    fn summary(items: Vec<OpItem>) -> OpSummary {
+        OpSummary {
+            items,
+            ..Default::default()
+        }
+    }
+
+    fn done(dest: &str, src: Option<&str>) -> OpItem {
+        OpItem::new(p(dest), OpOutcome::Done, src.map(p))
+    }
+
+    #[test]
+    fn todo_completado_deja_la_entrada_deshecha() {
+        let actions = vec![
+            UndoAction::MoveBack {
+                now: p("D:/dst/a.txt"),
+                back_to: p("D:/src/a.txt"),
+                expected: None,
+            },
+            UndoAction::TrashCreated {
+                path: p("D:/dst/b.txt"),
+                expected: None,
+            },
+            UndoAction::RemoveDirIfEmpty {
+                path: p("D:/dst/sub"),
+            },
+            UndoAction::KeptReplaced {
+                path: p("D:/dst/c.txt"),
+            },
+        ];
+        let results = vec![
+            (
+                UndoStep::Move,
+                summary(vec![done("D:/src/a.txt", Some("D:/dst/a.txt"))]),
+            ),
+            (
+                UndoStep::Trash,
+                summary(vec![done("D:/dst/b.txt", Some("D:/dst/b.txt"))]),
+            ),
+            (
+                UndoStep::RemoveEmptyDirs,
+                summary(vec![OpItem::new(p("D:/dst/sub"), OpOutcome::Skipped, None)]),
+            ),
+        ];
+        let (remaining, count) = remaining_after(&actions, &results);
+        assert_eq!(count, 0, "{remaining:?}");
+    }
+
+    #[test]
+    fn lo_omitido_por_cambio_queda_con_sus_carpetas() {
+        let expected = Some(fp());
+        let actions = vec![
+            UndoAction::TrashCreated {
+                path: p("D:/dst/sub/a.txt"),
+                expected,
+            },
+            UndoAction::TrashCreated {
+                path: p("D:/dst/sub/b.txt"),
+                expected,
+            },
+            UndoAction::RemoveDirIfEmpty {
+                path: p("D:/dst/sub"),
+            },
+            UndoAction::KeptReplaced {
+                path: p("D:/dst/c.txt"),
+            },
+        ];
+        let mut skipped = OpItem::new(p("D:/dst/sub/b.txt"), OpOutcome::Skipped, None);
+        skipped.skip_reason = Some("cambió".into());
+        let results = vec![
+            (
+                UndoStep::Trash,
+                summary(vec![
+                    done("D:/dst/sub/a.txt", Some("D:/dst/sub/a.txt")),
+                    skipped,
+                ]),
+            ),
+            (
+                UndoStep::RemoveEmptyDirs,
+                summary(vec![OpItem::new(p("D:/dst/sub"), OpOutcome::Skipped, None)]),
+            ),
+        ];
+        let (remaining, count) = remaining_after(&actions, &results);
+        assert_eq!(count, 1, "sólo el archivo cuenta: {remaining:?}");
+        assert_eq!(
+            remaining,
+            vec![
+                UndoAction::TrashCreated {
+                    path: p("D:/dst/sub/b.txt"),
+                    expected,
+                },
+                // La carpeta aún tiene algo de la entrada: se queda para después.
+                UndoAction::RemoveDirIfEmpty {
+                    path: p("D:/dst/sub"),
+                },
+                UndoAction::KeptReplaced {
+                    path: p("D:/dst/c.txt"),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn fase_no_ejecutada_deja_sus_acciones() {
+        // La Papelera falló: la fase de carpetas no corrió. La carpeta creada entera sigue como
+        // unidad y la carpeta vacía pendiente se queda.
+        let tree = UndoAction::TrashCreatedTree {
+            root: p("D:/dst/arbol"),
+            files: vec![(p("D:/dst/arbol/x.txt"), fp())],
+            dirs: vec![p("D:/dst/arbol")],
+        };
+        let actions = vec![
+            tree.clone(),
+            UndoAction::RemoveDirIfEmpty {
+                path: p("D:/dst/vacia"),
+            },
+        ];
+        let results = vec![(
+            UndoStep::Trash,
+            summary(vec![OpItem::new(
+                p("D:/dst/arbol"),
+                OpOutcome::Failed("acceso denegado".into()),
+                None,
+            )]),
+        )];
+        let (remaining, count) = remaining_after(&actions, &results);
+        assert_eq!(count, 1);
+        assert_eq!(
+            remaining,
+            vec![
+                tree,
+                UndoAction::RemoveDirIfEmpty {
+                    path: p("D:/dst/vacia")
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn carpeta_restaurada_por_su_contenido_o_por_crearla() {
+        let actions = vec![
+            UndoAction::MoveBack {
+                now: p("D:/dst/fotos/a.jpg"),
+                back_to: p("D:/src/fotos/a.jpg"),
+                expected: None,
+            },
+            UndoAction::RestoreDir {
+                back_to: p("D:/src/fotos"),
+            },
+            UndoAction::RestoreDir {
+                back_to: p("D:/src/vacia"),
+            },
+        ];
+        let results = vec![
+            (
+                UndoStep::Move,
+                summary(vec![done("D:/src/fotos/a.jpg", Some("D:/dst/fotos/a.jpg"))]),
+            ),
+            (
+                UndoStep::CreateDir,
+                summary(vec![done("D:/src/vacia", None)]),
+            ),
+        ];
+        assert_eq!(remaining_after(&actions, &results).1, 0);
+    }
+
+    // --- Ejecución por fases contra el motor real (en un TempDir; nada va a la Papelera real) ---
+
+    /// Bombea hasta que no quede nada en curso (operaciones ni deshacer).
+    fn pump_all(c: &mut OpsCtrl) {
+        for _ in 0..8000 {
+            if c.pump_ops() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("las operaciones no terminaron");
+    }
+
+    fn real_fp(path: &Path) -> DestFingerprint {
+        DestFingerprint::read(path).unwrap().unwrap()
+    }
+
+    /// Huella que NO coincide con `path` (la de otro archivo, de otro tamaño).
+    fn other_fp(dir: &Path) -> DestFingerprint {
+        let other = dir.join("otra-huella.bin");
+        std::fs::write(&other, vec![1u8; 4321]).unwrap();
+        real_fp(&other)
+    }
+
+    fn push_entry(c: &mut OpsCtrl, id: u64, label: &str, actions: Vec<UndoAction>) {
+        c.undo_history.push(UndoEntry {
+            id,
+            label: label.into(),
+            when_epoch_secs: 0,
+            actions,
+            undone: false,
+        });
+    }
+
+    /// Una fase sólo arranca cuando terminó la anterior: mientras exista la op que quita carpetas
+    /// vacías, todas las de la fase 1 (devolver y Papelera) ya terminaron. Al final la carpeta que
+    /// la fase 1 vació se quitó.
+    fn fases_en_orden(mode: OpsMode) {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("origen");
+        let sub = tmp.path().join("destino").join("sub");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&sub).unwrap();
+        let moved = sub.join("a.txt");
+        std::fs::write(&moved, b"movido").unwrap();
+        // Lo que el deshacer mandaría a la Papelera cambió: se omite sin llamar al Shell.
+        let changed = tmp.path().join("destino").join("otro.txt");
+        std::fs::write(&changed, b"del usuario").unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.ops_mode = mode;
+        push_entry(
+            &mut c,
+            1,
+            "Mover",
+            vec![
+                UndoAction::MoveBack {
+                    now: moved.clone(),
+                    back_to: src.join("a.txt"),
+                    expected: Some(real_fp(&moved)),
+                },
+                UndoAction::TrashCreated {
+                    path: changed.clone(),
+                    expected: Some(other_fp(tmp.path())),
+                },
+                UndoAction::RemoveDirIfEmpty { path: sub.clone() },
+            ],
+        );
+        c.begin_undo_run(1, "Deshacer".into());
+        for _ in 0..8000 {
+            let idle = c.pump_ops();
+            if c.active_ops
+                .iter()
+                .any(|o| matches!(o.plan_kind, OpKind::RemoveEmptyDirs))
+            {
+                assert!(
+                    c.active_ops
+                        .iter()
+                        .filter(|o| !matches!(o.plan_kind, OpKind::RemoveEmptyDirs))
+                        .all(|o| o.summary.is_some()),
+                    "la fase de carpetas vacías arrancó antes de terminar la fase 1"
+                );
+            }
+            if idle {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(std::fs::read(src.join("a.txt")).unwrap(), b"movido");
+        assert!(!sub.exists(), "la carpeta vaciada por la fase 1 se quitó");
+        assert_eq!(std::fs::read(&changed).unwrap(), b"del usuario");
+        // Lo omitido por cambio queda en la entrada, que sigue disponible.
+        let entry = &c.undo_history[0];
+        assert!(!entry.undone);
+        assert!(matches!(
+            entry.actions.as_slice(),
+            [UndoAction::TrashCreated { path, .. }] if *path == changed
+        ));
+        assert_eq!(
+            c.take_undo_notices(),
+            vec![
+                UndoNotice::Started {
+                    label: "Mover".into()
+                },
+                UndoNotice::Partial {
+                    label: "Mover".into(),
+                    remaining: 1
+                }
+            ]
+        );
+    }
+
+    #[test]
+    fn fases_en_orden_en_paralelo() {
+        fases_en_orden(OpsMode::Parallel);
+    }
+
+    #[test]
+    fn fases_en_orden_en_cola() {
+        fases_en_orden(OpsMode::Queue);
+    }
+
+    /// Una fase con un fallo no lanza las siguientes: la carpeta vacía sigue ahí y la entrada
+    /// queda disponible con todo lo que falta.
+    fn fase_con_fallo_no_lanza_la_siguiente(mode: OpsMode) {
+        let tmp = tempfile::tempdir().unwrap();
+        let empty = tmp.path().join("vacia");
+        std::fs::create_dir_all(&empty).unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.ops_mode = mode;
+        let actions = vec![
+            // El origen ya no está: el renombrado falla al ejecutarse.
+            UndoAction::MoveBack {
+                now: tmp.path().join("no-existe.txt"),
+                back_to: tmp.path().join("otra").join("nombre.txt"),
+                expected: None,
+            },
+            UndoAction::RemoveDirIfEmpty {
+                path: empty.clone(),
+            },
+        ];
+        push_entry(&mut c, 7, "Renombrar", actions.clone());
+        c.begin_undo_run(7, "Deshacer".into());
+        pump_all(&mut c);
+        assert!(empty.exists(), "la fase de carpetas vacías no corrió");
+        assert!(
+            !c.active_ops
+                .iter()
+                .any(|o| matches!(o.plan_kind, OpKind::RemoveEmptyDirs)),
+            "no se lanzó la op de carpetas vacías"
+        );
+        let entry = &c.undo_history[0];
+        assert!(!entry.undone);
+        assert_eq!(entry.actions, actions);
+        assert!(matches!(
+            c.take_undo_notices().last(),
+            Some(UndoNotice::Partial { remaining: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn fase_con_fallo_no_lanza_la_siguiente_en_paralelo() {
+        fase_con_fallo_no_lanza_la_siguiente(OpsMode::Parallel);
+    }
+
+    #[test]
+    fn fase_con_fallo_no_lanza_la_siguiente_en_cola() {
+        fase_con_fallo_no_lanza_la_siguiente(OpsMode::Queue);
+    }
+
+    #[test]
+    fn deshacer_parcial_queda_disponible_con_lo_que_falta() {
+        // Dos archivos vuelven en un mismo Move; uno fue reemplazado después de la op: el motor lo
+        // omite («cambió») y sólo ése queda en la entrada. La recomprobación lo bloquea con motivo.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("origen");
+        let dst = tmp.path().join("destino");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let a = dst.join("a.txt");
+        let b = dst.join("b.txt");
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"b").unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        push_entry(
+            &mut c,
+            3,
+            "Mover",
+            vec![
+                UndoAction::MoveBack {
+                    now: a.clone(),
+                    back_to: src.join("a.txt"),
+                    expected: Some(real_fp(&a)),
+                },
+                UndoAction::MoveBack {
+                    now: b.clone(),
+                    back_to: src.join("b.txt"),
+                    expected: Some(other_fp(tmp.path())),
+                },
+            ],
+        );
+        c.begin_undo_run(3, "Deshacer".into());
+        pump_all(&mut c);
+        assert!(src.join("a.txt").exists() && !a.exists());
+        assert!(b.exists() && !src.join("b.txt").exists(), "b no se tocó");
+        let entry = c.undo_history[0].clone();
+        assert!(!entry.undone, "queda disponible");
+        assert!(matches!(
+            entry.actions.as_slice(),
+            [UndoAction::MoveBack { now, .. }] if *now == b
+        ));
+        assert!(matches!(
+            c.undo_status(&entry),
+            UndoStatus::Blocked(UndoBlock::Changed { .. })
+        ));
+    }
+
+    #[test]
+    fn deshacer_completo_marca_la_entrada_al_terminar_y_no_antes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("origen");
+        let dst = tmp.path().join("destino");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let a = dst.join("a.txt");
+        std::fs::write(&a, b"a").unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        push_entry(
+            &mut c,
+            4,
+            "Mover",
+            vec![UndoAction::MoveBack {
+                now: a.clone(),
+                back_to: src.join("a.txt"),
+                expected: Some(real_fp(&a)),
+            }],
+        );
+        pump_all(&mut c);
+        assert!(c.request_undo(4, "Deshacer".into()));
+        // Mientras se revalida y corre, la entrada está «deshaciendo»: no se ofrece otra vez.
+        assert_eq!(
+            c.undo_status(&c.undo_history[0].clone()),
+            UndoStatus::Running
+        );
+        assert!(!c.undo_history[0].undone);
+        assert!(
+            !c.request_undo(4, "Deshacer".into()),
+            "no se lanza dos veces"
+        );
+        assert!(c.request_undo_last(|_| "Deshacer".into()));
+        assert!(matches!(
+            c.take_undo_notices().as_slice(),
+            [UndoNotice::AlreadyRunning { .. }]
+        ));
+        pump_all(&mut c);
+        assert!(c.undo_history[0].undone);
+        assert!(src.join("a.txt").exists());
+    }
+
+    #[test]
+    fn ctrl_z_con_la_ultima_bloqueada_no_deshace_una_anterior() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("origen");
+        let dst = tmp.path().join("destino");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let a = dst.join("a.txt");
+        std::fs::write(&a, b"a").unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        // La anterior se puede deshacer; la más reciente apunta a algo que ya no existe.
+        push_entry(
+            &mut c,
+            1,
+            "Mover",
+            vec![UndoAction::MoveBack {
+                now: a.clone(),
+                back_to: src.join("a.txt"),
+                expected: Some(real_fp(&a)),
+            }],
+        );
+        push_entry(
+            &mut c,
+            2,
+            "Copiar",
+            vec![UndoAction::TrashCreated {
+                path: dst.join("ya-no-esta.txt"),
+                expected: None,
+            }],
+        );
+        // Sin comprobación todavía: avisa «comprobando» y no hace nada más.
+        assert!(c.request_undo_last(|_| "Deshacer".into()));
+        assert!(matches!(
+            c.take_undo_notices().as_slice(),
+            [UndoNotice::Checking { label }] if label == "Copiar"
+        ));
+        pump_all(&mut c);
+        assert!(c.request_undo_last(|_| "Deshacer".into()));
+        assert!(matches!(
+            c.take_undo_notices().as_slice(),
+            [UndoNotice::Blocked { label, block: UndoBlock::Gone { .. } }] if label == "Copiar"
+        ));
+        pump_all(&mut c);
+        assert!(
+            a.exists() && !src.join("a.txt").exists(),
+            "la anterior no se tocó"
+        );
+        assert!(!c.undo_history[0].undone && !c.undo_history[1].undone);
+        assert!(c.active_ops.is_empty(), "no se lanzó ninguna operación");
+    }
+
+    #[test]
+    fn la_validez_se_calcula_fuera_del_hilo_de_ui() {
+        // Validador falso: cuenta llamadas y anota el hilo. Consultar el estado (lo que usan las
+        // filas del Historial) nunca valida; la comprobación corre en otro hilo.
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let mut c = OpsCtrl::new(std::env::temp_dir());
+        c.set_undo_validator(Arc::new(move |_actions: &[UndoAction]| {
+            seen.lock().unwrap().push(std::thread::current().id());
+            Err(UndoBlock::Gone {
+                path: PathBuf::from("Z:/x"),
+            })
+        }));
+        for id in 1..=3 {
+            push_entry(
+                &mut c,
+                id,
+                "Copiar",
+                vec![UndoAction::TrashCreated {
+                    path: PathBuf::from(format!("Z:/no-existe-{id}.txt")),
+                    expected: None,
+                }],
+            );
+        }
+        c.set_history_visible(true);
+        for entry in c.undo_history.clone() {
+            assert_eq!(c.undo_status(&entry), UndoStatus::Checking);
+        }
+        assert!(calls.lock().unwrap().is_empty(), "consultar no valida");
+        pump_all(&mut c);
+        let calls = calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 3, "una validación por entrada, en el worker");
+        assert!(calls.iter().all(|t| *t != std::thread::current().id()));
+        for entry in c.undo_history.clone() {
+            assert!(matches!(c.undo_status(&entry), UndoStatus::Blocked(_)));
+        }
+    }
+
+    #[test]
+    fn sin_el_panel_historial_solo_se_comprueba_la_mas_reciente() {
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = Arc::clone(&count);
+        let mut c = OpsCtrl::new(std::env::temp_dir());
+        c.set_undo_validator(Arc::new(move |_actions: &[UndoAction]| {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }));
+        for id in 1..=3 {
+            push_entry(&mut c, id, "Copiar", Vec::new());
+        }
+        c.request_undo_check();
+        pump_all(&mut c);
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(c.undo_status(&c.undo_history[2].clone()), UndoStatus::Ready);
+        assert_eq!(
+            c.undo_status(&c.undo_history[0].clone()),
+            UndoStatus::Checking
+        );
+    }
+}

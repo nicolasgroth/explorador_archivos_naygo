@@ -31,14 +31,15 @@ fn partial_trash_items(
 }
 
 impl OpsCtrl {
-    /// Restaura una entrada previamente enviada a Papelera sin bloquear la UI.
+    /// Restaura una entrada previamente enviada a Papelera sin bloquear la UI. Devuelve el id
+    /// estable de la op (`None` si no había nada que restaurar).
     pub fn start_trash_restore(
         &mut self,
         receipts: Vec<naygo_platform::trash::TrashReceipt>,
         label: String,
-    ) {
+    ) -> Option<u64> {
         if receipts.is_empty() {
-            return;
+            return None;
         }
         self.prune_finished();
         let id = self.alloc_op_id();
@@ -99,6 +100,7 @@ impl OpsCtrl {
             staging_guards: Vec::new(),
             finished: Default::default(),
         });
+        Some(id)
     }
 
     /// Promueve un borrado a papelera ya escaneado a un worker Shell observable.

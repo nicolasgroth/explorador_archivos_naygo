@@ -27,8 +27,10 @@ mod clipboard_io;
 mod delivery;
 mod finished;
 mod resume;
+mod undo_run;
 
 pub use chained::ChainedOp;
+pub use undo_run::{UndoNotice, UndoStatus};
 
 pub(crate) use clipboard_io::ClipboardNotice;
 use clipboard_io::{ClipboardIo, ClipboardIoHandle, ClipboardWriteKind, PendingClipboardWrite};
@@ -314,6 +316,8 @@ pub struct OpsCtrl {
     ready_chained: Vec<ChainedOp>,
     /// Encadenadas NO lanzadas porque la previa falló o se canceló (para avisar).
     held_chained: Vec<ChainedOp>,
+    /// Deshacer: validez del historial (en worker) y ejecución por fases (ver `undo_run.rs`).
+    pub(crate) undo: undo_run::UndoCoordinator,
 }
 
 /// Escritura exclusivamente en worker. `create_new` arbitra colisiones concurrentes;
@@ -389,6 +393,7 @@ impl OpsCtrl {
             chained_after: HashMap::new(),
             ready_chained: Vec::new(),
             held_chained: Vec::new(),
+            undo: Default::default(),
         }
     }
 
@@ -730,7 +735,7 @@ impl OpsCtrl {
             // CRUDO sin planificar todavía (no se corren dos escaneos pesados a la vez). Su
             // `spawn_plan` arrancará cuando le toque el turno, en `pump_ops`.
             if self.ops_mode == OpsMode::Queue && self.any_running() {
-                self.push_queued_req(req, label, record_undo, staging_guards);
+                let _ = self.push_queued_req(req, label, record_undo, staging_guards);
                 return;
             }
             let id = self.alloc_op_id();
@@ -916,7 +921,7 @@ impl OpsCtrl {
         label: String,
         record_undo: bool,
         staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
-    ) {
+    ) -> u64 {
         let (conflict_tx, _crx) = std::sync::mpsc::channel::<ConflictDecision>();
         let id = self.alloc_op_id();
         self.active_ops.push(ActiveOp {
@@ -953,6 +958,7 @@ impl OpsCtrl {
             staging_guards,
             finished: Default::default(),
         });
+        id
     }
 
     /// Spawnea el motor para un plan ya resuelto y agrega la `ActiveOp`. Crea un journal
@@ -1270,8 +1276,15 @@ impl OpsCtrl {
                 let req = self.active_ops[i].request.clone();
                 let kind = self.active_ops[i].plan_kind.clone();
                 let record_undo = self.active_ops[i].plan_record_undo;
+                // Un pedido de Deshacer conserva su política (`Skip`: deshacer jamás pisa nada) y
+                // nunca pregunta por carpetas: su destino ya se validó y `folder_conflicts` haría
+                // un stat por origen en el hilo de UI.
+                let undo_op = self.undo.is_tracked(self.active_ops[i].id);
                 // La política se resuelve dentro del motor en worker; no hacer `exists()` aquí.
-                let conflict = ConflictPolicy::Ask;
+                let conflict = match (&req, undo_op) {
+                    (Some(req), true) => req.conflict,
+                    _ => ConflictPolicy::Ask,
+                };
                 let undo_req = if record_undo { req.clone() } else { None };
                 // La papelera necesita SIEMPRE las rutas originales para pasárselas a
                 // IFileOperation, aunque esta operación no registre Undo. Antes se reutilizaba
@@ -1291,7 +1304,11 @@ impl OpsCtrl {
                 // Cancelar) ANTES de copiar. El escaneo ya terminó (sale de "Calculando…"), pero
                 // no arranca el motor todavía: queda en `awaiting_folders` y `pump_ops` abrirá el
                 // modal FolderConflict.
-                let fconflicts = req.as_ref().map(folder_conflicts).unwrap_or_default();
+                let fconflicts = if undo_op {
+                    Vec::new()
+                } else {
+                    req.as_ref().map(folder_conflicts).unwrap_or_default()
+                };
                 if !fconflicts.is_empty() {
                     let op = &mut self.active_ops[i];
                     op.plan_rx = None;
@@ -1486,6 +1503,15 @@ impl OpsCtrl {
                     let actions = if matches!(
                         req.kind,
                         OpKind::Delete { to_trash: true } | OpKind::TrashIfUnchanged { .. }
+                    ) && !self.active_ops[i].plan_record_undo
+                    {
+                        // La Papelera siempre conserva su pedido (lo necesita el Shell), pero sólo
+                        // registra la restauración si se pidió: las de Deshacer no crean un
+                        // «deshacer el deshacer».
+                        Vec::new()
+                    } else if matches!(
+                        req.kind,
+                        OpKind::Delete { to_trash: true } | OpKind::TrashIfUnchanged { .. }
                     ) {
                         self.active_ops[i]
                             .trash_receipts_rx
@@ -1529,6 +1555,8 @@ impl OpsCtrl {
                         }
                     }
                 }
+                // Terminó una operación: pudo cambiar la validez de cualquier entrada.
+                self.request_undo_check();
                 // Borrar el journal: la op terminó, ya no hay que retomarla. Si el worker se cayó
                 // sin informar, el journal es lo único que sabe hasta dónde llegó: se conserva
                 // para que el próximo arranque ofrezca «Retomar».
@@ -1556,6 +1584,8 @@ impl OpsCtrl {
         });
         // Fuera del recorrido por índice: lanzar las encadenadas cuya previa terminó bien.
         self.launch_ready_chained();
+        // Deshacer: validez del historial, revalidación previa y fases siguientes.
+        self.pump_undo();
 
         // Abrir el modal de conflicto de CARPETA (P3) si alguna op está parada esperando esa
         // decisión y no hay otro modal abierto. Se prioriza sobre el conflicto por archivo porque
@@ -1668,6 +1698,7 @@ impl OpsCtrl {
         // pegado (`paste_write_rx`) también mantiene el timer hasta entregar su resultado.
         let counts_pending = self.pump_type_counts();
         !counts_pending
+            && self.undo.idle()
             && self.paste_write_rx.is_none()
             && self.pending_clipboard_writes.is_empty()
             && self
@@ -1934,6 +1965,8 @@ impl OpsCtrl {
         // Una op cuenta como "terminada" (historial) si ya no tiene NINGÚN canal (ni del motor ni
         // de planificación), arrancó alguna vez y no quedó en cola. Excluir las "Calculando…"
         // (plan_rx vivo): aún están trabajando, no son historial.
+        // Las de una fase de Deshacer en curso se conservan hasta leer su resumen.
+        let tracked = self.undo.tracked_op_ids();
         let is_finished = |o: &ActiveOp| {
             o.rx.is_none()
                 && o.plan_rx.is_none()
@@ -1941,6 +1974,7 @@ impl OpsCtrl {
                 && o.started
                 && o.pending.is_none()
                 && o.pending_req.is_none()
+                && !tracked.contains(&o.id)
         };
         let finished_total = self.active_ops.iter().filter(|o| is_finished(o)).count();
         if finished_total <= Self::HISTORY_CAP {
@@ -3874,6 +3908,114 @@ mod tests {
         );
         // Y el archivo previo del usuario sigue intacto en disco.
         assert_eq!(std::fs::read(dest.join("sub/previo.txt")).unwrap(), b"mio");
+    }
+
+    /// Una Papelera simulada (sin Shell) que termina con un recibo: sólo registra la restauración
+    /// si se pidió deshacer (`plan_record_undo`). Las de Deshacer no crean «deshacer el deshacer».
+    fn trash_op_with_receipt(c: &mut OpsCtrl, id: u64, record_undo: bool) {
+        let file = PathBuf::from(format!("Z:/papelera/{id}.txt"));
+        let mut op = fake_active_op(id);
+        let (tx, rx) = std::sync::mpsc::channel::<OpMsg>();
+        let (receipt_tx, receipt_rx) = std::sync::mpsc::channel();
+        receipt_tx
+            .send(vec![naygo_platform::trash::TrashReceipt {
+                original: file.clone(),
+                trashed_path: None,
+            }])
+            .unwrap();
+        tx.send(OpMsg::Done(OpSummary {
+            items: vec![OpItem::new(
+                file.clone(),
+                OpOutcome::Done,
+                Some(file.clone()),
+            )],
+            ..Default::default()
+        }))
+        .unwrap();
+        op.rx = Some(rx);
+        op.trash_receipts_rx = Some(receipt_rx);
+        op.plan_record_undo = record_undo;
+        op.request = Some(OpRequest {
+            kind: OpKind::TrashIfUnchanged {
+                targets: vec![naygo_core::ops::undo::TrashTarget::File {
+                    path: file.clone(),
+                    expected: None,
+                }],
+            },
+            sources: vec![file],
+            dest_dir: None,
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        });
+        c.active_ops.push(op);
+    }
+
+    #[test]
+    fn la_papelera_del_deshacer_no_registra_otra_entrada() {
+        let mut c = OpsCtrl::new(std::env::temp_dir());
+        trash_op_with_receipt(&mut c, 501, false);
+        drain(&mut c);
+        assert!(c.undo_history.is_empty(), "{:?}", c.undo_history);
+        // Control: la misma Papelera pedida por el usuario sí registra su restauración.
+        trash_op_with_receipt(&mut c, 502, true);
+        drain(&mut c);
+        assert!(matches!(
+            c.undo_history.as_slice(),
+            [UndoEntry { actions, .. }] if matches!(actions.as_slice(), [UndoAction::RestoreTrash { .. }])
+        ));
+    }
+
+    #[test]
+    fn extraccion_cancelada_conserva_el_deshacer_de_lo_publicado() {
+        // B9: la primera entrada se publica; la segunda choca con un archivo del usuario y el
+        // usuario cancela en el diálogo. Lo ya extraído queda en el historial para deshacer.
+        let tmp = tempfile::tempdir().unwrap();
+        let zip_path = tmp.path().join("in.zip");
+        {
+            let f = std::fs::File::create(&zip_path).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("primero.txt", opts).unwrap();
+            std::io::Write::write_all(&mut z, b"uno").unwrap();
+            z.start_file("segundo.txt", opts).unwrap();
+            std::io::Write::write_all(&mut z, b"dos").unwrap();
+            z.finish().unwrap();
+        }
+        let dest = tmp.path().join("destino");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("segundo.txt"), b"del usuario").unwrap();
+        let req = OpRequest {
+            kind: OpKind::Extract,
+            sources: vec![zip_path],
+            dest_dir: Some(dest.clone()),
+            conflict: ConflictPolicy::Ask,
+            guards: Vec::new(),
+        };
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.start_op(req, "Extraer".into(), true);
+        let mut cancelled = false;
+        for _ in 0..4000 {
+            c.pump_ops();
+            if let Some(OpDialog::Conflict { op_id, .. }) = c.pending_dialog.clone() {
+                c.cancel_conflict(op_id);
+                cancelled = true;
+            }
+            if cancelled && c.active_ops.iter().all(|o| o.summary.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(cancelled, "la segunda entrada pidió decisión");
+        assert_eq!(std::fs::read(dest.join("primero.txt")).unwrap(), b"uno");
+        assert_eq!(c.undo_history.len(), 1, "lo publicado se puede deshacer");
+        assert!(matches!(
+            c.undo_history[0].actions.as_slice(),
+            [UndoAction::TrashCreated { path, expected: Some(_) }] if *path == dest.join("primero.txt")
+        ));
+        assert_eq!(
+            std::fs::read(dest.join("segundo.txt")).unwrap(),
+            b"del usuario"
+        );
     }
 
     #[test]

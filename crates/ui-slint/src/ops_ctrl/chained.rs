@@ -34,6 +34,8 @@ impl OpsCtrl {
     /// sin ningún ítem fallido. La op encadenada se deja lista para lanzar fuera del recorrido de
     /// `active_ops` (lanzar adentro alteraría los índices que se están recorriendo).
     pub(super) fn settle_chained(&mut self, op_id: u64, clean: bool) {
+        // Las fases de Deshacer esperan este mismo terminal (ver `undo_run.rs`).
+        self.undo.note_terminal(op_id, clean);
         if let Some(next) = self.chained_after.remove(&op_id) {
             if clean {
                 self.ready_chained.push(next);

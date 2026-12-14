@@ -873,6 +873,7 @@ pub(crate) fn to_hist_row(r: bridge::HistRow) -> HistRow {
         undoable: r.undoable,
         undone: r.undone,
         reason: SharedString::from(r.reason.as_str()),
+        status: SharedString::from(r.status.as_str()),
     }
 }
 

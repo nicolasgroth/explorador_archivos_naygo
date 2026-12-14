@@ -75,14 +75,24 @@ impl WorkspaceCtrl {
         )
     }
 
-    /// Filas del historial de deshacer (validadas contra el disco). Fecha en formato legible
-    /// según el ajuste del usuario y con los registros más nuevos primero.
+    /// Filas del historial de deshacer, sin I/O: la validez viene de la última comprobación del
+    /// worker (mientras no hay, «Comprobando…»). Fecha en formato legible según el ajuste del
+    /// usuario y con los registros más nuevos primero.
     pub fn history_rows(&self) -> Vec<HistRow> {
+        use crate::ops_ctrl::UndoStatus;
         history_rows(
             &self.ops.undo_history,
             self.config.settings.date_format,
             self.tz_offset_secs(),
-            |block| crate::bridge::undo_block_text(|key| self.config.t(key), block),
+            |entry| self.ops.undo_status(entry),
+            |state| match state {
+                UndoStatus::Blocked(block) => {
+                    crate::bridge::undo_block_text(|key| self.config.t(key), block)
+                }
+                UndoStatus::Checking => self.config.t("slint.history.checking"),
+                UndoStatus::Running => self.config.t("slint.history.undoing"),
+                UndoStatus::Ready | UndoStatus::Undone => String::new(),
+            },
         )
     }
 

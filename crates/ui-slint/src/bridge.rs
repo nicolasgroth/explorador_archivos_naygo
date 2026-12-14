@@ -599,7 +599,8 @@ pub fn frequent_dir_rows(
 // --- Historial (deshacer) ---
 
 /// Fila del historial (espejo de `HistRow` de Slint): etiqueta + cuándo + cuántas
-/// acciones + si AÚN es deshacible (validado contra el disco) + motivo si no lo es.
+/// acciones + si AÚN es deshacible (según la última comprobación del worker) + motivo si no lo
+/// es + estado transitorio («Comprobando…», «Deshaciendo…»).
 ///
 /// `undone` distingue el caso "ya lo deshiciste" (la acción se aplicó) del caso
 /// "no es deshacible por su tipo / ya no aplica" (p. ej. un Delete, o el destino
@@ -617,6 +618,9 @@ pub struct HistRow {
     /// con `undoable` (una entrada deshecha no se vuelve a ofrecer).
     pub undone: bool,
     pub reason: String,
+    /// Estado transitorio que reemplaza al botón mientras no hay respuesta o mientras se
+    /// deshace. Vacío si la fila está deshecha, deshacible o bloqueada.
+    pub status: String,
 }
 
 /// Texto para el usuario del motivo que traba un deshacer: la plantilla de su clave i18n
@@ -632,9 +636,10 @@ pub fn undo_block_text(t: impl Fn(&str) -> String, block: &undo::UndoBlock) -> S
         .replace("{path}", &block.path().display().to_string())
 }
 
-/// Convierte el historial de deshacer a filas, validando cada entrada contra el disco
-/// (igual que el panel egui: deshabilita "Deshacer" y muestra el motivo si ya no aplica).
-/// Las entradas ya deshechas no se ofrecen (undoable = false, `undone = true`).
+/// Convierte el historial de deshacer a filas SIN tocar el disco: el estado de cada entrada lo
+/// da `status_of` (la validez la calcula un worker y la cachea `OpsCtrl`). `describe` arma el
+/// texto de un estado: el motivo de una bloqueada o el de una fila que se está comprobando o
+/// deshaciendo. Las entradas ya deshechas no se ofrecen (undoable = false, `undone = true`).
 ///
 /// `date_fmt`/`tz_offset_secs` formatean `when` como fecha legible en hora local (según el
 /// ajuste del usuario), en vez del epoch crudo. El orden de presentación es del más reciente
@@ -644,21 +649,21 @@ pub fn history_rows(
     entries: &[UndoEntry],
     date_fmt: naygo_core::format::DateFormat,
     tz_offset_secs: i64,
-    reason_text: impl Fn(&undo::UndoBlock) -> String,
+    status_of: impl Fn(&UndoEntry) -> crate::ops_ctrl::UndoStatus,
+    describe: impl Fn(&crate::ops_ctrl::UndoStatus) -> String,
 ) -> Vec<HistRow> {
+    use crate::ops_ctrl::UndoStatus;
     entries
         .iter()
         .rev() // más reciente primero (solo presentación).
         .map(|e| {
-            // Tres estados: deshecha (undone), deshacible (undoable), o trabada/no-deshacible
-            // (ninguna de las dos, con motivo). `undone` tiene prioridad: si ya se aplicó, no
-            // importa que el inverso "siga válido", no se vuelve a ofrecer.
-            let (undoable, reason) = if e.undone {
-                (false, String::new())
-            } else {
-                match undo::validate(&e.actions) {
-                    Ok(()) => (true, String::new()),
-                    Err(why) => (false, reason_text(&why)),
+            let state = status_of(e);
+            let (undoable, reason, status) = match &state {
+                UndoStatus::Ready => (true, String::new(), String::new()),
+                UndoStatus::Undone => (false, String::new(), String::new()),
+                UndoStatus::Blocked(_) => (false, describe(&state), String::new()),
+                UndoStatus::Checking | UndoStatus::Running => {
+                    (false, String::new(), describe(&state))
                 }
             };
             HistRow {
@@ -672,6 +677,7 @@ pub fn history_rows(
                 undoable,
                 undone: e.undone,
                 reason,
+                status,
             }
         })
         .collect()
@@ -1086,13 +1092,25 @@ mod tests {
         assert!(str_to_group_id("").is_empty());
     }
 
+    /// Estado de prueba: deshecha → `Undone`, si no `Ready` (no se consulta el disco).
+    fn plain_status(e: &UndoEntry) -> crate::ops_ctrl::UndoStatus {
+        if e.undone {
+            crate::ops_ctrl::UndoStatus::Undone
+        } else {
+            crate::ops_ctrl::UndoStatus::Ready
+        }
+    }
+
     #[test]
     fn historial_vacio_da_filas_vacias() {
-        assert!(
-            history_rows(&[], naygo_core::format::DateFormat::IsoMinute, 0, |b| b
-                .to_string())
-            .is_empty()
-        );
+        assert!(history_rows(
+            &[],
+            naygo_core::format::DateFormat::IsoMinute,
+            0,
+            plain_status,
+            |_| String::new()
+        )
+        .is_empty());
     }
 
     #[test]
@@ -1104,9 +1122,13 @@ mod tests {
             actions: vec![],
             undone: false,
         };
-        let rows = history_rows(&[e], naygo_core::format::DateFormat::IsoMinute, 0, |b| {
-            b.to_string()
-        });
+        let rows = history_rows(
+            &[e],
+            naygo_core::format::DateFormat::IsoMinute,
+            0,
+            plain_status,
+            |_| String::new(),
+        );
         assert!(
             rows[0].when.contains('-') && rows[0].when.contains(':'),
             "when debe ser una fecha legible (IsoMinute), no el epoch crudo: {}",
@@ -1115,79 +1137,63 @@ mod tests {
     }
 
     #[test]
-    fn history_rows_distingue_deshacible_de_ya_deshecho() {
-        // Tres entradas: una deshacible (inverso válido contra disco real), una ya deshecha, y una
-        // trabada (el inverso ya no aplica: la ruta no existe). `history_rows` las clasifica:
-        //   deshacible → undoable=true, undone=false
-        //   ya deshecho → undoable=false, undone=true (la UI pinta "Deshecho ✓")
-        //   trabada     → undoable=false, undone=false, con motivo
-        let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("real.txt");
-        std::fs::write(&real, b"x").unwrap();
-
-        let deshacible = UndoEntry {
-            id: 1,
-            label: "Mover".into(),
-            when_epoch_secs: 0,
-            // Mandar `real.txt` a la papelera es un inverso válido (el archivo existe).
-            actions: vec![undo::UndoAction::TrashCreated {
-                path: real.clone(),
-                expected: None,
-            }],
-            undone: false,
-        };
-        let ya_deshecho = UndoEntry {
-            id: 2,
-            label: "Copiar".into(),
+    fn history_rows_presenta_cada_estado_sin_tocar_el_disco() {
+        // El estado de cada entrada lo da el llamador (la validez la calcula un worker): las
+        // rutas no existen y aun así ninguna fila se valida aquí. Cinco estados → cinco filas.
+        use crate::ops_ctrl::UndoStatus;
+        let entry = |id: u64, undone: bool| UndoEntry {
+            id,
+            label: format!("op {id}"),
             when_epoch_secs: 0,
             actions: vec![undo::UndoAction::TrashCreated {
-                path: real,
+                path: PathBuf::from("Z:/no/existe.txt"),
                 expected: None,
             }],
-            undone: true,
+            undone,
         };
-        let trabada = UndoEntry {
-            id: 3,
-            label: "Mover".into(),
-            when_epoch_secs: 0,
-            // El inverso apunta a una ruta inexistente → validate falla → no deshacible (no deshecho).
-            actions: vec![undo::UndoAction::TrashCreated {
-                path: dir.path().join("no_existe.txt"),
-                expected: None,
-            }],
-            undone: false,
+        let entries = [
+            entry(1, false),
+            entry(2, true),
+            entry(3, false),
+            entry(4, false),
+            entry(5, false),
+        ];
+        let status_of = |e: &UndoEntry| match e.id {
+            1 => UndoStatus::Ready,
+            2 => UndoStatus::Undone,
+            3 => UndoStatus::Blocked(undo::UndoBlock::Gone {
+                path: PathBuf::from("Z:/no/existe.txt"),
+            }),
+            4 => UndoStatus::Checking,
+            _ => UndoStatus::Running,
         };
-
-        // `history_rows` presenta la más reciente primero (.rev()): como las tres entradas
-        // comparten `when_epoch_secs`, el orden de inserción se invierte tal cual, así que
-        // rows[0]=trabada(id3), rows[1]=ya_deshecho(id2), rows[2]=deshacible(id1).
+        let describe = |state: &UndoStatus| match state {
+            UndoStatus::Blocked(block) => undo_block_text(|key| format!("[{key}] {{path}}"), block),
+            UndoStatus::Checking => "comprobando".into(),
+            UndoStatus::Running => "deshaciendo".into(),
+            _ => String::new(),
+        };
         let rows = history_rows(
-            &[deshacible, ya_deshecho, trabada],
+            &entries,
             naygo_core::format::DateFormat::IsoMinute,
             0,
-            // Traductor de prueba: deja ver qué clave y qué ruta llegaron a la fila.
-            |block| undo_block_text(|key| format!("[{key}] {{path}}"), block),
+            status_of,
+            describe,
         );
-        assert_eq!(rows.len(), 3);
-        // Deshacible (id1, ahora al final por el orden invertido).
-        assert!(rows[2].undoable && !rows[2].undone, "id1 es deshacible");
-        // Ya deshecho: NO deshacible, pero marcado undone (la UI lo distingue de la trabada).
+        // Más reciente primero: rows[0] es la id 5.
+        let row = |id: u64| rows.iter().find(|r| r.id == id).unwrap();
+        assert!(row(1).undoable && !row(1).undone && row(1).status.is_empty());
+        assert!(!row(2).undoable && row(2).undone);
+        assert!(!row(3).undoable && !row(3).undone);
         assert!(
-            !rows[1].undoable && rows[1].undone,
-            "id2 ya se deshizo (undone=true)"
-        );
-        // Trabada: ni deshacible ni deshecha, con motivo (id3, ahora primera).
-        assert!(
-            !rows[0].undoable && !rows[0].undone,
-            "id3 no es deshacible por estado, NO por haberse deshecho"
-        );
-        assert!(!rows[0].reason.is_empty(), "la trabada explica el motivo");
-        assert!(
-            rows[0].reason.starts_with("[undo.block.gone] ")
-                && rows[0].reason.ends_with("no_existe.txt"),
+            row(3).reason.starts_with("[undo.block.gone] ")
+                && row(3).reason.ends_with("existe.txt"),
             "el motivo sale de la clave i18n con la ruta: {}",
-            rows[0].reason
+            row(3).reason
         );
+        assert!(!row(4).undoable && row(4).status == "comprobando" && row(4).reason.is_empty());
+        assert!(!row(5).undoable && row(5).status == "deshaciendo");
+        assert_eq!(rows[0].id, 5);
     }
 
     #[test]
