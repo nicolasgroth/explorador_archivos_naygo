@@ -52,7 +52,7 @@ impl OpsCtrl {
             }
             // Todo quedó omitido (p. ej. un reemplazo bloqueado): no lanzar nada, pero dejar en
             // el historial cuántos elementos no se procesaron en vez de descartarlos en silencio.
-            self.push_resume_notice(journal.label(), resume_skipped);
+            self.push_resume_notice(journal.label(), journal.kind.clone(), resume_skipped);
             return true;
         }
         let label = journal.label();
@@ -98,7 +98,7 @@ impl OpsCtrl {
             last_sample: None,
             peak_speed: 0,
             plan_rx: None,
-            plan_kind: OpKind::Copy,
+            plan_kind: journal.kind.clone(),
             plan_record_undo: false,
             scan_files: 0,
             scan_bytes: 0,
@@ -119,7 +119,7 @@ impl OpsCtrl {
 
     /// Agrega al historial de Operaciones una op ya terminada, sin pasos, que solo informa los
     /// `skipped` elementos omitidos al retomar.
-    fn push_resume_notice(&mut self, label: String, skipped: usize) {
+    fn push_resume_notice(&mut self, label: String, kind: OpKind, skipped: usize) {
         let (conflict_tx, _conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
         let op_id = self.alloc_op_id();
         self.active_ops.push(ActiveOp {
@@ -141,7 +141,8 @@ impl OpsCtrl {
             last_sample: None,
             peak_speed: 0,
             plan_rx: None,
-            plan_kind: OpKind::Copy,
+            // El tipo real del journal: el panel muestra el verbo y el ícono (Mover, Copiar…).
+            plan_kind: kind,
             plan_record_undo: false,
             scan_files: 0,
             scan_bytes: 0,
@@ -180,11 +181,10 @@ mod tests {
     use super::*;
     use naygo_core::ops::{apply_folder_decision, FolderDecision};
 
-    #[test]
-    fn retomar_un_reemplazo_bloqueado_no_toca_el_destino_y_lo_informa() {
-        // Copia con «Reemplazar» la carpeta `items` interrumpida antes de publicar; luego cambia
-        // un origen. Retomar no debe publicar un árbol incompleto: el destino queda intacto y el
-        // historial cuenta los elementos omitidos.
+    /// Copia o mueve con «Reemplazar» la carpeta `items`, interrumpida antes de publicar; luego
+    /// cambia un origen y retoma. Devuelve el TempDir, la carpeta de config, la carpeta destino
+    /// preexistente y el controlador ya retomado.
+    fn resume_blocked_replacement(is_move: bool) -> (tempfile::TempDir, PathBuf, PathBuf, OpsCtrl) {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = tmp.path().join("cfg");
         let source = tmp.path().join("source").join("items");
@@ -196,7 +196,7 @@ mod tests {
         std::fs::write(source.join("new.txt"), b"new").unwrap();
         std::fs::write(source.join("version.txt"), b"v1").unwrap();
         std::fs::write(existing.join("version.txt"), b"old destination").unwrap();
-        let req = naygo_core::ops::transfer(false, vec![source.clone()], destination.clone());
+        let req = naygo_core::ops::transfer(is_move, vec![source.clone()], destination.clone());
         let mut plan = naygo_core::ops::plan(&req).unwrap();
         apply_folder_decision(&mut plan, &existing, FolderDecision::Replace);
         let j = OpJournal::new("op-bloq".into(), req.kind.clone(), req.conflict, plan);
@@ -206,11 +206,20 @@ mod tests {
         let mut c = OpsCtrl::new(cfg.clone());
         c.scan_resume();
         assert!(c.resume("op-bloq"), "la UI muestra el panel con el aviso");
+        (tmp, cfg, existing, c)
+    }
+
+    #[test]
+    fn retomar_un_reemplazo_bloqueado_no_toca_el_destino_y_lo_informa() {
+        // Retomar no debe publicar un árbol incompleto: el destino queda intacto y el historial
+        // cuenta los elementos omitidos.
+        let (_tmp, cfg, existing, c) = resume_blocked_replacement(false);
         assert_eq!(c.active_ops.len(), 1);
         let op = &c.active_ops[0];
         assert!(op.rx.is_none(), "no se lanzó el motor");
         assert!(op.summary.is_some(), "queda como terminada en el historial");
         assert_eq!(op.resume_skipped, 3, "items, new.txt y version.txt");
+        assert_eq!(op.plan_kind, OpKind::Copy);
         assert!(naygo_core::ops::scan(&cfg).is_empty(), "journal consumido");
         assert!(c.pending_dialog.is_none());
         assert_eq!(
@@ -218,5 +227,47 @@ mod tests {
             b"old destination"
         );
         assert!(!existing.join("new.txt").exists());
+    }
+
+    #[test]
+    fn el_aviso_de_un_movimiento_bloqueado_se_muestra_como_mover() {
+        let (_tmp, _cfg, existing, c) = resume_blocked_replacement(true);
+        let op = &c.active_ops[0];
+        assert_eq!(
+            op.plan_kind,
+            OpKind::Move,
+            "el panel muestra el verbo del journal"
+        );
+        assert_eq!(op_kind_code(&op.plan_kind), op_kind_code(&OpKind::Move));
+        assert!(!existing.join("new.txt").exists());
+    }
+
+    #[test]
+    fn retomar_un_movimiento_lanza_la_op_como_mover() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        let src_dir = tmp.path().join("src");
+        let dst = tmp.path().join("dst");
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let file = src_dir.join("a.txt");
+        std::fs::write(&file, b"a").unwrap();
+        let req = naygo_core::ops::transfer(true, vec![file.clone()], dst.clone());
+        let plan = naygo_core::ops::plan(&req).unwrap();
+        let j = OpJournal::new("op-mover".into(), req.kind.clone(), req.conflict, plan);
+        let _w = JournalWriter::new(&cfg, j);
+
+        let mut c = OpsCtrl::new(cfg.clone());
+        c.scan_resume();
+        assert!(c.resume("op-mover"));
+        assert_eq!(c.active_ops[0].plan_kind, OpKind::Move);
+        for _ in 0..4000 {
+            if c.pump_ops() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(dst.join("a.txt").exists());
     }
 }

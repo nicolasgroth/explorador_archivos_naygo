@@ -1299,6 +1299,7 @@
   "ops.failed.link_not_copied": "Verknüpfung nicht kopiert (Verknüpfungen werden am Ziel nicht neu erstellt): {path}",
   "ops.failed.link_not_moved": "Die Verknüpfung konnte nicht verschoben werden; sie ist an der Quelle geblieben: {path} ({reason})",
   "ops.failed.publish": "Die Kopie konnte nicht am Ziel gespeichert werden: {reason}",
+  "ops.failed.worker_stopped": "Der Vorgang wurde unerwartet beendet und hat kein Ergebnis gemeldet. Prüfen Sie das Ziel, bevor Sie ihn wiederholen.",
   "ops.failed.identity_unknown": "Es konnte nicht geprüft werden, ob Quelle und Ziel dieselbe Datei sind; es wurde nichts geändert: {reason}",
   "rownew.tip_arrived": "Neu · eingetroffen {when}",
   "rownew.ago_now": "vor weniger als 1 Min.",

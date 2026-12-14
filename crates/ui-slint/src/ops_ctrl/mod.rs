@@ -217,6 +217,21 @@ pub struct ActiveOp {
 /// Mapa origen → bytes de un plan (solo archivos; las carpetas no muestran tamaño). Excluye los
 /// pasos que la planificación ya dio por fallidos: no se sabe si son archivos, y ofrecerlos en
 /// "Reintentar" haría que `retry::review` rechazara el lote entero si resultan ser carpetas.
+/// Resumen de una op cuyo hilo de trabajo se detuvo sin informar resultado: un único ítem
+/// fallido (con el destino, si se conoce) para que el historial lo muestre como error.
+fn worker_stopped_summary(request: Option<&OpRequest>) -> OpSummary {
+    OpSummary {
+        items: vec![OpItem {
+            dest: request
+                .and_then(|req| req.dest_dir.clone())
+                .unwrap_or_default(),
+            src: None,
+            outcome: OpOutcome::Failed(naygo_core::ops::WORKER_STOPPED_FAILURE.to_string()),
+        }],
+        ..Default::default()
+    }
+}
+
 fn size_map_of(plan: &OpPlan) -> HashMap<PathBuf, u64> {
     plan.steps
         .iter()
@@ -746,6 +761,7 @@ impl OpsCtrl {
         let id = self.alloc_op_id();
         self.spawn_op(
             id,
+            CancellationToken::new(),
             plan,
             req.kind.clone(),
             conflict,
@@ -772,7 +788,16 @@ impl OpsCtrl {
             return Some(self.push_queued(plan, kind, conflict, label, None, Vec::new()));
         }
         let id = self.alloc_op_id();
-        self.spawn_op(id, plan, kind, conflict, label, None, Vec::new());
+        self.spawn_op(
+            id,
+            CancellationToken::new(),
+            plan,
+            kind,
+            conflict,
+            label,
+            None,
+            Vec::new(),
+        );
         Some(id)
     }
 
@@ -839,6 +864,7 @@ impl OpsCtrl {
     ) -> u64 {
         let (conflict_tx, _crx) = std::sync::mpsc::channel::<ConflictDecision>();
         let id = self.alloc_op_id();
+        let plan_kind = kind.clone();
         self.active_ops.push(ActiveOp {
             id,
             rx: None,
@@ -858,7 +884,8 @@ impl OpsCtrl {
             last_sample: None,
             peak_speed: 0,
             plan_rx: None,
-            plan_kind: OpKind::Copy,
+            // El tipo real: el panel muestra su verbo e ícono mientras espera en la cola.
+            plan_kind,
             plan_record_undo: false,
             scan_files: 0,
             scan_bytes: 0,
@@ -931,10 +958,14 @@ impl OpsCtrl {
     /// CONSERVARLO (el usuario que la veía en cola la sigue refiriendo igual tras arrancar).
     // La transición de una cola/planificación al motor necesita conservar las siete piezas de
     // estado explícitas; agruparlas ocultaría ownership de `plan`, `request` y staging.
+    ///
+    /// `token` es el de la op: uno nuevo al lanzar, o el del placeholder al promoverla desde la
+    /// cola, para que una cancelación pedida mientras esperaba turno (o después) llegue al motor.
     #[allow(clippy::too_many_arguments)]
     fn spawn_op(
         &mut self,
         id: u64,
+        token: CancellationToken,
         plan: OpPlan,
         kind: OpKind,
         conflict: ConflictPolicy,
@@ -942,7 +973,6 @@ impl OpsCtrl {
         request: Option<OpRequest>,
         staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
     ) {
-        let token = CancellationToken::new();
         let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
         // Tamaños por origen para el popup "archivos de la operación" (se calcula ANTES de
         // mover el plan al motor).
@@ -960,6 +990,7 @@ impl OpsCtrl {
         } else {
             (None, None)
         };
+        let plan_kind = kind.clone();
         let (rx, _h) = engine::spawn_with_no_replace_rename(
             plan,
             kind,
@@ -988,7 +1019,7 @@ impl OpsCtrl {
             last_sample: None,
             peak_speed: 0,
             plan_rx: None,
-            plan_kind: OpKind::Copy,
+            plan_kind,
             plan_record_undo: false,
             scan_files: 0,
             scan_bytes: 0,
@@ -1056,6 +1087,31 @@ impl OpsCtrl {
         op.plan_rx = None;
         op.scan_files = 0;
         op.scan_bytes = 0;
+    }
+
+    /// Cierra como canceladas las ops que esperan turno en la cola con el token ya cancelado (botón
+    /// Cancelar o «Cancelar todo» mientras esperaban). No se spawnea nada: quedan en el historial
+    /// con un resumen vacío y sus operaciones encadenadas no se lanzan.
+    fn close_cancelled_queued(&mut self) {
+        let now = now_epoch_secs();
+        let mut closed = Vec::new();
+        for op in self.active_ops.iter_mut() {
+            if op.started || op.summary.is_some() || !op.token.is_cancelled() {
+                continue;
+            }
+            op.pending = None;
+            op.pending_req = None;
+            // Ya no espera turno: pasa al historial (`started` evita que se vea «en cola»).
+            op.started = true;
+            op.summary = Some(OpSummary::default());
+            op.finished_epoch_secs = Some(now);
+            op.staging_guards.clear();
+            closed.push(op.id);
+        }
+        for id in closed {
+            crate::logging::log_line(&format!("op {id} cancelada mientras esperaba en la cola"));
+            self.settle_chained(id, false);
+        }
     }
 
     /// ¿La operación amerita journal (es larga y se puede retomar)?
@@ -1131,8 +1187,17 @@ impl OpsCtrl {
             let mut done_plan: Option<OpPlan> = None;
             let mut cancelled = false;
             let mut failed: Option<PlanError> = None;
+            let mut worker_lost = false;
             if let Some(rx) = self.active_ops[i].plan_rx.as_ref() {
-                while let Ok(msg) = rx.try_recv() {
+                loop {
+                    let msg = match rx.try_recv() {
+                        Ok(msg) => msg,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            worker_lost = true;
+                            break;
+                        }
+                    };
                     match msg {
                         PlanMsg::Progress { files, bytes } => last_scan = Some((files, bytes)),
                         PlanMsg::Done(p) => {
@@ -1153,6 +1218,20 @@ impl OpsCtrl {
             if let Some((files, bytes)) = last_scan {
                 self.active_ops[i].scan_files = files;
                 self.active_ops[i].scan_bytes = bytes;
+            }
+
+            if worker_lost {
+                // El escaneo se detuvo sin resultado (panic del worker): fallo visible.
+                crate::logging::log_line(&format!(
+                    "op {} sin plan: el hilo de planificación se detuvo",
+                    self.active_ops[i].id
+                ));
+                let op = &mut self.active_ops[i];
+                op.plan_rx = None;
+                op.summary = Some(worker_stopped_summary(op.request.as_ref()));
+                op.finished_epoch_secs = Some(now_epoch_secs());
+                op.staging_guards.clear();
+                continue;
             }
 
             if cancelled || failed.is_some() {
@@ -1257,7 +1336,22 @@ impl OpsCtrl {
             let mut ended_done = true;
             let op = &mut self.active_ops[i];
             if let Some(rx) = op.rx.as_ref() {
-                while let Ok(msg) = rx.try_recv() {
+                loop {
+                    let msg = match rx.try_recv() {
+                        Ok(msg) => msg,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            // El worker se fue sin terminal (panic): cerrar la op como fallida
+                            // en vez de dejarla «en curso» para siempre.
+                            crate::logging::log_line(&format!(
+                                "op {} terminó sin resultado: el hilo de trabajo se detuvo",
+                                op.id
+                            ));
+                            ended_done = false;
+                            finished = Some(worker_stopped_summary(op.request.as_ref()));
+                            break;
+                        }
+                    };
                     match msg {
                         OpMsg::Progress(p) => {
                             // Cada `current` (no solo el último del tick) alimenta la lista de
@@ -1486,6 +1580,10 @@ impl OpsCtrl {
             }
         }
 
+        // Las ops en cola que el usuario canceló mientras esperaban turno no llegan a correr: se
+        // cierran ya como canceladas (y sus encadenadas quedan retenidas).
+        self.close_cancelled_queued();
+
         // Si nada corre y hay una en cola, lanzarla. Una op en cola puede ser:
         //  - `pending_req`: Copy/Move que aún no se planificó → arrancar su `spawn_plan` (fase
         //    "Calculando…") en su mismo lugar, conservando el id.
@@ -1519,9 +1617,19 @@ impl OpsCtrl {
                     // invariante se rompe, no arrancar nada en vez de paniquear.
                     let request = self.active_ops[idx].request.take();
                     let staging_guards = std::mem::take(&mut self.active_ops[idx].staging_guards);
-                    // Quitar el placeholder en cola y spawnear de verdad.
-                    self.active_ops.remove(idx);
-                    self.spawn_op(id, plan, kind, conflict, label, request, staging_guards);
+                    // Quitar el placeholder en cola y spawnear de verdad, con SU token: una
+                    // cancelación posterior al arranque también debe llegar al motor.
+                    let token = self.active_ops.remove(idx).token;
+                    self.spawn_op(
+                        id,
+                        token,
+                        plan,
+                        kind,
+                        conflict,
+                        label,
+                        request,
+                        staging_guards,
+                    );
                 }
             }
         }
@@ -1744,7 +1852,7 @@ impl OpsCtrl {
     /// confirmar). Itera `active_ops` y cancela el token de cada op que NO terminó (las del
     /// historial ya no tienen nada que cancelar). Cubre los tres estados activos: copiando (el motor
     /// ve el token), "Calculando…" (el worker de plan ve el token) y en cola (su token queda
-    /// cancelado; al promoverla, el motor abortará limpio). Una op detenida en un conflicto también
+    /// cancelado y el siguiente `pump_ops` la cierra sin lanzarla: `close_cancelled_queued`). Una op detenida en un conflicto también
     /// se cancela (el worker sale del `recv_timeout` y aborta). Devuelve cuántas ops se cancelaron.
     pub fn cancel_all_ops(&mut self) -> usize {
         let mut n = 0;
@@ -3175,6 +3283,107 @@ mod tests {
     }
 
     #[test]
+    fn op_en_cola_cancelada_nunca_se_ejecuta() {
+        // Modo cola: mientras corre una copia larga, se encolan una carpeta nueva (plan ya
+        // resuelto, `pending`) y una copia (request crudo, `pending_req`). Ambas se cancelan
+        // antes de su turno: ninguna debe llegar a ejecutarse.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        std::fs::create_dir(&src).unwrap();
+        for i in 0..300 {
+            std::fs::write(src.join(format!("f{i}.bin")), vec![0u8; 16 * 1024]).unwrap();
+        }
+        let first_dst = tmp.path().join("primera");
+        let queued_dst = tmp.path().join("encolada");
+        std::fs::create_dir(&first_dst).unwrap();
+        std::fs::create_dir(&queued_dst).unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.ops_mode = OpsMode::Queue;
+        c.start_op(
+            naygo_core::ops::transfer(false, vec![src.clone()], first_dst.clone()),
+            "Primera".into(),
+            false,
+        );
+        c.start_op(
+            naygo_core::ops::create(tmp.path().to_path_buf(), "nueva".into(), true),
+            "Nueva carpeta".into(),
+            false,
+        );
+        c.start_op(
+            naygo_core::ops::transfer(false, vec![src.clone()], queued_dst.clone()),
+            "Encolada".into(),
+            false,
+        );
+        let queued: Vec<u64> = c
+            .active_ops
+            .iter()
+            .filter(|o| !o.started)
+            .map(|o| o.id)
+            .collect();
+        assert_eq!(queued.len(), 2, "las dos últimas esperan turno");
+        for id in &queued {
+            c.cancel_op(*id as i32);
+        }
+        for _ in 0..20000 {
+            let idle = c.pump_ops();
+            if idle && c.active_ops.iter().all(|o| o.summary.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(c.active_ops.iter().all(|o| o.summary.is_some()));
+        assert!(
+            !tmp.path().join("nueva").exists(),
+            "la carpeta encolada y cancelada no se creó"
+        );
+        assert!(
+            std::fs::read_dir(&queued_dst).unwrap().next().is_none(),
+            "la copia encolada y cancelada no copió nada"
+        );
+        assert!(
+            first_dst.join("src").join("f299.bin").exists(),
+            "la primera sí terminó"
+        );
+        for id in &queued {
+            let op = c.active_ops.iter().find(|o| o.id == *id).unwrap();
+            assert!(op.rx.is_none() && op.plan_rx.is_none());
+            assert_eq!(op.summary.as_ref().unwrap().count_done(), 0);
+        }
+    }
+
+    #[test]
+    fn op_promovida_desde_la_cola_conserva_su_token() {
+        // Una cancelación pedida después de que la op salió de la cola también debe llegar al
+        // motor: la op promovida usa el token del placeholder.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.ops_mode = OpsMode::Queue;
+        let plan = naygo_core::ops::plan(&naygo_core::ops::create(
+            tmp.path().to_path_buf(),
+            "x".into(),
+            true,
+        ))
+        .unwrap();
+        let id = c.push_queued(
+            plan,
+            OpKind::CreateDir { name: "x".into() },
+            ConflictPolicy::Overwrite,
+            "X".into(),
+            None,
+            Vec::new(),
+        );
+        let placeholder = c.active_ops[0].token.clone();
+        c.pump_ops();
+        let op = c.active_ops.iter().find(|o| o.id == id).unwrap();
+        assert!(op.started, "se promovió");
+        op.token.cancel();
+        assert!(
+            placeholder.is_cancelled(),
+            "es el mismo token del placeholder"
+        );
+    }
+
+    #[test]
     fn cancel_all_ops_sin_ops_no_cancela_nada() {
         let mut c = OpsCtrl::new(std::env::temp_dir());
         assert_eq!(c.cancel_all_ops(), 0, "sin ops, cancela 0");
@@ -4121,6 +4330,58 @@ mod tests {
     }
 
     #[test]
+    fn worker_que_se_detiene_sin_terminal_cierra_la_op_como_fallida() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut controller = OpsCtrl::new(tmp.path().to_path_buf());
+        let mut op = fake_active_op(71);
+        let (tx, rx) = std::sync::mpsc::channel();
+        op.rx = Some(rx);
+        controller.active_ops.push(op);
+        controller.run_after_success(
+            71,
+            ChainedOp {
+                req: naygo_core::ops::delete(vec![tmp.path().join("x")], false),
+                label: "Borrar".into(),
+                record_undo: false,
+            },
+        );
+        tx.send(progress_at("src/a.txt")).unwrap();
+        // El worker paniquea: su emisor se suelta sin mandar Done/Cancelled/Failed.
+        drop(tx);
+        controller.pump_ops();
+        let op = &controller.active_ops[0];
+        assert!(op.rx.is_none(), "la op ya no queda «en curso»");
+        let summary = op.summary.as_ref().expect("pasa al historial");
+        assert_eq!(summary.count_failed(), 1);
+        assert!(matches!(
+            &summary.items[0].outcome,
+            OpOutcome::Failed(detail) if detail == naygo_core::ops::WORKER_STOPPED_FAILURE
+        ));
+        assert_eq!(
+            controller.take_held_chained().len(),
+            1,
+            "encadenada retenida"
+        );
+        assert_eq!(controller.active_ops.len(), 1, "no se lanzó el borrado");
+    }
+
+    #[test]
+    fn planificacion_que_se_detiene_sin_terminal_cierra_la_op_como_fallida() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut controller = OpsCtrl::new(tmp.path().to_path_buf());
+        let mut op = fake_active_op(72);
+        let (tx, plan_rx) = std::sync::mpsc::channel::<PlanMsg>();
+        op.rx = None;
+        op.plan_rx = Some(plan_rx);
+        controller.active_ops.push(op);
+        drop(tx);
+        controller.pump_ops();
+        let op = &controller.active_ops[0];
+        assert!(op.plan_rx.is_none(), "deja de mostrarse «Calculando…»");
+        assert_eq!(op.summary.as_ref().map(|s| s.count_failed()), Some(1));
+    }
+
+    #[test]
     fn fatal_worker_error_is_visible_and_not_automatically_retried() {
         let mut controller = OpsCtrl::new(std::env::temp_dir());
         let mut op = fake_active_op(41);
@@ -4647,7 +4908,13 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let vm = vm.expect("se abrió el diálogo de conflicto");
-        assert_eq!(vm.op_kind, 4, "el verbo del encabezado es Extraer");
+        // El texto que pinta el diálogo para este código lo comprueba
+        // `tests/conflict_headline.rs` (4 → «Extraer — «dato.txt» — …»).
+        assert_eq!(
+            vm.op_kind,
+            op_kind_code(&OpKind::Extract),
+            "el encabezado usa el verbo de extraer"
+        );
         assert!(!vm.conflict_advanced);
         assert_eq!(vm.incoming_name, "dato.txt");
         assert_ne!(vm.incoming_size, vm.existing_size, "lados distintos");

@@ -195,4 +195,28 @@ mod tests {
             "al terminar la encolada se lanzó el borrado"
         );
     }
+
+    #[test]
+    fn en_modo_cola_cancelar_la_encolada_retiene_los_borrados() {
+        let (tmp, src, dst, extra) = fixture(300);
+        let other_dst = tmp.path().join("otro");
+        std::fs::create_dir_all(&other_dst).unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.ops_mode = OpsMode::Queue;
+        c.start_preplanned(copy_plan(&src, &other_dst), OpKind::Copy, "Primera".into())
+            .unwrap();
+        let id = c
+            .start_preplanned(copy_plan(&src, &dst), OpKind::Copy, "Sync".into())
+            .unwrap();
+        c.run_after_success(id, chained_delete(&extra));
+        // Cancelar la encolada ANTES de que le toque el turno.
+        c.cancel_op(id as i32);
+        pump_until_settled(&mut c);
+        assert!(
+            !dst.join("src").exists(),
+            "la copia encolada y cancelada no corrió"
+        );
+        assert!(extra.exists(), "no se lanzó el borrado encadenado");
+        assert_eq!(c.take_held_chained().len(), 1);
+    }
 }

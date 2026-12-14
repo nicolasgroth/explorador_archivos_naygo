@@ -1299,6 +1299,7 @@
   "ops.failed.link_not_copied": "リンクはコピーされませんでした（リンクはコピー先に再作成されません）: {path}",
   "ops.failed.link_not_moved": "リンクを移動できませんでした。元の場所に残っています: {path}（{reason}）",
   "ops.failed.publish": "コピーをコピー先に保存できませんでした: {reason}",
+  "ops.failed.worker_stopped": "操作が予期せず停止し、結果が報告されませんでした。もう一度実行する前にコピー先を確認してください。",
   "ops.failed.identity_unknown": "コピー元とコピー先が同じファイルかどうかを確認できませんでした。何も変更していません: {reason}",
   "rownew.tip_arrived": "新規 · {when}に到着",
   "rownew.ago_now": "1分以内",
