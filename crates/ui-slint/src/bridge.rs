@@ -625,6 +625,10 @@ pub fn undo_block_text(t: impl Fn(&str) -> String, block: &undo::UndoBlock) -> S
     // `{error}` primero: un error del sistema no debe ver reemplazado un `{path}` que traiga.
     t(block.i18n_key())
         .replace("{error}", block.detail().unwrap_or_default())
+        .replace(
+            "{count}",
+            &block.count().map(|n| n.to_string()).unwrap_or_default(),
+        )
         .replace("{path}", &block.path().display().to_string())
 }
 

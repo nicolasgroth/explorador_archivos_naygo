@@ -28,6 +28,12 @@ pub struct ArchiveOpItem {
     /// ruta con sufijo "(2)" de KeepBoth; `false` en dirs/archivos preexistentes (Overwrite incluido)
     /// y en lo Saltado/Fallido.
     pub created: bool,
+    /// Extraer: la entrada es una carpeta (deshacer la quita sólo si quedó vacía).
+    pub is_dir: bool,
+    /// Extraer: huella del archivo tomada justo después de publicarlo (`None` en carpetas, en lo
+    /// que no terminó `Done`, en comprimir y si no se pudo leer). Deshacer no manda a la Papelera
+    /// un archivo que ya no tenga esta huella.
+    pub fingerprint: Option<crate::ops::DestFingerprint>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,6 +254,8 @@ pub fn compress_zip_entries(
                     // creada es el .zip). `created: false` siempre, para no trashear orígenes al
                     // deshacer.
                     created: false,
+                    is_dir: false,
+                    fingerprint: None,
                 });
             }
             continue;
@@ -259,6 +267,8 @@ pub fn compress_zip_entries(
                         path: disk.clone(),
                         outcome: ArchiveOutcome::Failed(e.to_string()),
                         created: false,
+                        is_dir: false,
+                        fingerprint: None,
                     });
                     continue;
                 }
@@ -296,12 +306,16 @@ pub fn compress_zip_entries(
                         ArchiveOutcome::Done
                     },
                     created: false,
+                    is_dir: false,
+                    fingerprint: None,
                 });
             }
             Err(e) => items.push(ArchiveOpItem {
                 path: disk.clone(),
                 outcome: ArchiveOutcome::Failed(e.to_string()),
                 created: false,
+                is_dir: false,
+                fingerprint: None,
             }),
         }
     }
@@ -421,7 +435,9 @@ pub fn extract_zip(
                 items.push(ArchiveOpItem {
                     path: PathBuf::new(),
                     outcome: ArchiveOutcome::Failed(e.to_string()),
-                    created: false, // no se creó nada (no se pudo ni leer la entrada)
+                    created: false, // no se creó nada (no se pudo ni leer la entrada),
+                    is_dir: false,
+                    fingerprint: None,
                 });
                 continue;
             }
@@ -431,7 +447,9 @@ pub fn extract_zip(
             items.push(ArchiveOpItem {
                 path: PathBuf::from(entry.name()),
                 outcome: ArchiveOutcome::Skipped,
-                created: false, // entrada hostil rechazada: nada en disco
+                created: false, // entrada hostil rechazada: nada en disco,
+                is_dir: false,
+                fingerprint: None,
             });
             continue;
         };
@@ -444,7 +462,9 @@ pub fn extract_zip(
             items.push(ArchiveOpItem {
                 path: target,
                 outcome: ArchiveOutcome::Skipped,
-                created: false, // zip-slip bloqueado: nada se escribió
+                created: false, // zip-slip bloqueado: nada se escribió,
+                is_dir: false,
+                fingerprint: None,
             });
             continue;
         }
@@ -458,6 +478,8 @@ pub fn extract_zip(
                 path: target,
                 outcome: ArchiveOutcome::Done,
                 created: !existed,
+                is_dir: true,
+                fingerprint: None,
             });
             continue;
         }
@@ -494,7 +516,9 @@ pub fn extract_zip(
                     items.push(ArchiveOpItem {
                         path: final_target,
                         outcome: ArchiveOutcome::Skipped,
-                        created: false, // no se pisó nada: el preexistente quedó intacto
+                        created: false, // no se pisó nada: el preexistente quedó intacto,
+                        is_dir: false,
+                        fingerprint: None,
                     });
                     continue;
                 }
@@ -521,7 +545,9 @@ pub fn extract_zip(
                 items.push(ArchiveOpItem {
                     path: final_target,
                     outcome: ArchiveOutcome::Failed(e.to_string()),
-                    created: false, // no se pudo crear el temporal: nada en disco que deshacer
+                    created: false, // no se pudo crear el temporal: nada en disco que deshacer,
+                    is_dir: false,
+                    fingerprint: None,
                 });
                 continue;
             }
@@ -572,6 +598,8 @@ pub fn extract_zip(
                 path: final_target,
                 outcome: ArchiveOutcome::Failed(m),
                 created: false,
+                is_dir: false,
+                fingerprint: None,
             });
             continue;
         }
@@ -642,21 +670,33 @@ pub fn extract_zip(
                     path: final_target,
                     outcome: ArchiveOutcome::Skipped,
                     created: false,
+                    is_dir: false,
+                    fingerprint: None,
                 });
             }
-            Publish::Done => items.push(ArchiveOpItem {
-                path: final_target,
-                outcome: ArchiveOutcome::Done,
-                // `created` solo importa para los Done (el undo solo trashea Done); un Overwrite
-                // sobre preexistente lo dejó en `false` para no trashear lo que ya existía.
-                created,
-            }),
+            Publish::Done => {
+                // Huella en la ruta final, recién publicada: identifica ESTE archivo al deshacer.
+                let fingerprint = crate::ops::DestFingerprint::read(&final_target)
+                    .ok()
+                    .flatten();
+                items.push(ArchiveOpItem {
+                    path: final_target,
+                    outcome: ArchiveOutcome::Done,
+                    // `created` solo importa para los Done (el undo solo trashea Done); un Overwrite
+                    // sobre preexistente lo dejó en `false` para no trashear lo que ya existía.
+                    created,
+                    is_dir: false,
+                    fingerprint,
+                })
+            }
             Publish::Failed(m) => {
                 let _ = std::fs::remove_file(&part);
                 items.push(ArchiveOpItem {
                     path: final_target,
                     outcome: ArchiveOutcome::Failed(m),
                     created: false,
+                    is_dir: false,
+                    fingerprint: None,
                 });
             }
         }
@@ -1105,6 +1145,34 @@ mod tests {
         .unwrap();
         assert!(items.iter().any(|i| i.outcome == ArchiveOutcome::Done));
         assert_eq!(std::fs::read(dest.join("a/b.txt")).unwrap(), b"hola");
+    }
+
+    #[test]
+    fn extraer_registra_carpetas_y_la_huella_de_cada_archivo_publicado() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = make_zip(dir.path(), "in.zip", &[("a/", b""), ("a/b.txt", b"hola")]);
+        let dest = dir.path().join("salida");
+        let items = extract_zip(
+            &zip_path,
+            &dest,
+            &mut always_overwrite(),
+            &mut noop_progress(),
+            &CancellationToken::new(),
+            &crate::ops::NativeNoReplaceRename,
+        )
+        .unwrap();
+        let folder = items.iter().find(|i| i.path == dest.join("a")).unwrap();
+        assert!(folder.is_dir && folder.created && folder.fingerprint.is_none());
+        let file = items
+            .iter()
+            .find(|i| i.path == dest.join("a").join("b.txt"))
+            .unwrap();
+        assert!(!file.is_dir);
+        assert_eq!(
+            file.fingerprint,
+            crate::ops::DestFingerprint::read(&file.path).unwrap()
+        );
+        assert!(file.fingerprint.is_some());
     }
 
     #[test]

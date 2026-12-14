@@ -512,12 +512,12 @@ fn spawn_cancelado_antes_de_empezar_emite_cancelled_y_no_copia() {
 
 // ──────────────────────── DESHACER (round-trip ejecutado) ────────────────────────
 
-/// Helper: corre una lista de `OpRequest` (los que produce `to_requests`) por el motor, en orden.
-/// Las acciones de deshacer que mandan a PAPELERA (`TrashCreated`) usan `to_trash:true`, que el
-/// motor de core NO ejecuta (la papelera la hace platform); por eso este round-trip se prueba con
-/// MOVER (cuyo inverso es MoveBack, 100% ejecutable por core).
-fn correr_requests(reqs: &[OpRequest]) {
-    for r in reqs {
+/// Helper: corre las fases de `to_requests` por el motor, en orden (cada fase después de la
+/// anterior). Las acciones de deshacer que mandan a PAPELERA (`TrashIfUnchanged`) no las ejecuta
+/// el motor de core (la papelera la hace platform); por eso este round-trip se prueba con MOVER
+/// (cuyo inverso es MoveBack, 100% ejecutable por core).
+fn correr_requests(phases: &[Vec<OpRequest>]) {
+    for r in phases.iter().flatten() {
         let _ = ejecutar(r);
     }
 }

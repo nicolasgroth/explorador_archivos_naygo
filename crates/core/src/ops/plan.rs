@@ -24,8 +24,20 @@ pub enum PlanError {
     SourceUnreadable(PathBuf),
 }
 
-/// Planifica una `OpRequest`: produce los pasos + totales, o un `PlanError`.
+/// Planifica una `OpRequest`: produce los pasos + totales, o un `PlanError`. Las huellas
+/// esperadas del pedido ([`OpRequest::guards`]) pasan al plan para que el motor las recompruebe.
 pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
+    plan_unguarded(req).map(|plan| with_guards(plan, req))
+}
+
+/// Copia al plan las huellas esperadas del pedido (Deshacer). Lo usan [`plan`] y el
+/// planificador en segundo plano, que llama directo a las variantes `*_with`.
+pub fn with_guards(mut plan: OpPlan, req: &OpRequest) -> OpPlan {
+    plan.guards = req.guards.clone();
+    plan
+}
+
+fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
     match &req.kind {
         OpKind::Copy | OpKind::Move => plan_transfer(req),
         OpKind::Duplicate => plan_duplicate(req),
@@ -61,6 +73,7 @@ pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 total_files: 1,
                 allow_directory_rename: false,
                 pre_delete: Vec::new(),
+                guards: Vec::new(),
             })
         }
         OpKind::BatchRename { new_names } => plan_batch_rename(req, new_names),
@@ -94,10 +107,31 @@ pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 total_files: if is_dir { 0 } else { 1 },
                 allow_directory_rename: false,
                 pre_delete: Vec::new(),
+                guards: Vec::new(),
             })
         }
         // Deshacer: una carpeta por paso, en el orden pedido (la más profunda primero). Sin I/O:
         // el motor comprueba cada carpeta justo antes de quitarla.
+        // Papelera de Deshacer: un paso por elemento, sólo para mostrar y contar. No hay I/O aquí:
+        // el worker de Papelera recomprueba cada huella justo antes de enviar.
+        OpKind::TrashIfUnchanged { .. } => Ok(OpPlan {
+            steps: req
+                .sources
+                .iter()
+                .map(|path| OpStep {
+                    from: Some(path.clone()),
+                    to: path.clone(),
+                    bytes: 0,
+                    is_dir: false,
+                    planned_failure: None,
+                })
+                .collect(),
+            total_bytes: 0,
+            total_files: req.sources.len(),
+            allow_directory_rename: false,
+            pre_delete: Vec::new(),
+            guards: Vec::new(),
+        }),
         OpKind::RemoveEmptyDirs => Ok(OpPlan {
             steps: req
                 .sources
@@ -114,6 +148,7 @@ pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
             total_files: 0,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         }),
         // Compress/Extract NO pasan por este planificador: las maneja el worker de zip
         // (ui-slint) con su propia lógica. Si llegaran aquí, devolvemos un plan vacío
@@ -124,6 +159,7 @@ pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
             total_files: 0,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         }),
     }
 }
@@ -204,6 +240,7 @@ fn plan_batch_rename(req: &OpRequest, new_names: &[String]) -> Result<OpPlan, Pl
         total_files: n,
         allow_directory_rename: false,
         pre_delete: Vec::new(),
+        guards: Vec::new(),
     })
 }
 
@@ -244,6 +281,7 @@ pub(super) fn plan_duplicate_with(
         total_files: expansion.total_files,
         allow_directory_rename: false,
         pre_delete: Vec::new(),
+        guards: Vec::new(),
     })
 }
 
@@ -352,6 +390,7 @@ pub(super) fn plan_transfer_with_reader(
         total_files: expansion.total_files,
         allow_directory_rename: is_move && !cancelled(),
         pre_delete: Vec::new(),
+        guards: Vec::new(),
     })
 }
 
@@ -383,6 +422,7 @@ pub fn plan_delete_with(
         total_files: total_items,
         allow_directory_rename: false,
         pre_delete: Vec::new(),
+        guards: Vec::new(),
     })
 }
 
@@ -1034,6 +1074,7 @@ mod tests {
             sources,
             dest_dir: dest,
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         }
     }
 

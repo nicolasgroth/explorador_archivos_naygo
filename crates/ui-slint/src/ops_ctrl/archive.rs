@@ -134,11 +134,16 @@ impl OpsCtrl {
                     };
                     if record_undo {
                         // El inverso solo toca el ZIP nuevo; nunca los orígenes.
+                        // Huella del ZIP recién publicado: deshacer no manda a la Papelera otro
+                        // archivo que después ocupe ese nombre. Sin poder leerla, se bloquea.
                         let acts = match &r {
-                            Ok(_) => vec![UndoAction::TrashCreated {
-                                path: dest_zip,
-                                expected: None,
-                            }],
+                            Ok(_) => match naygo_core::ops::DestFingerprint::read(&dest_zip) {
+                                Ok(Some(fingerprint)) => vec![UndoAction::TrashCreated {
+                                    path: dest_zip,
+                                    expected: Some(fingerprint),
+                                }],
+                                _ => vec![UndoAction::Unverifiable { path: dest_zip }],
+                            },
                             Err(_) => Vec::new(),
                         };
                         let _ = undo_tx.send(acts);

@@ -19,6 +19,7 @@ pub fn transfer(kind_move: bool, sources: Vec<PathBuf>, dest_dir: PathBuf) -> Op
         sources,
         dest_dir: Some(dest_dir),
         conflict: ConflictPolicy::Ask,
+        guards: Vec::new(),
     }
 }
 
@@ -29,6 +30,7 @@ pub fn delete(sources: Vec<PathBuf>, to_trash: bool) -> OpRequest {
         sources,
         dest_dir: None,
         conflict: ConflictPolicy::Overwrite,
+        guards: Vec::new(),
     }
 }
 
@@ -39,6 +41,7 @@ pub fn rename(source: PathBuf, new_name: String) -> OpRequest {
         sources: vec![source],
         dest_dir: None,
         conflict: ConflictPolicy::Ask,
+        guards: Vec::new(),
     }
 }
 
@@ -50,6 +53,7 @@ pub fn batch_rename(sources: Vec<PathBuf>, new_names: Vec<String>) -> OpRequest 
         sources,
         dest_dir: None,
         conflict: ConflictPolicy::Ask,
+        guards: Vec::new(),
     }
 }
 
@@ -64,6 +68,7 @@ pub fn create(dir: PathBuf, name: String, is_dir: bool) -> OpRequest {
         sources: vec![],
         dest_dir: Some(dir),
         conflict: ConflictPolicy::Ask,
+        guards: Vec::new(),
     }
 }
 

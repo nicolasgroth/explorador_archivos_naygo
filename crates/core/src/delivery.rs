@@ -548,6 +548,7 @@ pub fn execute(
         total_files: plan.entries.iter().filter(|e| !e.is_dir()).count(),
         allow_directory_rename: false,
         pre_delete: Vec::new(),
+        guards: Vec::new(),
     };
     let (_conflict_tx, conflict_rx) = channel();
     let summary = crate::ops::engine::run_plan_with_no_replace_rename(

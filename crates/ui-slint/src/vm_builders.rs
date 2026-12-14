@@ -678,6 +678,7 @@ pub(crate) struct OpDetailTexts {
     pub source_kept_journal: String,
     /// Texto fijo: el hilo de trabajo de la op se detuvo sin informar resultado.
     pub worker_stopped: String,
+    pub changed_since_operation: String,
 }
 
 impl OpDetailTexts {
@@ -696,6 +697,7 @@ impl OpDetailTexts {
             source_kept_incomplete: config.t("ops.failed.source_kept_incomplete"),
             source_kept_journal: config.t("ops.failed.source_kept_journal"),
             worker_stopped: config.t("ops.failed.worker_stopped"),
+            changed_since_operation: config.t("ops.skipped.changed"),
         }
     }
 
@@ -750,6 +752,9 @@ impl OpDetailTexts {
                 .source_kept_journal
                 .replace("{path}", path)
                 .replace("{reason}", reason),
+            Some(OpFailure::ChangedSinceOperation { path }) => {
+                self.changed_since_operation.replace("{path}", path)
+            }
             None => detail.to_string(),
         }
     }
@@ -1008,6 +1013,7 @@ mod tests {
             source_kept_incomplete: "T-KEPT-INCOMPLETE {path}".into(),
             source_kept_journal: "T-KEPT-JOURNAL {path} {reason}".into(),
             worker_stopped: "T-WORKER-STOPPED".into(),
+            changed_since_operation: "T-CHANGED {path}".into(),
         }
     }
 
@@ -1137,6 +1143,7 @@ mod tests {
             ),
             ("ops.failed.source_kept_journal", &texts.source_kept_journal),
             ("ops.failed.worker_stopped", &texts.worker_stopped),
+            ("ops.skipped.changed", &texts.changed_since_operation),
         ] {
             assert_ne!(text, key, "falta la clave {key}");
         }

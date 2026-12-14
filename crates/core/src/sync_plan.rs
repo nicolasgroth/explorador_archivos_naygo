@@ -96,6 +96,7 @@ impl SyncPlan {
             total_files,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         }
     }
 

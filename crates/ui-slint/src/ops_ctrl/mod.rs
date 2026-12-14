@@ -716,10 +716,15 @@ impl OpsCtrl {
             return;
         }
 
-        // Copy/Move/Delete: planificar en segundo plano (puede recorrer un árbol enorme).
+        // Copy/Move/Delete: planificar en segundo plano (puede recorrer un árbol enorme). La
+        // Papelera de Deshacer (`TrashIfUnchanged`) sigue el mismo camino que la Papelera normal.
         if matches!(
             req.kind,
-            OpKind::Copy | OpKind::Duplicate | OpKind::Move | OpKind::Delete { .. }
+            OpKind::Copy
+                | OpKind::Duplicate
+                | OpKind::Move
+                | OpKind::Delete { .. }
+                | OpKind::TrashIfUnchanged { .. }
         ) {
             // Modo cola: si ya hay otra op trabajando (escaneando o copiando), encolar el request
             // CRUDO sin planificar todavía (no se corren dos escaneos pesados a la vez). Su
@@ -1048,7 +1053,10 @@ impl OpsCtrl {
         conflict: ConflictPolicy,
         request: Option<OpRequest>,
     ) {
-        if matches!(kind, OpKind::Delete { to_trash: true }) {
+        if matches!(
+            kind,
+            OpKind::Delete { to_trash: true } | OpKind::TrashIfUnchanged { .. }
+        ) {
             self.promote_planning_to_trash(idx, plan, request);
             return;
         }
@@ -1269,7 +1277,10 @@ impl OpsCtrl {
                 // IFileOperation, aunque esta operación no registre Undo. Antes se reutilizaba
                 // `undo_req`; con confirmación de papelera desactivada (`record_undo=false`) eso
                 // convertía `sources` en un vector vacío y el Shell terminaba OK sin borrar nada.
-                let execution_req = if matches!(kind, OpKind::Delete { to_trash: true }) {
+                let execution_req = if matches!(
+                    kind,
+                    OpKind::Delete { to_trash: true } | OpKind::TrashIfUnchanged { .. }
+                ) {
                     req.clone()
                 } else {
                     undo_req.clone()
@@ -1472,7 +1483,10 @@ impl OpsCtrl {
                     // solo rutas nuevas, NUNCA preexistentes del usuario). Esto evita los dos bugs de
                     // pérdida de datos (trashear orígenes al comprimir; trashear carpetas/archivos
                     // preexistentes al extraer). Para el resto de ops, el camino normal de `build_undo`.
-                    let actions = if matches!(req.kind, OpKind::Delete { to_trash: true }) {
+                    let actions = if matches!(
+                        req.kind,
+                        OpKind::Delete { to_trash: true } | OpKind::TrashIfUnchanged { .. }
+                    ) {
                         self.active_ops[i]
                             .trash_receipts_rx
                             .take()
@@ -2406,7 +2420,10 @@ impl OpsCtrl {
                 // 0=hecho 1=saltado 2=fallido (la UI lo pinta con color).
                 let (status, detail) = match &item.outcome {
                     naygo_core::ops::OpOutcome::Done => (0, String::new()),
-                    naygo_core::ops::OpOutcome::Skipped => (1, String::new()),
+                    // Un omitido con motivo (p. ej. Deshacer no tocó algo que cambió) lo muestra.
+                    naygo_core::ops::OpOutcome::Skipped => {
+                        (1, item.skip_reason.clone().unwrap_or_default())
+                    }
                     naygo_core::ops::OpOutcome::Failed(why) => (2, why.clone()),
                 };
                 OpFileEntry {
@@ -2526,6 +2543,7 @@ impl OpsCtrl {
                     sources,
                     dest_dir: Some(dir),
                     conflict: ConflictPolicy::Ask,
+                    guards: Vec::new(),
                 };
                 self.start_op(req, compress_label.to_string(), true);
                 return true;
@@ -2836,7 +2854,7 @@ pub fn op_kind_code(kind: &OpKind) -> i32 {
     match kind {
         OpKind::Copy | OpKind::Duplicate => 0,
         OpKind::Move => 1,
-        OpKind::Delete { .. } => 2,
+        OpKind::Delete { .. } | OpKind::TrashIfUnchanged { .. } => 2,
         OpKind::Compress { .. } => 3,
         OpKind::Extract => 4,
         // Rename/BatchRename/CreateDir/CreateFile y cualquier otra → "otro".
@@ -2967,6 +2985,7 @@ fn zip_summary(items: Vec<naygo_core::archive_ops::ArchiveOpItem>) -> OpSummary 
         bytes_done: 0,
         elapsed_secs: 0.0,
         stepwise_dirs: Vec::new(),
+        created_dirs: Vec::new(),
     }
 }
 
@@ -2977,18 +2996,34 @@ fn zip_summary(items: Vec<naygo_core::archive_ops::ArchiveOpItem>) -> OpSummary 
 /// Se trabaja sobre los items crudos (no sobre el `OpSummary`) porque el flag `created` solo vive en
 /// `ArchiveOpItem`; el `OpSummary` ya lo perdió. El undo de COMPRIMIR no usa esto: es una sola acción
 /// con el .zip, armada aparte en `spawn_zip_op`.
+///
+/// Cada ítem se describe como uno de copia y el inverso lo arma `undo::build_created_undo`, igual
+/// que el de una copia: archivos nuevos a la Papelera con la huella tomada al publicarlos,
+/// carpetas nuevas quitadas sólo si quedan vacías (o la carpeta entera como unidad si sigue
+/// intacta) y lo sobrescrito se deja. Un archivo nuevo sin huella legible bloquea el deshacer.
 fn zip_undo_actions_from_items(
     items: &[naygo_core::archive_ops::ArchiveOpItem],
 ) -> Vec<UndoAction> {
     use naygo_core::archive_ops::ArchiveOutcome;
-    items
+    use naygo_core::ops::DestState;
+    let as_copy: Vec<OpItem> = items
         .iter()
-        .filter(|it| it.created && matches!(it.outcome, ArchiveOutcome::Done))
-        .map(|it| UndoAction::TrashCreated {
-            path: it.path.clone(),
-            expected: None,
+        .filter(|it| matches!(it.outcome, ArchiveOutcome::Done))
+        .map(|it| OpItem {
+            dest_state: match (it.created, it.is_dir) {
+                (true, _) => DestState::Created,
+                (false, true) => DestState::Reused,
+                (false, false) => DestState::Replaced,
+            },
+            is_dir: it.is_dir,
+            dest_fingerprint: it.fingerprint,
+            fingerprint_unreadable: it.created && !it.is_dir && it.fingerprint.is_none(),
+            ..OpItem::new(it.path.clone(), OpOutcome::Done, None)
         })
-        .collect()
+        .collect();
+    // Sólo lo sobrescrito o lo que ya existía: queda en el historial bloqueado con el motivo,
+    // igual que una copia (Ctrl+Z se detiene ahí en vez de deshacer una op anterior).
+    naygo_core::ops::undo::build_created_undo(&as_copy)
 }
 
 /// Mapea la acción que eligió el usuario en el diálogo de conflicto a la variante de
@@ -3525,11 +3560,28 @@ mod tests {
 
     use naygo_core::archive_ops::{ArchiveOpItem, ArchiveOutcome};
 
+    fn zip_fp() -> naygo_core::ops::DestFingerprint {
+        naygo_core::ops::DestFingerprint {
+            size: 1,
+            modified_secs: 1_700_000_000,
+            modified_nanos: 0,
+            created: None,
+            dev: None,
+            ino: None,
+        }
+    }
+
+    /// Ítem de extracción: sin extensión es carpeta; un archivo nuevo publicado trae huella.
     fn zip_item(path: &str, outcome: ArchiveOutcome, created: bool) -> ArchiveOpItem {
+        let is_dir = !path.rsplit('/').next().unwrap_or_default().contains('.');
+        let fingerprint =
+            (created && !is_dir && matches!(outcome, ArchiveOutcome::Done)).then(zip_fp);
         ArchiveOpItem {
             path: PathBuf::from(path),
             outcome,
             created,
+            is_dir,
+            fingerprint,
         }
     }
 
@@ -3547,20 +3599,55 @@ mod tests {
             zip_item("D:/d/keepboth (2).txt", ArchiveOutcome::Done, true), // "(2)" nuevo → sí
         ];
         let acts = zip_undo_actions_from_items(&items);
+        let trashed: Vec<_> = acts
+            .iter()
+            .filter(|a| matches!(a, UndoAction::TrashCreated { .. }))
+            .cloned()
+            .collect();
         assert_eq!(
-            acts,
+            trashed,
             vec![
                 UndoAction::TrashCreated {
                     path: PathBuf::from("D:/d/nuevo.txt"),
-                    expected: None,
+                    expected: Some(zip_fp()),
                 },
                 UndoAction::TrashCreated {
                     path: PathBuf::from("D:/d/keepboth (2).txt"),
-                    expected: None,
+                    expected: Some(zip_fp()),
                 },
             ],
-            "solo las rutas nuevas creadas por la op se trashean"
+            "solo las rutas nuevas creadas por la op se trashean, con su huella"
         );
+        // Lo sobrescrito sólo se informa; nada más pide acción.
+        assert!(acts.contains(&UndoAction::KeptReplaced {
+            path: PathBuf::from("D:/d/pisado.txt")
+        }));
+        assert_eq!(acts.len(), 3, "{acts:?}");
+    }
+
+    #[test]
+    fn zip_undo_extraccion_en_carpeta_nueva_va_como_unidad_y_sin_huella_bloquea() {
+        let items = vec![
+            zip_item("D:/d/nueva", ArchiveOutcome::Done, true),
+            zip_item("D:/d/nueva/x.txt", ArchiveOutcome::Done, true),
+            zip_item("D:/d/nueva/sub", ArchiveOutcome::Done, true),
+        ];
+        assert_eq!(
+            zip_undo_actions_from_items(&items),
+            vec![UndoAction::TrashCreatedTree {
+                root: PathBuf::from("D:/d/nueva"),
+                files: vec![(PathBuf::from("D:/d/nueva/x.txt"), zip_fp())],
+                dirs: vec![PathBuf::from("D:/d/nueva"), PathBuf::from("D:/d/nueva/sub")],
+            }]
+        );
+        // Un archivo nuevo cuya huella no se pudo leer: no se actúa sin poder verificar.
+        let mut blind = zip_item("D:/d/y.txt", ArchiveOutcome::Done, true);
+        blind.fingerprint = None;
+        let acts = zip_undo_actions_from_items(&[blind]);
+        assert!(matches!(
+            undo::validate(&acts),
+            Err(undo::UndoBlock::Unverifiable { .. })
+        ));
     }
 
     #[test]
@@ -3570,7 +3657,46 @@ mod tests {
             zip_item("D:/d/sub", ArchiveOutcome::Done, false),
             zip_item("D:/d/pisado.txt", ArchiveOutcome::Done, false),
         ];
-        assert!(zip_undo_actions_from_items(&items).is_empty());
+        // Queda registrada pero bloqueada con el motivo, y no pide nada.
+        let acts = zip_undo_actions_from_items(&items);
+        assert!(matches!(
+            undo::validate(&acts),
+            Err(undo::UndoBlock::NothingToUndo { overwritten: 1, .. })
+        ));
+        assert!(undo::to_requests(&acts).is_empty());
+    }
+
+    #[test]
+    fn papelera_del_deshacer_omite_lo_que_cambio_sin_llamar_al_shell() {
+        // La huella esperada no coincide: el worker de Papelera lo omite con el motivo y, como no
+        // queda nada que mandar, no llama al Shell (nada sale del TempDir).
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("nuevo.txt");
+        std::fs::write(&file, b"contenido del usuario").unwrap();
+        let req = OpRequest {
+            kind: OpKind::TrashIfUnchanged {
+                targets: vec![naygo_core::ops::undo::TrashTarget::File {
+                    path: file.clone(),
+                    expected: Some(zip_fp()),
+                }],
+            },
+            sources: vec![file.clone()],
+            dest_dir: None,
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        };
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.start_op(req, "Deshacer".into(), false);
+        drain(&mut c);
+        assert!(file.exists(), "no se tocó");
+        let summary = c.active_ops[0].summary.as_ref().expect("terminó");
+        assert_eq!(summary.items.len(), 1, "{summary:?}");
+        assert_eq!(summary.items[0].outcome, OpOutcome::Skipped);
+        assert!(matches!(
+            naygo_core::ops::parse_failure(summary.items[0].skip_reason.as_deref().unwrap()),
+            Some(naygo_core::ops::OpFailure::ChangedSinceOperation { .. })
+        ));
+        assert!(c.undo_history.is_empty());
     }
 
     #[test]
@@ -3591,6 +3717,7 @@ mod tests {
             sources: vec![a.clone(), b.clone()],
             dest_dir: Some(dest_dir),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let mut c = OpsCtrl::new(tmp.path().to_path_buf());
         c.start_op(req, "Comprimir".into(), true);
@@ -3601,9 +3728,9 @@ mod tests {
             c.undo_history[0].actions,
             vec![UndoAction::TrashCreated {
                 path: zip_path.clone(),
-                expected: None,
+                expected: naygo_core::ops::DestFingerprint::read(&zip_path).unwrap(),
             }],
-            "el undo de comprimir trashea SOLO el .zip, nunca los orígenes"
+            "el undo de comprimir trashea SOLO el .zip (con su huella), nunca los orígenes"
         );
         // Los orígenes NO aparecen en ninguna acción de undo.
         for act in &c.undo_history[0].actions {
@@ -3668,8 +3795,8 @@ mod tests {
         assert_eq!(
             c.undo_history[0].actions,
             vec![UndoAction::TrashCreated {
+                expected: naygo_core::ops::DestFingerprint::read(&nuevo).unwrap(),
                 path: nuevo,
-                expected: None
             }],
             "el undo apunta al .zip REALMENTE creado (desambiguado), no al nombre original"
         );
@@ -3710,6 +3837,7 @@ mod tests {
             sources: vec![zip_path],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let mut c = OpsCtrl::new(tmp.path().to_path_buf());
         c.start_op(req, "Extraer".into(), true);
@@ -3726,10 +3854,13 @@ mod tests {
                 // Restaurar una entrada que YA estaba en la Papelera no creó una ruta que este
                 // undo de extracción pueda mandar a la Papelera; no participa en esta aserción.
                 UndoAction::RemoveDirIfEmpty { path } => Some(path),
+                UndoAction::TrashCreatedTree { root, .. } => Some(root),
                 UndoAction::RestoreTrash { .. }
                 | UndoAction::RestoreDir { .. }
                 | UndoAction::Incomplete { .. }
-                | UndoAction::KeptReplaced { .. } => None,
+                | UndoAction::KeptReplaced { .. }
+                | UndoAction::KeptExisting { .. }
+                | UndoAction::Unverifiable { .. } => None,
             })
             .collect();
         assert!(
@@ -4346,6 +4477,7 @@ mod tests {
                 .collect(),
             dest_dir: Some(PathBuf::from("dst")),
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         });
         controller.active_ops.push(op);
         let position = |controller: &OpsCtrl| {
@@ -4396,6 +4528,7 @@ mod tests {
             sources: vec![PathBuf::from("src/a.txt"), PathBuf::from("src/fotos")],
             dest_dir: Some(PathBuf::from("dst")),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         });
         controller.active_ops.push(op);
         // Varios `current` en un mismo tick: no se pierde ninguno aunque solo el último quede
@@ -4625,6 +4758,7 @@ mod tests {
             bytes_done: 0,
             elapsed_secs: 0.0,
             stepwise_dirs: Vec::new(),
+            created_dirs: Vec::new(),
         });
         for name in ["ok", "skip", "bad"] {
             op.size_map
@@ -4683,6 +4817,7 @@ mod tests {
             bytes_done: 0,
             elapsed_secs: 0.0,
             stepwise_dirs: Vec::new(),
+            created_dirs: Vec::new(),
         });
         for name in ["kept", "copied", "bad"] {
             op.size_map
@@ -5087,6 +5222,7 @@ mod tests {
             sources: vec![zip_path],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Ask,
+            guards: Vec::new(),
         };
         let mut c = OpsCtrl::new(tmp.path().to_path_buf());
         c.start_op(req, "Extraer".into(), true);
@@ -5280,6 +5416,7 @@ mod tests {
             bytes_done: 0,
             elapsed_secs: 0.0,
             stepwise_dirs: Vec::new(),
+            created_dirs: Vec::new(),
         };
         // 0 Done → sin detalle.
         let (s, has, n) = file_summary_of(&mk(vec![("D:/a.txt", OpOutcome::Skipped)]));
@@ -5318,6 +5455,7 @@ mod tests {
                 bytes_done: 0,
                 elapsed_secs: 0.0,
                 stepwise_dirs: Vec::new(),
+                created_dirs: Vec::new(),
             });
             op.finished_epoch_secs = Some(ts);
             op
@@ -5377,6 +5515,7 @@ mod tests {
             bytes_done: 0,
             elapsed_secs: 0.0,
             stepwise_dirs: Vec::new(),
+            created_dirs: Vec::new(),
         });
         let list = c.op_file_list(id);
         assert_eq!(list.len(), 3);
@@ -5449,6 +5588,7 @@ mod tests {
             bytes_done: 4096,
             elapsed_secs: 0.0,
             stepwise_dirs: Vec::new(),
+            created_dirs: Vec::new(),
         });
         op.size_map.insert(src, 4096);
         c.active_ops.push(op);
@@ -5469,6 +5609,7 @@ mod tests {
             bytes_done: 0,
             elapsed_secs: 0.0,
             stepwise_dirs: Vec::new(),
+            created_dirs: Vec::new(),
         });
         c.active_ops.push(op2);
         let list2 = c.op_file_list(43);
@@ -5505,6 +5646,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         };
         let map = size_map_of(&plan);
         assert_eq!(map.get(Path::new("D:/src/a.txt")), Some(&10));
@@ -5535,6 +5677,7 @@ mod tests {
             total_files: 2,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         };
         let map = size_map_of(&plan);
         assert!(map.contains_key(Path::new("D:/src/ok.txt")));

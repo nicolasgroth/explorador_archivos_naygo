@@ -303,6 +303,7 @@ fn operation_keeps_captured_destination_when_workspace_changes() {
             sources: vec![source.clone()],
             dest_dir: Some(destination.clone()),
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         },
         "Test copy".into(),
         false,

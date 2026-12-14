@@ -96,7 +96,7 @@ pub fn spawn_plan(req: OpRequest, token: CancellationToken) -> (Receiver<PlanMsg
             return;
         }
         let msg = match result {
-            Ok(p) => PlanMsg::Done(p),
+            Ok(p) => PlanMsg::Done(super::plan::with_guards(p, &req)),
             Err(e) => PlanMsg::Failed(e),
         };
         let _ = tx.send(msg);
@@ -214,6 +214,7 @@ mod tests {
             sources: vec![root.clone()],
             dest_dir: None,
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let token = CancellationToken::new();
         let (rx, _h) = spawn_plan(req, token);
@@ -285,6 +286,7 @@ mod tests {
             sources: vec![f],
             dest_dir: None,
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let token = CancellationToken::new();
         let (rx, _h) = spawn_plan(req, token);
@@ -321,6 +323,7 @@ mod tests {
             sources: vec![f],
             dest_dir: None,
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let token = CancellationToken::new();
         let (rx, handle) = spawn_plan(req, token);

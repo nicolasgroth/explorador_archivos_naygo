@@ -165,6 +165,7 @@ impl WorkspaceCtrl {
             sources: paths,
             dest_dir: None,
             conflict: naygo_core::ops::ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         self.ensure_ops_pane();
         self.ops
@@ -961,6 +962,7 @@ impl WorkspaceCtrl {
             sources: vec![zip],
             dest_dir: Some(dest),
             conflict: naygo_core::ops::ConflictPolicy::Ask,
+            guards: Vec::new(),
         };
         self.ensure_ops_pane();
         let label = self.config.t("ops.kind_extract");
@@ -1288,6 +1290,8 @@ impl WorkspaceCtrl {
                         naygo_core::ops::undo::UndoAction::RestoreDir { .. }
                             | naygo_core::ops::undo::UndoAction::RemoveDirIfEmpty { .. }
                             | naygo_core::ops::undo::UndoAction::KeptReplaced { .. }
+                            | naygo_core::ops::undo::UndoAction::KeptExisting { .. }
+                            | naygo_core::ops::undo::UndoAction::Unverifiable { .. }
                     )
                 })
                 .collect();
@@ -1338,7 +1342,8 @@ impl WorkspaceCtrl {
         let lines: Vec<String> = shown
             .iter()
             .map(|a| match a {
-                naygo_core::ops::undo::UndoAction::TrashCreated { path, .. } => {
+                naygo_core::ops::undo::UndoAction::TrashCreated { path, .. }
+                | naygo_core::ops::undo::UndoAction::TrashCreatedTree { root: path, .. } => {
                     format!("{} {} {}", file_name(path), to_arrow, to_trash)
                 }
                 naygo_core::ops::undo::UndoAction::MoveBack { now, back_to, .. } => {
@@ -1352,7 +1357,9 @@ impl WorkspaceCtrl {
                     format!("{} {} {}", file_name(back_to), to_arrow, folder_of(back_to))
                 }
                 naygo_core::ops::undo::UndoAction::RemoveDirIfEmpty { path }
-                | naygo_core::ops::undo::UndoAction::KeptReplaced { path } => file_name(path),
+                | naygo_core::ops::undo::UndoAction::KeptReplaced { path }
+                | naygo_core::ops::undo::UndoAction::KeptExisting { path }
+                | naygo_core::ops::undo::UndoAction::Unverifiable { path } => file_name(path),
                 naygo_core::ops::undo::UndoAction::RestoreTrash { original, .. } => {
                     format!(
                         "{} {} {}",
@@ -1382,7 +1389,9 @@ impl WorkspaceCtrl {
         let receipts = trash_restore_receipts(&actions);
         self.ops.undo_history[idx].undone = true;
         let label = self.config.t("undo.button");
-        for req in reqs {
+        // Provisorio hasta la parte 2b: las fases se lanzan todas juntas, como antes. 2b las
+        // ejecuta en orden (una fase sólo cuando terminó la anterior).
+        for req in reqs.into_iter().flatten() {
             self.ops.start_op(req, label.clone(), false);
         }
         self.ops.start_trash_restore(receipts, label);
@@ -1405,7 +1414,9 @@ impl WorkspaceCtrl {
         let receipts = trash_restore_receipts(&actions);
         self.ops.undo_history[idx].undone = true;
         let label = self.config.t("undo.button");
-        for req in reqs {
+        // Provisorio hasta la parte 2b: las fases se lanzan todas juntas, como antes. 2b las
+        // ejecuta en orden (una fase sólo cuando terminó la anterior).
+        for req in reqs.into_iter().flatten() {
             self.ops.start_op(req, label.clone(), false);
         }
         self.ops.start_trash_restore(receipts, label);

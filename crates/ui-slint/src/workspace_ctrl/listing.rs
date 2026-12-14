@@ -1810,7 +1810,9 @@ impl WorkspaceCtrl {
                     }
                 }
             }
-            if let (Some(job), OpKind::Delete { .. }) = (self.deep_job.as_ref(), &req.kind) {
+            if let (Some(job), OpKind::Delete { .. } | OpKind::TrashIfUnchanged { .. }) =
+                (self.deep_job.as_ref(), &req.kind)
+            {
                 if req
                     .sources
                     .iter()

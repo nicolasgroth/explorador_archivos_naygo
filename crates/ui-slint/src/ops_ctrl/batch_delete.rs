@@ -57,6 +57,7 @@ impl OpsCtrl {
                         elapsed_secs: 0.0,
                         items,
                         stepwise_dirs: Vec::new(),
+                        created_dirs: Vec::new(),
                     }));
                 }
                 Err(error) => {
@@ -113,30 +114,12 @@ impl OpsCtrl {
             .map(|r| r.sources.clone())
             .unwrap_or_default();
         let total_bytes = plan.total_bytes;
-        // IFileOperation recibe y recicla los ORÍGENES de primer nivel de manera atómica. El
-        // plan recursivo sirve para estimar bytes, pero no puede ser la fuente de verdad del
-        // resumen: si el Shell rechaza el directorio raíz, no se deben informar sus hijos como
-        // eliminados. Además, este vector conserva el diagnóstico aunque el plan sea vacío.
-        let total_items = sources.len();
-        let completed_items: Vec<OpItem> = sources
-            .iter()
-            .cloned()
-            .map(|path| OpItem::new(path.clone(), OpOutcome::Done, Some(path)))
-            .collect();
-        let failed_sources = sources.clone();
-        let failed_items = move |error: &str| {
-            failed_sources
-                .iter()
-                .cloned()
-                .map(|path| {
-                    OpItem::new(
-                        path.clone(),
-                        OpOutcome::Failed(error.to_string()),
-                        Some(path),
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
+        // Papelera de Deshacer: qué se manda se decide en el worker, recomprobando cada huella
+        // justo antes de enviar (lo que cambió queda omitido con su motivo).
+        let guarded = request.as_ref().and_then(|req| match &req.kind {
+            OpKind::TrashIfUnchanged { targets } => Some(targets.clone()),
+            _ => None,
+        });
         let current = sources.first().cloned().unwrap_or_default();
         let (tx, rx) = std::sync::mpsc::channel::<OpMsg>();
         let (receipt_tx, receipt_rx) = std::sync::mpsc::channel();
@@ -144,6 +127,37 @@ impl OpsCtrl {
         let _ = std::thread::Builder::new()
             .name("naygo-trash".into())
             .spawn(move || {
+                let (sources, skipped) = match guarded {
+                    Some(targets) => {
+                        let resolved = naygo_core::ops::undo::resolve_guarded_trash(&targets);
+                        (resolved.paths, resolved.skipped)
+                    }
+                    None => (sources, Vec::new()),
+                };
+                // IFileOperation recibe y recicla los ORÍGENES de primer nivel de manera atómica.
+                // El plan recursivo sirve para estimar bytes, pero no puede ser la fuente de verdad
+                // del resumen: si el Shell rechaza el directorio raíz, no se deben informar sus
+                // hijos como eliminados. Este vector conserva el diagnóstico aunque el plan sea
+                // vacío.
+                let total_items = sources.len();
+                let completed_items: Vec<OpItem> = sources
+                    .iter()
+                    .cloned()
+                    .map(|path| OpItem::new(path.clone(), OpOutcome::Done, Some(path)))
+                    .collect();
+                let failed_items = |error: &str| {
+                    sources
+                        .iter()
+                        .cloned()
+                        .map(|path| {
+                            OpItem::new(
+                                path.clone(),
+                                OpOutcome::Failed(error.to_string()),
+                                Some(path),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                };
                 let (progress_tx, progress_rx) =
                     std::sync::mpsc::channel::<naygo_platform::trash::TrashProgress>();
                 let progress_out = tx.clone();
@@ -162,13 +176,19 @@ impl OpsCtrl {
                     }
                 });
                 let cancel_token = worker_token.clone();
-                let result = naygo_platform::trash::move_to_trash_with_progress(
-                    &sources,
-                    progress_tx,
-                    std::sync::Arc::new(move || cancel_token.is_cancelled()),
-                );
+                // Si la recomprobación no dejó nada, no se llama al Shell.
+                let result = if sources.is_empty() {
+                    drop(progress_tx);
+                    Ok(Vec::new())
+                } else {
+                    naygo_platform::trash::move_to_trash_with_progress(
+                        &sources,
+                        progress_tx,
+                        std::sync::Arc::new(move || cancel_token.is_cancelled()),
+                    )
+                };
                 let _ = bridge.join();
-                let (receipts, items, successful_count, error_detail) = match result {
+                let (receipts, mut items, successful_count, error_detail) = match result {
                     Ok(receipts) => (receipts, completed_items, total_items, None),
                     Err(naygo_platform::trash::TrashError::Partial { receipts, failures }) => {
                         let (items, succeeded) = partial_trash_items(&sources, &failures);
@@ -186,6 +206,7 @@ impl OpsCtrl {
                         (Vec::new(), failed_items(&detail), 0, Some(detail))
                     }
                 };
+                items.extend(skipped);
                 if !receipts.is_empty() {
                     let _ = receipt_tx.send(receipts);
                 }
@@ -205,6 +226,7 @@ impl OpsCtrl {
                     elapsed_secs: 0.0,
                     items,
                     stepwise_dirs: Vec::new(),
+                    created_dirs: Vec::new(),
                 };
                 if successful_count == total_items {
                     let _ = tx.send(OpMsg::Progress(OpProgress {

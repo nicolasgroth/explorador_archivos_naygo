@@ -32,6 +32,7 @@ fn copy_request(source: &Path, destination: &Path) -> OpRequest {
         sources: vec![source.to_path_buf()],
         dest_dir: Some(destination.to_path_buf()),
         conflict: ConflictPolicy::Overwrite,
+        guards: Vec::new(),
     }
 }
 
@@ -56,7 +57,9 @@ fn execute_in_fixture(
     )
 }
 
-// Observamos lo que Ctrl+Z podría enviar a la Papelera. Nunca lo ejecutamos.
+// Observamos lo que Ctrl+Z podría enviar a la Papelera. Nunca lo ejecutamos: de los pedidos de
+// Papelera del deshacer se toma lo que el worker mandaría tras recomprobar cada huella (sólo
+// lee el disco). Un `Delete` normal también cuenta, por si un deshacer volviera a pedirlo.
 fn trash_targets(req: &OpRequest, result: &OpSummary) -> Vec<PathBuf> {
     let actions = undo::build_undo(req, result).unwrap_or_default();
     if undo::validate(&actions).is_err() {
@@ -64,8 +67,12 @@ fn trash_targets(req: &OpRequest, result: &OpSummary) -> Vec<PathBuf> {
     }
     undo::to_requests(&actions)
         .into_iter()
-        .filter(|item| matches!(item.kind, OpKind::Delete { .. }))
-        .flat_map(|item| item.sources)
+        .flatten()
+        .flat_map(|item| match &item.kind {
+            OpKind::TrashIfUnchanged { targets } => undo::resolve_guarded_trash(targets).paths,
+            OpKind::Delete { .. } => item.sources.clone(),
+            _ => Vec::new(),
+        })
         .collect()
 }
 
@@ -122,6 +129,7 @@ fn undo_mkdir_does_not_trash_existing_folder() {
         sources: Vec::new(),
         dest_dir: Some(destination),
         conflict: ConflictPolicy::Ask,
+        guards: Vec::new(),
     };
     let Ok(steps) = plan(&req) else { return };
     let result = execute_in_fixture(&req, &steps, None);

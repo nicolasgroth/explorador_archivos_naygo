@@ -73,6 +73,13 @@ pub enum OpKind {
     /// ruta que ya no existe se deja como está (`Skipped`): pudo recibir contenido del usuario.
     /// Nunca borra archivos ni recorre el árbol.
     RemoveEmptyDirs,
+    /// Interno de Deshacer: mandar a la Papelera lo que la operación creó, sólo si sigue siendo
+    /// lo que dejó (ver [`undo::TrashTarget`] y [`undo::resolve_guarded_trash`]). `sources` repite
+    /// las rutas de `targets` (para mostrar). La ejecuta el worker de Papelera de la UI, que
+    /// recomprueba cada huella justo antes de actuar; el motor de copia no la ejecuta.
+    TrashIfUnchanged {
+        targets: Vec<undo::TrashTarget>,
+    },
 }
 
 /// Qué hacer ante un nombre que ya existe en el destino.
@@ -93,6 +100,12 @@ pub struct OpRequest {
     /// Carpeta destino (Copy/Move). `None` para Delete/Rename/Create.
     pub dest_dir: Option<PathBuf>,
     pub conflict: ConflictPolicy,
+    /// Huellas esperadas por ORIGEN (Deshacer: lo que se devuelve debe seguir siendo el archivo
+    /// que dejó la operación). El motor recomprueba cada una justo antes de mover ese origen; si
+    /// no coincide, el paso falla con [`CHANGED_SINCE_OPERATION_FAILURE`] sin tocar nada. Vacío
+    /// en las operaciones normales.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guards: Vec<(PathBuf, DestFingerprint)>,
 }
 
 /// Prefijo estable de un fallo planificado de CARPETA (no se pudo enumerar). Le sigue, tras
@@ -134,6 +147,10 @@ pub const SOURCE_KEPT_INCOMPLETE_FAILURE: &str = "naygo:source-kept-incomplete";
 /// registro para retomar; por seguridad el origen se conserva. Campos: ruta y error del sistema.
 pub const SOURCE_KEPT_JOURNAL_FAILURE: &str = "naygo:source-kept-journal";
 
+/// Deshacer: lo que había que devolver o mandar a la Papelera ya no es lo que dejó la operación
+/// (se modificó, lo reemplazó otro archivo o ya no está). No se tocó. Campo: ruta.
+pub const CHANGED_SINCE_OPERATION_FAILURE: &str = "naygo:changed-since-operation";
+
 /// El hilo de trabajo de una operación terminó sin informar su resultado (p. ej. un panic). La
 /// UI lo muestra como fallo: el estado del destino es incierto. Sin campos.
 pub const WORKER_STOPPED_FAILURE: &str = "naygo:worker-stopped";
@@ -155,6 +172,7 @@ pub enum OpFailure<'a> {
     SourceKeptCancelled { path: &'a str },
     SourceKeptIncomplete { path: &'a str },
     SourceKeptJournal { path: &'a str, reason: &'a str },
+    ChangedSinceOperation { path: &'a str },
 }
 
 impl OpFailure<'_> {
@@ -201,6 +219,14 @@ pub fn publish_failed_failure(reason: &str) -> String {
 pub fn source_kept_cancelled_failure(path: &Path) -> String {
     coded_failure(
         SOURCE_KEPT_CANCELLED_FAILURE,
+        &[&path.display().to_string()],
+    )
+}
+
+/// Fallo estructurado de Deshacer: la ruta ya no es lo que dejó la operación y no se tocó.
+pub fn changed_since_operation_failure(path: &Path) -> String {
+    coded_failure(
+        CHANGED_SINCE_OPERATION_FAILURE,
         &[&path.display().to_string()],
     )
 }
@@ -305,6 +331,7 @@ pub fn parse_failure(detail: &str) -> Option<OpFailure<'_>> {
             let (path, reason) = rest.split_once(PLANNED_FAILURE_SEPARATOR)?;
             Some(OpFailure::SourceKeptJournal { path, reason })
         }
+        CHANGED_SINCE_OPERATION_FAILURE => Some(OpFailure::ChangedSinceOperation { path: rest }),
         _ => None,
     }
 }
@@ -350,6 +377,7 @@ pub fn is_retryable_failure(detail: &str) -> bool {
                 | OpFailure::SourceKeptIncomplete { .. }
                 | OpFailure::SourceKeptJournal { .. }
                 | OpFailure::UnreadableFolder { .. }
+                | OpFailure::ChangedSinceOperation { .. }
         )
     )
 }
@@ -380,6 +408,9 @@ pub fn plain_failure_text(detail: &str) -> std::borrow::Cow<'_, str> {
         )),
         Some(OpFailure::SourceKeptJournal { path, reason }) => Cow::Owned(format!(
             "árbol publicado en el destino; no se pudo guardar el registro para retomar y el origen se conserva: {path} ({reason})"
+        )),
+        Some(OpFailure::ChangedSinceOperation { path }) => Cow::Owned(format!(
+            "no se tocó porque cambió desde la operación: {path}"
         )),
         None => Cow::Borrowed(detail),
     }
@@ -426,6 +457,10 @@ pub struct OpPlan {
     /// Los planes de reintento y reanudación pueden contener sólo algunos descendientes.
     #[serde(default)]
     pub allow_directory_rename: bool,
+    /// Huellas esperadas por origen, copiadas de [`OpRequest::guards`] al planificar (viajan con
+    /// el plan también en el journal, para un retomar).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guards: Vec<(PathBuf, DestFingerprint)>,
 }
 
 /// Progreso emitido por el motor mientras trabaja.
@@ -745,6 +780,19 @@ pub struct OpItem {
     /// carpetas, en pasos no terminados y si no se pudo leer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dest_fingerprint: Option<DestFingerprint>,
+    /// El motor intentó leer la huella de este archivo publicado y no pudo (metadata ilegible).
+    /// Deshacer bloquea en vez de actuar sin poder verificar. `false` en lo que no es archivo, en
+    /// los ítems armados fuera del motor y en los resúmenes previos (que no tenían huella).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fingerprint_unreadable: bool,
+    /// «Renombrar el existente»: el archivo que ocupaba `dest` quedó apartado en esta ruta, con
+    /// esta huella. Deshacer lo devuelve a `dest` después de retirar lo nuevo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub displaced: Option<(PathBuf, DestFingerprint)>,
+    /// Motivo codificado de un `Skipped` que no es una decisión del usuario (p. ej.
+    /// [`CHANGED_SINCE_OPERATION_FAILURE`]: Deshacer no tocó algo que cambió). `None` en el resto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skip_reason: Option<String>,
 }
 
 impl OpItem {
@@ -758,6 +806,9 @@ impl OpItem {
             dest_state: DestState::Created,
             is_dir: false,
             dest_fingerprint: None,
+            fingerprint_unreadable: false,
+            displaced: None,
+            skip_reason: None,
         }
     }
 }
@@ -776,6 +827,11 @@ pub struct OpSummary {
     /// carpetas movidas con un único rename no figuran aquí: vuelven como unidad.
     #[serde(default)]
     pub stepwise_dirs: Vec<(PathBuf, PathBuf)>,
+    /// Carpetas que creó esta ejecución en el destino, como paso propio o como carpeta padre de
+    /// otro paso (en Move, o en una op cancelada a mitad, puede no haber un ítem por ellas).
+    /// Deshacer las quita al final si quedaron vacías.
+    #[serde(default)]
+    pub created_dirs: Vec<PathBuf>,
 }
 
 impl OpSummary {

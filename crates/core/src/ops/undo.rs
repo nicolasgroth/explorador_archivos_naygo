@@ -13,9 +13,12 @@
 //! enviados a Papelera se restauran por su ubicación y nombre originales mediante el namespace
 //! Shell de Windows.
 
-use super::{ConflictPolicy, DestFingerprint, DestState, OpKind, OpOutcome, OpRequest, OpSummary};
+use super::{
+    ConflictPolicy, DestFingerprint, DestState, OpItem, OpKind, OpOutcome, OpRequest, OpSummary,
+};
+use crate::path_identity::PathIdentityKey;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Una acción inversa concreta.
@@ -47,10 +50,28 @@ pub enum UndoAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected: Option<DestFingerprint>,
     },
+    /// Carpeta que la op creó entera (con todos sus archivos con huella): si al deshacer sigue
+    /// conteniendo exactamente lo que dejó la op ([`tree_is_exclusively_ours`]), va a la
+    /// Papelera como un solo elemento. Si no (el usuario agregó, editó o enlazó algo dentro),
+    /// cada archivo va por separado con su huella y las carpetas (`dirs`, con la raíz) se quitan
+    /// al final sólo si quedaron vacías: lo ajeno se queda.
+    TrashCreatedTree {
+        root: PathBuf,
+        files: Vec<(PathBuf, DestFingerprint)>,
+        dirs: Vec<PathBuf>,
+    },
     /// Archivo que la op escribió SOBRE otro que ya existía: el anterior ya no existe y no se
     /// puede devolver, y mandar a la Papelera el nuevo dejaría la ruta vacía. Se deja como está;
-    /// sólo informa (`validate` lo acepta y `to_requests` no pide nada).
+    /// sólo informa (`to_requests` no pide nada). Si la entrada no tiene nada más que hacer,
+    /// `validate` la bloquea con [`UndoBlock::NothingToUndo`].
     KeptReplaced { path: PathBuf },
+    /// Carpeta que ya existía y la op sólo reutilizó (p. ej. «Nueva carpeta» sobre una
+    /// existente). Sólo informa; sin nada más que hacer, bloquea con [`UndoBlock::AlreadyExisted`].
+    KeptExisting { path: PathBuf },
+    /// Archivo publicado cuya huella no se pudo leer al terminar la op: deshacer no puede
+    /// comprobar que lo que encuentre sea lo que dejó. `validate` siempre la rechaza
+    /// ([`UndoBlock::Unverifiable`]). Los historiales previos al lote B no la tienen.
+    Unverifiable { path: PathBuf },
     /// Carpeta que la op creó: se quita sólo si quedó vacía, después de deshacer su contenido y
     /// de la más profunda a la menos profunda. Con contenido (p. ej. algo que el usuario agregó
     /// después) se deja sin error.
@@ -78,9 +99,160 @@ pub struct UndoEntry {
     pub undone: bool,
 }
 
-/// ¿La acción hace algo al deshacer? `KeptReplaced` sólo informa.
+/// ¿La acción hace algo al deshacer? `KeptReplaced`/`KeptExisting` sólo informan y
+/// `Unverifiable` sólo bloquea.
 fn is_actionable(action: &UndoAction) -> bool {
-    !matches!(action, UndoAction::KeptReplaced { .. })
+    !matches!(
+        action,
+        UndoAction::KeptReplaced { .. }
+            | UndoAction::KeptExisting { .. }
+            | UndoAction::Unverifiable { .. }
+    )
+}
+
+/// Elemento que el deshacer manda a la Papelera ([`OpKind::TrashIfUnchanged`]), con lo que
+/// espera encontrar. El worker de Papelera lo recomprueba justo antes de enviar
+/// ([`resolve_guarded_trash`]).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TrashTarget {
+    /// Un archivo con su huella (`None`: historial previo, sólo se exige que exista).
+    File {
+        path: PathBuf,
+        expected: Option<DestFingerprint>,
+    },
+    /// Una carpeta creada entera por la op (ver [`UndoAction::TrashCreatedTree`]).
+    Tree {
+        root: PathBuf,
+        files: Vec<(PathBuf, DestFingerprint)>,
+        dirs: Vec<PathBuf>,
+    },
+}
+
+impl TrashTarget {
+    /// Ruta que se muestra (el archivo o la raíz de la carpeta).
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::File { path, .. } => path,
+            Self::Tree { root, .. } => root,
+        }
+    }
+}
+
+/// Lo que el worker de Papelera debe enviar de verdad, tras recomprobar cada huella.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GuardedTrash {
+    /// Rutas que siguen siendo lo que dejó la op (archivos, o la raíz de una carpeta intacta).
+    pub paths: Vec<PathBuf>,
+    /// Lo que cambió o ya no está: `Skipped` con [`super::CHANGED_SINCE_OPERATION_FAILURE`] en
+    /// `skip_reason`. No se toca.
+    pub skipped: Vec<OpItem>,
+}
+
+/// Recomprueba, justo antes de enviar a la Papelera, que cada elemento siga siendo lo que dejó
+/// la operación (cierra la ventana entre validar el deshacer y ejecutarlo). Hace E/S: se llama
+/// desde el worker, nunca desde el hilo de UI. Una carpeta intacta va como un solo elemento; si
+/// no lo está, van sólo sus archivos que coinciden (las carpetas las quita después la fase de
+/// `RemoveEmptyDirs`, si quedaron vacías).
+pub fn resolve_guarded_trash(targets: &[TrashTarget]) -> GuardedTrash {
+    let mut out = GuardedTrash::default();
+    let file = |out: &mut GuardedTrash, path: &Path, expected: Option<&DestFingerprint>| {
+        if check_identity(path, expected).is_ok() {
+            out.paths.push(path.to_path_buf());
+        } else {
+            out.skipped.push(OpItem {
+                skip_reason: Some(super::changed_since_operation_failure(path)),
+                ..OpItem::new(path.to_path_buf(), OpOutcome::Skipped, None)
+            });
+        }
+    };
+    for target in targets {
+        match target {
+            TrashTarget::File { path, expected } => file(&mut out, path, expected.as_ref()),
+            TrashTarget::Tree { root, files, dirs } => {
+                if tree_is_exclusively_ours(root, &tree_expectation(files, dirs)) {
+                    out.paths.push(root.clone());
+                } else {
+                    for (path, expected) in files {
+                        file(&mut out, path, Some(expected));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Mapa de lo que la op dejó dentro de una carpeta: cada archivo con su huella y cada
+/// subcarpeta sin huella (`None`).
+pub fn tree_expectation(
+    files: &[(PathBuf, DestFingerprint)],
+    dirs: &[PathBuf],
+) -> HashMap<PathIdentityKey, Option<DestFingerprint>> {
+    let mut expected: HashMap<_, _> = dirs
+        .iter()
+        .map(|dir| (crate::path_identity::key(dir), None))
+        .collect();
+    for (path, fingerprint) in files {
+        expected.insert(crate::path_identity::key(path), Some(*fingerprint));
+    }
+    expected
+}
+
+/// ¿Es un enlace o cualquier otro reparse point (junction, placeholder de nube, dedup…)?
+fn is_reparse_or_link(metadata: &std::fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// ¿`root` contiene sólo lo que dejó la operación? Recorre con `symlink_metadata` (nunca sigue
+/// enlaces) y responde `false` ante cualquier duda: un reparse point de cualquier tipo (también
+/// la raíz), una entrada que no esté en `expected`, un archivo con otra huella, una carpeta donde
+/// se esperaba un archivo (o al revés) o un error de lectura. Lo esperado que ya no está no
+/// impide (mandar a la Papelera menos no daña nada). Hace E/S: sólo desde un worker.
+pub fn tree_is_exclusively_ours(
+    root: &Path,
+    expected: &HashMap<PathIdentityKey, Option<DestFingerprint>>,
+) -> bool {
+    match std::fs::symlink_metadata(root) {
+        Ok(metadata) if metadata.is_dir() && !is_reparse_or_link(&metadata) => {}
+        _ => return false,
+    }
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return false;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return false;
+            };
+            let path = entry.path();
+            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                return false;
+            };
+            if is_reparse_or_link(&metadata) {
+                return false;
+            }
+            match expected.get(&crate::path_identity::key(&path)) {
+                Some(None) if metadata.is_dir() => pending.push(path),
+                Some(Some(fingerprint))
+                    if DestFingerprint::from_metadata(&metadata).as_ref() == Some(fingerprint) => {}
+                _ => return false,
+            }
+        }
+    }
+    true
 }
 
 /// `RemoveDirIfEmpty` de las carpetas dadas, de la más profunda a la menos profunda (a igual
@@ -99,9 +271,14 @@ fn remove_dirs_deepest_first(dirs: Vec<PathBuf>) -> Vec<UndoAction> {
         .collect()
 }
 
-/// Construye el inverso de una op terminada. `None` = esa op no es deshacible
-/// (Delete, nada terminó `Done`, o lo hecho no se puede deshacer: sólo carpetas que ya
-/// existían o archivos que sobrescribieron a otros).
+/// Construye el inverso de una op terminada. `None` = no hay nada que registrar: Delete (borrar
+/// no se deshace por historial; restaurar de la Papelera es otra cosa), las ops internas de
+/// deshacer, o nada terminó `Done`.
+///
+/// Una op que terminó pero no se puede deshacer (sólo sobrescribió archivos, «Nueva carpeta»
+/// sobre una existente, una huella que no se pudo leer) devuelve sus acciones informativas
+/// (`KeptReplaced`, `KeptExisting`, `Unverifiable`): queda en el historial y [`validate`] la
+/// bloquea con el motivo, en vez de dejar que Ctrl+Z deshaga una op anterior.
 pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction>> {
     // Ítems que efectivamente se concretaron, en orden de proceso (con destino REAL y
     // origen explícito).
@@ -116,12 +293,18 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
     let actions: Vec<UndoAction> = match &req.kind {
         OpKind::Rename { .. } => {
             let from = req.sources.first()?;
-            let to = &done.first()?.dest;
-            vec![UndoAction::MoveBack {
-                now: to.clone(),
-                back_to: from.clone(),
-                expected: done.first()?.dest_fingerprint,
-            }]
+            let item = done.first()?;
+            if item.fingerprint_unreadable {
+                vec![UndoAction::Unverifiable {
+                    path: item.dest.clone(),
+                }]
+            } else {
+                vec![UndoAction::MoveBack {
+                    now: item.dest.clone(),
+                    back_to: from.clone(),
+                    expected: item.dest_fingerprint,
+                }]
+            }
         }
         OpKind::Move => {
             // Provenance EXPLÍCITA: cada `OpItem` Done trae su destino REAL (`dest`) y su origen
@@ -166,6 +349,10 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
                             created_dirs.push(item.dest.clone());
                         }
                         UndoAction::RestoreDir { back_to }
+                    } else if item.fingerprint_unreadable {
+                        UndoAction::Unverifiable {
+                            path: item.dest.clone(),
+                        }
                     } else if ancestors.contains(&dest_key) {
                         UndoAction::Incomplete {
                             path: item.dest.clone(),
@@ -180,6 +367,9 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
                 })
                 .collect();
             acts.reverse();
+            // También las carpetas que la op creó como carpeta padre (p. ej. un Move cancelado a
+            // mitad, cuya carpeta no llegó a tener su propio paso).
+            created_dirs.extend(summary.created_dirs.iter().cloned());
             acts.extend(remove_dirs_deepest_first(created_dirs));
             acts
         }
@@ -200,10 +390,14 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
                 .filter_map(|item| {
                     let dest = &item.dest;
                     let back = expected.iter().find(|(d, _)| d == dest).map(|(_, s)| *s)?;
-                    Some(UndoAction::MoveBack {
-                        now: dest.clone(),
-                        back_to: back.clone(),
-                        expected: item.dest_fingerprint,
+                    Some(if item.fingerprint_unreadable {
+                        UndoAction::Unverifiable { path: dest.clone() }
+                    } else {
+                        UndoAction::MoveBack {
+                            now: dest.clone(),
+                            back_to: back.clone(),
+                            expected: item.dest_fingerprint,
+                        }
                     })
                 })
                 .collect();
@@ -211,39 +405,153 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
             acts
         }
         OpKind::Copy | OpKind::Duplicate | OpKind::CreateDir { .. } | OpKind::CreateFile { .. } => {
-            // Archivos creados → Papelera (con su huella); sobrescritos → se dejan (no hay cómo
-            // devolver el anterior). Carpetas creadas → se quitan al final sólo si quedaron
-            // vacías; las que ya existían (fusión, «Nueva carpeta» sobre una existente) no son de
-            // esta op y no se tocan, ni siquiera si quedan vacías.
-            let mut acts = Vec::new();
-            let mut created_dirs = Vec::new();
-            for item in done {
-                match (item.is_dir, item.dest_state) {
-                    (true, DestState::Created) => created_dirs.push(item.dest.clone()),
-                    (true, DestState::Reused | DestState::Replaced) => {}
-                    (false, DestState::Created) => acts.push(UndoAction::TrashCreated {
-                        path: item.dest.clone(),
-                        expected: item.dest_fingerprint,
-                    }),
-                    (false, DestState::Replaced) => acts.push(UndoAction::KeptReplaced {
-                        path: item.dest.clone(),
-                    }),
-                    (false, DestState::Reused) => {}
-                }
-            }
-            acts.extend(remove_dirs_deepest_first(created_dirs));
-            acts
+            let as_units = matches!(req.kind, OpKind::Copy | OpKind::Duplicate);
+            created_undo(&done, &summary.created_dirs, as_units)
         }
-        OpKind::Delete { .. } | OpKind::RemoveEmptyDirs => return None,
+        OpKind::Delete { .. } | OpKind::RemoveEmptyDirs | OpKind::TrashIfUnchanged { .. } => {
+            return None
+        }
         // El deshacer de comprimir/extraer lo arma el worker de zip (ui-slint), NO build_undo.
         OpKind::Compress { .. } | OpKind::Extract => return None,
     };
-    // Sin nada que hacer (sólo avisos de lo que se deja): no se ofrece un deshacer vacío.
-    if actions.iter().any(is_actionable) {
-        Some(actions)
+    // Sólo avisos (lo sobrescrito, lo que ya existía): igual se registra, bloqueado por
+    // `validate` con el motivo. Vacío: no hay nada que decir.
+    (!actions.is_empty()).then_some(actions)
+}
+
+/// Inverso de lo que dejó en disco una operación que no pasa por el motor (extraer un ZIP),
+/// descrito como ítems de copia: los `Done` con su `dest_state`, `is_dir` y huella. Produce lo
+/// mismo que deshacer una copia (carpeta intacta como unidad, archivos con huella, carpetas
+/// creadas sólo si quedan vacías, lo sobrescrito se deja).
+pub fn build_created_undo(items: &[OpItem]) -> Vec<UndoAction> {
+    let done: Vec<&OpItem> = items
+        .iter()
+        .filter(|item| item.outcome == OpOutcome::Done)
+        .collect();
+    created_undo(&done, &[], true)
+}
+
+/// Inverso de lo que crea archivos y carpetas (Copy/Duplicate/CreateDir/CreateFile):
+/// - archivo creado → Papelera con su huella; si además apartó al que ocupaba su nombre
+///   («Renombrar el existente»), ése vuelve a su nombre después;
+/// - archivo que sobrescribió a otro → se deja (`KeptReplaced`: el anterior no vuelve);
+/// - archivo sin huella legible → `Unverifiable` (bloquea: no se actúa sin poder verificar);
+/// - carpeta creada → se quita al final sólo si quedó vacía, igual que las que la op creó como
+///   carpeta padre (`created_dirs`, también las de una op cancelada a mitad);
+/// - carpeta que ya existía → no se toca (`KeptExisting` si no hay nada más que hacer).
+///
+/// Con `as_units` (copias), una carpeta creada entera cuyos archivos tienen todos huella va como
+/// unidad ([`UndoAction::TrashCreatedTree`]): un solo elemento en la Papelera si sigue intacta.
+fn created_undo(done: &[&OpItem], created_dirs: &[PathBuf], as_units: bool) -> Vec<UndoAction> {
+    let key = |p: &Path| crate::path_identity::key(p);
+    let (trees, in_tree) = if as_units {
+        created_trees(done)
     } else {
-        None
+        (Vec::new(), HashSet::new())
+    };
+    let under_tree = |path: &Path| path.ancestors().any(|a| in_tree.contains(&key(a)));
+    let mut acts = trees;
+    let mut displaced_back = Vec::new();
+    let mut dirs = Vec::new();
+    let mut first_reused = None;
+    for item in done.iter().filter(|item| !under_tree(&item.dest)) {
+        match (item.is_dir, item.dest_state) {
+            (true, DestState::Created) => dirs.push(item.dest.clone()),
+            (true, DestState::Reused) => {
+                first_reused.get_or_insert_with(|| item.dest.clone());
+            }
+            (true, DestState::Replaced) => {}
+            (false, _) if item.fingerprint_unreadable => acts.push(UndoAction::Unverifiable {
+                path: item.dest.clone(),
+            }),
+            (false, DestState::Created) => {
+                acts.push(UndoAction::TrashCreated {
+                    path: item.dest.clone(),
+                    expected: item.dest_fingerprint,
+                });
+                if let Some((apartado, fingerprint)) = &item.displaced {
+                    displaced_back.push(UndoAction::MoveBack {
+                        now: apartado.clone(),
+                        back_to: item.dest.clone(),
+                        expected: Some(*fingerprint),
+                    });
+                }
+            }
+            (false, DestState::Replaced) => acts.push(UndoAction::KeptReplaced {
+                path: item.dest.clone(),
+            }),
+            (false, DestState::Reused) => {}
+        }
     }
+    acts.extend(displaced_back);
+    dirs.extend(created_dirs.iter().filter(|dir| !under_tree(dir)).cloned());
+    acts.extend(remove_dirs_deepest_first(dirs));
+    if !acts.iter().any(is_actionable) {
+        if let Some(path) = first_reused {
+            acts.push(UndoAction::KeptExisting { path });
+        }
+    }
+    acts
+}
+
+/// Carpetas creadas enteras por la op que pueden deshacerse como unidad: las `Created` de más
+/// arriba cuyo contenido registrado es todo creado por la op, con huella legible y sin nada
+/// apartado, y que tienen al menos un archivo (una carpeta sin archivos se quita vacía). Devuelve
+/// las acciones y las raíces que cubren.
+fn created_trees(done: &[&OpItem]) -> (Vec<UndoAction>, HashSet<PathIdentityKey>) {
+    let key = |p: &Path| crate::path_identity::key(p);
+    let created_dirs: HashSet<_> = done
+        .iter()
+        .filter(|item| item.is_dir && item.dest_state == DestState::Created)
+        .map(|item| key(&item.dest))
+        .collect();
+    let mut acts = Vec::new();
+    let mut roots = HashSet::new();
+    for root in done
+        .iter()
+        .filter(|item| item.is_dir && item.dest_state == DestState::Created)
+        .filter(|item| {
+            !item
+                .dest
+                .ancestors()
+                .skip(1)
+                .any(|a| created_dirs.contains(&key(a)))
+        })
+    {
+        let inside: Vec<&&OpItem> = done
+            .iter()
+            .filter(|item| item.dest != root.dest && item.dest.starts_with(&root.dest))
+            .collect();
+        let all_ours = inside.iter().all(|item| {
+            item.dest_state == DestState::Created
+                && (item.is_dir
+                    || (item.dest_fingerprint.is_some()
+                        && !item.fingerprint_unreadable
+                        && item.displaced.is_none()))
+        });
+        let files: Vec<(PathBuf, DestFingerprint)> = inside
+            .iter()
+            .filter(|item| !item.is_dir)
+            .filter_map(|item| Some((item.dest.clone(), item.dest_fingerprint?)))
+            .collect();
+        if !all_ours || files.is_empty() {
+            continue;
+        }
+        let mut dirs = vec![root.dest.clone()];
+        dirs.extend(
+            inside
+                .iter()
+                .filter(|item| item.is_dir)
+                .map(|item| item.dest.clone()),
+        );
+        roots.insert(key(&root.dest));
+        acts.push(UndoAction::TrashCreatedTree {
+            root: root.dest.clone(),
+            files,
+            dirs,
+        });
+    }
+    (acts, roots)
 }
 
 /// Motivo por el que un deshacer no se puede aplicar (la PRIMERA traba que encontró
@@ -268,6 +576,13 @@ pub enum UndoBlock {
     /// bytes no UTF-8 en Unix). Los pedidos del motor llevan los nombres nuevos como texto:
     /// recrearlo daría OTRO nombre (con U+FFFD) y un deshacer que dice haber funcionado.
     UnrepresentableName { path: PathBuf },
+    /// La op sólo sobrescribió archivos (`overwritten`, el primero en `path`): los anteriores ya
+    /// no existen y no hay cómo devolverlos.
+    NothingToUndo { path: PathBuf, overwritten: usize },
+    /// La op sólo reutilizó una carpeta que ya existía: no hay nada que deshacer.
+    AlreadyExisted { path: PathBuf },
+    /// No se pudo leer la huella de algo publicado: no se puede verificar qué hay ahora.
+    Unverifiable { path: PathBuf },
 }
 
 impl UndoBlock {
@@ -281,6 +596,9 @@ impl UndoBlock {
             Self::CheckFailed { .. } => "undo.block.check_failed",
             Self::MissingParent { .. } => "undo.block.missing_parent",
             Self::UnrepresentableName { .. } => "undo.block.unrepresentable_name",
+            Self::NothingToUndo { .. } => "undo.block.nothing_to_undo",
+            Self::AlreadyExisted { .. } => "undo.block.already_existed",
+            Self::Unverifiable { .. } => "undo.block.unverifiable",
         }
     }
 
@@ -293,7 +611,18 @@ impl UndoBlock {
             | Self::Changed { path }
             | Self::CheckFailed { path, .. }
             | Self::MissingParent { path }
-            | Self::UnrepresentableName { path } => path,
+            | Self::UnrepresentableName { path }
+            | Self::NothingToUndo { path, .. }
+            | Self::AlreadyExisted { path }
+            | Self::Unverifiable { path } => path,
+        }
+    }
+
+    /// Cantidad del texto (el `{count}`), sólo en `NothingToUndo`.
+    pub fn count(&self) -> Option<usize> {
+        match self {
+            Self::NothingToUndo { overwritten, .. } => Some(*overwritten),
+            _ => None,
         }
     }
 
@@ -326,6 +655,14 @@ impl std::fmt::Display for UndoBlock {
             }
             Self::UnrepresentableName { .. } => {
                 write!(f, "el nombre no se puede recrear sin cambiarlo: {path}")
+            }
+            Self::NothingToUndo { overwritten, .. } => write!(
+                f,
+                "sobrescribió {overwritten} archivo(s) y no hay cómo devolverlos: {path}"
+            ),
+            Self::AlreadyExisted { .. } => write!(f, "la carpeta ya existía: {path}"),
+            Self::Unverifiable { .. } => {
+                write!(f, "no se pudo verificar lo que dejó la operación: {path}")
             }
         }
     }
@@ -394,8 +731,11 @@ fn recreated_dirs(actions: &[UndoAction]) -> HashSet<crate::path_identity::PathI
 /// enlace). Lo que se devuelve o se manda a Papelera con huella debe seguir siendo el mismo
 /// archivo (`Changed` si no). Si no se puede consultar la ruta, se bloquea (fail-closed).
 ///
-/// `KeptReplaced` y `RemoveDirIfEmpty` no bloquean: el primero sólo informa y el segundo se
-/// comprueba al ejecutarse (una carpeta con contenido o ausente se deja sin error).
+/// `KeptReplaced`/`KeptExisting` sólo informan (pero una entrada que no tiene nada más se
+/// bloquea con `NothingToUndo`/`AlreadyExisted`) y `RemoveDirIfEmpty` se comprueba al
+/// ejecutarse (una carpeta con contenido o ausente se deja sin error). `Unverifiable` siempre
+/// bloquea. Lo que va a la Papelera libera su ruta para un `MoveBack` posterior (devolver un
+/// nombre desplazado).
 pub fn validate(actions: &[UndoAction]) -> Result<(), UndoBlock> {
     // Sin inverso seguro: el motivo va primero, antes que cualquier traba de rutas.
     if let Some(UndoAction::Incomplete { path }) = actions
@@ -403,6 +743,32 @@ pub fn validate(actions: &[UndoAction]) -> Result<(), UndoBlock> {
         .find(|action| matches!(action, UndoAction::Incomplete { .. }))
     {
         return Err(UndoBlock::Incomplete { path: path.clone() });
+    }
+    // Fail-closed: algo publicado sin huella legible no se toca a ciegas.
+    if let Some(UndoAction::Unverifiable { path }) = actions
+        .iter()
+        .find(|action| matches!(action, UndoAction::Unverifiable { .. }))
+    {
+        return Err(UndoBlock::Unverifiable { path: path.clone() });
+    }
+    // Sólo avisos: la op terminó, pero no dejó nada que se pueda deshacer.
+    if !actions.is_empty() && !actions.iter().any(is_actionable) {
+        let overwritten: Vec<&PathBuf> = actions
+            .iter()
+            .filter_map(|action| match action {
+                UndoAction::KeptReplaced { path } => Some(path),
+                _ => None,
+            })
+            .collect();
+        if let Some(first) = overwritten.first() {
+            return Err(UndoBlock::NothingToUndo {
+                path: (*first).clone(),
+                overwritten: overwritten.len(),
+            });
+        }
+        if let Some(UndoAction::KeptExisting { path }) = actions.first() {
+            return Err(UndoBlock::AlreadyExisted { path: path.clone() });
+        }
     }
     // Un nombre que el motor no puede recibir sin perderlo: se bloquea en vez de recrear otro.
     if let Some(path) = unrepresentable_name(actions) {
@@ -459,10 +825,34 @@ pub fn validate(actions: &[UndoAction]) -> Result<(), UndoBlock> {
             }
             UndoAction::TrashCreated { path, expected } => {
                 check_identity(path, expected.as_ref())?;
+                // Sale de su ruta antes de que vuelva un nombre desplazado (fase 2).
+                freed.insert(key(path));
             }
-            // Ya se rechazó antes de recorrer la secuencia.
-            UndoAction::Incomplete { .. } => {}
-            UndoAction::KeptReplaced { .. } | UndoAction::RemoveDirIfEmpty { .. } => {}
+            UndoAction::TrashCreatedTree { root, .. } => {
+                // Su contenido se recomprueba archivo por archivo al ejecutar; aquí basta con que
+                // la carpeta siga siendo una carpeta real.
+                match std::fs::symlink_metadata(root) {
+                    Ok(meta) if meta.is_dir() && !super::plan::is_link_like(&meta) => {}
+                    Ok(_) => {
+                        return Err(UndoBlock::Changed { path: root.clone() });
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        return Err(UndoBlock::Gone { path: root.clone() });
+                    }
+                    Err(error) => {
+                        return Err(UndoBlock::CheckFailed {
+                            path: root.clone(),
+                            detail: error.to_string(),
+                        });
+                    }
+                }
+                freed.insert(key(root));
+            }
+            // Ya se rechazaron antes de recorrer la secuencia.
+            UndoAction::Incomplete { .. } | UndoAction::Unverifiable { .. } => {}
+            UndoAction::KeptReplaced { .. }
+            | UndoAction::KeptExisting { .. }
+            | UndoAction::RemoveDirIfEmpty { .. } => {}
             UndoAction::RestoreTrash { original, .. } => {
                 if original.exists() {
                     return Err(UndoBlock::Occupied {
@@ -566,136 +956,206 @@ fn restore_dir_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
                 sources: Vec::new(),
                 dest_dir: Some(base),
                 conflict: ConflictPolicy::Skip,
+                guards: Vec::new(),
             })
         })
         .collect()
 }
 
-/// Re-emite el inverso como `OpRequest`s normales para el motor de ops (nada si
-/// [`validate`] lo bloquearía por un nombre que no es Unicode válido):
-/// - `MoveBack` con el MISMO nombre → Move agrupado por carpeta de destino.
-/// - `MoveBack` con nombre distinto en la misma carpeta (deshacer renames) → UN `BatchRename`
-///   con todos los pares EN ORDEN (build_undo ya los emitió en orden seguro; con uno solo,
-///   un Rename simple).
-/// - `MoveBack` con nombre distinto en OTRA carpeta → un `Rename` con `dest_dir` por ítem: un
-///   rename sin reemplazo directo a `back_to` (entre volúmenes falla sin tocar nada).
-/// - `TrashCreated` → un único Delete a papelera.
-/// - `RemoveDirIfEmpty` → un único `RemoveEmptyDirs`, el ÚLTIMO pedido (de la carpeta más
-///   profunda a la menos profunda): debe correr cuando ya terminaron los demás, o encontrará las
-///   carpetas con contenido y las dejará.
-/// - `KeptReplaced` → nada (sólo informa).
+/// Pedidos de un deshacer, en fases ordenadas (ver [`to_requests`]).
+pub type UndoPhases = Vec<Vec<OpRequest>>;
+
+/// Re-emite el inverso como `OpRequest`s para el motor de ops, en FASES ORDENADAS. Contrato:
+/// dentro de una fase los pedidos son independientes y pueden correr en paralelo; una fase
+/// empieza sólo cuando terminaron (bien, mal o cancelados) todos los pedidos de la anterior. Las
+/// fases vacías no se incluyen. Nada si [`validate`] lo bloquearía por un nombre que no es
+/// Unicode válido.
 ///
-/// - `RestoreDir` → `CreateDir` sólo para las carpetas que ninguna otra acción recrea (ver
-///   [`restore_dir_requests`]). La carpeta del destino queda en su lugar, así nunca se arrastra
-///   contenido ajeno a la operación.
+/// 1. Retirar lo creado y devolver lo movido:
+///    - `TrashCreated`/`TrashCreatedTree` → un único [`OpKind::TrashIfUnchanged`] con la huella
+///      de cada elemento (el worker de Papelera la recomprueba justo antes de enviar);
+///    - `MoveBack` con el MISMO nombre → Move agrupado por carpeta de destino;
+///    - `MoveBack` con nombre distinto en la misma carpeta (deshacer renames) → UN `BatchRename`
+///      con todos los pares EN ORDEN (con uno solo, un Rename simple);
+///    - `MoveBack` con nombre distinto en OTRA carpeta → un `Rename` con `dest_dir` por ítem;
+///    - `RestoreDir` → `CreateDir` sólo para las carpetas que ninguna otra acción recrea (ver
+///      [`restore_dir_requests`]).
 ///
-/// Conflictos: `Skip` (deshacer jamás pisa nada; `validate` ya chequeó).
-pub fn to_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
+///    Cada `MoveBack` con huella viaja en [`OpRequest::guards`]: el motor la recomprueba antes
+///    de mover y, si no coincide, ese ítem queda `Skipped` con el motivo «cambió».
+/// 2. Devolver los nombres desplazados: los `MoveBack` cuyo destino libera la fase 1 (el archivo
+///    que «Renombrar el existente» apartó vuelve a su nombre cuando ya no está el nuevo).
+/// 3. Quitar carpetas vacías: un único `RemoveEmptyDirs` con las `RemoveDirIfEmpty` y las carpetas
+///    de cada `TrashCreatedTree`, de la más profunda a la menos profunda. Debe correr al final o
+///    encontrará las carpetas con contenido y las dejará.
+///
+/// `KeptReplaced`/`KeptExisting`/`Unverifiable`/`Incomplete` no piden nada. Conflictos: `Skip`
+/// (deshacer jamás pisa nada; `validate` ya chequeó).
+pub fn to_requests(actions: &[UndoAction]) -> UndoPhases {
     // Todo o nada: si un nombre no se puede pedir sin cambiarlo, no se pide ninguna parte (un
     // deshacer a medias es peor que uno bloqueado). `validate` ya lo rechaza con el motivo.
     if unrepresentable_name(actions).is_some() {
         return Vec::new();
     }
-    let mut moves: std::collections::BTreeMap<PathBuf, Vec<PathBuf>> =
-        std::collections::BTreeMap::new();
-    let mut rename_pairs: Vec<(PathBuf, String)> = Vec::new();
-    let mut cross_renames: Vec<OpRequest> = Vec::new();
-    let mut trash: Vec<PathBuf> = Vec::new();
+    let key = |p: &Path| crate::path_identity::key(p);
+    let mut trash: Vec<TrashTarget> = Vec::new();
     let mut empty_dirs: Vec<PathBuf> = Vec::new();
     for a in actions {
         match a {
-            UndoAction::RestoreDir { .. }
-            | UndoAction::Incomplete { .. }
-            | UndoAction::KeptReplaced { .. } => {}
-            UndoAction::RemoveDirIfEmpty { path } => empty_dirs.push(path.clone()),
-            UndoAction::MoveBack { now, back_to, .. } => {
-                let new_name = renamed_back_name(now, back_to);
-                if new_name.is_none() {
-                    if let Some(parent) = back_to.parent() {
-                        moves
-                            .entry(parent.to_path_buf())
-                            .or_default()
-                            .push(now.clone());
-                    }
-                } else if let (Some(name), Some(parent)) = (
-                    // Un nombre que no es Unicode válido no se pide (renombraría a otro nombre;
-                    // `validate` ya bloquea ese deshacer).
-                    new_name.as_deref().and_then(std::ffi::OsStr::to_str),
-                    back_to.parent(),
-                ) {
-                    let name = name.to_string();
-                    if now.parent().map(crate::path_identity::key)
-                        == Some(crate::path_identity::key(parent))
-                    {
-                        // Deshacer un Rename: misma carpeta, nombre original.
-                        rename_pairs.push((now.clone(), name));
-                    } else {
-                        // Cambia de carpeta Y de nombre (deshacer un Move cuyo conflicto se
-                        // resolvió renombrando): un Rename hacia la carpeta original, que llega
-                        // exactamente a `back_to` (lo que `validate` comprobó).
-                        cross_renames.push(OpRequest {
-                            kind: OpKind::Rename { new_name: name },
-                            sources: vec![now.clone()],
-                            dest_dir: Some(parent.to_path_buf()),
-                            conflict: ConflictPolicy::Skip,
-                        });
-                    }
-                }
+            UndoAction::TrashCreated { path, expected } => trash.push(TrashTarget::File {
+                path: path.clone(),
+                expected: *expected,
+            }),
+            UndoAction::TrashCreatedTree { root, files, dirs } => {
+                trash.push(TrashTarget::Tree {
+                    root: root.clone(),
+                    files: files.clone(),
+                    dirs: dirs.clone(),
+                });
+                empty_dirs.extend(dirs.iter().cloned());
             }
-            UndoAction::TrashCreated { path, .. } => trash.push(path.clone()),
-            // La restauración la ejecuta el Shell: no se puede reexpresar como
-            // `OpRequest` sin perder la identidad del ítem dentro de Papelera.
-            UndoAction::RestoreTrash { .. } => {}
+            UndoAction::RemoveDirIfEmpty { path } => empty_dirs.push(path.clone()),
+            _ => {}
         }
     }
-    let mut reqs: Vec<OpRequest> = restore_dir_requests(actions);
-    for (dest, sources) in moves {
+    // Lo que libera la fase 1 al mandar a la Papelera: un `MoveBack` hacia ahí es de la fase 2.
+    let trashed: HashSet<_> = trash.iter().map(|target| key(target.path())).collect();
+    let (displaced, first): (Vec<&UndoAction>, Vec<&UndoAction>) = actions
+        .iter()
+        .filter(|a| matches!(a, UndoAction::MoveBack { .. }))
+        .partition(|a| match a {
+            UndoAction::MoveBack { back_to, .. } => trashed.contains(&key(back_to)),
+            _ => false,
+        });
+
+    let mut phase1: Vec<OpRequest> = restore_dir_requests(actions);
+    phase1.extend(move_back_requests(&first));
+    if !trash.is_empty() {
+        phase1.push(OpRequest {
+            kind: OpKind::TrashIfUnchanged {
+                targets: trash.clone(),
+            },
+            sources: trash.iter().map(|t| t.path().to_path_buf()).collect(),
+            dest_dir: None,
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        });
+    }
+    let phase2 = move_back_requests(&displaced);
+    let mut phase3 = Vec::new();
+    if !empty_dirs.is_empty() {
+        let mut seen = HashSet::new();
+        empty_dirs.retain(|dir| seen.insert(key(dir)));
+        empty_dirs.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+        phase3.push(OpRequest {
+            kind: OpKind::RemoveEmptyDirs,
+            sources: empty_dirs,
+            dest_dir: None,
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        });
+    }
+    [phase1, phase2, phase3]
+        .into_iter()
+        .filter(|phase| !phase.is_empty())
+        .collect()
+}
+
+/// Huella esperada de cada `MoveBack` que la tiene, para [`OpRequest::guards`].
+fn guards_of(
+    moves: &[(&PathBuf, &PathBuf, &Option<DestFingerprint>)],
+) -> Vec<(PathBuf, DestFingerprint)> {
+    moves
+        .iter()
+        .filter_map(|(now, _, expected)| Some(((*now).clone(), (*expected).as_ref().copied()?)))
+        .collect()
+}
+
+/// Pedidos que devuelven los `MoveBack` dados (ver [`to_requests`], fase 1).
+fn move_back_requests(actions: &[&UndoAction]) -> Vec<OpRequest> {
+    type Move<'a> = (&'a PathBuf, &'a PathBuf, &'a Option<DestFingerprint>);
+    let mut moves: std::collections::BTreeMap<PathBuf, Vec<Move>> =
+        std::collections::BTreeMap::new();
+    let mut rename_pairs: Vec<(Move, String)> = Vec::new();
+    let mut reqs: Vec<OpRequest> = Vec::new();
+    let mut cross_renames: Vec<OpRequest> = Vec::new();
+    for action in actions {
+        let UndoAction::MoveBack {
+            now,
+            back_to,
+            expected,
+        } = action
+        else {
+            continue;
+        };
+        let new_name = renamed_back_name(now, back_to);
+        if new_name.is_none() {
+            if let Some(parent) = back_to.parent() {
+                moves
+                    .entry(parent.to_path_buf())
+                    .or_default()
+                    .push((now, back_to, expected));
+            }
+        } else if let (Some(name), Some(parent)) = (
+            // Un nombre que no es Unicode válido no se pide (renombraría a otro nombre;
+            // `validate` ya bloquea ese deshacer).
+            new_name.as_deref().and_then(std::ffi::OsStr::to_str),
+            back_to.parent(),
+        ) {
+            let name = name.to_string();
+            if now.parent().map(crate::path_identity::key)
+                == Some(crate::path_identity::key(parent))
+            {
+                // Deshacer un Rename: misma carpeta, nombre original.
+                rename_pairs.push(((now, back_to, expected), name));
+            } else {
+                // Cambia de carpeta Y de nombre (deshacer un Move cuyo conflicto se resolvió
+                // renombrando): un Rename hacia la carpeta original, que llega exactamente a
+                // `back_to` (lo que `validate` comprobó).
+                cross_renames.push(OpRequest {
+                    kind: OpKind::Rename { new_name: name },
+                    sources: vec![now.clone()],
+                    dest_dir: Some(parent.to_path_buf()),
+                    conflict: ConflictPolicy::Skip,
+                    guards: guards_of(&[(now, back_to, expected)]),
+                });
+            }
+        }
+    }
+    for (dest, items) in moves {
         reqs.push(OpRequest {
             kind: OpKind::Move,
-            sources,
+            sources: items.iter().map(|(now, _, _)| (*now).clone()).collect(),
             dest_dir: Some(dest),
             conflict: ConflictPolicy::Skip,
+            guards: guards_of(&items),
         });
     }
     reqs.extend(cross_renames);
     match rename_pairs.len() {
         0 => {}
         1 => {
-            let (now, name) = rename_pairs.remove(0);
+            let (item, name) = rename_pairs.remove(0);
             reqs.push(OpRequest {
                 kind: OpKind::Rename { new_name: name },
-                sources: vec![now],
+                sources: vec![item.0.clone()],
                 dest_dir: None,
                 conflict: ConflictPolicy::Skip,
+                guards: guards_of(&[item]),
             });
         }
         _ => {
-            let (sources, new_names) = rename_pairs.into_iter().unzip();
+            let items: Vec<Move> = rename_pairs.iter().map(|(item, _)| *item).collect();
             reqs.push(OpRequest {
-                kind: OpKind::BatchRename { new_names },
-                sources,
+                kind: OpKind::BatchRename {
+                    new_names: rename_pairs.iter().map(|(_, name)| name.clone()).collect(),
+                },
+                sources: items.iter().map(|(now, _, _)| (*now).clone()).collect(),
                 dest_dir: None,
                 conflict: ConflictPolicy::Skip,
+                guards: guards_of(&items),
             });
         }
-    }
-    if !trash.is_empty() {
-        reqs.push(OpRequest {
-            kind: OpKind::Delete { to_trash: true },
-            sources: trash,
-            dest_dir: None,
-            conflict: ConflictPolicy::Skip,
-        });
-    }
-    if !empty_dirs.is_empty() {
-        // `build_undo` ya las ordenó; se reordena igual por si la lista viene de otro lado.
-        empty_dirs.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
-        reqs.push(OpRequest {
-            kind: OpKind::RemoveEmptyDirs,
-            sources: empty_dirs,
-            dest_dir: None,
-            conflict: ConflictPolicy::Skip,
-        });
     }
     reqs
 }
@@ -703,6 +1163,11 @@ pub fn to_requests(actions: &[UndoAction]) -> Vec<OpRequest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pedidos de todas las fases, en orden.
+    fn flat(actions: &[UndoAction]) -> Vec<OpRequest> {
+        to_requests(actions).concat()
+    }
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
@@ -742,6 +1207,7 @@ mod tests {
             sources: vec![p("D:/x/a.txt")],
             dest_dir: None,
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let s = summary(vec![("D:/x/b.txt", OpOutcome::Done)]);
         let acts = build_undo(&req, &s).expect("deshacible");
@@ -762,6 +1228,7 @@ mod tests {
             sources: vec![p("D:/a/uno.txt"), p("D:/a/dos.txt"), p("D:/a/tres.txt")],
             dest_dir: Some(p("D:/b")),
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         };
         // dos.txt quedó Skipped (conflicto); uno y tres se movieron. El motor registró el
         // ORIGEN de cada paso, así que deshacer no depende del orden de `sources`.
@@ -802,6 +1269,7 @@ mod tests {
             sources: vec![p("D:/origen/dir")],
             dest_dir: Some(p("D:/destino")),
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         };
         // Pasos tal como los emite el motor para una carpeta: el dir y luego sus archivos, cada uno
         // con su `src` real; la carpeta, anotada como recorrida por pasos.
@@ -867,6 +1335,7 @@ mod tests {
             sources: vec![p("D:/x/data.txt"), p("D:/y/data.txt")],
             dest_dir: Some(p("D:/dst")),
             conflict: ConflictPolicy::Rename,
+            guards: Vec::new(),
         };
         let s = summary_move(vec![
             ("D:/dst/data.txt", OpOutcome::Done, "D:/x/data.txt"),
@@ -899,6 +1368,7 @@ mod tests {
             sources: vec![p("D:/a/f.txt")],
             dest_dir: Some(p("D:/b")),
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         };
         let s = summary(vec![("D:/b/f.txt", OpOutcome::Done)]);
         assert_eq!(
@@ -914,6 +1384,7 @@ mod tests {
             sources: vec![p("D:/a/f.txt")],
             dest_dir: None,
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         };
         assert!(build_undo(&del, &summary(vec![("D:/a/f.txt", OpOutcome::Done)])).is_none());
     }
@@ -925,6 +1396,7 @@ mod tests {
             sources: vec![p("D:/a/f.txt")],
             dest_dir: Some(p("D:/b")),
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         };
         let s = summary(vec![("D:/b/f.txt", OpOutcome::Skipped)]);
         assert!(build_undo(&req, &s).is_none());
@@ -986,7 +1458,7 @@ mod tests {
         assert_eq!(validate(&acts), Ok(()));
 
         // Sólo vuelven los archivos; las carpetas contenedoras no se mueven como unidad.
-        let reqs = to_requests(&acts);
+        let reqs = flat(&acts);
         let mut moved: Vec<(PathBuf, Vec<PathBuf>)> = reqs
             .iter()
             .map(|r| {
@@ -1052,6 +1524,7 @@ mod tests {
             sources: vec![p("D:/a/fotos"), p("D:/a/sub/fotos")],
             dest_dir: Some(p("D:/y")),
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         };
         let mut s = summary_move(vec![
             ("D:/y/fotos", OpOutcome::Done, "D:/a/fotos"),
@@ -1073,7 +1546,7 @@ mod tests {
             })
         );
         // Ningún pedido la mueve (sólo podría quitarla si quedara vacía).
-        assert!(to_requests(&acts)
+        assert!(flat(&acts)
             .iter()
             .filter(|r| r.kind != OpKind::RemoveEmptyDirs)
             .all(|r| !r.sources.contains(&p("D:/y/fotos"))));
@@ -1091,7 +1564,7 @@ mod tests {
                 back_to: p("D:/origen/a"),
             },
         ];
-        let reqs = to_requests(&acts);
+        let reqs = flat(&acts);
         assert_eq!(reqs.len(), 1);
         assert_eq!(reqs[0].kind, OpKind::CreateDir { name: "a/b".into() });
         assert_eq!(reqs[0].dest_dir, Some(p("D:/origen")));
@@ -1104,7 +1577,7 @@ mod tests {
             back_to: p("D:/fotos/a.txt"),
             expected: None,
         }];
-        let reqs = to_requests(&acts);
+        let reqs = flat(&acts);
         assert_eq!(reqs.len(), 1);
         assert_eq!(
             reqs[0].kind,
@@ -1126,7 +1599,7 @@ mod tests {
             trashed_path: None,
         };
         assert!(validate(std::slice::from_ref(&action)).is_ok());
-        assert!(to_requests(std::slice::from_ref(&action)).is_empty());
+        assert!(flat(std::slice::from_ref(&action)).is_empty());
         std::fs::write(&original, b"ocupado").unwrap();
         assert!(validate(&[action]).is_err());
     }
@@ -1166,6 +1639,7 @@ mod tests {
             sources: vec![p("D:/x/foto1.jpg"), p("D:/x/foto2.jpg")],
             dest_dir: None,
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         };
         let s = summary(vec![
             ("D:/x/foto3.jpg", OpOutcome::Done),
@@ -1213,7 +1687,7 @@ mod tests {
         assert!(validate(&acts).is_ok());
 
         // Y los pares se re-emiten como UN BatchRename en el mismo orden.
-        let reqs = to_requests(&acts);
+        let reqs = flat(&acts);
         assert_eq!(reqs.len(), 1);
         match &reqs[0].kind {
             OpKind::BatchRename { new_names } => {
@@ -1249,7 +1723,9 @@ mod tests {
                 expected: None,
             },
         ];
-        let reqs = to_requests(&acts);
+        // Todo es de la primera fase: nada depende de otra cosa.
+        assert_eq!(to_requests(&acts).len(), 1);
+        let reqs = flat(&acts);
         assert_eq!(reqs.len(), 3);
         // Move agrupado a D:/a con ambos sources.
         assert!(matches!(reqs[0].kind, OpKind::Move));
@@ -1257,8 +1733,16 @@ mod tests {
         assert_eq!(reqs[0].dest_dir, Some(p("D:/a")));
         // Rename individual.
         assert!(matches!(reqs[1].kind, OpKind::Rename { .. }));
-        // Papelera al final.
-        assert!(matches!(reqs[2].kind, OpKind::Delete { to_trash: true }));
+        // Papelera al final, con la recomprobación al ejecutar (nunca un `Delete` normal).
+        assert_eq!(
+            reqs[2].kind,
+            OpKind::TrashIfUnchanged {
+                targets: vec![TrashTarget::File {
+                    path: p("D:/c/copia.txt"),
+                    expected: None
+                }]
+            }
+        );
         assert_eq!(reqs[2].sources, vec![p("D:/c/copia.txt")]);
     }
 
@@ -1288,7 +1772,7 @@ mod tests {
             Err(UndoBlock::UnrepresentableName { path: bad })
         );
         assert!(
-            to_requests(&acts).is_empty(),
+            flat(&acts).is_empty(),
             "no se pide un CreateDir con un nombre cambiado"
         );
     }
@@ -1311,7 +1795,7 @@ mod tests {
                 path: bad.join("sub")
             })
         );
-        assert!(to_requests(&acts).is_empty());
+        assert!(flat(&acts).is_empty());
     }
 
     #[test]
@@ -1333,7 +1817,7 @@ mod tests {
             },
         ];
         assert_eq!(validate(&acts), Ok(()));
-        let reqs = to_requests(&acts);
+        let reqs = flat(&acts);
         assert_eq!(reqs.len(), 1);
         assert_eq!(reqs[0].kind, OpKind::Move);
         assert_eq!(reqs[0].dest_dir.as_deref(), Some(bad.as_path()));
@@ -1351,7 +1835,7 @@ mod tests {
             validate(&acts),
             Err(UndoBlock::UnrepresentableName { path: back_to })
         );
-        assert!(to_requests(&acts).is_empty());
+        assert!(flat(&acts).is_empty());
     }
 
     #[test]
@@ -1369,7 +1853,7 @@ mod tests {
                 expected: None,
             },
         ];
-        assert!(to_requests(&acts).is_empty());
+        assert!(flat(&acts).is_empty());
     }
 
     #[test]
@@ -1385,6 +1869,12 @@ mod tests {
             },
             UndoBlock::MissingParent { path: p("D:/a") },
             UndoBlock::UnrepresentableName { path: p("D:/a") },
+            UndoBlock::NothingToUndo {
+                path: p("D:/a"),
+                overwritten: 2,
+            },
+            UndoBlock::AlreadyExisted { path: p("D:/a") },
+            UndoBlock::Unverifiable { path: p("D:/a") },
         ];
         let catalogs = [
             ("es", include_str!("../i18n/es.json")),
@@ -1408,6 +1898,11 @@ mod tests {
                 assert_eq!(
                     text.contains("{error}"),
                     block.detail().is_some(),
+                    "{lang}: {text}"
+                );
+                assert_eq!(
+                    text.contains("{count}"),
+                    block.count().is_some(),
                     "{lang}: {text}"
                 );
             }
@@ -1452,17 +1947,22 @@ mod tests {
             sources,
             dest_dir: Some(dest.to_path_buf()),
             conflict,
+            guards: Vec::new(),
         }
     }
 
     /// Lo que deshacer mandaría a la Papelera (sin ejecutarlo nunca) y las carpetas que pediría
     /// quitar si están vacías, en el orden de los pedidos.
+    /// La Papelera usa `trash_targets` con la recomprobación del worker (sólo lee el disco).
     fn trash_and_empty_dirs(actions: &[UndoAction]) -> (Vec<PathBuf>, Vec<PathBuf>) {
-        let reqs = to_requests(actions);
+        let reqs = flat(actions);
         let trash = reqs
             .iter()
-            .filter(|r| matches!(r.kind, OpKind::Delete { to_trash: true }))
-            .flat_map(|r| r.sources.clone())
+            .filter_map(|r| match &r.kind {
+                OpKind::TrashIfUnchanged { targets } => Some(resolve_guarded_trash(targets).paths),
+                _ => None,
+            })
+            .flatten()
             .collect();
         let dirs = reqs
             .iter()
@@ -1472,18 +1972,26 @@ mod tests {
         (trash, dirs)
     }
 
-    /// Simula la Papelera borrando los archivos pedidos dentro del TempDir y corre por el motor
-    /// los pedidos de quitar carpetas vacías (en orden, como el último paso del deshacer).
+    /// Ejecuta el deshacer fase por fase dentro del TempDir. La Papelera se simula borrando lo
+    /// que el worker mandaría (tras su recomprobación); el resto corre por el motor.
     fn apply_undo_in_fixture(actions: &[UndoAction]) {
-        let (trash, _) = trash_and_empty_dirs(actions);
-        for path in trash {
-            std::fs::remove_file(&path).expect("sólo se mandan archivos a la Papelera");
-        }
-        for req in to_requests(actions)
-            .into_iter()
-            .filter(|r| r.kind == OpKind::RemoveEmptyDirs)
-        {
-            run(&req);
+        for phase in to_requests(actions) {
+            for req in phase {
+                match &req.kind {
+                    OpKind::TrashIfUnchanged { targets } => {
+                        for path in resolve_guarded_trash(targets).paths {
+                            if path.is_dir() {
+                                std::fs::remove_dir_all(&path).unwrap();
+                            } else {
+                                std::fs::remove_file(&path).unwrap();
+                            }
+                        }
+                    }
+                    _ => {
+                        run(&req);
+                    }
+                }
+            }
         }
     }
 
@@ -1517,11 +2025,11 @@ mod tests {
         let (trash, dirs) = trash_and_empty_dirs(&actions);
         let mut trash_sorted = trash.clone();
         trash_sorted.sort();
+        // La subcarpeta nueva, intacta, va como unidad; la existente no es de la op.
         assert_eq!(
             trash_sorted,
-            vec![existing.join("a.txt"), existing.join("sub").join("b.txt")]
+            vec![existing.join("a.txt"), existing.join("sub")]
         );
-        // Sólo la subcarpeta nueva se quita (si queda vacía); la existente no es de la op.
         assert_eq!(dirs, vec![existing.join("sub")]);
 
         apply_undo_in_fixture(&actions);
@@ -1549,17 +2057,19 @@ mod tests {
         let actions = build_undo(&req, &summary).expect("deshacible");
         assert_eq!(validate(&actions), Ok(()));
         let (trash, dirs) = trash_and_empty_dirs(&actions);
-        // Archivos a la Papelera (con su huella), nunca la carpeta entera.
-        assert!(!trash.contains(&copied));
-        assert_eq!(trash.len(), 2);
-        assert!(actions.iter().all(|a| match a {
-            UndoAction::TrashCreated { expected, .. } => expected.is_some(),
-            _ => true,
-        }));
-        // Carpetas de la más profunda a la menos profunda, al final.
+        // Intacta: un solo elemento a la Papelera, la carpeta entera.
+        assert_eq!(trash, vec![copied.clone()]);
+        let trash_requests: Vec<_> = flat(&actions)
+            .into_iter()
+            .filter(|r| matches!(r.kind, OpKind::TrashIfUnchanged { .. }))
+            .collect();
+        assert_eq!(trash_requests.len(), 1);
+        assert_eq!(trash_requests[0].sources, vec![copied.clone()]);
+        // Si hubiera tenido que ir por archivo, las carpetas se quitarían al final, de la más
+        // profunda a la menos profunda.
         assert_eq!(dirs, vec![copied.join("sub"), copied.clone()]);
         assert_eq!(
-            to_requests(&actions).last().map(|r| r.kind.clone()),
+            flat(&actions).last().map(|r| r.kind.clone()),
             Some(OpKind::RemoveEmptyDirs)
         );
 
@@ -1625,15 +2135,24 @@ mod tests {
         assert_eq!(trash, vec![dest.join("nuevo.txt")]);
         assert!(dirs.is_empty());
 
-        // Sólo un archivo sobrescrito: no queda nada que deshacer, no se registra.
+        // Sólo un archivo sobrescrito: queda en el historial, bloqueado con el motivo (así
+        // Ctrl+Z se detiene ahí en vez de deshacer una op anterior).
         let only = copy_req(vec![src.join("pisa.txt")], &dest, ConflictPolicy::Overwrite);
         let summary = run(&only);
         assert_eq!(summary.count_done(), 1);
-        assert_eq!(build_undo(&only, &summary), None);
+        let actions = build_undo(&only, &summary).expect("se registra bloqueada");
+        assert_eq!(
+            validate(&actions),
+            Err(UndoBlock::NothingToUndo {
+                path: dest.join("pisa.txt"),
+                overwritten: 1
+            })
+        );
+        assert!(to_requests(&actions).is_empty());
     }
 
     #[test]
-    fn crear_carpeta_existente_no_registra_deshacer_y_la_nueva_solo_se_quita_vacia() {
+    fn crear_carpeta_existente_queda_bloqueada_y_la_nueva_solo_se_quita_vacia() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("existe")).unwrap();
         let mkdir = |name: &str| OpRequest {
@@ -1641,12 +2160,20 @@ mod tests {
             sources: Vec::new(),
             dest_dir: Some(dir.path().to_path_buf()),
             conflict: ConflictPolicy::Ask,
+            guards: Vec::new(),
         };
         let req = mkdir("existe");
         let summary = run(&req);
         assert_eq!(summary.count_done(), 1);
         assert_eq!(summary.items[0].dest_state, DestState::Reused);
-        assert_eq!(build_undo(&req, &summary), None);
+        let actions = build_undo(&req, &summary).expect("se registra bloqueada");
+        assert_eq!(
+            validate(&actions),
+            Err(UndoBlock::AlreadyExisted {
+                path: dir.path().join("existe")
+            })
+        );
+        assert!(to_requests(&actions).is_empty());
 
         let req = mkdir("nueva");
         let summary = run(&req);
@@ -1744,7 +2271,7 @@ mod tests {
             })
         );
         assert_eq!(validate(&actions), Ok(()));
-        for req in to_requests(&actions) {
+        for req in flat(&actions) {
             run(&req);
         }
         assert_eq!(std::fs::read(folder.join("a.txt")).unwrap(), b"a");
@@ -1821,5 +2348,562 @@ mod tests {
         assert_eq!(validate(&old), Ok(()));
         std::fs::write(&file, b"otro contenido distinto").unwrap();
         assert_eq!(validate(&old), Ok(()), "sin huella no se compara identidad");
+    }
+
+    // ─────────────── Lote B, parte 2a: fases, recomprobación, carpeta como unidad ───────────────
+
+    fn fp(size: u64) -> DestFingerprint {
+        DestFingerprint {
+            size,
+            modified_secs: 1_700_000_000,
+            modified_nanos: 0,
+            created: None,
+            dev: None,
+            ino: None,
+        }
+    }
+
+    /// Corre el motor con `Ask` respondiendo cada conflicto con `decision`.
+    fn run_answering(req: &OpRequest, decision: super::super::ConflictAction) -> OpSummary {
+        let plan = super::super::plan::plan(req).expect("plan válido");
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (answers, conflicts) = std::sync::mpsc::channel();
+        for _ in 0..8 {
+            answers
+                .send(super::super::ConflictDecision {
+                    action: decision.clone(),
+                    apply_all: false,
+                })
+                .unwrap();
+        }
+        super::super::engine::run_plan(
+            &plan,
+            &req.kind,
+            ConflictPolicy::Ask,
+            &crate::cancel::CancellationToken::new(),
+            &tx,
+            &conflicts,
+            None,
+        )
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn fases_papelera_luego_nombres_desplazados_luego_carpetas_vacias() {
+        let acts = vec![
+            UndoAction::TrashCreated {
+                path: p("D:/d/a.txt"),
+                expected: Some(fp(1)),
+            },
+            UndoAction::MoveBack {
+                now: p("D:/d/a (2).txt"),
+                back_to: p("D:/d/a.txt"),
+                expected: Some(fp(2)),
+            },
+            UndoAction::MoveBack {
+                now: p("D:/x/b.txt"),
+                back_to: p("D:/y/b.txt"),
+                expected: Some(fp(3)),
+            },
+            UndoAction::RemoveDirIfEmpty {
+                path: p("D:/d/sub"),
+            },
+        ];
+        let phases = to_requests(&acts);
+        assert_eq!(phases.len(), 3, "{phases:?}");
+        // 1: devolver lo movido y retirar lo creado (en paralelo entre sí).
+        let kinds: Vec<_> = phases[0].iter().map(|r| r.kind.clone()).collect();
+        assert!(matches!(kinds[0], OpKind::Move));
+        assert!(matches!(kinds[1], OpKind::TrashIfUnchanged { .. }));
+        assert_eq!(phases[0][0].guards, vec![(p("D:/x/b.txt"), fp(3))]);
+        // 2: el desplazado vuelve a su nombre cuando el nuevo ya no está.
+        assert_eq!(phases[1].len(), 1);
+        assert_eq!(
+            phases[1][0].kind,
+            OpKind::Rename {
+                new_name: "a.txt".into()
+            }
+        );
+        assert_eq!(phases[1][0].sources, vec![p("D:/d/a (2).txt")]);
+        assert_eq!(phases[1][0].guards, vec![(p("D:/d/a (2).txt"), fp(2))]);
+        // 3: carpetas vacías, al final.
+        assert_eq!(phases[2].len(), 1);
+        assert_eq!(phases[2][0].kind, OpKind::RemoveEmptyDirs);
+        // El desplazado no está «ocupado»: lo libera la Papelera de la fase 1.
+        let freed_only = vec![acts[0].clone(), acts[1].clone()];
+        assert!(unrepresentable_name(&freed_only).is_none());
+    }
+
+    #[test]
+    fn deshacer_un_move_no_devuelve_lo_que_cambio_despues_de_validar() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(src.join("a.txt"), b"a").unwrap();
+        std::fs::write(src.join("b.txt"), b"b").unwrap();
+        let req = super::super::transfer(
+            true,
+            vec![src.join("a.txt"), src.join("b.txt")],
+            dst.clone(),
+        );
+        let summary = run(&req);
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Ok(()));
+        // Entre validar y ejecutar, el usuario reemplaza a.txt por otro contenido.
+        std::fs::write(dst.join("a.txt"), b"otro contenido").unwrap();
+        let mut results = Vec::new();
+        for phase in to_requests(&actions) {
+            for req in phase {
+                results.push(run(&req));
+            }
+        }
+        assert_eq!(std::fs::read(dst.join("a.txt")).unwrap(), b"otro contenido");
+        assert!(!src.join("a.txt").exists());
+        assert_eq!(std::fs::read(src.join("b.txt")).unwrap(), b"b");
+        let skipped = results
+            .iter()
+            .flat_map(|s| s.items.iter())
+            .find(|i| i.src.as_deref() == Some(dst.join("a.txt").as_path()))
+            .expect("ítem de a.txt");
+        assert_eq!(skipped.outcome, OpOutcome::Skipped);
+        assert!(matches!(
+            super::super::parse_failure(skipped.skip_reason.as_deref().unwrap()),
+            Some(super::super::OpFailure::ChangedSinceOperation { .. })
+        ));
+    }
+
+    #[test]
+    fn papelera_del_deshacer_recomprueba_cada_huella_al_ejecutar() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(src.join("a.txt"), b"a").unwrap();
+        std::fs::write(src.join("b.txt"), b"b").unwrap();
+        let req = copy_req(
+            vec![src.join("a.txt"), src.join("b.txt")],
+            &dst,
+            ConflictPolicy::Skip,
+        );
+        let summary = run(&req);
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Ok(()));
+        std::fs::write(dst.join("a.txt"), b"editado tras validar").unwrap();
+        let reqs = flat(&actions);
+        let OpKind::TrashIfUnchanged { targets } = &reqs[0].kind else {
+            panic!("{reqs:?}");
+        };
+        let resolved = resolve_guarded_trash(targets);
+        assert_eq!(resolved.paths, vec![dst.join("b.txt")]);
+        assert_eq!(resolved.skipped.len(), 1);
+        assert_eq!(resolved.skipped[0].dest, dst.join("a.txt"));
+        assert_eq!(resolved.skipped[0].outcome, OpOutcome::Skipped);
+        assert!(matches!(
+            super::super::parse_failure(resolved.skipped[0].skip_reason.as_deref().unwrap()),
+            Some(super::super::OpFailure::ChangedSinceOperation { .. })
+        ));
+    }
+
+    #[test]
+    fn carpeta_con_un_archivo_editado_va_por_archivo_y_el_editado_se_queda() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, dest) = folder_fixture(dir.path());
+        let req = copy_req(vec![folder], &dest, ConflictPolicy::Skip);
+        let summary = run(&req);
+        let copied = dest.join("carpeta");
+        std::fs::write(copied.join("a.txt"), b"editado por el usuario").unwrap();
+
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert!(matches!(actions[0], UndoAction::TrashCreatedTree { .. }));
+        let (trash, _) = trash_and_empty_dirs(&actions);
+        assert_eq!(trash, vec![copied.join("sub").join("b.txt")]);
+        apply_undo_in_fixture(&actions);
+        assert_eq!(names_in(&copied), vec!["a.txt".to_string()]);
+        assert_eq!(
+            std::fs::read(copied.join("a.txt")).unwrap(),
+            b"editado por el usuario"
+        );
+    }
+
+    #[test]
+    fn carpeta_con_un_archivo_agregado_no_va_entera_a_la_papelera() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, dest) = folder_fixture(dir.path());
+        let req = copy_req(vec![folder], &dest, ConflictPolicy::Skip);
+        let summary = run(&req);
+        let copied = dest.join("carpeta");
+        std::fs::write(copied.join("sub").join("mio.txt"), b"mio").unwrap();
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        let (trash, _) = trash_and_empty_dirs(&actions);
+        assert!(!trash.contains(&copied));
+        assert_eq!(trash.len(), 2);
+        apply_undo_in_fixture(&actions);
+        assert_eq!(names_in(&copied), vec!["sub".to_string()]);
+        assert_eq!(names_in(&copied.join("sub")), vec!["mio.txt".to_string()]);
+    }
+
+    #[test]
+    fn carpeta_con_un_enlace_dentro_va_por_archivo_y_no_toca_lo_enlazado() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, dest) = folder_fixture(dir.path());
+        let req = copy_req(vec![folder], &dest, ConflictPolicy::Skip);
+        let summary = run(&req);
+        let copied = dest.join("carpeta");
+        let outside = dir.path().join("afuera");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("ajeno.txt"), b"ajeno").unwrap();
+        if !super::super::make_junction(&copied.join("enlace"), &outside) {
+            return;
+        }
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        let mut expected = HashMap::new();
+        if let UndoAction::TrashCreatedTree { files, dirs, .. } = &actions[0] {
+            expected = tree_expectation(files, dirs);
+        }
+        assert!(!tree_is_exclusively_ours(&copied, &expected));
+        let (trash, _) = trash_and_empty_dirs(&actions);
+        assert!(!trash.contains(&copied));
+        apply_undo_in_fixture(&actions);
+        assert_eq!(names_in(&copied), vec!["enlace".to_string()]);
+        assert_eq!(std::fs::read(outside.join("ajeno.txt")).unwrap(), b"ajeno");
+    }
+
+    #[test]
+    fn la_raiz_enlazada_nunca_cuenta_como_carpeta_propia() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("real");
+        std::fs::create_dir(&target).unwrap();
+        let link = dir.path().join("enlace");
+        if !super::super::make_junction(&link, &target) {
+            return;
+        }
+        assert!(!tree_is_exclusively_ours(&link, &HashMap::new()));
+        // Una carpeta real vacía sin nada esperado sí lo es (lo ausente no impide).
+        assert!(tree_is_exclusively_ours(&target, &HashMap::new()));
+    }
+
+    #[test]
+    fn renombrar_el_existente_y_deshacer_deja_solo_el_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(src.join("a.txt"), b"NUEVO").unwrap();
+        std::fs::write(dst.join("a.txt"), b"ORIGINAL").unwrap();
+        let req = copy_req(vec![src.join("a.txt")], &dst, ConflictPolicy::Ask);
+        let summary = run_answering(&req, super::super::ConflictAction::RenameExisting);
+        assert_eq!(summary.count_done(), 1, "{summary:?}");
+        let item = &summary.items[0];
+        let (apartado, _) = item.displaced.clone().expect("registra el desplazado");
+        assert_eq!(std::fs::read(&apartado).unwrap(), b"ORIGINAL");
+
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Ok(()));
+        assert_eq!(to_requests(&actions).len(), 2);
+        apply_undo_in_fixture(&actions);
+        assert_eq!(names_in(&dst), vec!["a.txt".to_string()]);
+        assert_eq!(std::fs::read(dst.join("a.txt")).unwrap(), b"ORIGINAL");
+    }
+
+    #[test]
+    fn crear_carpetas_anidadas_registra_solo_las_que_faltaban() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        let req = OpRequest {
+            kind: OpKind::CreateDir {
+                name: "a/b/c".into(),
+            },
+            sources: Vec::new(),
+            dest_dir: Some(dir.path().to_path_buf()),
+            conflict: ConflictPolicy::Ask,
+            guards: Vec::new(),
+        };
+        let summary = run(&req);
+        assert_eq!(summary.count_done(), 1, "{summary:?}");
+        let a = dir.path().join("a");
+        assert_eq!(
+            summary.created_dirs,
+            vec![a.join("b"), a.join("b").join("c")]
+        );
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(
+            actions,
+            vec![
+                UndoAction::RemoveDirIfEmpty {
+                    path: a.join("b").join("c")
+                },
+                UndoAction::RemoveDirIfEmpty { path: a.join("b") },
+            ]
+        );
+        apply_undo_in_fixture(&actions);
+        assert!(a.is_dir(), "la que ya existía se queda");
+        assert!(!a.join("b").exists());
+    }
+
+    #[test]
+    fn move_que_no_llego_a_la_carpeta_igual_la_quita_si_quedo_vacia() {
+        // El paso de la carpeta (postorden) no se ejecutó: sólo `created_dirs` sabe que es nueva.
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, dest) = folder_fixture(dir.path());
+        let req = super::super::transfer(true, vec![folder.clone()], dest.clone());
+        let mut plan = super::super::plan::plan(&req).unwrap();
+        plan.allow_directory_rename = false;
+        let root_step = plan
+            .steps
+            .iter_mut()
+            .find(|s| s.is_dir && s.to == dest.join("carpeta"))
+            .unwrap();
+        root_step.planned_failure = Some("simulado".into());
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (_d, conflicts) = std::sync::mpsc::channel();
+        let summary = super::super::engine::run_plan(
+            &plan,
+            &req.kind,
+            req.conflict,
+            &crate::cancel::CancellationToken::new(),
+            &tx,
+            &conflicts,
+            None,
+        );
+        assert!(
+            summary.created_dirs.contains(&dest.join("carpeta")),
+            "{summary:?}"
+        );
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Ok(()));
+        apply_undo_in_fixture(&actions);
+        assert_eq!(std::fs::read(folder.join("a.txt")).unwrap(), b"a");
+        assert!(!dest.join("carpeta").exists());
+    }
+
+    #[test]
+    fn copia_cancelada_a_mitad_deshace_solo_lo_creado() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dest = dir.path().join("dest");
+        std::fs::create_dir_all(src.join("nueva").join("vacia")).unwrap();
+        std::fs::write(src.join("nueva").join("x.txt"), b"x").unwrap();
+        std::fs::create_dir_all(src.join("existe")).unwrap();
+        std::fs::write(src.join("existe").join("k.txt"), b"nuevo").unwrap();
+        std::fs::write(src.join("existe").join("z.txt"), b"z").unwrap();
+        std::fs::create_dir_all(dest.join("existe")).unwrap();
+        std::fs::write(dest.join("existe").join("k.txt"), b"del usuario").unwrap();
+        let req = copy_req(
+            vec![src.join("nueva"), src.join("existe")],
+            &dest,
+            ConflictPolicy::Ask,
+        );
+        let plan = super::super::plan::plan(&req).unwrap();
+        // En el primer conflicto (existe/k.txt) el usuario cancela la operación.
+        let token = crate::cancel::CancellationToken::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (_answers, conflicts) = std::sync::mpsc::channel();
+        let worker_token = token.clone();
+        let kind = req.kind.clone();
+        let worker = std::thread::spawn(move || {
+            super::super::engine::run_plan(
+                &plan,
+                &kind,
+                ConflictPolicy::Ask,
+                &worker_token,
+                &tx,
+                &conflicts,
+                None,
+            )
+        });
+        for msg in rx {
+            if matches!(msg, super::super::OpMsg::Conflict(_)) {
+                token.cancel();
+            }
+        }
+        let summary = worker.join().unwrap();
+        assert!(!dest.join("existe").join("z.txt").exists(), "{summary:?}");
+
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Ok(()));
+        apply_undo_in_fixture(&actions);
+        assert_eq!(names_in(&dest), vec!["existe".to_string()]);
+        assert_eq!(names_in(&dest.join("existe")), vec!["k.txt".to_string()]);
+        assert_eq!(
+            std::fs::read(dest.join("existe").join("k.txt")).unwrap(),
+            b"del usuario"
+        );
+    }
+
+    #[test]
+    fn deshacer_un_reemplazo_de_carpeta_queda_bloqueado_con_motivo() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, dest) = folder_fixture(dir.path());
+        let existing = dest.join("carpeta");
+        std::fs::create_dir(&existing).unwrap();
+        std::fs::write(existing.join("previo.txt"), b"del usuario").unwrap();
+        let req = copy_req(vec![folder], &dest, ConflictPolicy::Overwrite);
+        let mut plan = super::super::plan::plan(&req).unwrap();
+        super::super::apply_folder_decision(
+            &mut plan,
+            &existing,
+            super::super::FolderDecision::Replace,
+        );
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (_d, conflicts) = std::sync::mpsc::channel();
+        let summary = super::super::engine::run_plan(
+            &plan,
+            &req.kind,
+            req.conflict,
+            &crate::cancel::CancellationToken::new(),
+            &tx,
+            &conflicts,
+            None,
+        );
+        assert_eq!(summary.count_failed(), 0, "{summary:?}");
+        assert!(!existing.join("previo.txt").exists());
+        assert!(summary
+            .items
+            .iter()
+            .filter(|i| i.outcome == OpOutcome::Done)
+            .all(|i| i.dest_state == DestState::Replaced));
+        let actions = build_undo(&req, &summary).expect("queda en el historial");
+        assert!(matches!(
+            validate(&actions),
+            Err(UndoBlock::NothingToUndo { overwritten: 2, .. })
+        ));
+        assert!(to_requests(&actions).is_empty());
+    }
+
+    #[test]
+    fn crear_archivo_editado_despues_bloquea_con_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = OpRequest {
+            kind: OpKind::CreateFile {
+                name: "nuevo.txt".into(),
+            },
+            sources: Vec::new(),
+            dest_dir: Some(dir.path().to_path_buf()),
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        };
+        let summary = run(&req);
+        let path = dir.path().join("nuevo.txt");
+        assert!(summary.items[0].dest_fingerprint.is_some(), "{summary:?}");
+        std::fs::write(&path, b"el usuario escribio algo").unwrap();
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Err(UndoBlock::Changed { path }));
+    }
+
+    #[test]
+    fn duplicar_y_renombrar_en_lote_registran_huella() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, b"a").unwrap();
+        let req = OpRequest {
+            kind: OpKind::Duplicate,
+            sources: vec![file.clone()],
+            dest_dir: Some(dir.path().to_path_buf()),
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        };
+        let summary = run(&req);
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert!(
+            matches!(
+                &actions[0],
+                UndoAction::TrashCreated {
+                    expected: Some(_),
+                    ..
+                }
+            ),
+            "{actions:?}"
+        );
+
+        let req = super::super::batch_rename(vec![file.clone()], vec!["b.txt".into()]);
+        let summary = run(&req);
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert!(
+            matches!(
+                &actions[0],
+                UndoAction::MoveBack {
+                    expected: Some(_),
+                    ..
+                }
+            ),
+            "{actions:?}"
+        );
+        let phases = to_requests(&actions);
+        assert_eq!(phases[0][0].guards.len(), 1);
+    }
+
+    #[test]
+    fn huella_ilegible_bloquea_en_vez_de_actuar_sin_verificar() {
+        let mut fresh = OpItem::new(p("D:/d/a.txt"), OpOutcome::Done, Some(p("D:/s/a.txt")));
+        fresh.fingerprint_unreadable = true;
+        let req = OpRequest {
+            kind: OpKind::Copy,
+            sources: vec![p("D:/s/a.txt")],
+            dest_dir: Some(p("D:/d")),
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        };
+        let summary = OpSummary {
+            items: vec![fresh],
+            ..Default::default()
+        };
+        let actions = build_undo(&req, &summary).expect("queda en el historial");
+        assert_eq!(
+            validate(&actions),
+            Err(UndoBlock::Unverifiable {
+                path: p("D:/d/a.txt")
+            })
+        );
+        assert!(to_requests(&actions).is_empty());
+        // Una entrada previa al lote (sin huella ni marca) sigue el camino anterior.
+        let old = OpSummary {
+            items: vec![OpItem::new(p("D:/d/a.txt"), OpOutcome::Done, None)],
+            ..Default::default()
+        };
+        assert_eq!(
+            build_undo(&req, &old),
+            Some(vec![UndoAction::TrashCreated {
+                path: p("D:/d/a.txt"),
+                expected: None
+            }])
+        );
+    }
+
+    #[test]
+    fn move_por_pasos_con_fusion_deja_el_contenido_previo_del_usuario() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, dest) = folder_fixture(dir.path());
+        let existing = dest.join("carpeta");
+        std::fs::create_dir(&existing).unwrap();
+        std::fs::write(existing.join("previo.txt"), b"del usuario").unwrap();
+        let req = super::super::transfer(true, vec![folder.clone()], dest.clone());
+        let summary = run(&req);
+        assert_eq!(summary.count_failed(), 0, "{summary:?}");
+        assert!(!folder.exists());
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Ok(()));
+        apply_undo_in_fixture(&actions);
+        assert_eq!(std::fs::read(folder.join("a.txt")).unwrap(), b"a");
+        assert_eq!(
+            std::fs::read(folder.join("sub").join("b.txt")).unwrap(),
+            b"b"
+        );
+        assert_eq!(names_in(&existing), vec!["previo.txt".to_string()]);
+        assert_eq!(
+            std::fs::read(existing.join("previo.txt")).unwrap(),
+            b"del usuario"
+        );
     }
 }

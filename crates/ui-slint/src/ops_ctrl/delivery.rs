@@ -68,6 +68,7 @@ impl OpsCtrl {
             sources: Vec::new(),
             dest_dir: plan.destination.parent().map(Path::to_path_buf),
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         };
         self.active_ops.push(ActiveOp {
             id,
@@ -118,6 +119,7 @@ impl OpsCtrl {
                     bytes_done: plan.total_bytes,
                     elapsed_secs: start.elapsed().as_secs_f64(),
                     stepwise_dirs: Vec::new(),
+                    created_dirs: Vec::new(),
                 }),
                 Err(naygo_core::delivery::DeliveryError::Cancelled) => {
                     OpMsg::Cancelled(OpSummary::default())

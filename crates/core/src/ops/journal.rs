@@ -86,6 +86,7 @@ impl OpJournal {
             OpKind::Compress { .. } => "Comprimir",
             OpKind::Extract => "Extraer",
             OpKind::RemoveEmptyDirs => "Quitar carpetas vacías",
+            OpKind::TrashIfUnchanged { .. } => "Deshacer: mandar a la Papelera",
         };
         format!("{verb} → {dest}")
     }
@@ -381,6 +382,8 @@ pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
             } else {
                 Vec::new()
             },
+            // Las huellas esperadas (Deshacer) siguen valiendo al retomar: se recomprueban igual.
+            guards: journal.plan.guards.clone(),
         },
         skipped_changed,
     }
@@ -411,6 +414,7 @@ mod tests {
                 total_files: 1,
                 allow_directory_rename: false,
                 pre_delete: Vec::new(),
+                guards: Vec::new(),
             },
             src,
         )
@@ -542,6 +546,7 @@ mod tests {
             total_files: 3,
             allow_directory_rename: false,
             pre_delete: vec![tree_t.clone(), tree_u.clone()],
+            guards: Vec::new(),
         };
         let mut j = OpJournal::new("rt1".into(), OpKind::Move, ConflictPolicy::Skip, plan);
         j.done_through = 2;
@@ -647,6 +652,7 @@ mod tests {
             total_files: 3,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         };
         let mut j = OpJournal::new("p1".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
         j.done_through = 1;
@@ -688,6 +694,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             pre_delete: vec![destination_root.clone()],
+            guards: Vec::new(),
         };
         let mut journal = OpJournal::new(
             "replace-tree".into(),
@@ -731,6 +738,7 @@ mod tests {
             total_files: 2,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         };
         let j = OpJournal::new("p2".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
         fs::write(&src_b, b"bbbbbbbb").unwrap(); // cambia tamaño
@@ -757,6 +765,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         };
         let j = OpJournal::new("p3".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
         fs::remove_file(&src).unwrap();
@@ -790,6 +799,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         };
         let j = OpJournal::new("p4".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
         let r = resume_plan(&j);
@@ -829,6 +839,7 @@ mod tests {
             total_files: 4,
             allow_directory_rename: false,
             pre_delete: vec![tree_t.clone(), tree_u.clone()],
+            guards: Vec::new(),
         };
         let mut j = OpJournal::new("rr".into(), kind, ConflictPolicy::Overwrite, plan);
         j.done_through = 2; // interrumpido mientras preparaba T
