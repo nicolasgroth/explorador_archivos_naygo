@@ -1306,6 +1306,155 @@ fn asistente_sync_planifica_en_worker_y_publica_preview() {
 }
 
 #[test]
+fn asistente_sync_rechaza_carpeta_dentro_de_la_otra() {
+    // `padre` y `padre/origen`: con «Eliminar sobrantes» el plan habría propuesto mandar el
+    // origen a la Papelera. Se rechaza con el aviso propio y sin plan ni Aplicar.
+    let cfg = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().join("padre");
+    let child = parent.join("origen");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::write(child.join("a.txt"), b"x").unwrap();
+    let mut c = WorkspaceCtrl::new_in(child.clone(), cfg.path().to_path_buf());
+    assert!(drain(&mut c));
+    let first = c.ws.active_id().unwrap();
+    let second = c.ws.add_pane(PanePurpose::Files, parent.clone());
+    c.ws.layout.split_leaf(first, SplitDir::Horizontal, second);
+    c.ws.set_active(first);
+    c.last_active_files = Some(first);
+    assert!(c.sync_open());
+    assert!(drain_sync(&mut c));
+    c.sync_set_delete_extras(true);
+    assert!(drain_sync(&mut c));
+    let vm = c.sync_vm();
+    assert_eq!(vm.error.as_str(), c.config.t("sync.nested_folders"));
+    assert_eq!(vm.rows.row_count(), 0);
+    assert!(!vm.can_apply);
+    assert!(!c.sync_apply(), "sin plan no se aplica nada");
+}
+
+#[test]
+fn asistente_sync_no_envia_a_la_papelera_si_la_copia_falla() {
+    // Copia + «Eliminar sobrantes». El origen de la copia desaparece antes de aplicar: la copia
+    // falla, así que el sobrante NO se manda a la Papelera y se avisa. (Este test nunca ejecuta
+    // la Papelera: el envío solo ocurriría si la copia terminara bien.)
+    let cfg = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let left = tmp.path().join("left");
+    let right = tmp.path().join("right");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::create_dir_all(&right).unwrap();
+    std::fs::write(left.join("nuevo.txt"), b"hola").unwrap();
+    std::fs::write(right.join("sobrante.txt"), b"x").unwrap();
+    let mut c = WorkspaceCtrl::new_in(left.clone(), cfg.path().to_path_buf());
+    assert!(drain(&mut c));
+    let first = c.ws.active_id().unwrap();
+    let second = c.ws.add_pane(PanePurpose::Files, right.clone());
+    c.ws.layout.split_leaf(first, SplitDir::Horizontal, second);
+    c.ws.set_active(first);
+    c.last_active_files = Some(first);
+    assert!(c.sync_open());
+    assert!(drain_sync(&mut c));
+    c.sync_set_delete_extras(true);
+    assert!(drain_sync(&mut c));
+    assert_eq!(c.sync_vm().rows.row_count(), 2);
+    std::fs::remove_file(left.join("nuevo.txt")).unwrap();
+    assert!(c.sync_apply());
+    let mut notice = None;
+    for _ in 0..4000 {
+        c.ops.pump_ops();
+        notice = notice.or_else(|| c.take_sync_held_notice());
+        if notice.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let notice = notice.expect("se avisa que no se envió nada a la Papelera");
+    assert_eq!(
+        notice,
+        c.config.t("sync.deletes_held").replace("{n}", "1"),
+        "el aviso es el texto i18n completo con el conteo"
+    );
+    assert!(right.join("sobrante.txt").exists());
+    assert!(
+        !c.ops
+            .active_ops
+            .iter()
+            .any(|o| matches!(o.plan_kind, naygo_core::ops::OpKind::Delete { .. })),
+        "no se lanzó el borrado"
+    );
+}
+
+/// Inyecta por el canal del asistente un plan en memoria de `total` acciones: copias y una
+/// ÚNICA eliminación al final (la que quedaría fuera de la vista si el plan se pasa del tope).
+fn inject_sync_plan(c: &mut WorkspaceCtrl, total: usize) {
+    use crate::workspace_ctrl::sync_assistant::SyncAssistantState;
+    use naygo_core::sync_plan::{SyncAction, SyncItem, SyncOptions, SyncPlan};
+    let mut items: Vec<SyncItem> = (0..total - 1)
+        .map(|n| SyncItem {
+            relative: PathBuf::from(format!("f{n}.txt")),
+            action: SyncAction::CopyLeftToRight,
+            bytes: 1,
+            is_dir: false,
+        })
+        .collect();
+    items.push(SyncItem {
+        relative: PathBuf::from("sobrante.txt"),
+        action: SyncAction::DeleteRight,
+        bytes: 1,
+        is_dir: false,
+    });
+    let plan = SyncPlan {
+        left_root: PathBuf::from("Z:/no-existe/izq"),
+        right_root: PathBuf::from("Z:/no-existe/der"),
+        items,
+        copy_bytes: (total - 1) as u64,
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Ok(plan)).unwrap();
+    c.sync_assistant = Some(SyncAssistantState {
+        left: PathBuf::from("Z:/no-existe/izq"),
+        right: PathBuf::from("Z:/no-existe/der"),
+        options: SyncOptions::default(),
+        plan: None,
+        selected: Vec::new(),
+        error: None,
+        rx: Some(rx),
+        token: naygo_core::CancellationToken::new(),
+        generation: 1,
+    });
+    assert!(c.pump_sync());
+}
+
+#[test]
+fn asistente_sync_con_mas_acciones_que_las_revisables_no_aplica() {
+    use crate::workspace_ctrl::sync_assistant::SYNC_REVIEW_LIMIT;
+    assert_eq!(SYNC_REVIEW_LIMIT, 5000);
+    let cfg = tempfile::tempdir().unwrap();
+    let mut c = WorkspaceCtrl::new_in(cfg.path().to_path_buf(), cfg.path().to_path_buf());
+    for total in [4999, 5000] {
+        inject_sync_plan(&mut c, total);
+        let vm = c.sync_vm();
+        assert_eq!(vm.rows.row_count(), total, "se ven todas las acciones");
+        let last = vm.rows.row_data(total - 1).unwrap();
+        assert_eq!(last.action.as_str(), c.config.t("sync.delete_right"));
+        assert!(vm.can_apply, "{total} acciones se pueden aplicar");
+        assert!(vm.limit_notice.is_empty());
+    }
+    inject_sync_plan(&mut c, 5001);
+    let vm = c.sync_vm();
+    assert_eq!(vm.rows.row_count(), 5000, "la eliminación final no se ve");
+    assert!(!vm.can_apply, "Aplicar deshabilitado");
+    assert!(vm.limit_notice.contains("5001") && vm.limit_notice.contains("5000"));
+    assert!(!c.sync_apply(), "sync_apply se niega aunque se invoque");
+    assert!(
+        c.sync_assistant.is_some(),
+        "el asistente sigue abierto con su aviso"
+    );
+    assert!(c.ops.active_ops.is_empty(), "no se lanzó ninguna operación");
+}
+
+#[test]
 fn vista_profunda_transformar_texto_conserva_lote_y_relista() {
     let cfg = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();

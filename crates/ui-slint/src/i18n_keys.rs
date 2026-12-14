@@ -323,6 +323,8 @@ where
     tr.set_ops_file_kind_copy(c.t("ops.file_kind_copy").into());
     tr.set_ops_file_kind_move(c.t("ops.file_kind_move").into());
     tr.set_ops_file_kind_other(c.t("ops.file_kind_other").into());
+    tr.set_ops_kind_compress(c.t("ops.kind_compress").into());
+    tr.set_ops_kind_extract(c.t("ops.kind_extract").into());
     // Encabezados de columnas.
     tr.set_col_name(c.t("slint.col.name").into());
     tr.set_col_ext(c.t("slint.col.ext").into());

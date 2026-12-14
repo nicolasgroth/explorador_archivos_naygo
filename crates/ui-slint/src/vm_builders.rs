@@ -585,6 +585,7 @@ pub(crate) fn to_op_dialog_vm(d: ops_ctrl::OpDialogVmData) -> OpDialogVm {
         incoming_date: SharedString::from(d.incoming_date.as_str()),
         incoming_ext: SharedString::from(d.incoming_ext.as_str()),
         incoming_is_dir: d.incoming_is_dir,
+        conflict_advanced: d.conflict_advanced,
         name_title: SharedString::from(d.name_title.as_str()),
         name_value: SharedString::from(d.name_value.as_str()),
         name_valid: d.name_valid,
@@ -675,6 +676,8 @@ pub(crate) struct OpDetailTexts {
     pub source_kept_incomplete: String,
     /// Plantilla con `{path}` y `{reason}`.
     pub source_kept_journal: String,
+    /// Texto fijo: el hilo de trabajo de la op se detuvo sin informar resultado.
+    pub worker_stopped: String,
 }
 
 impl OpDetailTexts {
@@ -692,6 +695,7 @@ impl OpDetailTexts {
             source_kept_cancelled: config.t("ops.failed.source_kept_cancelled"),
             source_kept_incomplete: config.t("ops.failed.source_kept_incomplete"),
             source_kept_journal: config.t("ops.failed.source_kept_journal"),
+            worker_stopped: config.t("ops.failed.worker_stopped"),
         }
     }
 
@@ -707,6 +711,9 @@ impl OpDetailTexts {
         }
         if detail == TRASH_NOT_SUPPORTED {
             return self.trash_not_supported.clone();
+        }
+        if detail == naygo_core::ops::WORKER_STOPPED_FAILURE {
+            return self.worker_stopped.clone();
         }
         if let Some(original) = parse_restore_uncertain(detail) {
             return self.trash_restore_uncertain.replace("{path}", original);
@@ -1000,6 +1007,7 @@ mod tests {
             source_kept_cancelled: "T-KEPT-CANCEL {path}".into(),
             source_kept_incomplete: "T-KEPT-INCOMPLETE {path}".into(),
             source_kept_journal: "T-KEPT-JOURNAL {path} {reason}".into(),
+            worker_stopped: "T-WORKER-STOPPED".into(),
         }
     }
 
@@ -1068,6 +1076,10 @@ mod tests {
             detail_of(&naygo_core::ops::identity_unknown_failure("io")),
             "T-IDENTITY io"
         );
+        assert_eq!(
+            detail_of(naygo_core::ops::WORKER_STOPPED_FAILURE),
+            "T-WORKER-STOPPED"
+        );
         let kept = std::path::Path::new("C:\\o\\a.txt");
         assert_eq!(
             detail_of(&naygo_core::ops::source_kept_cancelled_failure(kept)),
@@ -1124,6 +1136,7 @@ mod tests {
                 &texts.source_kept_incomplete,
             ),
             ("ops.failed.source_kept_journal", &texts.source_kept_journal),
+            ("ops.failed.worker_stopped", &texts.worker_stopped),
         ] {
             assert_ne!(text, key, "falta la clave {key}");
         }

@@ -274,6 +274,12 @@ pub struct ResumePlan {
 /// raíz y conservan su destino transaccional. Revalida cada origen contra su huella. Coincide →
 /// el paso entra; difiere o el origen desapareció → va a `skipped_changed`. Los pasos sin `from`
 /// (crear) siempre entran. Recalcula totales.
+///
+/// INTEGRIDAD: un reemplazo de árbol (`pre_delete`) solo se reinicia si TODOS sus pasos siguen
+/// válidos. Si se omitiera aunque sea uno, el staging publicaría un árbol incompleto encima del
+/// destino completo del usuario. Esa raíz se quita de `pre_delete` y se descartan todos los pasos
+/// que escriben dentro de ella (sus orígenes van a `skipped_changed`): el destino previo queda
+/// tal cual. Las demás raíces, completas, se reemplazan normalmente.
 pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
     let mut steps: Vec<OpStep> = Vec::new();
     let mut skipped_changed: Vec<PathBuf> = Vec::new();
@@ -292,30 +298,68 @@ pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
         journal.done_through
     };
 
+    // Revalidar cada paso pendiente UNA vez: `true` si entra (sin origen, o su origen coincide
+    // con la huella del journal).
+    let still_valid: Vec<bool> = journal
+        .plan
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(idx, step)| {
+            idx < resume_from
+                || match &step.from {
+                    None => true,
+                    Some(from) => {
+                        let recorded = journal.source_fingerprints.get(idx).and_then(|f| f.clone());
+                        let current = FileFingerprint::of(from);
+                        current.is_some() && current == recorded
+                    }
+                }
+        })
+        .collect();
+    // Raíces de reemplazo con algún paso inválido dentro: no se pueden publicar completas.
+    let blocked_roots: Vec<PathBuf> = if restart_replacement {
+        journal
+            .plan
+            .pre_delete
+            .iter()
+            .filter(|root| {
+                journal
+                    .plan
+                    .steps
+                    .iter()
+                    .zip(&still_valid)
+                    .any(|(step, valid)| !valid && super::plan::path_starts_with_ci(&step.to, root))
+            })
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let in_blocked_root = |to: &Path| {
+        blocked_roots
+            .iter()
+            .any(|root| super::plan::path_starts_with_ci(to, root))
+    };
+
     for (idx, step) in journal.plan.steps.iter().enumerate() {
         if idx < resume_from {
             continue;
         }
-        match &step.from {
-            None => {
-                steps.push(step.clone());
-                if !step.is_dir {
-                    total_files += 1;
-                }
+        if !still_valid[idx] || in_blocked_root(&step.to) {
+            // Se omite: cambió, desapareció o pertenece a un reemplazo que ya no se publica. Se
+            // reporta su origen para que el usuario sepa que no se procesó.
+            if let Some(from) = &step.from {
+                skipped_changed.push(from.clone());
             }
-            Some(from) => {
-                let recorded = journal.source_fingerprints.get(idx).and_then(|f| f.clone());
-                let current = FileFingerprint::of(from);
-                if current.is_some() && current == recorded {
-                    steps.push(step.clone());
-                    total_bytes += step.bytes;
-                    if !step.is_dir {
-                        total_files += 1;
-                    }
-                } else {
-                    skipped_changed.push(from.clone());
-                }
-            }
+            continue;
+        }
+        steps.push(step.clone());
+        if step.from.is_some() {
+            total_bytes += step.bytes;
+        }
+        if !step.is_dir {
+            total_files += 1;
         }
     }
 
@@ -326,7 +370,13 @@ pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
             total_files,
             allow_directory_rename: false,
             pre_delete: if restart_replacement {
-                journal.plan.pre_delete.clone()
+                journal
+                    .plan
+                    .pre_delete
+                    .iter()
+                    .filter(|root| !blocked_roots.contains(root))
+                    .cloned()
+                    .collect()
             } else {
                 Vec::new()
             },
@@ -743,5 +793,111 @@ mod tests {
         let j = OpJournal::new("p4".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
         let r = resume_plan(&j);
         assert_eq!(r.plan.steps.len(), 2);
+    }
+
+    /// Dos reemplazos de árbol independientes (`T` y `U`) más un archivo suelto, con un journal
+    /// interrumpido antes de publicar. Devuelve (journal, raíz T, raíz U, origen que cambia en T).
+    fn two_replacements(dir: &Path, kind: OpKind) -> (OpJournal, PathBuf, PathBuf, PathBuf) {
+        let src = dir.join("src");
+        let dst = dir.join("dst");
+        fs::create_dir_all(src.join("T")).unwrap();
+        fs::create_dir_all(src.join("U")).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        for name in ["T/a.txt", "T/b.txt", "U/c.txt", "suelto.txt"] {
+            fs::write(src.join(name), name.as_bytes()).unwrap();
+        }
+        let tree_t = dst.join("T");
+        let tree_u = dst.join("U");
+        let step = |rel: &str, is_dir: bool| OpStep {
+            from: Some(src.join(rel)),
+            to: dst.join(rel),
+            bytes: if is_dir { 0 } else { rel.len() as u64 },
+            is_dir,
+            planned_failure: None,
+        };
+        let plan = OpPlan {
+            steps: vec![
+                step("T", true),
+                step("T/a.txt", false),
+                step("T/b.txt", false),
+                step("U", true),
+                step("U/c.txt", false),
+                step("suelto.txt", false),
+            ],
+            total_bytes: 0,
+            total_files: 4,
+            allow_directory_rename: false,
+            pre_delete: vec![tree_t.clone(), tree_u.clone()],
+        };
+        let mut j = OpJournal::new("rr".into(), kind, ConflictPolicy::Overwrite, plan);
+        j.done_through = 2; // interrumpido mientras preparaba T
+        (j, tree_t, tree_u, src.join("T").join("b.txt"))
+    }
+
+    fn check_blocked_replacement(kind: OpKind) {
+        let dir = tempfile::tempdir().unwrap();
+        let (journal, tree_t, tree_u, changed) = two_replacements(dir.path(), kind);
+        fs::write(&changed, b"otro contenido mas largo").unwrap();
+
+        let r = resume_plan(&journal);
+
+        // T (bloqueada) NO se reemplaza; U (completa) sí.
+        assert_eq!(r.plan.pre_delete, vec![tree_u.clone()]);
+        assert!(
+            !r.plan.steps.iter().any(|s| s.to.starts_with(&tree_t)),
+            "ningún paso escribe dentro del reemplazo bloqueado"
+        );
+        let targets: Vec<PathBuf> = r.plan.steps.iter().map(|s| s.to.clone()).collect();
+        assert_eq!(
+            targets,
+            vec![
+                tree_u.clone(),
+                tree_u.join("c.txt"),
+                dir.path().join("dst").join("suelto.txt")
+            ]
+        );
+        // Los tres orígenes de T se informan como omitidos (el cambiado y los arrastrados).
+        let src_t = dir.path().join("src").join("T");
+        assert_eq!(
+            r.skipped_changed,
+            vec![src_t.clone(), src_t.join("a.txt"), changed]
+        );
+        assert_eq!(r.plan.total_files, 2);
+        assert_eq!(
+            r.plan.total_bytes,
+            ("U/c.txt".len() + "suelto.txt".len()) as u64
+        );
+    }
+
+    #[test]
+    fn resume_plan_no_reemplaza_un_arbol_con_un_origen_cambiado_copia() {
+        check_blocked_replacement(OpKind::Copy);
+    }
+
+    #[test]
+    fn resume_plan_no_reemplaza_un_arbol_con_un_origen_cambiado_movimiento() {
+        check_blocked_replacement(OpKind::Move);
+    }
+
+    #[test]
+    fn resume_plan_origen_ausente_bloquea_su_reemplazo() {
+        let dir = tempfile::tempdir().unwrap();
+        let (journal, tree_t, tree_u, _) = two_replacements(dir.path(), OpKind::Move);
+        fs::remove_file(dir.path().join("src").join("U").join("c.txt")).unwrap();
+        let r = resume_plan(&journal);
+        assert_eq!(r.plan.pre_delete, vec![tree_t.clone()]);
+        assert!(!r.plan.steps.iter().any(|s| s.to.starts_with(&tree_u)));
+        assert_eq!(r.skipped_changed.len(), 2, "U y U/c.txt");
+        assert_eq!(r.plan.steps.len(), 4, "T completa (3 pasos) + suelto");
+    }
+
+    #[test]
+    fn resume_plan_reemplazos_completos_siguen_normales() {
+        let dir = tempfile::tempdir().unwrap();
+        let (journal, tree_t, tree_u, _) = two_replacements(dir.path(), OpKind::Copy);
+        let r = resume_plan(&journal);
+        assert_eq!(r.plan.pre_delete, vec![tree_t, tree_u]);
+        assert_eq!(r.plan.steps.len(), 6, "se reinicia desde la raíz");
+        assert!(r.skipped_changed.is_empty());
     }
 }

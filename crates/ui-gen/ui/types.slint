@@ -211,6 +211,10 @@ export struct OpDialogVm {
     incoming-date: string,
     incoming-ext: string,
     incoming-is-dir: bool,
+    // `true` si la operación en conflicto cumple las opciones avanzadas de renombrado
+    // («Renombrar…», «Renombrar el existente», «Saltar idénticos»). La extracción de .zip solo
+    // cumple Saltar / Mantener ambos / Sobrescribir: con `false` esas opciones no se muestran.
+    conflict-advanced: bool,
     // Pedir nombre (nuevo/renombrar):
     name-title: string,
     name-value: string,
@@ -557,6 +561,8 @@ export struct SyncVm {
     delete-extras: bool,
     planning: bool,
     error: string,
+    // Aviso si el plan supera el tope de filas revisables (Aplicar queda deshabilitado).
+    limit-notice: string,
     rows: [SyncRowVm],
     can-apply: bool,
 }

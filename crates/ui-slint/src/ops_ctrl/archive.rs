@@ -28,7 +28,7 @@ impl OpsCtrl {
         staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
     ) {
         use naygo_core::archive_ops::{
-            compress_zip, compress_zip_relative, extract_zip, ExtractConflict,
+            compress_zip, compress_zip_relative, extract_zip, ExtractConflict, ExtractConflictInfo,
         };
         let token = CancellationToken::new();
         let (tx, rx) = std::sync::mpsc::channel::<OpMsg>();
@@ -70,7 +70,10 @@ impl OpsCtrl {
             last_sample: None,
             peak_speed: 0,
             plan_rx: None,
-            plan_kind: OpKind::Copy,
+            // El tipo real (Comprimir/Extraer): el panel y el diálogo de conflicto lo usan para el
+            // verbo, el ícono y las opciones que se ofrecen. Una op zip nunca pasa por
+            // `pump_planning` (no tiene `plan_rx`), único otro lector de este campo.
+            plan_kind: req.kind.clone(),
             plan_record_undo: false,
             scan_files: 0,
             scan_bytes: 0,
@@ -141,16 +144,19 @@ impl OpsCtrl {
                 }
                 OpKind::Extract => {
                     let zip = sources.first().cloned().unwrap_or_default();
-                    // La API de core entrega una sola ruta; se usa para ambos lados del prompt.
-                    // La memoria `sticky` implementa correctamente "aplicar a todos".
+                    // El lado "nuevo" del diálogo muestra la ENTRADA del zip (tamaño y fecha de su
+                    // cabecera), no el archivo existente otra vez. La memoria `sticky` implementa
+                    // "aplicar a todos".
                     let mut sticky: Option<ExtractConflict> = None;
-                    let mut on_conflict = |target: &Path| -> ExtractConflict {
+                    let zip_for_prompt = zip.clone();
+                    let mut on_conflict = |info: &ExtractConflictInfo<'_>| -> ExtractConflict {
                         if let Some(s) = sticky {
                             return s;
                         }
-                        let _ = tx_conflict.send(OpMsg::Conflict(ConflictPrompt::from_paths(
-                            target.to_path_buf(),
-                            target.to_path_buf(),
+                        let _ = tx_conflict.send(OpMsg::Conflict(extract_conflict_prompt(
+                            &zip_for_prompt,
+                            info,
+                            crate::logging::tz_offset_secs(),
                         )));
                         loop {
                             if token_worker.is_cancelled() {
@@ -177,6 +183,9 @@ impl OpsCtrl {
                         &mut on_conflict,
                         &mut on_progress,
                         &token_worker,
+                        // Sin «Sobrescribir», publicar nunca pisa un destino que apareció
+                        // mientras se extraía (MoveFileExW sin REPLACE_EXISTING).
+                        &naygo_platform::move_rename::PlatformNoReplaceRename,
                     );
                     if record_undo {
                         let acts = match &r {
@@ -208,5 +217,83 @@ impl OpsCtrl {
                 }
             }
         });
+    }
+}
+
+/// Prompt de conflicto de una extracción: el lado existente se lee del disco y el entrante sale
+/// de la cabecera de la entrada (`info`). Su ruta "entrante" es `<zip>\<entrada>`, solo para
+/// mostrar el nombre y de dónde viene.
+///
+/// Fecha: ZIP guarda la hora DOS local de quien lo creó, sin zona (`modified_wall_clock`). La
+/// convención (Explorador de Windows, 7-Zip) es mostrarla tal cual como hora local. El diálogo
+/// convierte de UTC a local sumando `tz_offset_secs`, así que aquí se RESTA ese mismo desfase:
+/// la hora que ve el usuario es exactamente la de pared guardada en el zip. Usa el desfase
+/// actual (no el de esa fecha): con horario de verano la hora mostrada es la del zip igual,
+/// porque la resta y la suma se cancelan.
+pub(super) fn extract_conflict_prompt(
+    zip: &Path,
+    info: &naygo_core::archive_ops::ExtractConflictInfo<'_>,
+    tz_offset_secs: i64,
+) -> ConflictPrompt {
+    let incoming_utc = info
+        .modified_wall_clock
+        .and_then(|wall| u64::try_from(wall as i64 - tz_offset_secs).ok());
+    ConflictPrompt::with_incoming_meta(
+        info.target.to_path_buf(),
+        zip.join(info.entry_name),
+        info.size,
+        incoming_utc,
+        info.is_dir,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use naygo_core::archive_ops::ExtractConflictInfo;
+
+    #[test]
+    fn prompt_de_extraccion_muestra_la_entrada_y_no_el_existente() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("dato.txt");
+        std::fs::write(&existing, b"viejo").unwrap();
+        let zip = dir.path().join("paquete.zip");
+        let entry = PathBuf::from("sub").join("dato.txt");
+        let info = ExtractConflictInfo {
+            target: &existing,
+            entry_name: &entry,
+            size: 4096,
+            modified_wall_clock: Some(1_710_498_620),
+            is_dir: false,
+        };
+        // Chile en verano: UTC-3.
+        let prompt = extract_conflict_prompt(&zip, &info, -3 * 3600);
+        assert_eq!(prompt.existing, existing);
+        assert_eq!(prompt.existing_size, 5);
+        assert_eq!(prompt.incoming, zip.join("sub").join("dato.txt"));
+        assert_eq!(
+            prompt.incoming_size, 4096,
+            "tamaño de la ENTRADA, no del existente"
+        );
+        // UTC = hora de pared − desfase; el diálogo vuelve a sumar el desfase al mostrar.
+        assert_eq!(prompt.incoming_modified, Some(1_710_498_620 + 3 * 3600));
+        assert!(!prompt.incoming_is_dir);
+    }
+
+    #[test]
+    fn prompt_de_extraccion_sin_fecha_valida_queda_sin_fecha() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("a.bin");
+        std::fs::write(&existing, b"x").unwrap();
+        let entry = PathBuf::from("a.bin");
+        let info = ExtractConflictInfo {
+            target: &existing,
+            entry_name: &entry,
+            size: 1,
+            modified_wall_clock: None,
+            is_dir: false,
+        };
+        let prompt = extract_conflict_prompt(&dir.path().join("z.zip"), &info, 0);
+        assert_eq!(prompt.incoming_modified, None);
     }
 }

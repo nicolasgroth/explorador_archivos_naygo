@@ -61,6 +61,7 @@ export component SyncDialog inherits Rectangle {
             }
             if root.vm.planning: Text { text: Tr.sync-planning; color: Theme.text-dim; vertical-stretch: 1; horizontal-alignment: center; vertical-alignment: center; }
             if root.vm.error != "": Text { text: root.vm.error; color: Theme.error; wrap: word-wrap; vertical-stretch: 1; }
+            if !root.vm.planning && root.vm.error == "" && root.vm.limit-notice != "": Text { text: root.vm.limit-notice; color: Theme.error; wrap: word-wrap; }
             if !root.vm.planning && root.vm.error == "": ListView {
                 vertical-stretch: 1;
                 for row[i] in root.vm.rows: Rectangle {

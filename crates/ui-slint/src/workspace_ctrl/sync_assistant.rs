@@ -3,9 +3,14 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::ops_ctrl::ChainedOp;
 use crate::{SyncRowVm, SyncVm};
 use naygo_core::sync_plan::{SyncAction, SyncError, SyncMode, SyncOptions, SyncPlan};
 use slint::{ModelRc, SharedString};
+
+/// Máximo de acciones que el asistente muestra para revisar. Un plan más grande no se puede
+/// aplicar: Aplicar ejecutaría acciones que el usuario nunca vio.
+pub const SYNC_REVIEW_LIMIT: usize = 5000;
 
 pub struct SyncAssistantState {
     pub left: PathBuf,
@@ -163,6 +168,7 @@ impl WorkspaceCtrl {
             Ok(Err(error)) => {
                 state.error = Some(match error {
                     SyncError::SameFolder => self.config.t("sync.same_folder"),
+                    SyncError::NestedFolders => self.config.t("sync.nested_folders"),
                     SyncError::Unreadable(path) => {
                         format!("{}: {}", self.config.t("sync.unreadable"), path.display())
                     }
@@ -180,6 +186,15 @@ impl WorkspaceCtrl {
     }
 
     pub fn sync_apply(&mut self) -> bool {
+        // INTEGRIDAD: nunca ejecutar acciones que no se mostraron. Con más acciones que filas
+        // revisables, Aplicar se niega (el asistente queda abierto con su aviso).
+        if self
+            .sync_assistant
+            .as_ref()
+            .is_some_and(SyncAssistantState::exceeds_review_limit)
+        {
+            return false;
+        }
         let Some(state) = self.sync_assistant.take() else {
             return false;
         };
@@ -188,26 +203,51 @@ impl WorkspaceCtrl {
         };
         let copy_plan = plan.copy_op_plan(&state.selected);
         let delete_paths = plan.delete_paths(&state.selected);
-        let mut started = false;
+        let mut copy_op = None;
         if !copy_plan.steps.is_empty() {
             self.ensure_ops_pane();
-            self.ops.start_preplanned(
+            copy_op = self.ops.start_preplanned(
                 copy_plan,
                 naygo_core::ops::OpKind::Copy,
                 self.config.t("sync.operation"),
             );
-            started = true;
         }
+        let mut started = copy_op.is_some();
         if !delete_paths.is_empty() {
             self.ensure_ops_pane();
-            self.ops.start_op(
-                naygo_core::ops::delete(delete_paths, true),
-                self.config.t("ops.file_kind_delete"),
-                true,
-            );
+            let deletes = ChainedOp {
+                req: naygo_core::ops::delete(delete_paths, true),
+                label: self.config.t("ops.file_kind_delete"),
+                record_undo: true,
+            };
+            // INTEGRIDAD: los envíos a la Papelera esperan a que la copia de ESTA sincronización
+            // termine sin fallos ni cancelación. Si la copia falla o se cancela no se lanzan y
+            // `take_sync_held_notice` avisa. Sin copias, se lanzan de inmediato.
+            match copy_op {
+                Some(copy_id) => self.ops.run_after_success(copy_id, deletes),
+                None => self
+                    .ops
+                    .start_op(deletes.req, deletes.label, deletes.record_undo),
+            }
             started = true;
         }
         started
+    }
+
+    /// Aviso para la UI si unos envíos a la Papelera de una sincronización se retuvieron porque
+    /// su copia no terminó bien. Se consume una sola vez.
+    pub fn take_sync_held_notice(&mut self) -> Option<String> {
+        let held: usize = self
+            .ops
+            .take_held_chained()
+            .iter()
+            .map(|op| op.req.sources.len())
+            .sum();
+        (held > 0).then(|| {
+            self.config
+                .t("sync.deletes_held")
+                .replace("{n}", &held.to_string())
+        })
     }
 
     /// VM completo del asistente (cabecera + filas). En producción `sync_rows` arma las filas
@@ -220,7 +260,8 @@ impl WorkspaceCtrl {
     }
 
     /// Huella de lo que determina las filas del asistente: planificación, plan recibido,
-    /// marcas e idioma (las acciones se traducen). `sync_rows` arma las hasta 5000 filas solo
+    /// marcas e idioma (las acciones se traducen). `sync_rows` arma las hasta
+    /// `SYNC_REVIEW_LIMIT` filas solo
     /// cuando cambia, no en cada tick con el modal abierto. `None` con el asistente cerrado.
     pub fn sync_rows_fingerprint(&self) -> Option<u64> {
         use std::hash::{Hash, Hasher};
@@ -237,7 +278,7 @@ impl WorkspaceCtrl {
         Some(h.finish())
     }
 
-    /// Filas del asistente (hasta 5000).
+    /// Filas del asistente (hasta `SYNC_REVIEW_LIMIT`).
     pub fn sync_rows_vm(&self) -> Vec<SyncRowVm> {
         let Some(state) = self.sync_assistant.as_ref() else {
             return Vec::new();
@@ -249,7 +290,7 @@ impl WorkspaceCtrl {
                 plan.items
                     .iter()
                     .enumerate()
-                    .take(5000)
+                    .take(SYNC_REVIEW_LIMIT)
                     .map(|(index, item)| SyncRowVm {
                         path: SharedString::from(item.relative.to_string_lossy().as_ref()),
                         action: SharedString::from(match item.action {
@@ -285,8 +326,27 @@ impl WorkspaceCtrl {
             delete_extras: state.options.delete_extras,
             planning: state.rx.is_some(),
             error: SharedString::from(state.error.as_deref().unwrap_or_default()),
+            limit_notice: SharedString::from(match &state.plan {
+                Some(plan) if state.exceeds_review_limit() => self
+                    .config
+                    .t("sync.too_many_actions")
+                    .replace("{n}", &plan.items.len().to_string())
+                    .replace("{max}", &SYNC_REVIEW_LIMIT.to_string()),
+                _ => String::new(),
+            }),
             rows: ModelRc::default(),
-            can_apply: state.plan.is_some() && state.selected.iter().any(|selected| *selected),
+            can_apply: state.plan.is_some()
+                && !state.exceeds_review_limit()
+                && state.selected.iter().any(|selected| *selected),
         }
+    }
+}
+
+impl SyncAssistantState {
+    /// `true` si el plan tiene más acciones de las que el asistente puede mostrar.
+    pub fn exceeds_review_limit(&self) -> bool {
+        self.plan
+            .as_ref()
+            .is_some_and(|plan| plan.items.len() > SYNC_REVIEW_LIMIT)
     }
 }

@@ -22,10 +22,13 @@ use std::sync::mpsc::{Receiver, Sender};
 
 mod archive;
 mod batch_delete;
+mod chained;
 mod clipboard_io;
 mod delivery;
 mod finished;
 mod resume;
+
+pub use chained::ChainedOp;
 
 pub(crate) use clipboard_io::ClipboardNotice;
 use clipboard_io::{ClipboardIo, ClipboardIoHandle, ClipboardWriteKind, PendingClipboardWrite};
@@ -211,6 +214,21 @@ pub struct ActiveOp {
     pub finished: finished::FinishedFiles,
 }
 
+/// Resumen de una op cuyo hilo de trabajo se detuvo sin informar resultado: un único ítem
+/// fallido (con el destino, si se conoce) para que el historial lo muestre como error.
+fn worker_stopped_summary(request: Option<&OpRequest>) -> OpSummary {
+    OpSummary {
+        items: vec![OpItem {
+            dest: request
+                .and_then(|req| req.dest_dir.clone())
+                .unwrap_or_default(),
+            src: None,
+            outcome: OpOutcome::Failed(naygo_core::ops::WORKER_STOPPED_FAILURE.to_string()),
+        }],
+        ..Default::default()
+    }
+}
+
 /// Mapa origen → bytes de un plan (solo archivos; las carpetas no muestran tamaño). Excluye los
 /// pasos que la planificación ya dio por fallidos: no se sabe si son archivos, y ofrecerlos en
 /// "Reintentar" haría que `retry::review` rechazara el lote entero si resultan ser carpetas.
@@ -290,6 +308,12 @@ pub struct OpsCtrl {
     /// `false` en modo multi-instancia de depuración: los journals del directorio de
     /// configuración pueden ser de OTRA instancia viva, así que no se ofrecen ni se reanudan.
     journal_resume_enabled: bool,
+    /// Ops a lanzar solo si la op del id indicado termina bien (ver `chained.rs`).
+    chained_after: HashMap<u64, ChainedOp>,
+    /// Encadenadas cuya op previa ya terminó bien: se lanzan al final de `pump_ops`.
+    ready_chained: Vec<ChainedOp>,
+    /// Encadenadas NO lanzadas porque la previa falló o se canceló (para avisar).
+    held_chained: Vec<ChainedOp>,
 }
 
 /// Escritura exclusivamente en worker. `create_new` arbitra colisiones concurrentes;
@@ -362,6 +386,9 @@ impl OpsCtrl {
             clipboard_notices: VecDeque::new(),
             completed_changes: Vec::new(),
             journal_resume_enabled: true,
+            chained_after: HashMap::new(),
+            ready_chained: Vec::new(),
+            held_chained: Vec::new(),
         }
     }
 
@@ -734,6 +761,7 @@ impl OpsCtrl {
         let id = self.alloc_op_id();
         self.spawn_op(
             id,
+            CancellationToken::new(),
             plan,
             req.kind.clone(),
             conflict,
@@ -748,18 +776,29 @@ impl OpsCtrl {
     /// contienen subcarpetas distintas. Reusa el mismo motor, cola, conflictos, progreso,
     /// cancelación y journal. No registra undo porque una sincronización puede sobrescribir
     /// archivos preexistentes y eliminar el resultado no restauraría esos bytes de forma segura.
-    pub fn start_preplanned(&mut self, plan: OpPlan, kind: OpKind, label: String) {
+    /// Devuelve el id estable de la op (para encadenarle otra), o `None` si el plan está vacío.
+    pub fn start_preplanned(&mut self, plan: OpPlan, kind: OpKind, label: String) -> Option<u64> {
         if plan.steps.is_empty() {
-            return;
+            return None;
         }
         self.prune_finished();
         let conflict = ConflictPolicy::Ask;
         if self.ops_mode == OpsMode::Queue && self.any_running() {
-            self.push_queued(plan, kind, conflict, label, None, Vec::new());
-            return;
+            // Al arrancar desde la cola conserva este mismo id (ver `pump_ops`).
+            return Some(self.push_queued(plan, kind, conflict, label, None, Vec::new()));
         }
         let id = self.alloc_op_id();
-        self.spawn_op(id, plan, kind, conflict, label, None, Vec::new());
+        self.spawn_op(
+            id,
+            CancellationToken::new(),
+            plan,
+            kind,
+            conflict,
+            label,
+            None,
+            Vec::new(),
+        );
+        Some(id)
     }
 
     /// Crea una op en fase "Calculando…" y lanza el worker de planificación (`spawn_plan`). El
@@ -822,9 +861,10 @@ impl OpsCtrl {
         label: String,
         request: Option<OpRequest>,
         staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
-    ) {
+    ) -> u64 {
         let (conflict_tx, _crx) = std::sync::mpsc::channel::<ConflictDecision>();
         let id = self.alloc_op_id();
+        let plan_kind = kind.clone();
         self.active_ops.push(ActiveOp {
             id,
             rx: None,
@@ -844,7 +884,8 @@ impl OpsCtrl {
             last_sample: None,
             peak_speed: 0,
             plan_rx: None,
-            plan_kind: OpKind::Copy,
+            // El tipo real: el panel muestra su verbo e ícono mientras espera en la cola.
+            plan_kind,
             plan_record_undo: false,
             scan_files: 0,
             scan_bytes: 0,
@@ -859,6 +900,7 @@ impl OpsCtrl {
             staging_guards,
             finished: Default::default(),
         });
+        id
     }
 
     /// Empuja una op Copy/Move a la cola SIN planificar todavía (guarda el request crudo). Su
@@ -916,10 +958,14 @@ impl OpsCtrl {
     /// CONSERVARLO (el usuario que la veía en cola la sigue refiriendo igual tras arrancar).
     // La transición de una cola/planificación al motor necesita conservar las siete piezas de
     // estado explícitas; agruparlas ocultaría ownership de `plan`, `request` y staging.
+    ///
+    /// `token` es el de la op: uno nuevo al lanzar, o el del placeholder al promoverla desde la
+    /// cola, para que una cancelación pedida mientras esperaba turno (o después) llegue al motor.
     #[allow(clippy::too_many_arguments)]
     fn spawn_op(
         &mut self,
         id: u64,
+        token: CancellationToken,
         plan: OpPlan,
         kind: OpKind,
         conflict: ConflictPolicy,
@@ -927,7 +973,6 @@ impl OpsCtrl {
         request: Option<OpRequest>,
         staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
     ) {
-        let token = CancellationToken::new();
         let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
         // Tamaños por origen para el popup "archivos de la operación" (se calcula ANTES de
         // mover el plan al motor).
@@ -945,6 +990,7 @@ impl OpsCtrl {
         } else {
             (None, None)
         };
+        let plan_kind = kind.clone();
         let (rx, _h) = engine::spawn_with_no_replace_rename(
             plan,
             kind,
@@ -973,7 +1019,7 @@ impl OpsCtrl {
             last_sample: None,
             peak_speed: 0,
             plan_rx: None,
-            plan_kind: OpKind::Copy,
+            plan_kind,
             plan_record_undo: false,
             scan_files: 0,
             scan_bytes: 0,
@@ -1041,6 +1087,31 @@ impl OpsCtrl {
         op.plan_rx = None;
         op.scan_files = 0;
         op.scan_bytes = 0;
+    }
+
+    /// Cierra como canceladas las ops que esperan turno en la cola con el token ya cancelado (botón
+    /// Cancelar o «Cancelar todo» mientras esperaban). No se spawnea nada: quedan en el historial
+    /// con un resumen vacío y sus operaciones encadenadas no se lanzan.
+    fn close_cancelled_queued(&mut self) {
+        let now = now_epoch_secs();
+        let mut closed = Vec::new();
+        for op in self.active_ops.iter_mut() {
+            if op.started || op.summary.is_some() || !op.token.is_cancelled() {
+                continue;
+            }
+            op.pending = None;
+            op.pending_req = None;
+            // Ya no espera turno: pasa al historial (`started` evita que se vea «en cola»).
+            op.started = true;
+            op.summary = Some(OpSummary::default());
+            op.finished_epoch_secs = Some(now);
+            op.staging_guards.clear();
+            closed.push(op.id);
+        }
+        for id in closed {
+            crate::logging::log_line(&format!("op {id} cancelada mientras esperaba en la cola"));
+            self.settle_chained(id, false);
+        }
     }
 
     /// ¿La operación amerita journal (es larga y se puede retomar)?
@@ -1116,8 +1187,17 @@ impl OpsCtrl {
             let mut done_plan: Option<OpPlan> = None;
             let mut cancelled = false;
             let mut failed: Option<PlanError> = None;
+            let mut worker_lost = false;
             if let Some(rx) = self.active_ops[i].plan_rx.as_ref() {
-                while let Ok(msg) = rx.try_recv() {
+                loop {
+                    let msg = match rx.try_recv() {
+                        Ok(msg) => msg,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            worker_lost = true;
+                            break;
+                        }
+                    };
                     match msg {
                         PlanMsg::Progress { files, bytes } => last_scan = Some((files, bytes)),
                         PlanMsg::Done(p) => {
@@ -1140,6 +1220,22 @@ impl OpsCtrl {
                 self.active_ops[i].scan_bytes = bytes;
             }
 
+            if worker_lost {
+                // El escaneo se detuvo sin resultado (panic del worker): fallo visible.
+                crate::logging::log_line(&format!(
+                    "op {} sin plan: el hilo de planificación se detuvo",
+                    self.active_ops[i].id
+                ));
+                let op = &mut self.active_ops[i];
+                op.plan_rx = None;
+                op.summary = Some(worker_stopped_summary(op.request.as_ref()));
+                op.finished_epoch_secs = Some(now_epoch_secs());
+                op.staging_guards.clear();
+                let op_id = op.id;
+                self.settle_chained(op_id, false);
+                continue;
+            }
+
             if cancelled || failed.is_some() {
                 // El escaneo se canceló o falló: cerrar la op (va a historial). Sin journal aún
                 // (no se creó hasta arrancar el motor) ni undo (no se copió nada).
@@ -1155,6 +1251,9 @@ impl OpsCtrl {
                 op.summary = Some(OpSummary::default());
                 op.finished_epoch_secs = Some(now_epoch_secs());
                 op.staging_guards.clear();
+                // Lo encadenado a una op que ni siquiera planificó no se lanza.
+                let op_id = op.id;
+                self.settle_chained(op_id, false);
                 continue;
             }
 
@@ -1238,9 +1337,29 @@ impl OpsCtrl {
             let mut finished: Option<OpSummary> = None;
             let mut last_progress: Option<OpProgress> = None;
             let mut new_conflict: Option<ConflictPrompt> = None;
+            // `false` si el terminal fue Cancelled/Failed: decide si se lanzan sus encadenadas.
+            let mut ended_done = true;
+            // `true` si el worker se fue sin terminal: su journal se conserva para retomar.
+            let mut worker_lost = false;
             let op = &mut self.active_ops[i];
             if let Some(rx) = op.rx.as_ref() {
-                while let Ok(msg) = rx.try_recv() {
+                loop {
+                    let msg = match rx.try_recv() {
+                        Ok(msg) => msg,
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            // El worker se fue sin terminal (panic): cerrar la op como fallida
+                            // en vez de dejarla «en curso» para siempre.
+                            crate::logging::log_line(&format!(
+                                "op {} terminó sin resultado: el hilo de trabajo se detuvo",
+                                op.id
+                            ));
+                            ended_done = false;
+                            worker_lost = true;
+                            finished = Some(worker_stopped_summary(op.request.as_ref()));
+                            break;
+                        }
+                    };
                     match msg {
                         OpMsg::Progress(p) => {
                             // Cada `current` (no solo el último del tick) alimenta la lista de
@@ -1249,11 +1368,17 @@ impl OpsCtrl {
                             last_progress = Some(p);
                         }
                         OpMsg::Conflict(prompt) => new_conflict = Some(prompt),
-                        OpMsg::Done(s) | OpMsg::Cancelled(s) => {
+                        OpMsg::Done(s) => {
                             finished = Some(s);
                             break;
                         }
+                        OpMsg::Cancelled(s) => {
+                            finished = Some(s);
+                            ended_done = false;
+                            break;
+                        }
                         OpMsg::Failed(error) => {
+                            ended_done = false;
                             // Un fallo fatal debe conservar su detalle en el historial. No se
                             // registra origen para reintento: el estado parcial puede ser incierto.
                             let dest = op
@@ -1297,6 +1422,8 @@ impl OpsCtrl {
                 self.active_ops[i].awaiting_conflict = Some(prompt);
             }
             if let Some(summary) = finished {
+                let op_id = self.active_ops[i].id;
+                self.settle_chained(op_id, ended_done && summary.count_failed() == 0);
                 if let Some(req) = self.active_ops[i].request.clone() {
                     if matches!(req.kind, OpKind::BatchRename { .. }) {
                         // Reconciliar cada resultado real en orden de ejecución: una operación
@@ -1392,9 +1519,17 @@ impl OpsCtrl {
                         }
                     }
                 }
-                // Borrar el journal: la op terminó, ya no hay que retomarla.
+                // Borrar el journal: la op terminó, ya no hay que retomarla. Si el worker se cayó
+                // sin informar, el journal es lo único que sabe hasta dónde llegó: se conserva
+                // para que el próximo arranque ofrezca «Retomar».
                 if let Some(jid) = self.active_ops[i].journal_id.take() {
-                    journal::remove(&self.config_dir, &jid);
+                    if worker_lost {
+                        crate::logging::log_line(&format!(
+                            "journal {jid} conservado: la op terminó sin resultado"
+                        ));
+                    } else {
+                        journal::remove(&self.config_dir, &jid);
+                    }
                 }
                 self.active_ops[i].summary = Some(summary);
                 self.active_ops[i].finished_epoch_secs = Some(now_epoch_secs());
@@ -1409,6 +1544,8 @@ impl OpsCtrl {
             }
             true
         });
+        // Fuera del recorrido por índice: lanzar las encadenadas cuya previa terminó bien.
+        self.launch_ready_chained();
 
         // Abrir el modal de conflicto de CARPETA (P3) si alguna op está parada esperando esa
         // decisión y no hay otro modal abierto. Se prioriza sobre el conflicto por archivo porque
@@ -1459,6 +1596,10 @@ impl OpsCtrl {
             }
         }
 
+        // Las ops en cola que el usuario canceló mientras esperaban turno no llegan a correr: se
+        // cierran ya como canceladas (y sus encadenadas quedan retenidas).
+        self.close_cancelled_queued();
+
         // Si nada corre y hay una en cola, lanzarla. Una op en cola puede ser:
         //  - `pending_req`: Copy/Move que aún no se planificó → arrancar su `spawn_plan` (fase
         //    "Calculando…") en su mismo lugar, conservando el id.
@@ -1492,9 +1633,19 @@ impl OpsCtrl {
                     // invariante se rompe, no arrancar nada en vez de paniquear.
                     let request = self.active_ops[idx].request.take();
                     let staging_guards = std::mem::take(&mut self.active_ops[idx].staging_guards);
-                    // Quitar el placeholder en cola y spawnear de verdad.
-                    self.active_ops.remove(idx);
-                    self.spawn_op(id, plan, kind, conflict, label, request, staging_guards);
+                    // Quitar el placeholder en cola y spawnear de verdad, con SU token: una
+                    // cancelación posterior al arranque también debe llegar al motor.
+                    let token = self.active_ops.remove(idx).token;
+                    self.spawn_op(
+                        id,
+                        token,
+                        plan,
+                        kind,
+                        conflict,
+                        label,
+                        request,
+                        staging_guards,
+                    );
                 }
             }
         }
@@ -1715,10 +1866,11 @@ impl OpsCtrl {
 
     /// Cancela TODAS las operaciones activas de un golpe (botón "Cancelar todo" del panel, tras
     /// confirmar). Itera `active_ops` y cancela el token de cada op que NO terminó (las del
-    /// historial ya no tienen nada que cancelar). Cubre los tres estados activos: copiando (el motor
-    /// ve el token), "Calculando…" (el worker de plan ve el token) y en cola (su token queda
-    /// cancelado; al promoverla, el motor abortará limpio). Una op detenida en un conflicto también
-    /// se cancela (el worker sale del `recv_timeout` y aborta). Devuelve cuántas ops se cancelaron.
+    /// historial ya no tienen nada que cancelar). Cubre los tres estados activos: copiando (el
+    /// motor ve el token), "Calculando…" (el worker de plan ve el token) y en cola (su token queda
+    /// cancelado y el siguiente `pump_ops` la cierra sin lanzarla: `close_cancelled_queued`). Una
+    /// op detenida en un conflicto también se cancela (el worker sale del `recv_timeout` y
+    /// aborta). Devuelve cuántas ops se cancelaron.
     pub fn cancel_all_ops(&mut self) -> usize {
         let mut n = 0;
         for op in self.active_ops.iter() {
@@ -1853,6 +2005,7 @@ impl OpsCtrl {
                     incoming_date: in_date,
                     incoming_ext: in_ext,
                     incoming_is_dir: prompt.incoming_is_dir,
+                    conflict_advanced: op_kind != op_kind_code(&OpKind::Extract),
                     ..Default::default()
                 }
             }
@@ -1929,7 +2082,11 @@ impl OpsCtrl {
     /// Calcula al vuelo el transcurrido, la velocidad media (bytes_done/elapsed), la velocidad
     /// pico (acumulada en el poll) y la ETA (bytes restantes / velocidad media). Los tamaños se
     /// formatean con `SizeFormat::Auto` (el OpsCtrl no tiene acceso a Settings).
-    pub fn op_rows(&self, date_fmt: naygo_core::format::DateFormat) -> Vec<OpRowData> {
+    pub fn op_rows(
+        &self,
+        date_fmt: naygo_core::format::DateFormat,
+        texts: &OpStatusTexts,
+    ) -> Vec<OpRowData> {
         use naygo_core::format::{
             format_duration, format_size, format_speed, format_time, SizeFormat,
         };
@@ -2012,38 +2169,38 @@ impl OpsCtrl {
                     // "Calculando… N archivos, M tamaño". El texto base "Calculando…" lo pinta el
                     // panel con Tr; aquí van los contadores del escaneo (ya formateados).
                     if o.scan_files > 0 {
-                        format!(
-                            "{} archivos · {}",
-                            o.scan_files,
-                            format_size(o.scan_bytes, FMT)
-                        )
+                        texts
+                            .scanning
+                            .replace("{files}", &o.scan_files.to_string())
+                            .replace("{size}", &format_size(o.scan_bytes, FMT))
                     } else {
                         String::new()
                     }
                 } else if in_queue {
-                    "en cola".to_string()
+                    texts.queued.clone()
                 } else if let Some(s) = &o.summary {
-                    let mut t = format!(
-                        "hecho: {} copiados, {} saltados, {} fallidos",
-                        s.count_done(),
-                        s.count_skipped(),
-                        s.count_failed()
-                    );
+                    let mut t = texts
+                        .done
+                        .replace("{done}", &s.count_done().to_string())
+                        .replace("{skipped}", &s.count_skipped().to_string())
+                        .replace("{failed}", &s.count_failed().to_string());
                     // Al RETOMAR: avisar los orígenes que cambiaron/desaparecieron y se omitieron
                     // (antes se descartaban en silencio).
                     if o.resume_skipped > 0 {
-                        t.push_str(&format!(
-                            " · {} omitidos por cambios al retomar",
-                            o.resume_skipped
-                        ));
+                        t.push_str(" · ");
+                        t.push_str(
+                            &texts
+                                .resume_skipped
+                                .replace("{n}", &o.resume_skipped.to_string()),
+                        );
                     }
                     t
                 } else if paused {
-                    "pausada".to_string()
+                    texts.paused.clone()
                 } else if o.awaiting_conflict.is_some() || o.awaiting_folders.is_some() {
-                    "esperando decisión…".to_string()
+                    texts.awaiting.clone()
                 } else {
-                    "en curso…".to_string()
+                    texts.running.clone()
                 };
 
                 OpRowData {
@@ -2672,6 +2829,9 @@ pub struct OpDialogVmData {
     pub incoming_date: String,
     pub incoming_ext: String,
     pub incoming_is_dir: bool,
+    /// `true` si la op en conflicto cumple «Renombrar…», «Renombrar el existente» y «Saltar
+    /// idénticos». La extracción de .zip no (ver `map_action_to_extract`): el diálogo las oculta.
+    pub conflict_advanced: bool,
 }
 
 /// Mapea el tipo de operación al código que consume el panel (`OpRowVm.op-kind`).
@@ -2685,6 +2845,37 @@ pub fn op_kind_code(kind: &OpKind) -> i32 {
         OpKind::Extract => 4,
         // Rename/BatchRename/CreateDir/CreateFile y cualquier otra → "otro".
         _ => 5,
+    }
+}
+
+/// Textos i18n ya resueltos del estado de cada fila del panel de operaciones (`op_rows`). El
+/// controlador no conoce i18n: los arma quien tiene el idioma activo, una vez por refresco.
+#[derive(Clone, Debug)]
+pub struct OpStatusTexts {
+    /// Contadores del escaneo («Calculando…»), con `{files}` y `{size}`.
+    pub scanning: String,
+    pub queued: String,
+    /// Resumen de una op terminada, con `{done}`, `{skipped}` y `{failed}`.
+    pub done: String,
+    /// Agregado del resumen al retomar, con `{n}`.
+    pub resume_skipped: String,
+    pub paused: String,
+    pub awaiting: String,
+    pub running: String,
+}
+
+impl OpStatusTexts {
+    pub fn from_i18n(i18n: &naygo_core::i18n::I18n) -> Self {
+        let t = |key: &str| i18n.t(key).to_string();
+        Self {
+            scanning: t("ops.status.scanning"),
+            queued: t("ops.status.queued"),
+            done: t("ops.status.done"),
+            resume_skipped: t("ops.status.resume_skipped"),
+            paused: t("ops.status.paused"),
+            awaiting: t("ops.status.awaiting"),
+            running: t("ops.status.running"),
+        }
     }
 }
 
@@ -2801,15 +2992,17 @@ fn zip_undo_actions_from_items(
         .collect()
 }
 
-/// Mapea la acción que eligió el usuario en el diálogo de conflicto (genérico de copiar/mover) a la
-/// variante de `ExtractConflict` que entiende `extract_zip`. El diálogo ofrece más acciones que las
-/// que la extracción soporta, así que se colapsan:
-/// - `Overwrite` → sobrescribe el archivo del destino.
-/// - `Skip` / `SkipIdentical` → no extrae ese archivo (deja el del disco).
-/// - `Rename` / `RenameTo` / `RenameExisting` → `KeepBoth`: el ENTRANTE se extrae con sufijo "(2)"
-///   (lo hace `extract_zip` con `unique_path`) y el existente queda intacto. Es una aproximación:
-///   `RenameTo` (nombre elegido) y `RenameExisting` (renombrar el del disco) no tienen equivalente
-///   exacto en `ExtractConflict`; en los tres casos quedan AMBOS archivos, con el entrante renombrado.
+/// Mapea la acción que eligió el usuario en el diálogo de conflicto a la variante de
+/// `ExtractConflict` que entiende `extract_zip`. La extracción solo cumple tres acciones:
+/// - `Overwrite` → reemplaza el archivo del destino.
+/// - `Skip` → no extrae ese archivo (deja el del disco).
+/// - `Rename` («Mantener ambos») → `KeepBoth`: el ENTRANTE se extrae con sufijo "(2)" (lo hace
+///   `extract_zip` con `unique_path`) y el existente queda intacto.
+///
+/// `RenameTo` (nombre elegido), `RenameExisting` (apartar el del disco) y `SkipIdentical` no
+/// tienen equivalente: el diálogo NO las ofrece en una extracción (`conflict_advanced = false`).
+/// Si igual llegaran, se degradan a lo más seguro que deja ambos archivos o no toca nada:
+/// `RenameTo`/`RenameExisting` → `KeepBoth`, `SkipIdentical` → `Skip`.
 fn map_action_to_extract(a: ConflictAction) -> naygo_core::archive_ops::ExtractConflict {
     use naygo_core::archive_ops::ExtractConflict;
     match a {
@@ -3138,6 +3331,107 @@ mod tests {
                 .iter()
                 .all(|o| o.rx.is_none() && o.plan_rx.is_none()),
             "ninguna op quedó con canal vivo tras cancelar todo"
+        );
+    }
+
+    #[test]
+    fn op_en_cola_cancelada_nunca_se_ejecuta() {
+        // Modo cola: mientras corre una copia larga, se encolan una carpeta nueva (plan ya
+        // resuelto, `pending`) y una copia (request crudo, `pending_req`). Ambas se cancelan
+        // antes de su turno: ninguna debe llegar a ejecutarse.
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        std::fs::create_dir(&src).unwrap();
+        for i in 0..300 {
+            std::fs::write(src.join(format!("f{i}.bin")), vec![0u8; 16 * 1024]).unwrap();
+        }
+        let first_dst = tmp.path().join("primera");
+        let queued_dst = tmp.path().join("encolada");
+        std::fs::create_dir(&first_dst).unwrap();
+        std::fs::create_dir(&queued_dst).unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.ops_mode = OpsMode::Queue;
+        c.start_op(
+            naygo_core::ops::transfer(false, vec![src.clone()], first_dst.clone()),
+            "Primera".into(),
+            false,
+        );
+        c.start_op(
+            naygo_core::ops::create(tmp.path().to_path_buf(), "nueva".into(), true),
+            "Nueva carpeta".into(),
+            false,
+        );
+        c.start_op(
+            naygo_core::ops::transfer(false, vec![src.clone()], queued_dst.clone()),
+            "Encolada".into(),
+            false,
+        );
+        let queued: Vec<u64> = c
+            .active_ops
+            .iter()
+            .filter(|o| !o.started)
+            .map(|o| o.id)
+            .collect();
+        assert_eq!(queued.len(), 2, "las dos últimas esperan turno");
+        for id in &queued {
+            c.cancel_op(*id as i32);
+        }
+        for _ in 0..20000 {
+            let idle = c.pump_ops();
+            if idle && c.active_ops.iter().all(|o| o.summary.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(c.active_ops.iter().all(|o| o.summary.is_some()));
+        assert!(
+            !tmp.path().join("nueva").exists(),
+            "la carpeta encolada y cancelada no se creó"
+        );
+        assert!(
+            std::fs::read_dir(&queued_dst).unwrap().next().is_none(),
+            "la copia encolada y cancelada no copió nada"
+        );
+        assert!(
+            first_dst.join("src").join("f299.bin").exists(),
+            "la primera sí terminó"
+        );
+        for id in &queued {
+            let op = c.active_ops.iter().find(|o| o.id == *id).unwrap();
+            assert!(op.rx.is_none() && op.plan_rx.is_none());
+            assert_eq!(op.summary.as_ref().unwrap().count_done(), 0);
+        }
+    }
+
+    #[test]
+    fn op_promovida_desde_la_cola_conserva_su_token() {
+        // Una cancelación pedida después de que la op salió de la cola también debe llegar al
+        // motor: la op promovida usa el token del placeholder.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.ops_mode = OpsMode::Queue;
+        let plan = naygo_core::ops::plan(&naygo_core::ops::create(
+            tmp.path().to_path_buf(),
+            "x".into(),
+            true,
+        ))
+        .unwrap();
+        let id = c.push_queued(
+            plan,
+            OpKind::CreateDir { name: "x".into() },
+            ConflictPolicy::Overwrite,
+            "X".into(),
+            None,
+            Vec::new(),
+        );
+        let placeholder = c.active_ops[0].token.clone();
+        c.pump_ops();
+        let op = c.active_ops.iter().find(|o| o.id == id).unwrap();
+        assert!(op.started, "se promovió");
+        op.token.cancel();
+        assert!(
+            placeholder.is_cancelled(),
+            "es el mismo token del placeholder"
         );
     }
 
@@ -3764,6 +4058,54 @@ mod tests {
         assert_eq!(c.resume_rows().len(), 1);
     }
 
+    /// Textos de estado del panel en español (los embebidos), para las pruebas de `op_rows`.
+    fn status_texts() -> OpStatusTexts {
+        status_texts_in("es")
+    }
+
+    fn status_texts_in(lang: &str) -> OpStatusTexts {
+        OpStatusTexts::from_i18n(&naygo_core::i18n::I18n::embedded(
+            &naygo_core::i18n::LangId::new(lang),
+        ))
+    }
+
+    #[test]
+    fn el_estado_de_las_filas_sale_traducido() {
+        let mut controller = OpsCtrl::new(std::env::temp_dir());
+        let mut done = fake_active_op(81);
+        done.rx = None;
+        done.summary = Some(OpSummary::default());
+        done.resume_skipped = 2;
+        controller.active_ops.push(done);
+        let mut queued = fake_active_op(82);
+        queued.rx = None;
+        queued.started = false;
+        controller.active_ops.push(queued);
+        controller.active_ops.push(fake_active_op(83));
+        let status = |texts: &OpStatusTexts, id: i32| {
+            controller
+                .op_rows(naygo_core::format::DateFormat::default(), texts)
+                .into_iter()
+                .find(|row| row.index == id)
+                .unwrap()
+                .status
+        };
+        let es = status_texts();
+        assert_eq!(
+            status(&es, 81),
+            "hecho: 0 copiados, 0 saltados, 0 fallidos · 2 omitidos por cambios al retomar"
+        );
+        assert_eq!(status(&es, 82), "en cola");
+        assert_eq!(status(&es, 83), "en curso…");
+        let en = status_texts_in("en");
+        assert_eq!(
+            status(&en, 81),
+            "done: 0 copied, 0 skipped, 0 failed · 2 skipped because they changed before resuming"
+        );
+        assert_eq!(status(&en, 82), "queued");
+        assert_eq!(status(&en, 83), "in progress…");
+    }
+
     /// Construye una `ActiveOp` mínima "en curso" con el id dado, sin tocar el motor. Sirve para
     /// probar la resolución por id tras reordenar el vector, aislada de canales/hilos reales.
     fn fake_active_op(id: u64) -> ActiveOp {
@@ -3955,11 +4297,13 @@ mod tests {
         controller.active_ops.push(op);
         assert!(controller.pump_type_counts());
         assert_eq!(controller.active_ops[0].type_count_cursor, 512);
-        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row =
+            &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!((row.known_files, row.unknown_entries), (0, 1025));
         assert!(controller.pump_type_counts());
         assert!(!controller.pump_type_counts());
-        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row =
+            &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!((row.known_files, row.unknown_entries), (1025, 0));
     }
 
@@ -4002,7 +4346,8 @@ mod tests {
         });
         controller.active_ops.push(op);
         let position = |controller: &OpsCtrl| {
-            controller.op_rows(naygo_core::format::DateFormat::default())[0].file_position_n
+            controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0]
+                .file_position_n
         };
         // Todo se salta: el motor deja `files_done` en 0, pero N avanza archivo a archivo.
         // El vaivén destino/origen del mismo archivo no cuenta dos veces.
@@ -4056,7 +4401,8 @@ mod tests {
             tx.send(progress_at(current)).unwrap();
         }
         controller.pump_ops();
-        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row =
+            &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!(row.kind, 0);
         assert_eq!(row.recent_finished, vec!["a.txt"]);
         assert_eq!(row.current_file, "b.jpg");
@@ -4065,11 +4411,13 @@ mod tests {
         tx.send(progress_at("src/fotos/b.jpg")).unwrap();
         tx.send(progress_at("src/fotos/b.jpg")).unwrap();
         controller.pump_ops();
-        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row =
+            &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!(row.recent_finished, vec!["a.txt"]);
         tx.send(progress_at("dst/fotos/c.jpg")).unwrap();
         controller.pump_ops();
-        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row =
+            &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!(row.recent_finished, vec!["b.jpg", "a.txt"]);
 
         // Una operación nueva no hereda la lista de la anterior.
@@ -4079,12 +4427,146 @@ mod tests {
         controller.active_ops.push(other);
         other_tx.send(progress_at("x/primero.bin")).unwrap();
         controller.pump_ops();
-        let rows = controller.op_rows(naygo_core::format::DateFormat::default());
+        let rows = controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts());
         let fresh = rows.iter().find(|row| row.index == 52).unwrap();
         assert!(fresh.recent_finished.is_empty());
         assert_eq!(fresh.current_file, "primero.bin");
         drop(tx);
         drop(other_tx);
+    }
+
+    #[test]
+    fn worker_que_se_detiene_sin_terminal_cierra_la_op_como_fallida() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut controller = OpsCtrl::new(tmp.path().to_path_buf());
+        let mut op = fake_active_op(71);
+        let (tx, rx) = std::sync::mpsc::channel();
+        op.rx = Some(rx);
+        controller.active_ops.push(op);
+        controller.run_after_success(
+            71,
+            ChainedOp {
+                req: naygo_core::ops::delete(vec![tmp.path().join("x")], false),
+                label: "Borrar".into(),
+                record_undo: false,
+            },
+        );
+        tx.send(progress_at("src/a.txt")).unwrap();
+        // El worker paniquea: su emisor se suelta sin mandar Done/Cancelled/Failed.
+        drop(tx);
+        controller.pump_ops();
+        let op = &controller.active_ops[0];
+        assert!(op.rx.is_none(), "la op ya no queda «en curso»");
+        let summary = op.summary.as_ref().expect("pasa al historial");
+        assert_eq!(summary.count_failed(), 1);
+        assert!(matches!(
+            &summary.items[0].outcome,
+            OpOutcome::Failed(detail) if detail == naygo_core::ops::WORKER_STOPPED_FAILURE
+        ));
+        assert_eq!(
+            controller.take_held_chained().len(),
+            1,
+            "encadenada retenida"
+        );
+        assert_eq!(controller.active_ops.len(), 1, "no se lanzó el borrado");
+    }
+
+    #[test]
+    fn planificacion_que_se_detiene_sin_terminal_cierra_la_op_como_fallida() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut controller = OpsCtrl::new(tmp.path().to_path_buf());
+        let mut op = fake_active_op(72);
+        let (tx, plan_rx) = std::sync::mpsc::channel::<PlanMsg>();
+        op.rx = None;
+        op.plan_rx = Some(plan_rx);
+        controller.active_ops.push(op);
+        controller.run_after_success(72, chained_noop(tmp.path()));
+        drop(tx);
+        controller.pump_ops();
+        let op = &controller.active_ops[0];
+        assert!(op.plan_rx.is_none(), "deja de mostrarse «Calculando…»");
+        assert_eq!(op.summary.as_ref().map(|s| s.count_failed()), Some(1));
+        assert_eq!(
+            controller.take_held_chained().len(),
+            1,
+            "encadenada retenida"
+        );
+    }
+
+    /// Op encadenada de prueba: borrado permanente de una ruta inexistente del TempDir.
+    fn chained_noop(dir: &Path) -> ChainedOp {
+        ChainedOp {
+            req: naygo_core::ops::delete(vec![dir.join("no-existe")], false),
+            label: "Borrar".into(),
+            record_undo: false,
+        }
+    }
+
+    #[test]
+    fn planificacion_cancelada_o_fallida_retiene_sus_encadenadas() {
+        for msg in [
+            PlanMsg::Cancelled,
+            PlanMsg::Failed(naygo_core::ops::PlanError::MissingDest),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut controller = OpsCtrl::new(tmp.path().to_path_buf());
+            let mut op = fake_active_op(73);
+            let (tx, plan_rx) = std::sync::mpsc::channel::<PlanMsg>();
+            op.rx = None;
+            op.plan_rx = Some(plan_rx);
+            controller.active_ops.push(op);
+            controller.run_after_success(73, chained_noop(tmp.path()));
+            tx.send(msg).unwrap();
+            controller.pump_ops();
+            assert!(controller.active_ops[0].summary.is_some());
+            assert_eq!(
+                controller.take_held_chained().len(),
+                1,
+                "encadenada retenida"
+            );
+            assert!(controller.chained_after.is_empty());
+            assert_eq!(controller.active_ops.len(), 1, "no se lanzó nada");
+        }
+    }
+
+    #[test]
+    fn worker_caido_conserva_el_journal_para_retomar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        std::fs::create_dir_all(&cfg).unwrap();
+        let src = tmp.path().join("a.txt");
+        std::fs::write(&src, b"a").unwrap();
+        let req = naygo_core::ops::transfer(false, vec![src], tmp.path().join("dst"));
+        let plan = naygo_core::ops::plan(&req).unwrap();
+        let mut writers = Vec::new();
+        let mut controller = OpsCtrl::new(cfg.clone());
+        for (id, jid) in [(74, "op-caida"), (75, "op-terminada")] {
+            writers.push(JournalWriter::new(
+                &cfg,
+                OpJournal::new(jid.into(), OpKind::Copy, ConflictPolicy::Ask, plan.clone()),
+            ));
+            let mut op = fake_active_op(id);
+            op.journal_id = Some(jid.into());
+            controller.active_ops.push(op);
+        }
+        // 74: el worker se cae sin terminal. 75: termina normal con Done.
+        let (tx_lost, rx_lost) = std::sync::mpsc::channel();
+        controller.active_ops[0].rx = Some(rx_lost);
+        drop(tx_lost);
+        let (tx_done, rx_done) = std::sync::mpsc::channel();
+        controller.active_ops[1].rx = Some(rx_done);
+        tx_done.send(OpMsg::Done(OpSummary::default())).unwrap();
+        controller.pump_ops();
+        let ids: Vec<String> = naygo_core::ops::scan(&cfg)
+            .into_iter()
+            .map(|j| j.id)
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["op-caida".to_string()],
+            "solo queda la de la caída"
+        );
+        drop(writers);
     }
 
     #[test]
@@ -4101,7 +4583,7 @@ mod tests {
         controller.active_ops.push(op);
         tx.send(OpMsg::Failed("lectura rechazada".into())).unwrap();
         controller.pump_ops();
-        let rows = controller.op_rows(naygo_core::format::DateFormat::default());
+        let rows = controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts());
         assert!(rows[0].has_errors && rows[0].has_file_list);
         let files = controller.op_file_list(41);
         assert_eq!(files.len(), 1);
@@ -4148,7 +4630,7 @@ mod tests {
         assert_eq!(failed, 2);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].source, PathBuf::from("D:/src/bad"));
-        let row = &c.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row = &c.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert!(
             row.has_errors && row.has_file_list,
             "failures always have accessible detail"
@@ -4567,6 +5049,71 @@ mod tests {
     }
 
     #[test]
+    fn dialog_vm_de_copia_ofrece_opciones_avanzadas() {
+        let (mut c, _rx, _tmp) = ctrl_en_conflicto_de_archivo();
+        assert!(c.dialog_vm().conflict_advanced, "copiar cumple Renombrar…");
+        c.active_ops[0].plan_kind = OpKind::Extract;
+        let vm = c.dialog_vm();
+        assert_eq!(vm.op_kind, 4);
+        assert!(!vm.conflict_advanced, "extraer no cumple Renombrar…");
+    }
+
+    #[test]
+    fn conflicto_de_extraccion_muestra_la_entrada_del_zip() {
+        // El lado "nuevo" del diálogo debe ser la ENTRADA del zip (10 bytes), no el archivo
+        // existente comparado consigo mismo (3 bytes). Y solo ofrece lo que la extracción cumple.
+        let tmp = tempfile::tempdir().unwrap();
+        let zip_path = tmp.path().join("in.zip");
+        {
+            let f = std::fs::File::create(&zip_path).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            z.start_file("dato.txt", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut z, b"0123456789").unwrap();
+            z.finish().unwrap();
+        }
+        let dest = tmp.path().join("destino");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("dato.txt"), b"mio").unwrap();
+        let req = OpRequest {
+            kind: OpKind::Extract,
+            sources: vec![zip_path],
+            dest_dir: Some(dest.clone()),
+            conflict: ConflictPolicy::Ask,
+        };
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.start_op(req, "Extraer".into(), true);
+        let mut vm = None;
+        for _ in 0..4000 {
+            c.pump_ops();
+            if let Some(OpDialog::Conflict { op_id, .. }) = c.pending_dialog.clone() {
+                vm = Some(c.dialog_vm());
+                c.resolve_conflict(op_id, ConflictAction::Skip, false);
+            }
+            if c.active_ops.iter().all(|o| o.summary.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let vm = vm.expect("se abrió el diálogo de conflicto");
+        // El texto que pinta el diálogo para este código lo comprueba
+        // `tests/conflict_headline.rs` (4 → «Extraer — «dato.txt» — …»).
+        assert_eq!(
+            vm.op_kind,
+            op_kind_code(&OpKind::Extract),
+            "el encabezado usa el verbo de extraer"
+        );
+        assert!(!vm.conflict_advanced);
+        assert_eq!(vm.incoming_name, "dato.txt");
+        assert_ne!(vm.incoming_size, vm.existing_size, "lados distintos");
+        assert_eq!(
+            vm.incoming_size,
+            naygo_core::format::format_size(10, naygo_core::format::SizeFormat::Auto)
+        );
+        assert_eq!(std::fs::read(dest.join("dato.txt")).unwrap(), b"mio");
+    }
+
+    #[test]
     fn resolve_conflict_reenvia_rename_existing_al_motor() {
         // "Renombrar el existente" (RenameExisting) llega al motor por el canal con la op correcta.
         let (mut c, rx, _tmp) = ctrl_en_conflicto_de_archivo();
@@ -4670,7 +5217,7 @@ mod tests {
         // "Ver archivos" (caben en la fila).
         let (_tmp, c, _id) = copia_n_archivos(2);
         let row = c
-            .op_rows(naygo_core::format::DateFormat::default())
+            .op_rows(naygo_core::format::DateFormat::default(), &status_texts())
             .into_iter()
             .find(|r| r.kind == 2)
             .expect("hay una fila de historial");
@@ -4690,7 +5237,7 @@ mod tests {
         // archivos", y `op_file_list` devuelve los 5 con estado Done.
         let (_tmp, c, id) = copia_n_archivos(5);
         let row = c
-            .op_rows(naygo_core::format::DateFormat::default())
+            .op_rows(naygo_core::format::DateFormat::default(), &status_texts())
             .into_iter()
             .find(|r| r.kind == 2)
             .expect("hay una fila de historial");
@@ -4777,7 +5324,7 @@ mod tests {
         c.active_ops.push(mk_done(3, 300));
         c.active_ops.push(mk_done(4, 200));
 
-        let rows = c.op_rows(naygo_core::format::DateFormat::default());
+        let rows = c.op_rows(naygo_core::format::DateFormat::default(), &status_texts());
         // La fila en curso (id 2) sigue presente y con kind==0.
         let running: Vec<i32> = rows
             .iter()

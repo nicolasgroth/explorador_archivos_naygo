@@ -127,6 +127,10 @@ pub const SOURCE_KEPT_INCOMPLETE_FAILURE: &str = "naygo:source-kept-incomplete";
 /// registro para retomar; por seguridad el origen se conserva. Campos: ruta y error del sistema.
 pub const SOURCE_KEPT_JOURNAL_FAILURE: &str = "naygo:source-kept-journal";
 
+/// El hilo de trabajo de una operación terminó sin informar su resultado (p. ej. un panic). La
+/// UI lo muestra como fallo: el estado del destino es incierto. Sin campos.
+pub const WORKER_STOPPED_FAILURE: &str = "naygo:worker-stopped";
+
 /// Prefijos de los textos previos (journals y resúmenes 0.5.x sin código), que se siguen
 /// reconociendo como fallos de enlace para excluirlos de "Reintentar".
 const LEGACY_LINK_NOT_COPIED: &str = "enlace no copiado: ";
@@ -474,6 +478,31 @@ impl ConflictPrompt {
             existing_modified,
             existing_is_dir,
             incoming_size,
+            incoming_modified,
+            incoming_is_dir,
+        }
+    }
+
+    /// Arma un prompt cuyo lado ENTRANTE no está en disco (p. ej. una entrada de un `.zip`): lee
+    /// con `fs::metadata` solo `existing` y toma los metadatos del entrante tal como llegan.
+    /// `incoming` es solo para mostrar (nombre y carpeta de origen); nunca se lee.
+    /// `incoming_modified` debe venir ya en segundos epoch UTC, igual que los de `from_paths`.
+    pub fn with_incoming_meta(
+        existing: PathBuf,
+        incoming: PathBuf,
+        incoming_size: u64,
+        incoming_modified: Option<u64>,
+        incoming_is_dir: bool,
+    ) -> ConflictPrompt {
+        let (existing_size, existing_modified, existing_is_dir) = read_meta(&existing);
+        ConflictPrompt {
+            existing,
+            incoming,
+            existing_size,
+            existing_modified,
+            existing_is_dir,
+            // Una carpeta no muestra tamaño (mismo criterio que `read_meta`).
+            incoming_size: if incoming_is_dir { 0 } else { incoming_size },
             incoming_modified,
             incoming_is_dir,
         }
@@ -1134,6 +1163,34 @@ mod conflict_prompt_tests {
         assert!(p.existing_is_dir, "el existente es carpeta");
         assert_eq!(p.existing_size, 0, "carpeta → tamaño 0");
         assert!(!p.incoming_is_dir);
+    }
+
+    #[test]
+    fn with_incoming_meta_no_lee_el_entrante_del_disco() {
+        // El entrante es una entrada de zip: su ruta no existe en disco y sus datos vienen dados.
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().join("a.txt");
+        fs::write(&existing, b"hola").unwrap();
+        let incoming = dir.path().join("paquete.zip").join("a.txt");
+
+        let p = ConflictPrompt::with_incoming_meta(
+            existing.clone(),
+            incoming.clone(),
+            1234,
+            Some(1_700_000_000),
+            false,
+        );
+        assert_eq!(p.existing, existing);
+        assert_eq!(p.existing_size, 4);
+        assert!(p.existing_modified.is_some());
+        assert_eq!(p.incoming, incoming);
+        assert_eq!(p.incoming_size, 1234);
+        assert_eq!(p.incoming_modified, Some(1_700_000_000));
+        assert!(!p.incoming_is_dir);
+
+        let carpeta = ConflictPrompt::with_incoming_meta(existing, incoming, 99, None, true);
+        assert!(carpeta.incoming_is_dir);
+        assert_eq!(carpeta.incoming_size, 0, "carpeta → tamaño 0");
     }
 
     #[test]

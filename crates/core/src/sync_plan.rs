@@ -117,6 +117,10 @@ impl SyncPlan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SyncError {
     SameFolder,
+    /// Una raíz está dentro de la otra (p. ej. `padre` y `padre\origen`). Sincronizarlas haría
+    /// que «Eliminar sobrantes» propusiera mandar a la Papelera la carpeta de origen misma, o que
+    /// la copia se metiera dentro de sí. Se rechaza antes de recorrer nada.
+    NestedFolders,
     Unreadable(PathBuf),
     Cancelled,
 }
@@ -134,8 +138,8 @@ pub fn plan_sync(
     options: SyncOptions,
     token: &CancellationToken,
 ) -> Result<SyncPlan, SyncError> {
-    if same_path(left_root, right_root) {
-        return Err(SyncError::SameFolder);
+    if let Some(error) = overlapping_roots(left_root, right_root) {
+        return Err(error);
     }
     let left = inventory(left_root, token)?;
     let right = inventory(right_root, token)?;
@@ -347,6 +351,37 @@ fn relative_key(path: &Path) -> crate::path_identity::PathIdentityKey {
 
 fn same_path(left: &Path, right: &Path) -> bool {
     relative_key(left) == relative_key(right)
+}
+
+/// `Some(error)` si las raíces son la misma carpeta o una contiene a la otra. Compara primero por
+/// identidad léxica (`path_identity`) y luego por `canonicalize` de ambas, que resuelve junctions,
+/// unidades `subst`, nombres 8.3 y mayúsculas reales. Si `canonicalize` falla en alguna (disco de
+/// red caído, permiso), basta la comparación léxica: el inventario posterior reportará la ruta
+/// ilegible. Hace I/O: `plan_sync` corre en un worker.
+fn overlapping_roots(left: &Path, right: &Path) -> Option<SyncError> {
+    let classify = |a: &Path, b: &Path| {
+        if same_path(a, b) {
+            Some(SyncError::SameFolder)
+        } else if crate::path_identity::is_under(a, b) || crate::path_identity::is_under(b, a) {
+            Some(SyncError::NestedFolders)
+        } else {
+            None
+        }
+    };
+    let lexical = classify(&trim_separators(left), &trim_separators(right));
+    if lexical.is_some() {
+        return lexical;
+    }
+    match (fs::canonicalize(left), fs::canonicalize(right)) {
+        (Ok(a), Ok(b)) => classify(&a, &b),
+        _ => None,
+    }
+}
+
+/// Normaliza por componentes: quita separadores finales ("C:\a\" → "C:\a") y "." sin tocar
+/// los bytes nativos del nombre. Conserva la raíz de un volumen ("C:\", "/").
+fn trim_separators(path: &Path) -> PathBuf {
+    path.components().collect()
 }
 
 #[cfg(test)]
@@ -569,5 +604,120 @@ mod tests {
             .copy_op_plan(&vec![true; plan.items.len()])
             .steps
             .is_empty());
+    }
+
+    fn delete_both() -> SyncOptions {
+        SyncOptions {
+            mode: SyncMode::LeftToRight,
+            delete_extras: true,
+        }
+    }
+
+    #[test]
+    fn raiz_dentro_de_la_otra_se_rechaza_en_ambos_sentidos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("padre");
+        let child = parent.join("origen");
+        fs::create_dir_all(&child).unwrap();
+        fs::write(child.join("a.txt"), b"x").unwrap();
+        let token = CancellationToken::new();
+        assert_eq!(
+            plan_sync(&parent, &child, delete_both(), &token),
+            Err(SyncError::NestedFolders)
+        );
+        assert_eq!(
+            plan_sync(&child, &parent, delete_both(), &token),
+            Err(SyncError::NestedFolders)
+        );
+        // Profundidad mayor y sentido inverso de copia también.
+        let deep = child.join("mas").join("abajo");
+        fs::create_dir_all(&deep).unwrap();
+        let rl = SyncOptions {
+            mode: SyncMode::RightToLeft,
+            delete_extras: true,
+        };
+        assert_eq!(
+            plan_sync(&deep, &parent, rl, &token),
+            Err(SyncError::NestedFolders)
+        );
+    }
+
+    #[test]
+    fn carpetas_hermanas_con_prefijo_comun_siguen_validas() {
+        // "datos" y "datos2" comparten prefijo de texto pero no se contienen.
+        let tmp = tempfile::tempdir().unwrap();
+        let left = tmp.path().join("datos");
+        let right = tmp.path().join("datos2");
+        fs::create_dir_all(&left).unwrap();
+        fs::create_dir_all(&right).unwrap();
+        fs::write(left.join("a.txt"), b"x").unwrap();
+        let plan = plan_sync(&left, &right, delete_both(), &CancellationToken::new()).unwrap();
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.items[0].action, SyncAction::CopyLeftToRight);
+    }
+
+    #[test]
+    fn misma_carpeta_con_separador_final_es_same_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("una");
+        fs::create_dir_all(&dir).unwrap();
+        let with_slash = PathBuf::from(format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR));
+        assert_eq!(
+            plan_sync(&dir, &with_slash, delete_both(), &CancellationToken::new()),
+            Err(SyncError::SameFolder)
+        );
+    }
+
+    #[test]
+    fn anidamiento_oculto_tras_puntos_se_detecta_con_canonicalize() {
+        // `padre/otra/..` es `padre`, pero la comparación léxica no lo ve: canonicalize sí.
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("padre");
+        let child = parent.join("origen");
+        fs::create_dir_all(&child).unwrap();
+        fs::create_dir_all(parent.join("otra")).unwrap();
+        let disguised = parent.join("otra").join("..");
+        assert_eq!(
+            plan_sync(&disguised, &child, delete_both(), &CancellationToken::new()),
+            Err(SyncError::NestedFolders)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn anidamiento_por_mayusculas_distintas_se_detecta() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("Padre");
+        let child = parent.join("Origen");
+        fs::create_dir_all(&child).unwrap();
+        let upper = PathBuf::from(parent.to_string_lossy().to_uppercase());
+        assert_eq!(
+            plan_sync(&upper, &child, delete_both(), &CancellationToken::new()),
+            Err(SyncError::NestedFolders)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn anidamiento_con_prefijo_verbatim_se_detecta() {
+        // `\\?\C:\…\Padre` y `C:\…\Padre\Origen` son la misma jerarquía escrita distinto.
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("Padre");
+        let child = parent.join("Origen");
+        fs::create_dir_all(&child).unwrap();
+        let verbatim = |p: &Path| PathBuf::from(format!(r"\\?\{}", p.display()));
+        let token = CancellationToken::new();
+        assert_eq!(
+            plan_sync(&verbatim(&parent), &child, delete_both(), &token),
+            Err(SyncError::NestedFolders)
+        );
+        assert_eq!(
+            plan_sync(&parent, &verbatim(&child), delete_both(), &token),
+            Err(SyncError::NestedFolders)
+        );
+        assert_eq!(
+            plan_sync(&verbatim(&parent), &parent, delete_both(), &token),
+            Err(SyncError::SameFolder)
+        );
     }
 }

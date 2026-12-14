@@ -921,6 +921,12 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 }
                 ui.invoke_show_toast(notice.toast.into());
             }
+            // Envíos a la Papelera de una sincronización retenidos porque su copia no terminó
+            // bien (falló o se canceló): avisar cuántos no se enviaron.
+            let sync_held = ctrl.borrow_mut().take_sync_held_notice();
+            if let (Some(message), Some(ui)) = (sync_held, ui_weak.upgrade()) {
+                ui.invoke_show_toast(message.into());
+            }
             let sync_done = ctrl.borrow_mut().pump_sync();
             let text_transform_done = ctrl.borrow_mut().pump_text_transform();
             let listing_export_done = ctrl.borrow_mut().pump_listing_export();

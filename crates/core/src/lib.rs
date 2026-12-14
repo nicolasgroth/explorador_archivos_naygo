@@ -91,7 +91,6 @@ pub use ops::{
     OpRequest, OpStep, OpSummary,
 };
 pub use sort::sort_entries;
-pub use theme::pack::{Pack, PackCatalog};
 pub use theme::{Theme, ThemeBase, ThemeCatalog, ThemeColor, ThemeId};
 pub use tree::{DirTree, NodeOutcome, NodeState, TreeNode};
 pub use workspace::{
