@@ -22,10 +22,13 @@ use std::sync::mpsc::{Receiver, Sender};
 
 mod archive;
 mod batch_delete;
+mod chained;
 mod clipboard_io;
 mod delivery;
 mod finished;
 mod resume;
+
+pub use chained::ChainedOp;
 
 pub(crate) use clipboard_io::ClipboardNotice;
 use clipboard_io::{ClipboardIo, ClipboardIoHandle, ClipboardWriteKind, PendingClipboardWrite};
@@ -290,6 +293,12 @@ pub struct OpsCtrl {
     /// `false` en modo multi-instancia de depuración: los journals del directorio de
     /// configuración pueden ser de OTRA instancia viva, así que no se ofrecen ni se reanudan.
     journal_resume_enabled: bool,
+    /// Ops a lanzar solo si la op del id indicado termina bien (ver `chained.rs`).
+    chained_after: HashMap<u64, ChainedOp>,
+    /// Encadenadas cuya op previa ya terminó bien: se lanzan al final de `pump_ops`.
+    ready_chained: Vec<ChainedOp>,
+    /// Encadenadas NO lanzadas porque la previa falló o se canceló (para avisar).
+    held_chained: Vec<ChainedOp>,
 }
 
 /// Escritura exclusivamente en worker. `create_new` arbitra colisiones concurrentes;
@@ -362,6 +371,9 @@ impl OpsCtrl {
             clipboard_notices: VecDeque::new(),
             completed_changes: Vec::new(),
             journal_resume_enabled: true,
+            chained_after: HashMap::new(),
+            ready_chained: Vec::new(),
+            held_chained: Vec::new(),
         }
     }
 
@@ -748,18 +760,20 @@ impl OpsCtrl {
     /// contienen subcarpetas distintas. Reusa el mismo motor, cola, conflictos, progreso,
     /// cancelación y journal. No registra undo porque una sincronización puede sobrescribir
     /// archivos preexistentes y eliminar el resultado no restauraría esos bytes de forma segura.
-    pub fn start_preplanned(&mut self, plan: OpPlan, kind: OpKind, label: String) {
+    /// Devuelve el id estable de la op (para encadenarle otra), o `None` si el plan está vacío.
+    pub fn start_preplanned(&mut self, plan: OpPlan, kind: OpKind, label: String) -> Option<u64> {
         if plan.steps.is_empty() {
-            return;
+            return None;
         }
         self.prune_finished();
         let conflict = ConflictPolicy::Ask;
         if self.ops_mode == OpsMode::Queue && self.any_running() {
-            self.push_queued(plan, kind, conflict, label, None, Vec::new());
-            return;
+            // Al arrancar desde la cola conserva este mismo id (ver `pump_ops`).
+            return Some(self.push_queued(plan, kind, conflict, label, None, Vec::new()));
         }
         let id = self.alloc_op_id();
         self.spawn_op(id, plan, kind, conflict, label, None, Vec::new());
+        Some(id)
     }
 
     /// Crea una op en fase "Calculando…" y lanza el worker de planificación (`spawn_plan`). El
@@ -822,7 +836,7 @@ impl OpsCtrl {
         label: String,
         request: Option<OpRequest>,
         staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
-    ) {
+    ) -> u64 {
         let (conflict_tx, _crx) = std::sync::mpsc::channel::<ConflictDecision>();
         let id = self.alloc_op_id();
         self.active_ops.push(ActiveOp {
@@ -859,6 +873,7 @@ impl OpsCtrl {
             staging_guards,
             finished: Default::default(),
         });
+        id
     }
 
     /// Empuja una op Copy/Move a la cola SIN planificar todavía (guarda el request crudo). Su
@@ -1238,6 +1253,8 @@ impl OpsCtrl {
             let mut finished: Option<OpSummary> = None;
             let mut last_progress: Option<OpProgress> = None;
             let mut new_conflict: Option<ConflictPrompt> = None;
+            // `false` si el terminal fue Cancelled/Failed: decide si se lanzan sus encadenadas.
+            let mut ended_done = true;
             let op = &mut self.active_ops[i];
             if let Some(rx) = op.rx.as_ref() {
                 while let Ok(msg) = rx.try_recv() {
@@ -1249,11 +1266,17 @@ impl OpsCtrl {
                             last_progress = Some(p);
                         }
                         OpMsg::Conflict(prompt) => new_conflict = Some(prompt),
-                        OpMsg::Done(s) | OpMsg::Cancelled(s) => {
+                        OpMsg::Done(s) => {
                             finished = Some(s);
                             break;
                         }
+                        OpMsg::Cancelled(s) => {
+                            finished = Some(s);
+                            ended_done = false;
+                            break;
+                        }
                         OpMsg::Failed(error) => {
+                            ended_done = false;
                             // Un fallo fatal debe conservar su detalle en el historial. No se
                             // registra origen para reintento: el estado parcial puede ser incierto.
                             let dest = op
@@ -1297,6 +1320,8 @@ impl OpsCtrl {
                 self.active_ops[i].awaiting_conflict = Some(prompt);
             }
             if let Some(summary) = finished {
+                let op_id = self.active_ops[i].id;
+                self.settle_chained(op_id, ended_done && summary.count_failed() == 0);
                 if let Some(req) = self.active_ops[i].request.clone() {
                     if matches!(req.kind, OpKind::BatchRename { .. }) {
                         // Reconciliar cada resultado real en orden de ejecución: una operación
@@ -1409,6 +1434,8 @@ impl OpsCtrl {
             }
             true
         });
+        // Fuera del recorrido por índice: lanzar las encadenadas cuya previa terminó bien.
+        self.launch_ready_chained();
 
         // Abrir el modal de conflicto de CARPETA (P3) si alguna op está parada esperando esa
         // decisión y no hay otro modal abierto. Se prioriza sobre el conflicto por archivo porque

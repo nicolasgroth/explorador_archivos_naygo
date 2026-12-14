@@ -384,6 +384,7 @@
   "sync.need_two": "2つ以上のファイルパネルが必要です",
   "sync.same_folder": "両方のパネルが同じフォルダーを表示しています",
   "sync.nested_folders": "一方のフォルダーがもう一方の中にあります。独立した 2 つのフォルダーを選んでください。",
+  "sync.deletes_held": "同期のコピーが正常に完了しなかったため、{n} 個の項目をゴミ箱へ移動しませんでした。",
   "sync.unreadable": "いずれかのフォルダーを読み取れませんでした",
   "sync.operation": "同期",
   "sync.copy_lr": "コピー →",

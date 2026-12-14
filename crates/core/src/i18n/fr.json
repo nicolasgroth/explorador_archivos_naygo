@@ -384,6 +384,7 @@
   "sync.need_two": "Au moins deux panneaux de fichiers sont nécessaires",
   "sync.same_folder": "Les deux panneaux affichent le même dossier",
   "sync.nested_folders": "Un dossier se trouve dans l’autre. Choisissez deux dossiers indépendants.",
+  "sync.deletes_held": "{n} élément(s) non envoyé(s) à la Corbeille, car la copie de la synchronisation ne s’est pas terminée correctement.",
   "sync.unreadable": "Impossible de lire l’un des dossiers",
   "sync.operation": "Synchronisation",
   "sync.copy_lr": "Copier →",

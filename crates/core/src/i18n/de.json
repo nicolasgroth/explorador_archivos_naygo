@@ -384,6 +384,7 @@
   "sync.need_two": "Mindestens zwei Dateipanels sind erforderlich",
   "sync.same_folder": "Beide Panels zeigen denselben Ordner",
   "sync.nested_folders": "Ein Ordner liegt im anderen. Wählen Sie zwei unabhängige Ordner.",
+  "sync.deletes_held": "{n} Element(e) nicht in den Papierkorb verschoben, weil das Kopieren der Synchronisierung nicht erfolgreich abgeschlossen wurde.",
   "sync.unreadable": "Einer der Ordner konnte nicht gelesen werden",
   "sync.operation": "Synchronisierung",
   "sync.copy_lr": "Kopieren →",

@@ -384,6 +384,7 @@
   "sync.need_two": "至少需要两个文件面板",
   "sync.same_folder": "两个面板显示同一文件夹",
   "sync.nested_folders": "一个文件夹位于另一个文件夹之内。请选择两个互不包含的文件夹。",
+  "sync.deletes_held": "同步的复制未成功完成，因此未将 {n} 个项目移到回收站。",
   "sync.unreadable": "无法读取其中一个文件夹",
   "sync.operation": "同步",
   "sync.copy_lr": "复制 →",

@@ -384,6 +384,7 @@
   "sync.need_two": "Sono necessari almeno due pannelli file",
   "sync.same_folder": "Entrambi i pannelli mostrano la stessa cartella",
   "sync.nested_folders": "Una cartella si trova dentro l’altra. Scegli due cartelle indipendenti.",
+  "sync.deletes_held": "Elementi non inviati al Cestino: {n}. La copia della sincronizzazione non è terminata correttamente.",
   "sync.unreadable": "Impossibile leggere una delle cartelle",
   "sync.operation": "Sincronizzazione",
   "sync.copy_lr": "Copia →",

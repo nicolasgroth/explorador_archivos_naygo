@@ -384,6 +384,7 @@
   "sync.need_two": "São necessários pelo menos dois painéis de arquivos",
   "sync.same_folder": "Os dois painéis mostram a mesma pasta",
   "sync.nested_folders": "Uma pasta está dentro da outra. Escolha duas pastas independentes.",
+  "sync.deletes_held": "{n} item(ns) não enviado(s) para a Lixeira porque a cópia da sincronização não terminou corretamente.",
   "sync.unreadable": "Não foi possível ler uma das pastas",
   "sync.operation": "Sincronização",
   "sync.copy_lr": "Copiar →",

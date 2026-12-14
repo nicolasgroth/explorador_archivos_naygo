@@ -1334,6 +1334,57 @@ fn asistente_sync_rechaza_carpeta_dentro_de_la_otra() {
 }
 
 #[test]
+fn asistente_sync_no_envia_a_la_papelera_si_la_copia_falla() {
+    // Copia + «Eliminar sobrantes». El origen de la copia desaparece antes de aplicar: la copia
+    // falla, así que el sobrante NO se manda a la Papelera y se avisa. (Este test nunca ejecuta
+    // la Papelera: el envío solo ocurriría si la copia terminara bien.)
+    let cfg = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let left = tmp.path().join("left");
+    let right = tmp.path().join("right");
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::create_dir_all(&right).unwrap();
+    std::fs::write(left.join("nuevo.txt"), b"hola").unwrap();
+    std::fs::write(right.join("sobrante.txt"), b"x").unwrap();
+    let mut c = WorkspaceCtrl::new_in(left.clone(), cfg.path().to_path_buf());
+    assert!(drain(&mut c));
+    let first = c.ws.active_id().unwrap();
+    let second = c.ws.add_pane(PanePurpose::Files, right.clone());
+    c.ws.layout.split_leaf(first, SplitDir::Horizontal, second);
+    c.ws.set_active(first);
+    c.last_active_files = Some(first);
+    assert!(c.sync_open());
+    assert!(drain_sync(&mut c));
+    c.sync_set_delete_extras(true);
+    assert!(drain_sync(&mut c));
+    assert_eq!(c.sync_vm().rows.row_count(), 2);
+    std::fs::remove_file(left.join("nuevo.txt")).unwrap();
+    assert!(c.sync_apply());
+    let mut notice = None;
+    for _ in 0..4000 {
+        c.ops.pump_ops();
+        notice = notice.or_else(|| c.take_sync_held_notice());
+        if notice.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let notice = notice.expect("se avisa que no se envió nada a la Papelera");
+    assert!(
+        notice.contains('1'),
+        "el aviso cuenta los elementos: {notice}"
+    );
+    assert!(right.join("sobrante.txt").exists());
+    assert!(
+        !c.ops
+            .active_ops
+            .iter()
+            .any(|o| matches!(o.plan_kind, naygo_core::ops::OpKind::Delete { .. })),
+        "no se lanzó el borrado"
+    );
+}
+
+#[test]
 fn vista_profunda_transformar_texto_conserva_lote_y_relista() {
     let cfg = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();

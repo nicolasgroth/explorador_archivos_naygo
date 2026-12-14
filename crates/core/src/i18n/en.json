@@ -382,6 +382,7 @@
   "sync.need_two": "At least two file panels are required",
   "sync.same_folder": "Both panels show the same folder",
   "sync.nested_folders": "One folder is inside the other. Choose two independent folders.",
+  "sync.deletes_held": "{n} item(s) not sent to the Recycle Bin because the synchronization copy did not finish successfully.",
   "sync.unreadable": "One of the folders could not be read",
   "sync.operation": "Synchronization",
   "sync.copy_lr": "Copy →",

@@ -384,6 +384,7 @@
   "sync.need_two": "파일 패널이 두 개 이상 필요합니다",
   "sync.same_folder": "두 패널이 같은 폴더를 표시합니다",
   "sync.nested_folders": "한 폴더가 다른 폴더 안에 있습니다. 서로 독립된 두 폴더를 선택하세요.",
+  "sync.deletes_held": "동기화 복사가 정상적으로 끝나지 않아 {n}개 항목을 휴지통으로 보내지 않았습니다.",
   "sync.unreadable": "폴더 중 하나를 읽을 수 없습니다",
   "sync.operation": "동기화",
   "sync.copy_lr": "복사 →",

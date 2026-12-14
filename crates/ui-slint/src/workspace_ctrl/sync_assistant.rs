@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::ops_ctrl::ChainedOp;
 use crate::{SyncRowVm, SyncVm};
 use naygo_core::sync_plan::{SyncAction, SyncError, SyncMode, SyncOptions, SyncPlan};
 use slint::{ModelRc, SharedString};
@@ -189,26 +190,51 @@ impl WorkspaceCtrl {
         };
         let copy_plan = plan.copy_op_plan(&state.selected);
         let delete_paths = plan.delete_paths(&state.selected);
-        let mut started = false;
+        let mut copy_op = None;
         if !copy_plan.steps.is_empty() {
             self.ensure_ops_pane();
-            self.ops.start_preplanned(
+            copy_op = self.ops.start_preplanned(
                 copy_plan,
                 naygo_core::ops::OpKind::Copy,
                 self.config.t("sync.operation"),
             );
-            started = true;
         }
+        let mut started = copy_op.is_some();
         if !delete_paths.is_empty() {
             self.ensure_ops_pane();
-            self.ops.start_op(
-                naygo_core::ops::delete(delete_paths, true),
-                self.config.t("ops.file_kind_delete"),
-                true,
-            );
+            let deletes = ChainedOp {
+                req: naygo_core::ops::delete(delete_paths, true),
+                label: self.config.t("ops.file_kind_delete"),
+                record_undo: true,
+            };
+            // INTEGRIDAD: los envíos a la Papelera esperan a que la copia de ESTA sincronización
+            // termine sin fallos ni cancelación. Si la copia falla o se cancela no se lanzan y
+            // `take_sync_held_notice` avisa. Sin copias, se lanzan de inmediato.
+            match copy_op {
+                Some(copy_id) => self.ops.run_after_success(copy_id, deletes),
+                None => self
+                    .ops
+                    .start_op(deletes.req, deletes.label, deletes.record_undo),
+            }
             started = true;
         }
         started
+    }
+
+    /// Aviso para la UI si unos envíos a la Papelera de una sincronización se retuvieron porque
+    /// su copia no terminó bien. Se consume una sola vez.
+    pub fn take_sync_held_notice(&mut self) -> Option<String> {
+        let held: usize = self
+            .ops
+            .take_held_chained()
+            .iter()
+            .map(|op| op.req.sources.len())
+            .sum();
+        (held > 0).then(|| {
+            self.config
+                .t("sync.deletes_held")
+                .replace("{n}", &held.to_string())
+        })
     }
 
     /// VM completo del asistente (cabecera + filas). En producción `sync_rows` arma las filas
