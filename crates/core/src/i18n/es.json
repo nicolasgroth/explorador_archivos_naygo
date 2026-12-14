@@ -383,6 +383,7 @@
   "sync.same_folder": "Los dos paneles muestran la misma carpeta",
   "sync.nested_folders": "Una carpeta está dentro de la otra. Elige dos carpetas independientes.",
   "sync.deletes_held": "No se enviaron a la Papelera {n} elemento(s) porque la copia de la sincronización no terminó bien.",
+  "sync.too_many_actions": "El plan tiene {n} acciones y solo se pueden revisar {max}. Sincroniza una subcarpeta más pequeña.",
   "sync.unreadable": "No se pudo leer una de las carpetas",
   "sync.operation": "Sincronización",
   "sync.copy_lr": "Copiar →",

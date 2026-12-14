@@ -1384,6 +1384,75 @@ fn asistente_sync_no_envia_a_la_papelera_si_la_copia_falla() {
     );
 }
 
+/// Inyecta por el canal del asistente un plan en memoria de `total` acciones: copias y una
+/// ÚNICA eliminación al final (la que quedaría fuera de la vista si el plan se pasa del tope).
+fn inject_sync_plan(c: &mut WorkspaceCtrl, total: usize) {
+    use crate::workspace_ctrl::sync_assistant::SyncAssistantState;
+    use naygo_core::sync_plan::{SyncAction, SyncItem, SyncOptions, SyncPlan};
+    let mut items: Vec<SyncItem> = (0..total - 1)
+        .map(|n| SyncItem {
+            relative: PathBuf::from(format!("f{n}.txt")),
+            action: SyncAction::CopyLeftToRight,
+            bytes: 1,
+            is_dir: false,
+        })
+        .collect();
+    items.push(SyncItem {
+        relative: PathBuf::from("sobrante.txt"),
+        action: SyncAction::DeleteRight,
+        bytes: 1,
+        is_dir: false,
+    });
+    let plan = SyncPlan {
+        left_root: PathBuf::from("Z:/no-existe/izq"),
+        right_root: PathBuf::from("Z:/no-existe/der"),
+        items,
+        copy_bytes: (total - 1) as u64,
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Ok(plan)).unwrap();
+    c.sync_assistant = Some(SyncAssistantState {
+        left: PathBuf::from("Z:/no-existe/izq"),
+        right: PathBuf::from("Z:/no-existe/der"),
+        options: SyncOptions::default(),
+        plan: None,
+        selected: Vec::new(),
+        error: None,
+        rx: Some(rx),
+        token: naygo_core::CancellationToken::new(),
+        generation: 1,
+    });
+    assert!(c.pump_sync());
+}
+
+#[test]
+fn asistente_sync_con_mas_acciones_que_las_revisables_no_aplica() {
+    use crate::workspace_ctrl::sync_assistant::SYNC_REVIEW_LIMIT;
+    assert_eq!(SYNC_REVIEW_LIMIT, 5000);
+    let cfg = tempfile::tempdir().unwrap();
+    let mut c = WorkspaceCtrl::new_in(cfg.path().to_path_buf(), cfg.path().to_path_buf());
+    for total in [4999, 5000] {
+        inject_sync_plan(&mut c, total);
+        let vm = c.sync_vm();
+        assert_eq!(vm.rows.row_count(), total, "se ven todas las acciones");
+        let last = vm.rows.row_data(total - 1).unwrap();
+        assert_eq!(last.action.as_str(), c.config.t("sync.delete_right"));
+        assert!(vm.can_apply, "{total} acciones se pueden aplicar");
+        assert!(vm.limit_notice.is_empty());
+    }
+    inject_sync_plan(&mut c, 5001);
+    let vm = c.sync_vm();
+    assert_eq!(vm.rows.row_count(), 5000, "la eliminación final no se ve");
+    assert!(!vm.can_apply, "Aplicar deshabilitado");
+    assert!(vm.limit_notice.contains("5001") && vm.limit_notice.contains("5000"));
+    assert!(!c.sync_apply(), "sync_apply se niega aunque se invoque");
+    assert!(
+        c.sync_assistant.is_some(),
+        "el asistente sigue abierto con su aviso"
+    );
+    assert!(c.ops.active_ops.is_empty(), "no se lanzó ninguna operación");
+}
+
 #[test]
 fn vista_profunda_transformar_texto_conserva_lote_y_relista() {
     let cfg = tempfile::tempdir().unwrap();

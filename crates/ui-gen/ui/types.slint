@@ -561,6 +561,8 @@ export struct SyncVm {
     delete-extras: bool,
     planning: bool,
     error: string,
+    // Aviso si el plan supera el tope de filas revisables (Aplicar queda deshabilitado).
+    limit-notice: string,
     rows: [SyncRowVm],
     can-apply: bool,
 }

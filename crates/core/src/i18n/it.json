@@ -385,6 +385,7 @@
   "sync.same_folder": "Entrambi i pannelli mostrano la stessa cartella",
   "sync.nested_folders": "Una cartella si trova dentro l’altra. Scegli due cartelle indipendenti.",
   "sync.deletes_held": "Elementi non inviati al Cestino: {n}. La copia della sincronizzazione non è terminata correttamente.",
+  "sync.too_many_actions": "Il piano contiene {n} azioni e se ne possono controllare solo {max}. Sincronizza una sottocartella più piccola.",
   "sync.unreadable": "Impossibile leggere una delle cartelle",
   "sync.operation": "Sincronizzazione",
   "sync.copy_lr": "Copia →",
