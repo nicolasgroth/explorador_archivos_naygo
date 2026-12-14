@@ -744,9 +744,14 @@ fn entrega_revisada_se_invalida_y_publica_con_deshacer_solo_del_destino() {
     assert!(destination.join("input.txt").is_file());
     assert!(input.is_file());
     let published = std::fs::canonicalize(&destination).unwrap();
+    // La entrega se deshace como una copia: la carpeta entregada como unidad (sólo irá entera a
+    // la Papelera si sigue intacta), con la huella de cada archivo publicado dentro.
     assert!(
         matches!(c.ops.undo_history.last().unwrap().actions.as_slice(),
-        [naygo_core::ops::undo::UndoAction::TrashCreated { path, .. }] if path == &published)
+        [naygo_core::ops::undo::UndoAction::TrashCreatedTree { root, files, .. }]
+            if root == &published
+                && files.iter().any(|(file, _)| file.ends_with("input.txt"))
+                && files.iter().all(|(file, _)| file.starts_with(&published)))
     );
     assert!(!c.delivery.open);
     c.pump_delivery();

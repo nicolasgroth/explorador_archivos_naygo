@@ -109,17 +109,13 @@ impl OpsCtrl {
             // Mismo copiador de plataforma que el resto de las operaciones (CopyFile2: ADS,
             // atributos y offload SMB), no la copia por buffers de core.
             let copier = naygo_platform::move_rename::PlatformNoReplaceRename;
-            let message = match naygo_core::delivery::execute(&plan, &token, &tx, &copier) {
-                Ok(destination) => OpMsg::Done(OpSummary {
-                    items: vec![naygo_core::ops::OpItem::new(
-                        destination,
-                        OpOutcome::Done,
-                        None,
-                    )],
+            // El resumen detalla lo publicado (cada carpeta y archivo con su huella): deshacer la
+            // entrega se comporta como deshacer una copia y no se lleva lo que el usuario agregó.
+            let message = match naygo_core::delivery::execute_tracked(&plan, &token, &tx, &copier) {
+                Ok(summary) => OpMsg::Done(OpSummary {
                     bytes_done: plan.total_bytes,
                     elapsed_secs: start.elapsed().as_secs_f64(),
-                    stepwise_dirs: Vec::new(),
-                    created_dirs: Vec::new(),
+                    ..summary
                 }),
                 Err(naygo_core::delivery::DeliveryError::Cancelled) => {
                     OpMsg::Cancelled(OpSummary::default())
