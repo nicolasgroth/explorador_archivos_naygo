@@ -572,6 +572,7 @@
   "undo.block.check_failed": "{path} की जाँच नहीं हो सकी: {error}",
   "undo.block.missing_parent": "गंतव्य फ़ोल्डर अब मौजूद नहीं है: {path}",
   "undo.block.unrepresentable_name": "{path} को नाम बदले बिना फिर से नहीं बनाया जा सकता: इसमें ऐसे वर्ण हैं जो मान्य यूनिकोड नहीं हैं।",
+  "undo.block.changed": "{path} ऑपरेशन के बाद बदल गया है (अब उसी नाम की कोई दूसरी फ़ाइल है): इसे छुआ नहीं जाएगा।",
   "slint.undo.confirm_title": "क्रिया पूर्ववत करें",
   "slint.undo.summary": "«{label}» पूर्ववत करें: {detail}",
   "slint.undo.will_delete": "{n} फ़ाइल(ें) हटाई जाएँगी",

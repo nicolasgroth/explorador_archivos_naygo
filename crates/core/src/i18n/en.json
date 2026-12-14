@@ -572,6 +572,7 @@
   "undo.block.check_failed": "Couldn't check {path}: {error}",
   "undo.block.missing_parent": "The destination folder no longer exists: {path}",
   "undo.block.unrepresentable_name": "Can't recreate {path} without changing its name: it contains characters that aren't valid Unicode.",
+  "undo.block.changed": "{path} has changed since the operation (another file now has that name): it's left untouched.",
   "slint.undo.confirm_title": "Undo action",
   "slint.undo.summary": "Undo \"{label}\": {detail}",
   "slint.undo.will_delete": "{n} file(s) will be deleted",

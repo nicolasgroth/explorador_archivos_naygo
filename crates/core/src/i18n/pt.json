@@ -572,6 +572,7 @@
   "undo.block.check_failed": "Não foi possível verificar {path}: {error}",
   "undo.block.missing_parent": "A pasta de destino não existe mais: {path}",
   "undo.block.unrepresentable_name": "Não é possível recriar {path} sem alterar o nome: ele contém caracteres que não são Unicode válido.",
+  "undo.block.changed": "{path} mudou desde a operação (agora há outro arquivo com esse nome): não será alterado.",
   "slint.undo.confirm_title": "Desfazer ação",
   "slint.undo.summary": "Desfazer «{label}»: {detail}",
   "slint.undo.will_delete": "serão excluídos {n} arquivo(s)",

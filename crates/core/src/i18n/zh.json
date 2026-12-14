@@ -572,6 +572,7 @@
   "undo.block.check_failed": "无法检查 {path}：{error}",
   "undo.block.missing_parent": "目标文件夹已不存在：{path}",
   "undo.block.unrepresentable_name": "无法在不更改名称的情况下重新创建 {path}：其中包含无效的 Unicode 字符。",
+  "undo.block.changed": "{path} 在操作之后已更改（现在是另一个同名文件）：不会对其进行任何操作。",
   "slint.undo.confirm_title": "撤销操作",
   "slint.undo.summary": "撤销“{label}”：{detail}",
   "slint.undo.will_delete": "将删除 {n} 个文件",

@@ -572,6 +572,7 @@
   "undo.block.check_failed": "Impossibile verificare {path}: {error}",
   "undo.block.missing_parent": "La cartella di destinazione non esiste più: {path}",
   "undo.block.unrepresentable_name": "Impossibile ricreare {path} senza cambiarne il nome: contiene caratteri Unicode non validi.",
+  "undo.block.changed": "{path} è cambiato dopo l’operazione (ora c’è un altro file con quel nome): non viene toccato.",
   "slint.undo.confirm_title": "Annulla azione",
   "slint.undo.summary": "Annulla «{label}»: {detail}",
   "slint.undo.will_delete": "verranno eliminati {n} file",

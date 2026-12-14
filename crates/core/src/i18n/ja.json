@@ -572,6 +572,7 @@
   "undo.block.check_failed": "{path} を確認できませんでした: {error}",
   "undo.block.missing_parent": "移動先のフォルダーはもう存在しません: {path}",
   "undo.block.unrepresentable_name": "名前を変えずに {path} を再作成できません: 有効な Unicode ではない文字が含まれています。",
+  "undo.block.changed": "{path} は操作の後に変更されました（同じ名前の別のファイルがあります）。そのままにします。",
   "slint.undo.confirm_title": "操作を元に戻す",
   "slint.undo.summary": "「{label}」を元に戻す: {detail}",
   "slint.undo.will_delete": "{n} 個のファイルが削除されます",
