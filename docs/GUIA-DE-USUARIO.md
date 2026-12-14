@@ -595,8 +595,8 @@ eliminan directamente, sin pasar por la Papelera (no hay nada que recuperar en e
 | Operación | Al deshacer |
 |---|---|
 | Copiar, duplicar, Preparar entrega | Lo que la operación creó va a la Papelera. Una carpeta creada entera que sigue intacta va como un solo elemento. Una carpeta que ya existía (fusión) no se toca, ni su contenido. |
-| Mover | Cada elemento vuelve a su origen. Las carpetas que el movimiento creó en el destino se quitan solo si quedan vacías. Si elegiste «Renombrar el existente», el archivo apartado vuelve a su nombre. Un enlace movido (junction o symlink) no se puede deshacer. |
-| Renombrar (también por lotes) | Cada elemento vuelve a su nombre anterior. |
+| Mover | Cada elemento vuelve a su origen. Las carpetas que el movimiento creó en el destino se quitan solo si quedan vacías. Si elegiste «Renombrar el existente», el archivo apartado vuelve a su nombre. Un enlace movido (junction o symlink) vuelve como enlace, sin tocar lo enlazado. |
+| Renombrar (también por lotes) | Cada elemento, archivo o carpeta, vuelve a su nombre anterior. |
 | Nueva carpeta, nuevo archivo | El archivo creado va a la Papelera. La carpeta creada se quita solo si sigue vacía, sin pasar por la Papelera; si le metiste algo, se queda. Si la carpeta ya existía, no hay nada que deshacer. |
 | Enviar a la Papelera | Se restaura desde la Papelera a su ruta original, si está libre. Eliminar de forma permanente no se puede deshacer. |
 | Comprimir | El `.zip` creado va a la Papelera; los originales no se tocan. |
@@ -612,8 +612,7 @@ eliminan directamente, sin pasar por la Papelera (no hay nada que recuperar en e
 - **Nunca reemplaza.** Si algo ocupó la ruta a la que un elemento debía volver, ese elemento no se
   mueve: el panel dice que la ruta está ocupada y la entrada queda en el Historial. Lo mismo si en
   lugar del archivo ahora hay una carpeta, o si una carpeta copiada fue reemplazada por un enlace:
-  no se toca nada a través de él. «Reintentar» sobre un paso fallido del deshacer sigue estas
-  mismas reglas.
+  no se toca nada a través de él.
 - **Por pasos.** Deshacer corre en orden: primero devuelve y manda a la Papelera, y al final quita
   las carpetas que quedaron vacías. Si un paso falla o lo cancelas, la entrada queda en el
   Historial con lo que falta y un aviso dice cuántos pasos no se pudieron deshacer. La entrada

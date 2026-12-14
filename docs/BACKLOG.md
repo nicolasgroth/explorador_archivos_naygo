@@ -215,10 +215,12 @@ Seguridad de datos y operaciones:
 - Deshacer: una carpeta que volvió a medias queda como un `MoveBack` por archivo pendiente, sin
   huella (la carpeta original tampoco la tenía). No se pisa nada (la vuelta nunca reemplaza), pero
   no se detecta si ese archivo se editó después.
-- Deshacer: mover un enlace (junction o symlink) no se puede deshacer (queda como no verificable).
-  Haría falta una huella del enlace (su destino) para devolverlo con seguridad.
-- Deshacer: el corte de la Papelera por archivo ante un reparse point que no es enlace (p. ej. un
-  marcador de OneDrive) no tiene test aislado; los junctions sí.
+- Deshacer: un enlace movido vuelve sin huella (como una carpeta movida entera): nunca pisa nada,
+  pero no se detecta si alguien lo cambió por otro enlace en la misma ruta.
+- Deshacer: que un marcador de nube (OneDrive/Dropbox) no cuente como enlace no tiene test
+  aislado (no se puede construir sin el proveedor); symlinks y junctions sí. Otros usos del
+  atributo REPARSE_POINT a secas siguen en `platform` (`comparison_point_store::recycle`,
+  `drop_target/hdrop_tree`): revisar si deben aceptar marcadores de nube.
 - Renombrar en lote iniciado por el usuario planifica en el hilo de UI (`plan_batch_rename` hace
   `exists()` por nombre). El del deshacer ya planifica en un worker. Moverlo cambia la política de
   conflicto de ese camino (`Overwrite` → la del worker): va con su propio test.

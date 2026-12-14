@@ -70,8 +70,7 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   puede deshacer.
 - Deshacer nunca reemplaza nada: si algo ocupó la ruta a la que un elemento debía volver, ese
   elemento no se mueve, el panel dice «la ruta está ocupada» y queda pendiente en el Historial.
-  «Reintentar» sobre un paso fallido del deshacer tampoco reemplaza ni devuelve un archivo que
-  editaste después del fallo.
+  Un enlace colgante en esa ruta también cuenta como ocupada.
 - Deshacer un movimiento con «Renombrar el existente» devuelve también el archivo apartado a su
   nombre.
 - Si en lugar de un archivo que debía volver ahora hay una carpeta, no se mueve ni ella ni su
@@ -81,8 +80,13 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - Una carpeta que no se pudo devolver entera queda pendiente con lo que falta, en vez de marcarse
   deshecha. Lo mismo al restaurar desde la Papelera: lo restaurado sale de la entrada y lo demás
   queda.
-- Un enlace movido (junction o symlink) no se puede deshacer: Naygo no puede verificar después
-  que sea el mismo.
+- Renombrar una carpeta (también en un renombrado por lotes) se puede deshacer.
+- Un enlace movido (junction o symlink), solo o dentro de una carpeta, se deshace devolviendo el
+  enlace mismo: no se toca lo enlazado ni se reemplaza nada.
+- Las carpetas de OneDrive o Dropbox con archivos solo en la nube ya no se tratan como enlaces al
+  deshacer una copia.
+- Si una carpeta vuelve a medias, al terminar lo que falta se quitan las carpetas que quedaron
+  vacías en el destino.
 - Si la comprobación de una entrada se interrumpe, la fila lo dice en vez de quedar en
   «Comprobando…».
 - Deshacer muchas carpetas copiadas ya no frena la ventana al terminar la copia.
