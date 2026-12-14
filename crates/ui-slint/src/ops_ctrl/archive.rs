@@ -28,7 +28,8 @@ impl OpsCtrl {
         staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
     ) {
         use naygo_core::archive_ops::{
-            compress_zip, compress_zip_relative, extract_zip, ExtractConflict, ExtractConflictInfo,
+            compress_zip, compress_zip_relative, extract_zip_into, ExtractConflict,
+            ExtractConflictInfo,
         };
         let token = CancellationToken::new();
         let (tx, rx) = std::sync::mpsc::channel::<OpMsg>();
@@ -185,7 +186,10 @@ impl OpsCtrl {
                             }
                         }
                     };
-                    let r = extract_zip(
+                    // Lo publicado se acumula entrada por entrada: si la extracción se cancela
+                    // o falla a mitad, lo que ya quedó en el destino igual se puede deshacer.
+                    let mut items = Vec::new();
+                    let r = extract_zip_into(
                         &zip,
                         &dest_dir,
                         &mut on_conflict,
@@ -194,15 +198,20 @@ impl OpsCtrl {
                         // Sin «Sobrescribir», publicar nunca pisa un destino que apareció
                         // mientras se extraía (MoveFileExW sin REPLACE_EXISTING).
                         &naygo_platform::move_rename::PlatformNoReplaceRename,
+                        &mut items,
                     );
                     if record_undo {
-                        let acts = match &r {
-                            Ok(items) => zip_undo_actions_from_items(items),
-                            Err(_) => Vec::new(),
-                        };
-                        let _ = undo_tx.send(acts);
+                        let _ = undo_tx.send(zip_undo_actions_from_items(&items));
                     }
-                    r
+                    match r {
+                        Ok(()) => Ok(items),
+                        // El panel muestra lo que alcanzó a extraerse antes de cancelar.
+                        Err(naygo_core::archive_ops::ArchiveError::Cancelled) => {
+                            let _ = tx.send(OpMsg::Cancelled(zip_summary(items)));
+                            return;
+                        }
+                        Err(error) => Err(error),
+                    }
                 }
                 // Este módulo solo recibe Compress/Extract. Reportar, en vez de panic, evita que
                 // una op quede colgada si el invariante se rompe.

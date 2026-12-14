@@ -414,6 +414,31 @@ pub fn extract_zip(
     token: &CancellationToken,
     no_replace_rename: &dyn NoReplaceRename,
 ) -> Result<Vec<ArchiveOpItem>, ArchiveError> {
+    let mut items = Vec::new();
+    extract_zip_into(
+        zip,
+        dest_dir,
+        on_conflict,
+        on_progress,
+        token,
+        no_replace_rename,
+        &mut items,
+    )?;
+    Ok(items)
+}
+
+/// Igual que [`extract_zip`], pero cada entrada procesada se agrega a `items` a medida que
+/// termina. Si la extracción se cancela o falla a mitad, `items` conserva lo que ya se publicó
+/// (con su huella): el deshacer puede quitarlo aunque el resultado sea un `Err`.
+pub fn extract_zip_into(
+    zip: &Path,
+    dest_dir: &Path,
+    on_conflict: &mut dyn FnMut(&ExtractConflictInfo<'_>) -> ExtractConflict,
+    on_progress: &mut dyn FnMut(u64, u64),
+    token: &CancellationToken,
+    no_replace_rename: &dyn NoReplaceRename,
+    items: &mut Vec<ArchiveOpItem>,
+) -> Result<(), ArchiveError> {
     let file = std::fs::File::open(zip)?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| ArchiveError::Zip(e.to_string()))?;
     let total: u64 = (0..archive.len())
@@ -423,7 +448,6 @@ pub fn extract_zip(
     let dest_canon = std::fs::canonicalize(dest_dir).unwrap_or_else(|_| dest_dir.to_path_buf());
 
     let mut done: u64 = 0;
-    let mut items: Vec<ArchiveOpItem> = Vec::new();
     for i in 0..archive.len() {
         if token.is_cancelled() {
             return Err(ArchiveError::Cancelled);
@@ -701,7 +725,7 @@ pub fn extract_zip(
             }
         }
     }
-    Ok(items)
+    Ok(())
 }
 
 /// Nombre de `.zip` LIBRE (que no pisa un archivo existente) dentro de `dir`. Si `dir/name` no
@@ -1651,6 +1675,43 @@ mod tests {
         assert!(matches!(r, Err(ArchiveError::Cancelled)));
         assert_eq!(std::fs::read(dest.join("dato.bin")).unwrap(), b"original");
         assert_no_part_files(&dest);
+    }
+
+    #[test]
+    fn extract_cancelado_informa_lo_ya_publicado() {
+        // La primera entrada se publica; la segunda choca con un archivo del usuario y se cancela
+        // en el diálogo. El resultado sigue siendo `Cancelled`, pero lo publicado queda informado
+        // (con su huella) para que el deshacer lo pueda quitar.
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = make_zip(
+            dir.path(),
+            "z.zip",
+            &[("primero.txt", b"uno"), ("segundo.txt", b"dos")],
+        );
+        let dest = dir.path().join("d");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("segundo.txt"), b"del usuario").unwrap();
+        let token = CancellationToken::new();
+        let mut published = Vec::new();
+        let r = extract_zip_into(
+            &zip_path,
+            &dest,
+            &mut |_info| ExtractConflict::Cancel,
+            &mut noop_progress(),
+            &token,
+            &crate::ops::NativeNoReplaceRename,
+            &mut published,
+        );
+        assert!(matches!(r, Err(ArchiveError::Cancelled)));
+        assert_eq!(published.len(), 1, "{published:?}");
+        assert_eq!(published[0].path, dest.join("primero.txt"));
+        assert_eq!(published[0].outcome, ArchiveOutcome::Done);
+        assert!(published[0].created);
+        assert!(published[0].fingerprint.is_some());
+        assert_eq!(
+            std::fs::read(dest.join("segundo.txt")).unwrap(),
+            b"del usuario"
+        );
     }
 
     #[test]
