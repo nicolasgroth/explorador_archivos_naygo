@@ -171,9 +171,12 @@ pub fn run_plan_with_no_replace_rename(
         }
     }
     let mut step_item_indices = Vec::with_capacity(plan.steps.len());
+    // Con huellas (Deshacer) cada origen se recomprueba paso a paso: nada se mueve como unidad
+    // sin revisar lo que lleva dentro.
     let mut local_trees = if plan.allow_directory_rename
         && matches!(kind, OpKind::Move)
         && plan.pre_delete.is_empty()
+        && plan.guards.is_empty()
     {
         local_move_trees(plan)
     } else {
@@ -256,14 +259,14 @@ pub fn run_plan_with_no_replace_rename(
         }
         // Deshacer: si el origen ya no es el archivo que dejó la operación (se modificó, lo
         // reemplazó otro o no está), no se toca. Queda omitido con el motivo codificado.
-        if let Some(changed) = original_step
+        if let Some(reason) = original_step
             .from
             .as_deref()
-            .filter(|from| !guard_matches(&guards, from))
+            .and_then(|from| guard_failure(&guards, from))
         {
             step_item_indices.push(Some(summary.items.len()));
             summary.items.push(OpItem {
-                skip_reason: Some(super::changed_since_operation_failure(changed)),
+                skip_reason: Some(reason),
                 ..OpItem::new(
                     original_step.to.clone(),
                     OpOutcome::Skipped,
@@ -325,13 +328,11 @@ pub fn run_plan_with_no_replace_rename(
         let resolved = matches!(outcome, OpOutcome::Done | OpOutcome::Skipped);
         // Huella del archivo recién publicado, en su ruta real de este momento (dentro del staging
         // si es un reemplazo de árbol: publicarlo después renombra la carpeta, no el archivo).
-        // Si no se pudo leer (error de E/S), se anota: deshacer no actuará sin poder verificar.
+        // Si no se pudo leer (error de E/S) o no es un archivo normal (un enlace movido), se anota:
+        // deshacer no actuará sin poder verificar.
         let (dest_fingerprint, fingerprint_unreadable) =
             if outcome == OpOutcome::Done && kind_publishes_files(kind) && !original_step.is_dir {
-                match super::DestFingerprint::read(&record_path) {
-                    Ok(fingerprint) => (fingerprint, false),
-                    Err(_) => (None, true),
-                }
+                super::DestFingerprint::read_published(&record_path)
             } else {
                 (None, false)
             };
@@ -618,23 +619,35 @@ fn rebase_from_staging(replacements: &[TreeReplacementStage], path: PathBuf) -> 
         .unwrap_or(path)
 }
 
-/// ¿`from` sigue siendo el archivo esperado? Sin huella registrada para esa ruta, sí (es lo
-/// normal fuera de Deshacer). Con huella: debe existir, no ser enlace y coincidir exactamente.
-fn guard_matches(
+/// ¿`from` ya no es el archivo esperado? `None` si sigue siéndolo o si no hay huella registrada
+/// para esa ruta ni para una carpeta que la contenga (lo normal fuera de Deshacer). Con huella:
+/// debe existir, ser un archivo normal (no enlace ni carpeta) y coincidir exactamente; si no, el
+/// motivo codificado («ya no existe» o «cambió»). Un paso que cae DENTRO de una ruta protegida es
+/// contenido de algo que ya no es el archivo esperado (pasó a ser carpeta): «cambió».
+fn guard_failure(
     guards: &std::collections::HashMap<
         crate::path_identity::PathIdentityKey,
         super::DestFingerprint,
     >,
     from: &Path,
-) -> bool {
+) -> Option<String> {
     if guards.is_empty() {
-        return true;
+        return None;
     }
-    match guards.get(&crate::path_identity::key(from)) {
-        None => true,
-        Some(expected) => {
-            matches!(super::DestFingerprint::read(from), Ok(Some(current)) if current == *expected)
+    if from
+        .ancestors()
+        .skip(1)
+        .any(|ancestor| guards.contains_key(&crate::path_identity::key(ancestor)))
+    {
+        return Some(super::changed_since_operation_failure(from));
+    }
+    let expected = guards.get(&crate::path_identity::key(from))?;
+    match super::DestFingerprint::read(from) {
+        Ok(Some(current)) if current == *expected => None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(super::gone_since_operation_failure(from))
         }
+        _ => Some(super::changed_since_operation_failure(from)),
     }
 }
 
@@ -2056,6 +2069,8 @@ fn resolve_action(
         ConflictPolicy::Skip => ConflictAction::Skip,
         ConflictPolicy::Overwrite => ConflictAction::Overwrite,
         ConflictPolicy::Rename => ConflictAction::Rename,
+        // `exec_copy_step` la resuelve antes (el ítem falla con «ocupado»); nunca pisa.
+        ConflictPolicy::FailIfOccupied => ConflictAction::Skip,
         ConflictPolicy::Ask => {
             // Acción memorizada con "aplicar a todos". `SkipIdentical` memorizado NO se devuelve
             // tal cual: se evalúa por ítem (idénticos → Skip; si difieren, cae a preguntar).
@@ -2223,6 +2238,15 @@ fn exec_copy_step(
                 )
             }
         }
+    }
+    // Deshacer: un destino ocupado no se pisa ni se omite en silencio; falla con el motivo.
+    if conflict == ConflictPolicy::FailIfOccupied && step.to.exists() {
+        return (
+            step.to.clone(),
+            OpOutcome::Failed(super::destination_occupied_failure(&step.to)),
+            0,
+            true,
+        );
     }
     let to = if step.to.exists() {
         let effective: ConflictAction = resolve_action(
@@ -2948,6 +2972,15 @@ fn exec_rename(step: &OpStep, no_replace_rename: &dyn NoReplaceRename) -> OpOutc
 
     match result {
         Ok(()) => OpOutcome::Done,
+        // El rename nunca reemplaza: si el nombre ya estaba tomado, se dice así.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::AlreadyExists
+                || (e.kind() != std::io::ErrorKind::NotFound
+                    && crate::path_identity::key(from) != crate::path_identity::key(&step.to)
+                    && std::fs::symlink_metadata(&step.to).is_ok()) =>
+        {
+            OpOutcome::Failed(super::destination_occupied_failure(&step.to))
+        }
         Err(e) => OpOutcome::Failed(e.to_string()),
     }
 }
@@ -7036,6 +7069,131 @@ mod tests {
         let mut fresh = CreatedDirs::default();
         create_dir_all_tracked(dir.path(), &mut fresh).unwrap();
         assert!(fresh.paths.is_empty());
+    }
+
+    #[test]
+    fn fallar_si_ocupado_nunca_reemplaza_y_dice_por_que() {
+        // La política de Deshacer: un destino ocupado no se pisa ni se omite en silencio.
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"vuelve").unwrap();
+        let dst = dir.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        fs::write(dst.join("a.txt"), b"ocupante").unwrap();
+        let mut req = super::super::transfer(true, vec![src.clone()], dst.clone());
+        req.conflict = ConflictPolicy::FailIfOccupied;
+        let summary = run_req(&req, &plan(&req).unwrap());
+        let OpOutcome::Failed(detail) = &summary.items[0].outcome else {
+            panic!("{summary:?}");
+        };
+        assert!(
+            matches!(
+                super::super::parse_failure(detail),
+                Some(super::super::OpFailure::DestinationOccupied { .. })
+            ),
+            "{detail}"
+        );
+        assert_eq!(fs::read(dst.join("a.txt")).unwrap(), b"ocupante");
+        assert_eq!(fs::read(&src).unwrap(), b"vuelve");
+    }
+
+    #[test]
+    fn renombrar_hacia_un_nombre_ocupado_falla_con_motivo_codificado() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("a (1).txt");
+        fs::write(&from, b"apartado").unwrap();
+        fs::write(dir.path().join("a.txt"), b"ocupante").unwrap();
+        let req = OpRequest {
+            kind: OpKind::Rename {
+                new_name: "a.txt".into(),
+            },
+            sources: vec![from.clone()],
+            dest_dir: None,
+            conflict: ConflictPolicy::FailIfOccupied,
+            guards: Vec::new(),
+        };
+        let summary = run_req(&req, &plan(&req).unwrap());
+        let OpOutcome::Failed(detail) = &summary.items[0].outcome else {
+            panic!("{summary:?}");
+        };
+        assert!(
+            matches!(
+                super::super::parse_failure(detail),
+                Some(super::super::OpFailure::DestinationOccupied { .. })
+            ),
+            "{detail}"
+        );
+        assert_eq!(fs::read(&from).unwrap(), b"apartado");
+    }
+
+    #[test]
+    fn origen_protegido_que_ya_no_existe_se_omite_como_ausente() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"original").unwrap();
+        let expected = super::super::DestFingerprint::read(&src).unwrap().unwrap();
+        let dst = dir.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        let mut req = super::super::transfer(true, vec![src.clone()], dst.clone());
+        req.guards = vec![(src.clone(), expected)];
+        let plan = plan(&req).unwrap();
+        fs::remove_file(&src).unwrap();
+        let summary = run_req(&req, &plan);
+        assert_eq!(summary.items[0].outcome, OpOutcome::Skipped, "{summary:?}");
+        assert!(matches!(
+            super::super::parse_failure(summary.items[0].skip_reason.as_deref().unwrap()),
+            Some(super::super::OpFailure::GoneSinceOperation { .. })
+        ));
+    }
+
+    #[test]
+    fn publicado_sin_huella_de_archivo_queda_no_verificable() {
+        // Un enlace movido no es un archivo normal: su «huella» es `Ok(None)`. Deshacer no puede
+        // comprobar después que lo que encuentre sea lo que dejó la op (fail-closed).
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("objetivo");
+        fs::create_dir(&target).unwrap();
+        let link = dir.path().join("enlace");
+        if !super::super::make_junction(&link, &target) {
+            return;
+        }
+        let dst = dir.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        let req = super::super::transfer(true, vec![link.clone()], dst.clone());
+        let summary = run_req(&req, &plan(&req).unwrap());
+        let item = &summary.items[0];
+        assert_eq!(item.outcome, OpOutcome::Done, "{summary:?}");
+        assert!(!item.is_dir);
+        assert_eq!(item.dest_fingerprint, None);
+        assert!(item.fingerprint_unreadable, "{item:?}");
+        let _ = fs::remove_dir(dst.join("enlace"));
+    }
+
+    #[test]
+    fn con_huellas_un_origen_protegido_que_ahora_es_carpeta_no_se_mueve() {
+        // Deshacer espera devolver un ARCHIVO; si en su lugar hay una carpeta, ni la carpeta ni
+        // nada de su contenido se mueve (tampoco por el camino rápido de carpeta como unidad).
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"original").unwrap();
+        let expected = super::super::DestFingerprint::read(&src).unwrap().unwrap();
+        fs::remove_file(&src).unwrap();
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("del_usuario.txt"), b"mio").unwrap();
+        let dst = dir.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        let mut req = super::super::transfer(true, vec![src.clone()], dst.clone());
+        req.guards = vec![(src.clone(), expected)];
+        let summary = run_req(&req, &plan(&req).unwrap());
+        assert!(
+            summary
+                .items
+                .iter()
+                .all(|item| item.outcome == OpOutcome::Skipped && item.skip_reason.is_some()),
+            "{summary:?}"
+        );
+        assert_eq!(fs::read(src.join("del_usuario.txt")).unwrap(), b"mio");
+        assert!(!dst.join("a.txt").exists());
     }
 
     #[test]

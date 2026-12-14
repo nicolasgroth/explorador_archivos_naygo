@@ -6,12 +6,11 @@ use super::*;
 use naygo_core::{
     ops::{
         retry::{self, RetryReview},
-        OpKind,
+        ConflictPolicy, DestFingerprint, OpKind,
     },
     CancellationToken,
 };
 
-#[derive(Default)]
 pub struct RetryState {
     pub open: bool,
     pub report: String,
@@ -20,6 +19,24 @@ pub struct RetryState {
     rx: Option<Receiver<Result<RetryReview, std::io::Error>>>,
     token: Option<CancellationToken>,
     confirming: bool,
+    /// Huellas del pedido original (Deshacer): el plan del reintento las hereda.
+    guards: Vec<(PathBuf, DestFingerprint)>,
+    conflict: ConflictPolicy,
+}
+impl Default for RetryState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            report: String::new(),
+            kind: None,
+            review: None,
+            rx: None,
+            token: None,
+            confirming: false,
+            guards: Vec::new(),
+            conflict: ConflictPolicy::Ask,
+        }
+    }
 }
 impl RetryState {
     fn new(kind: OpKind) -> Self {
@@ -31,6 +48,8 @@ impl RetryState {
             rx: None,
             token: None,
             confirming: false,
+            guards: Vec::new(),
+            conflict: ConflictPolicy::Ask,
         }
     }
     pub fn busy(&self) -> bool {
@@ -53,7 +72,14 @@ impl WorkspaceCtrl {
         if self.any_modal_open() {
             return;
         }
-        let Some((kind, files, total_failed)) = self.ops.retry_files(id) else {
+        let Some(crate::ops_ctrl::RetryOffer {
+            kind,
+            files,
+            total_failed,
+            guards,
+            conflict,
+        }) = self.ops.retry_files(id)
+        else {
             return;
         };
         let kind_label = self.config.t(if kind == OpKind::Move {
@@ -62,6 +88,8 @@ impl WorkspaceCtrl {
             "ops.file_kind_copy"
         });
         self.retry = RetryState::new(kind);
+        self.retry.guards = guards;
+        self.retry.conflict = conflict;
         self.retry.report = format!(
             "{} · {}: {} / {}\n\n{}",
             kind_label,
@@ -113,7 +141,9 @@ impl WorkspaceCtrl {
                 if self.retry.review.as_ref() == Some(&review) {
                     if let Some(kind) = self.retry.kind.clone() {
                         let label = self.config.t("retry.title");
-                        self.ops.start_preplanned(review.plan(), kind, label);
+                        let plan = review.plan(&self.retry.guards);
+                        let conflict = self.retry.conflict;
+                        self.ops.start_preplanned_with(plan, kind, label, conflict);
                     }
                     self.retry_close();
                     // pump_ops ya pasó en este tick. Mantener el timer una vuelta más
@@ -186,6 +216,59 @@ mod tests {
         assert!(c.ops.active_ops.is_empty());
         assert!(!destination.exists());
     }
+    #[test]
+    fn reintentar_un_move_del_deshacer_no_devuelve_lo_editado_despues() {
+        // Un paso del deshacer falló (archivo abierto en otro programa); el usuario lo editó y
+        // guardó; Reintentar no debe devolverlo: hereda la huella del pedido original.
+        use naygo_core::ops::{DestFingerprint, OpItem, OpOutcome, OpRequest, OpSummary};
+        let dir = tempfile::tempdir().unwrap();
+        let now = dir.path().join("destino").join("informe.txt");
+        let back_to = dir.path().join("origen").join("informe.txt");
+        std::fs::create_dir_all(now.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(back_to.parent().unwrap()).unwrap();
+        std::fs::write(&now, b"como lo dejo la op").unwrap();
+        let expected = DestFingerprint::read(&now).unwrap().unwrap();
+        let mut c = WorkspaceCtrl::new_in(dir.path().join("cfg"), dir.path().to_path_buf());
+        let mut op = crate::ops_ctrl::test_active_op(90);
+        op.rx = None;
+        op.request = Some(OpRequest {
+            kind: OpKind::Move,
+            sources: vec![now.clone()],
+            dest_dir: back_to.parent().map(Path::to_path_buf),
+            conflict: naygo_core::ops::ConflictPolicy::FailIfOccupied,
+            guards: vec![(now.clone(), expected)],
+        });
+        op.summary = Some(OpSummary {
+            items: vec![OpItem::new(
+                back_to.clone(),
+                OpOutcome::Failed("El proceso no tiene acceso al archivo.".into()),
+                Some(now.clone()),
+            )],
+            ..Default::default()
+        });
+        op.size_map.insert(now.clone(), 18);
+        c.ops.active_ops.push(op);
+        // El usuario lo edita y guarda.
+        std::fs::write(&now, b"editado por el usuario despues").unwrap();
+
+        c.retry_open(90);
+        drain(&mut c);
+        assert!(c.retry.ready(), "{}", c.retry.report);
+        c.retry_confirm();
+        drain(&mut c);
+        for _ in 0..5000 {
+            if c.ops.pump_ops() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(
+            std::fs::read(&now).unwrap(),
+            b"editado por el usuario despues"
+        );
+        assert!(!back_to.exists(), "lo editado no vuelve al origen");
+    }
+
     #[test]
     fn confirmed_retry_uses_exact_path_and_keeps_other_files() {
         for kind in [OpKind::Copy, OpKind::Move] {

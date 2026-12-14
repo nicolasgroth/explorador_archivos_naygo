@@ -454,6 +454,26 @@ mod tests {
         assert_eq!(back, j);
     }
 
+    #[test]
+    fn journal_previo_sin_huellas_se_lee_y_se_retoma() {
+        // Journal escrito por 0.5.7: el plan no tiene `guards`.
+        let dir = tempfile::tempdir().unwrap();
+        let (plan, src) = sample_plan(dir.path());
+        let j = OpJournal::new("viejo".into(), OpKind::Copy, ConflictPolicy::Skip, plan);
+        let value = serde_json::to_value(&j).unwrap();
+        assert!(
+            value["plan"].get("guards").is_none(),
+            "sin huellas no se escribe el campo (forma de 0.5.7)"
+        );
+        let old = serde_json::to_string(&value).unwrap();
+        let back: OpJournal = serde_json::from_str(&old).expect("journal 0.5.7 válido");
+        assert!(back.plan.guards.is_empty());
+        let resumed = resume_plan(&back);
+        assert!(resumed.plan.guards.is_empty());
+        assert_eq!(resumed.plan.steps.len(), 1);
+        assert_eq!(resumed.plan.steps[0].from.as_deref(), Some(src.as_path()));
+    }
+
     use std::time::{Duration, Instant};
 
     #[test]

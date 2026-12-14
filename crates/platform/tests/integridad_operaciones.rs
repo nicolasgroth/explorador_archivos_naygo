@@ -76,6 +76,20 @@ fn trash_targets(req: &OpRequest, result: &OpSummary) -> Vec<PathBuf> {
         .collect()
 }
 
+// Objetivos CRUDOS que el deshacer pediría a la Papelera, antes de cualquier recomprobación
+// contra el disco: lo protegido debe estarlo ya en el pedido (por no figurar o por llevar huella).
+fn raw_trash_targets(req: &OpRequest, result: &OpSummary) -> Vec<undo::TrashTarget> {
+    let actions = undo::build_undo(req, result).unwrap_or_default();
+    undo::to_requests(&actions)
+        .into_iter()
+        .flatten()
+        .flat_map(|item| match item.kind {
+            OpKind::TrashIfUnchanged { targets } => targets,
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
 fn prepare_folders(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let source = root.join("source").join("items");
     let destination = root.join("destination");
@@ -116,6 +130,21 @@ fn undo_merge_keeps_existing_folder() {
         "Existing folder selected for trash"
     );
     assert!(!targets.contains(&existing.join("previous.txt")));
+    let raw = raw_trash_targets(&req, &result);
+    assert_eq!(
+        raw.iter()
+            .map(|t| t.path().to_path_buf())
+            .collect::<Vec<_>>(),
+        vec![existing.join("new.txt")],
+        "sólo lo copiado, nunca la carpeta reutilizada: {raw:?}"
+    );
+    assert!(matches!(
+        &raw[0],
+        undo::TrashTarget::File {
+            expected: Some(_),
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -134,6 +163,10 @@ fn undo_mkdir_does_not_trash_existing_folder() {
     let Ok(steps) = plan(&req) else { return };
     let result = execute_in_fixture(&req, &steps, None);
     assert!(!trash_targets(&req, &result).contains(&existing));
+    assert!(
+        raw_trash_targets(&req, &result).is_empty(),
+        "una carpeta que ya existía no se pide a la Papelera"
+    );
 }
 
 #[test]
@@ -147,6 +180,14 @@ fn undo_preserves_replacement_at_same_path() {
     fs::rename(&target, dir.path().join("saved.txt")).unwrap();
     fs::write(&target, b"another file").unwrap();
     assert!(!trash_targets(&req, &result).contains(&target));
+    // El pedido crudo sí lo nombra, pero con la huella de lo publicado: lo protege la
+    // recomprobación del worker, no la suerte.
+    let raw = raw_trash_targets(&req, &result);
+    assert_eq!(raw.len(), 1);
+    assert!(matches!(
+        &raw[0],
+        undo::TrashTarget::File { path, expected: Some(_) } if *path == target
+    ));
 }
 
 #[test]

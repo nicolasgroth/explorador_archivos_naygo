@@ -626,14 +626,17 @@ pub struct HistRow {
 /// Texto para el usuario del motivo que traba un deshacer: la plantilla de su clave i18n
 /// (obtenida con `t`) con `{path}` y `{error}` reemplazados.
 pub fn undo_block_text(t: impl Fn(&str) -> String, block: &undo::UndoBlock) -> String {
-    // `{error}` primero: un error del sistema no debe ver reemplazado un `{path}` que traiga.
-    t(block.i18n_key())
-        .replace("{error}", block.detail().unwrap_or_default())
-        .replace(
-            "{count}",
-            &block.count().map(|n| n.to_string()).unwrap_or_default(),
-        )
-        .replace("{path}", &block.path().display().to_string())
+    // Una sola pasada: un error del sistema o una ruta que traiga `{path}` sale tal cual.
+    let count = block.count().map(|n| n.to_string()).unwrap_or_default();
+    let path = block.path().display().to_string();
+    naygo_core::i18n::fill_placeholders(
+        &t(block.i18n_key()),
+        &[
+            ("error", block.detail().unwrap_or_default()),
+            ("count", &count),
+            ("path", &path),
+        ],
+    )
 }
 
 /// Convierte el historial de deshacer a filas SIN tocar el disco: el estado de cada entrada lo

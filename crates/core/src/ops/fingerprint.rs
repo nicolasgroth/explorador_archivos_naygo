@@ -44,6 +44,16 @@ impl DestFingerprint {
         Ok(Self::from_metadata(&metadata))
     }
 
+    /// Huella de un ARCHIVO recién publicado, para el deshacer: `(huella, no_verificable)`. Si la
+    /// metadata no se puede leer o lo publicado no es un archivo normal (un enlace, algo que pasó a
+    /// ser carpeta), no hay huella y queda no verificable: deshacer no actuará a ciegas.
+    pub fn read_published(path: &Path) -> (Option<Self>, bool) {
+        match Self::read(path) {
+            Ok(Some(fingerprint)) => (Some(fingerprint), false),
+            Ok(None) | Err(_) => (None, true),
+        }
+    }
+
     /// Huella a partir de una metadata ya leída (sin seguir enlaces). `None` si no es un archivo
     /// normal o su fecha de modificación no se puede representar.
     pub fn from_metadata(metadata: &std::fs::Metadata) -> Option<Self> {
@@ -107,6 +117,20 @@ mod tests {
         assert_eq!(DestFingerprint::read(&file).unwrap(), Some(first));
         assert_eq!(DestFingerprint::read(dir.path()).unwrap(), None);
         assert!(DestFingerprint::read(&dir.path().join("no.txt")).is_err());
+    }
+
+    #[test]
+    fn lo_publicado_que_no_es_un_archivo_normal_queda_no_verificable() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, b"hola").unwrap();
+        let (fingerprint, unreadable) = DestFingerprint::read_published(&file);
+        assert!(fingerprint.is_some() && !unreadable);
+        assert_eq!(DestFingerprint::read_published(dir.path()), (None, true));
+        assert_eq!(
+            DestFingerprint::read_published(&dir.path().join("no.txt")),
+            (None, true)
+        );
     }
 
     #[test]

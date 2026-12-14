@@ -1426,31 +1426,29 @@ impl WorkspaceCtrl {
     pub fn take_undo_toast(&mut self) -> Option<String> {
         use crate::ops_ctrl::UndoNotice;
         let notices = self.ops.take_undo_notices();
+        let fill = naygo_core::i18n::fill_placeholders;
         notices.last().map(|notice| match notice {
-            UndoNotice::Started { label } => self
-                .config
-                .t("undo.toast.started")
-                .replace("{label}", label),
-            UndoNotice::AlreadyRunning { label } => self
-                .config
-                .t("undo.toast.running")
-                .replace("{label}", label),
-            UndoNotice::Checking { label } => self
-                .config
-                .t("undo.toast.checking")
-                .replace("{label}", label),
-            UndoNotice::Blocked { label, block } => {
-                let reason = crate::bridge::undo_block_text(|key| self.config.t(key), block);
-                self.config
-                    .t("undo.toast.blocked")
-                    .replace("{reason}", &reason)
-                    .replace("{label}", label)
+            UndoNotice::Started { label } => {
+                fill(&self.config.t("undo.toast.started"), &[("label", label)])
             }
-            UndoNotice::Partial { label, remaining } => self
-                .config
-                .t("undo.toast.partial")
-                .replace("{count}", &remaining.to_string())
-                .replace("{label}", label),
+            UndoNotice::AlreadyRunning { label } => {
+                fill(&self.config.t("undo.toast.running"), &[("label", label)])
+            }
+            UndoNotice::Checking { label } => {
+                fill(&self.config.t("undo.toast.checking"), &[("label", label)])
+            }
+            UndoNotice::Blocked { label, block } => {
+                // Una pasada: una etiqueta con «{reason}» o un motivo con «{label}» salen tal cual.
+                let reason = crate::bridge::undo_block_text(|key| self.config.t(key), block);
+                fill(
+                    &self.config.t("undo.toast.blocked"),
+                    &[("label", label), ("reason", &reason)],
+                )
+            }
+            UndoNotice::Partial { label, remaining } => fill(
+                &self.config.t("undo.toast.partial"),
+                &[("label", label), ("count", &remaining.to_string())],
+            ),
         })
     }
 
@@ -1601,5 +1599,28 @@ mod undo_preview_tests {
             "{toast}"
         );
         assert!(c.take_undo_toast().is_none(), "se consume una vez");
+    }
+
+    #[test]
+    fn el_aviso_de_bloqueo_no_reinterpreta_el_motivo() {
+        // Un motivo cuya ruta trae «{label}» se muestra tal cual, sin meterle la etiqueta.
+        let root = tempfile::tempdir().unwrap();
+        let cfg = tempfile::tempdir().unwrap();
+        let mut c = WorkspaceCtrl::new_in(root.path().to_path_buf(), cfg.path().to_path_buf());
+        c.ops.undo_history.push(UndoEntry {
+            id: 1,
+            label: "Copiar".into(),
+            when_epoch_secs: 0,
+            actions: vec![UndoAction::TrashCreated {
+                path: root.path().join("no-existe-{label}.txt"),
+                expected: None,
+            }],
+            undone: false,
+        });
+        pump_ops_idle(&mut c);
+        assert!(c.op_undo_last());
+        let toast = c.take_undo_toast().expect("avisa");
+        assert!(toast.contains("no-existe-{label}.txt"), "{toast}");
+        assert_eq!(toast.matches("Copiar").count(), 1, "{toast}");
     }
 }

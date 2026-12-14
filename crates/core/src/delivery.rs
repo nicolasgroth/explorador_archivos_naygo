@@ -630,10 +630,11 @@ pub fn execute_tracked(
     fs::write(content.join(LIST), listing)?;
     for name in [MANIFEST, LIST] {
         let path = content.join(name);
-        let fingerprint = crate::ops::DestFingerprint::read(&path);
+        let (dest_fingerprint, fingerprint_unreadable) =
+            crate::ops::DestFingerprint::read_published(&path);
         published.items.push(crate::ops::OpItem {
-            fingerprint_unreadable: fingerprint.is_err(),
-            dest_fingerprint: fingerprint.ok().flatten(),
+            fingerprint_unreadable,
+            dest_fingerprint,
             ..crate::ops::OpItem::new(path, crate::ops::OpOutcome::Done, None)
         });
     }
@@ -707,11 +708,12 @@ fn published_summary(
     use crate::ops::{OpItem, OpOutcome, OpSummary};
     let destination = &plan.destination;
     let Some(copied) = copied else {
-        let fingerprint = crate::ops::DestFingerprint::read(destination);
+        let (dest_fingerprint, fingerprint_unreadable) =
+            crate::ops::DestFingerprint::read_published(destination);
         return OpSummary {
             items: vec![OpItem {
-                fingerprint_unreadable: fingerprint.is_err(),
-                dest_fingerprint: fingerprint.ok().flatten(),
+                fingerprint_unreadable,
+                dest_fingerprint,
                 ..OpItem::new(destination.clone(), OpOutcome::Done, None)
             }],
             bytes_done: plan.total_bytes,

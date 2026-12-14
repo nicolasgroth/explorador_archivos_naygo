@@ -30,6 +30,34 @@ fn partial_trash_items(
     (items, succeeded)
 }
 
+/// Resultado por recibo de una restauración que terminó con error. El Shell corta en el primer
+/// recibo que falla y los anteriores ya volvieron: cuenta como restaurado el que no tenía nada en
+/// su ruta original antes y ahora sí; el resto queda fallido con el error (y en el historial).
+fn restore_outcomes(
+    receipts: &[naygo_platform::trash::TrashReceipt],
+    occupied_before: &[bool],
+    occupied_now: impl Fn(&Path) -> bool,
+    error: &str,
+) -> Vec<OpItem> {
+    receipts
+        .iter()
+        .zip(occupied_before)
+        .map(|(receipt, before)| {
+            let outcome = if !before && occupied_now(&receipt.original) {
+                OpOutcome::Done
+            } else {
+                OpOutcome::Failed(error.to_string())
+            };
+            OpItem::new(receipt.original.clone(), outcome, None)
+        })
+        .collect()
+}
+
+/// ¿Hay algo (lo que sea, incluso un enlace roto) en `path`? Hace E/S: sólo desde un worker.
+fn path_occupied(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
 impl OpsCtrl {
     /// Restaura una entrada previamente enviada a Papelera sin bloquear la UI. Devuelve el id
     /// estable de la op (`None` si no había nada que restaurar).
@@ -50,22 +78,28 @@ impl OpsCtrl {
             .iter()
             .map(|receipt| OpItem::new(receipt.original.clone(), OpOutcome::Done, None))
             .collect();
-        std::thread::spawn(
-            move || match naygo_platform::trash::restore_from_trash(&receipts) {
-                Ok(()) => {
-                    let _ = tx.send(OpMsg::Done(OpSummary {
-                        bytes_done: 0,
-                        elapsed_secs: 0.0,
-                        items,
-                        stepwise_dirs: Vec::new(),
-                        created_dirs: Vec::new(),
-                    }));
-                }
+        std::thread::spawn(move || {
+            let occupied_before: Vec<bool> = receipts
+                .iter()
+                .map(|receipt| path_occupied(&receipt.original))
+                .collect();
+            let items = match naygo_platform::trash::restore_from_trash(&receipts) {
+                Ok(()) => items,
                 Err(error) => {
-                    let _ = tx.send(OpMsg::Failed(error.to_string()));
+                    let detail = error.to_string();
+                    crate::logging::log_line(&format!("restaurar desde la Papelera: {detail}"));
+                    restore_outcomes(&receipts, &occupied_before, path_occupied, &detail)
                 }
-            },
-        );
+            };
+            // Siempre un resumen por recibo: lo restaurado sale de la entrada y lo fallido queda.
+            let _ = tx.send(OpMsg::Done(OpSummary {
+                bytes_done: 0,
+                elapsed_secs: 0.0,
+                items,
+                stepwise_dirs: Vec::new(),
+                created_dirs: Vec::new(),
+            }));
+        });
         self.active_ops.push(ActiveOp {
             id,
             rx: Some(rx),
@@ -260,6 +294,98 @@ impl OpsCtrl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restauracion_con_error_conserva_lo_que_si_volvio() {
+        let receipt = |path: &str| naygo_platform::trash::TrashReceipt {
+            original: PathBuf::from(path),
+            trashed_path: None,
+        };
+        let receipts = vec![
+            receipt("Z:/a.txt"),
+            receipt("Z:/b.txt"),
+            receipt("Z:/c.txt"),
+        ];
+        // a volvió; b no; c ya estaba ocupado antes (no es la restauración).
+        let now = |path: &Path| path == Path::new("Z:/a.txt") || path == Path::new("Z:/c.txt");
+        let items = restore_outcomes(&receipts, &[false, false, true], now, "falló");
+        assert_eq!(items[0].outcome, OpOutcome::Done);
+        assert_eq!(items[0].dest, PathBuf::from("Z:/a.txt"));
+        assert_eq!(items[1].outcome, OpOutcome::Failed("falló".into()));
+        assert_eq!(items[2].outcome, OpOutcome::Failed("falló".into()));
+    }
+
+    #[test]
+    fn papelera_reencolada_en_modo_cola_va_al_shell_y_no_al_motor() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a.txt");
+        std::fs::write(&file, b"editado despues").unwrap();
+        let other = tmp.path().join("otra.bin");
+        std::fs::write(&other, vec![7u8; 999]).unwrap();
+        let stale = naygo_core::ops::DestFingerprint::read(&other)
+            .unwrap()
+            .unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.ops_mode = OpsMode::Queue;
+        let req = naygo_core::ops::OpRequest {
+            kind: OpKind::TrashIfUnchanged {
+                targets: vec![naygo_core::ops::undo::TrashTarget::File {
+                    path: file.clone(),
+                    expected: Some(stale),
+                }],
+            },
+            sources: vec![file.clone()],
+            dest_dir: None,
+            conflict: naygo_core::ops::ConflictPolicy::FailIfOccupied,
+            guards: Vec::new(),
+        };
+        c.start_op(req, "Papelera".into(), true);
+        // Mientras se planifica, otra op ocupa el turno: la Papelera vuelve a la cola.
+        let mut busy = crate::ops_ctrl::test_active_op(9_999);
+        let (busy_tx, busy_rx) = std::sync::mpsc::channel::<OpMsg>();
+        busy.rx = Some(busy_rx);
+        c.active_ops.push(busy);
+        for _ in 0..4000 {
+            c.pump_ops();
+            if c.active_ops
+                .iter()
+                .any(|o| o.label == "Papelera" && o.pending.is_some())
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(
+            c.active_ops
+                .iter()
+                .any(|o| o.label == "Papelera" && o.pending.is_some()),
+            "la Papelera volvió a la cola"
+        );
+        drop(busy_tx);
+        for _ in 0..8000 {
+            if c.pump_ops() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let op = c
+            .active_ops
+            .iter()
+            .find(|o| o.label == "Papelera")
+            .expect("op de Papelera");
+        assert!(op.plan_record_undo, "conserva si registra su deshacer");
+        let items = &op.summary.as_ref().expect("terminó").items;
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].outcome, OpOutcome::Skipped);
+        assert!(matches!(
+            items[0]
+                .skip_reason
+                .as_deref()
+                .and_then(naygo_core::ops::parse_failure),
+            Some(naygo_core::ops::OpFailure::ChangedSinceOperation { .. })
+        ));
+        assert!(file.exists(), "lo editado no se tocó");
+    }
 
     #[test]
     fn resultados_parciales_mapean_por_indice_si_la_ruta_es_relativa() {

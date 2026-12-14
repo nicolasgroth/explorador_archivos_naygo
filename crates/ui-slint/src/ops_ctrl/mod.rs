@@ -122,6 +122,17 @@ pub struct PendingFolderPlan {
     pub conflicts: Vec<FolderConflict>,
 }
 
+/// Lo que «Reintentar» puede ofrecer de una operación terminada.
+pub struct RetryOffer {
+    pub kind: OpKind,
+    pub files: Vec<naygo_core::ops::retry::RetryFile>,
+    pub total_failed: usize,
+    /// Huellas del pedido original: el reintento sólo mueve lo que sigue siendo lo esperado.
+    pub guards: Vec<(PathBuf, naygo_core::ops::DestFingerprint)>,
+    /// `FailIfOccupied` si el original nunca reemplazaba (Deshacer); si no, `Ask`.
+    pub conflict: ConflictPolicy,
+}
+
 /// Una operación en curso o terminada.
 pub struct ActiveOp {
     /// Id estable y único en la sesión. NO cambia aunque el vector `active_ops` se reordene
@@ -788,11 +799,22 @@ impl OpsCtrl {
     /// archivos preexistentes y eliminar el resultado no restauraría esos bytes de forma segura.
     /// Devuelve el id estable de la op (para encadenarle otra), o `None` si el plan está vacío.
     pub fn start_preplanned(&mut self, plan: OpPlan, kind: OpKind, label: String) -> Option<u64> {
+        self.start_preplanned_with(plan, kind, label, ConflictPolicy::Ask)
+    }
+
+    /// Como [`Self::start_preplanned`], con la política de conflictos dada (un reintento del
+    /// deshacer conserva `FailIfOccupied`).
+    pub fn start_preplanned_with(
+        &mut self,
+        plan: OpPlan,
+        kind: OpKind,
+        label: String,
+        conflict: ConflictPolicy,
+    ) -> Option<u64> {
         if plan.steps.is_empty() {
             return None;
         }
         self.prune_finished();
-        let conflict = ConflictPolicy::Ask;
         if self.ops_mode == OpsMode::Queue && self.any_running() {
             // Al arrancar desde la cola conserva este mismo id (ver `pump_ops`).
             return Some(self.push_queued(plan, kind, conflict, label, None, Vec::new()));
@@ -990,7 +1012,7 @@ impl OpsCtrl {
         let size_map = size_map_of(&plan);
         let directory_sources = directory_sources_of(&plan);
         // Journal solo para operaciones largas y deshacibles-por-retomar.
-        let (journal, journal_id) = if Self::journalable(&kind) {
+        let (journal, journal_id) = if self.wants_journal(id, &kind) {
             let id = format!("op-{}", self.next_journal_seq);
             self.next_journal_seq += 1;
             let j = OpJournal::new(id.clone(), kind.clone(), conflict, plan.clone());
@@ -1068,7 +1090,7 @@ impl OpsCtrl {
         }
         let token = self.active_ops[idx].token.clone();
         let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
-        let (journal, journal_id) = if Self::journalable(&kind) {
+        let (journal, journal_id) = if self.wants_journal(self.active_ops[idx].id, &kind) {
             let jid = format!("op-{}", self.next_journal_seq);
             self.next_journal_seq += 1;
             let j = OpJournal::new(jid.clone(), kind.clone(), conflict, plan.clone());
@@ -1134,6 +1156,12 @@ impl OpsCtrl {
             kind,
             OpKind::Copy | OpKind::Duplicate | OpKind::Move | OpKind::Delete { to_trash: false }
         )
+    }
+
+    /// ¿La op `id` lleva journal? Las de Deshacer no: retomarlas tras un cierre las ejecutaría
+    /// sin revalidar, fuera de su entrada del historial (lo pendiente queda en la entrada).
+    fn wants_journal(&self, id: u64, kind: &OpKind) -> bool {
+        Self::journalable(kind) && !self.undo.is_tracked(id)
     }
 
     /// ¿Hay alguna op realmente trabajando? Cuenta tanto las que copian (canal del motor vivo)
@@ -1276,7 +1304,7 @@ impl OpsCtrl {
                 let req = self.active_ops[i].request.clone();
                 let kind = self.active_ops[i].plan_kind.clone();
                 let record_undo = self.active_ops[i].plan_record_undo;
-                // Un pedido de Deshacer conserva su política (`Skip`: deshacer jamás pisa nada) y
+                // Un pedido de Deshacer conserva su política (`FailIfOccupied`: jamás pisa nada) y
                 // nunca pregunta por carpetas: su destino ya se validó y `folder_conflicts` haría
                 // un stat por origen en el hilo de UI.
                 let undo_op = self.undo.is_tracked(self.active_ops[i].id);
@@ -1551,7 +1579,8 @@ impl OpsCtrl {
                         });
                         // Tope de 100 entradas (descartar las más viejas).
                         if self.undo_history.len() > 100 {
-                            self.undo_history.remove(0);
+                            let gone = self.undo_history.remove(0);
+                            self.undo.forget(gone.id);
                         }
                     }
                 }
@@ -1672,20 +1701,31 @@ impl OpsCtrl {
                     // `pending_req` era None (rama else), corresponde `pending`. Si el
                     // invariante se rompe, no arrancar nada en vez de paniquear.
                     let request = self.active_ops[idx].request.take();
-                    let staging_guards = std::mem::take(&mut self.active_ops[idx].staging_guards);
-                    // Quitar el placeholder en cola y spawnear de verdad, con SU token: una
-                    // cancelación posterior al arranque también debe llegar al motor.
-                    let token = self.active_ops.remove(idx).token;
-                    self.spawn_op(
-                        id,
-                        token,
-                        plan,
+                    if matches!(
                         kind,
-                        conflict,
-                        label,
-                        request,
-                        staging_guards,
-                    );
+                        OpKind::Delete { to_trash: true } | OpKind::TrashIfUnchanged { .. }
+                    ) {
+                        // La Papelera no la ejecuta el motor: worker del Shell en su mismo lugar,
+                        // conservando si registra su deshacer (`plan_record_undo`).
+                        self.active_ops[idx].started = true;
+                        self.promote_planning_to_trash(idx, plan, request);
+                    } else {
+                        let staging_guards =
+                            std::mem::take(&mut self.active_ops[idx].staging_guards);
+                        // Quitar el placeholder en cola y spawnear de verdad, con SU token: una
+                        // cancelación posterior al arranque también debe llegar al motor.
+                        let token = self.active_ops.remove(idx).token;
+                        self.spawn_op(
+                            id,
+                            token,
+                            plan,
+                            kind,
+                            conflict,
+                            label,
+                            request,
+                            staging_guards,
+                        );
+                    }
                 }
             }
         }
@@ -2353,10 +2393,7 @@ impl OpsCtrl {
 
     /// Archivos fallidos conocidos del plan original de copiar/mover. No se reenumera
     /// ningún árbol ni se repiten éxitos/saltados. Se calcula por demanda, sin I/O.
-    pub fn retry_files(
-        &self,
-        op_id: u64,
-    ) -> Option<(OpKind, Vec<naygo_core::ops::retry::RetryFile>, usize)> {
+    pub fn retry_files(&self, op_id: u64) -> Option<RetryOffer> {
         let op = self.active_ops.iter().find(|o| o.id == op_id)?;
         let request = op.request.as_ref()?;
         if !matches!(request.kind, OpKind::Copy | OpKind::Move) {
@@ -2410,7 +2447,19 @@ impl OpsCtrl {
         if files.is_empty() || files.len() > 10_000 {
             return None;
         }
-        Some((request.kind.clone(), files, summary.count_failed()))
+        Some(RetryOffer {
+            kind: request.kind.clone(),
+            files,
+            total_failed: summary.count_failed(),
+            // Lo reintentado conserva las protecciones del pedido original: las huellas de lo
+            // que debía seguir intacto (Deshacer) y la política que nunca reemplaza.
+            guards: request.guards.clone(),
+            conflict: if request.conflict == ConflictPolicy::FailIfOccupied {
+                ConflictPolicy::FailIfOccupied
+            } else {
+                ConflictPolicy::Ask
+            },
+        })
     }
 
     pub fn op_file_list(&self, op_id: u64) -> Vec<OpFileEntry> {
@@ -3088,6 +3137,47 @@ fn now_epoch_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+/// Pruebas: una op «en curso» sin motor (canal sin emisor vivo), con todos sus campos en reposo.
+#[cfg(test)]
+pub(crate) fn test_active_op(id: u64) -> ActiveOp {
+    let (conflict_tx, _crx) = std::sync::mpsc::channel::<ConflictDecision>();
+    let (_dummy_tx, rx) = std::sync::mpsc::channel::<OpMsg>();
+    ActiveOp {
+        id,
+        rx: Some(rx),
+        conflict_tx,
+        token: CancellationToken::new(),
+        label: format!("op {id}"),
+        progress: None,
+        summary: None,
+        started: true,
+        pending: None,
+        journal_id: None,
+        request: None,
+        awaiting_conflict: None,
+        awaiting_folders: None,
+        resume_skipped: 0,
+        started_at: None,
+        last_sample: None,
+        peak_speed: 0,
+        plan_rx: None,
+        plan_kind: OpKind::Copy,
+        plan_record_undo: false,
+        scan_files: 0,
+        scan_bytes: 0,
+        pending_req: None,
+        zip_undo_rx: None,
+        trash_receipts_rx: None,
+        finished_epoch_secs: None,
+        size_map: HashMap::new(),
+        directory_sources: Default::default(),
+        type_count_cursor: 0,
+        type_counts: (0, 0, 0),
+        staging_guards: Vec::new(),
+        finished: Default::default(),
+    }
 }
 
 #[cfg(test)]
@@ -4389,42 +4479,7 @@ mod tests {
     /// Construye una `ActiveOp` mínima "en curso" con el id dado, sin tocar el motor. Sirve para
     /// probar la resolución por id tras reordenar el vector, aislada de canales/hilos reales.
     fn fake_active_op(id: u64) -> ActiveOp {
-        let (conflict_tx, _crx) = std::sync::mpsc::channel::<ConflictDecision>();
-        let (_dummy_tx, rx) = std::sync::mpsc::channel::<OpMsg>();
-        ActiveOp {
-            id,
-            rx: Some(rx),
-            conflict_tx,
-            token: CancellationToken::new(),
-            label: format!("op {id}"),
-            progress: None,
-            summary: None,
-            started: true,
-            pending: None,
-            journal_id: None,
-            request: None,
-            awaiting_conflict: None,
-            awaiting_folders: None,
-            resume_skipped: 0,
-            started_at: None,
-            last_sample: None,
-            peak_speed: 0,
-            plan_rx: None,
-            plan_kind: OpKind::Copy,
-            plan_record_undo: false,
-            scan_files: 0,
-            scan_bytes: 0,
-            pending_req: None,
-            zip_undo_rx: None,
-            trash_receipts_rx: None,
-            finished_epoch_secs: None,
-            size_map: HashMap::new(),
-            directory_sources: Default::default(),
-            type_count_cursor: 0,
-            type_counts: (0, 0, 0),
-            staging_guards: Vec::new(),
-            finished: Default::default(),
-        }
+        super::test_active_op(id)
     }
 
     fn with_progress(mut op: ActiveOp, done: u64, total: u64) -> ActiveOp {
@@ -4907,7 +4962,11 @@ mod tests {
                 .insert(PathBuf::from(format!("D:/src/{name}")), 1);
         }
         c.active_ops.push(op);
-        let (_, files, failed) = c.retry_files(42).unwrap();
+        let RetryOffer {
+            files,
+            total_failed: failed,
+            ..
+        } = c.retry_files(42).unwrap();
         assert_eq!(failed, 2);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].source, PathBuf::from("D:/src/bad"));
@@ -4966,7 +5025,11 @@ mod tests {
                 .insert(PathBuf::from(format!("D:/src/{name}")), 1);
         }
         c.active_ops.push(op);
-        let (_, files, failed) = c.retry_files(43).unwrap();
+        let RetryOffer {
+            files,
+            total_failed: failed,
+            ..
+        } = c.retry_files(43).unwrap();
         assert_eq!(failed, 3);
         assert_eq!(
             files.iter().map(|f| f.source.clone()).collect::<Vec<_>>(),
@@ -5045,7 +5108,11 @@ mod tests {
         std::fs::remove_file(&item.dest).unwrap();
         item.outcome = OpOutcome::Failed("El proceso no tiene acceso al archivo.".into());
 
-        let (_, files, failed) = c.retry_files(77).expect("queda un fallo reintentable");
+        let RetryOffer {
+            files,
+            total_failed: failed,
+            ..
+        } = c.retry_files(77).expect("queda un fallo reintentable");
         assert_eq!(failed, 2);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].source, locked);

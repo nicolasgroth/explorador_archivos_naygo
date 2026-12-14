@@ -90,6 +90,9 @@ pub enum ConflictPolicy {
     Overwrite,
     Skip,
     Rename,
+    /// Deshacer: nunca reemplaza ni omite en silencio. Un destino ocupado hace fallar ese ítem
+    /// con [`DESTINATION_OCCUPIED_FAILURE`] (no se toca ni lo que vuelve ni lo que ocupa).
+    FailIfOccupied,
 }
 
 /// Solicitud de operación, armada por la UI desde la selección.
@@ -151,6 +154,14 @@ pub const SOURCE_KEPT_JOURNAL_FAILURE: &str = "naygo:source-kept-journal";
 /// (se modificó, lo reemplazó otro archivo o ya no está). No se tocó. Campo: ruta.
 pub const CHANGED_SINCE_OPERATION_FAILURE: &str = "naygo:changed-since-operation";
 
+/// Deshacer: lo que había que devolver o mandar a la Papelera ya no existe. No se tocó nada.
+/// Campo: ruta.
+pub const GONE_SINCE_OPERATION_FAILURE: &str = "naygo:gone-since-operation";
+
+/// La ruta a la que algo debía llegar ya está ocupada y la política no permite reemplazar
+/// (Deshacer, renombrar). No se tocó nada. Campo: ruta ocupada.
+pub const DESTINATION_OCCUPIED_FAILURE: &str = "naygo:destination-occupied";
+
 /// El hilo de trabajo de una operación terminó sin informar su resultado (p. ej. un panic). La
 /// UI lo muestra como fallo: el estado del destino es incierto. Sin campos.
 pub const WORKER_STOPPED_FAILURE: &str = "naygo:worker-stopped";
@@ -173,6 +184,8 @@ pub enum OpFailure<'a> {
     SourceKeptIncomplete { path: &'a str },
     SourceKeptJournal { path: &'a str, reason: &'a str },
     ChangedSinceOperation { path: &'a str },
+    GoneSinceOperation { path: &'a str },
+    DestinationOccupied { path: &'a str },
 }
 
 impl OpFailure<'_> {
@@ -229,6 +242,16 @@ pub fn changed_since_operation_failure(path: &Path) -> String {
         CHANGED_SINCE_OPERATION_FAILURE,
         &[&path.display().to_string()],
     )
+}
+
+/// Fallo estructurado de Deshacer: la ruta ya no existe y no se tocó nada.
+pub fn gone_since_operation_failure(path: &Path) -> String {
+    coded_failure(GONE_SINCE_OPERATION_FAILURE, &[&path.display().to_string()])
+}
+
+/// Fallo estructurado: la ruta de llegada está ocupada y no se reemplazó.
+pub fn destination_occupied_failure(path: &Path) -> String {
+    coded_failure(DESTINATION_OCCUPIED_FAILURE, &[&path.display().to_string()])
 }
 
 /// Fallo estructurado: árbol publicado, origen conservado porque no se pudo retirar.
@@ -332,6 +355,8 @@ pub fn parse_failure(detail: &str) -> Option<OpFailure<'_>> {
             Some(OpFailure::SourceKeptJournal { path, reason })
         }
         CHANGED_SINCE_OPERATION_FAILURE => Some(OpFailure::ChangedSinceOperation { path: rest }),
+        GONE_SINCE_OPERATION_FAILURE => Some(OpFailure::GoneSinceOperation { path: rest }),
+        DESTINATION_OCCUPIED_FAILURE => Some(OpFailure::DestinationOccupied { path: rest }),
         _ => None,
     }
 }
@@ -378,6 +403,7 @@ pub fn is_retryable_failure(detail: &str) -> bool {
                 | OpFailure::SourceKeptJournal { .. }
                 | OpFailure::UnreadableFolder { .. }
                 | OpFailure::ChangedSinceOperation { .. }
+                | OpFailure::GoneSinceOperation { .. }
         )
     )
 }
@@ -411,6 +437,12 @@ pub fn plain_failure_text(detail: &str) -> std::borrow::Cow<'_, str> {
         )),
         Some(OpFailure::ChangedSinceOperation { path }) => Cow::Owned(format!(
             "no se tocó porque cambió desde la operación: {path}"
+        )),
+        Some(OpFailure::GoneSinceOperation { path }) => {
+            Cow::Owned(format!("no se tocó porque ya no existe: {path}"))
+        }
+        Some(OpFailure::DestinationOccupied { path }) => Cow::Owned(format!(
+            "no se reemplazó nada: la ruta está ocupada: {path}"
         )),
         None => Cow::Borrowed(detail),
     }
