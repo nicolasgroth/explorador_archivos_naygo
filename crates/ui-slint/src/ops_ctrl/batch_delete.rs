@@ -30,20 +30,19 @@ fn partial_trash_items(
     (items, succeeded)
 }
 
-/// Resultado por recibo de una restauración que terminó con error. El Shell corta en el primer
-/// recibo que falla y los anteriores ya volvieron: cuenta como restaurado el que no tenía nada en
-/// su ruta original antes y ahora sí; el resto queda fallido con el error (y en el historial).
+/// Resultado por recibo de una restauración que terminó con error: `restored[i]` dice si el
+/// recibo `i` volvió (lo informa la plataforma). Lo que volvió sale de la entrada; el resto queda
+/// fallido con el error (y en el historial).
 fn restore_outcomes(
     receipts: &[naygo_platform::trash::TrashReceipt],
-    occupied_before: &[bool],
-    occupied_now: impl Fn(&Path) -> bool,
+    restored: &[bool],
     error: &str,
 ) -> Vec<OpItem> {
     receipts
         .iter()
-        .zip(occupied_before)
-        .map(|(receipt, before)| {
-            let outcome = if !before && occupied_now(&receipt.original) {
+        .enumerate()
+        .map(|(index, receipt)| {
+            let outcome = if restored.get(index).copied().unwrap_or(false) {
                 OpOutcome::Done
             } else {
                 OpOutcome::Failed(error.to_string())
@@ -51,11 +50,6 @@ fn restore_outcomes(
             OpItem::new(receipt.original.clone(), outcome, None)
         })
         .collect()
-}
-
-/// ¿Hay algo (lo que sea, incluso un enlace roto) en `path`? Hace E/S: sólo desde un worker.
-fn path_occupied(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok()
 }
 
 impl OpsCtrl {
@@ -79,16 +73,12 @@ impl OpsCtrl {
             .map(|receipt| OpItem::new(receipt.original.clone(), OpOutcome::Done, None))
             .collect();
         std::thread::spawn(move || {
-            let occupied_before: Vec<bool> = receipts
-                .iter()
-                .map(|receipt| path_occupied(&receipt.original))
-                .collect();
-            let items = match naygo_platform::trash::restore_from_trash(&receipts) {
+            let items = match naygo_platform::trash::restore_from_trash_reporting(&receipts) {
                 Ok(()) => items,
-                Err(error) => {
-                    let detail = error.to_string();
+                Err(failure) => {
+                    let detail = failure.error.to_string();
                     crate::logging::log_line(&format!("restaurar desde la Papelera: {detail}"));
-                    restore_outcomes(&receipts, &occupied_before, path_occupied, &detail)
+                    restore_outcomes(&receipts, &failure.restored, &detail)
                 }
             };
             // Siempre un resumen por recibo: lo restaurado sale de la entrada y lo fallido queda.
@@ -306,12 +296,14 @@ mod tests {
             receipt("Z:/b.txt"),
             receipt("Z:/c.txt"),
         ];
-        // a volvió; b no; c ya estaba ocupado antes (no es la restauración).
-        let now = |path: &Path| path == Path::new("Z:/a.txt") || path == Path::new("Z:/c.txt");
-        let items = restore_outcomes(&receipts, &[false, false, true], now, "falló");
+        // Lo informa la plataforma por índice; no se deduce por lo que haya en disco.
+        let items = restore_outcomes(&receipts, &[true, false, false], "falló");
         assert_eq!(items[0].outcome, OpOutcome::Done);
         assert_eq!(items[0].dest, PathBuf::from("Z:/a.txt"));
         assert_eq!(items[1].outcome, OpOutcome::Failed("falló".into()));
+        assert_eq!(items[2].outcome, OpOutcome::Failed("falló".into()));
+        // Un informe más corto que el lote no inventa restaurados.
+        let items = restore_outcomes(&receipts, &[true], "falló");
         assert_eq!(items[2].outcome, OpOutcome::Failed("falló".into()));
     }
 
@@ -385,6 +377,60 @@ mod tests {
             Some(naygo_core::ops::OpFailure::ChangedSinceOperation { .. })
         ));
         assert!(file.exists(), "lo editado no se tocó");
+    }
+
+    /// De punta a punta: el usuario manda un archivo a la Papelera en modo cola, la op vuelve a la
+    /// cola mientras otra trabaja y, al llegarle el turno, la Papelera de verdad la recicla y el
+    /// historial gana su «restaurar desde la Papelera». Usa la Papelera real (y la deja limpia).
+    #[cfg(windows)]
+    #[test]
+    fn papelera_del_usuario_reencolada_deja_su_restauracion_en_el_historial() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a-la-papelera.txt");
+        std::fs::write(&file, b"contenido").unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.ops_mode = OpsMode::Queue;
+        c.start_op(
+            naygo_core::ops::delete(vec![file.clone()], true),
+            "Papelera".into(),
+            true,
+        );
+        let mut busy = crate::ops_ctrl::test_active_op(9_998);
+        let (busy_tx, busy_rx) = std::sync::mpsc::channel::<OpMsg>();
+        busy.rx = Some(busy_rx);
+        c.active_ops.push(busy);
+        for _ in 0..4000 {
+            c.pump_ops();
+            if c.active_ops
+                .iter()
+                .any(|o| o.label == "Papelera" && o.pending.is_some())
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(c
+            .active_ops
+            .iter()
+            .any(|o| o.label == "Papelera" && o.pending.is_some()));
+        drop(busy_tx);
+        for _ in 0..20_000 {
+            if c.pump_ops() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(!file.exists(), "se recicló");
+        let receipts: Vec<naygo_platform::trash::TrashReceipt> = c
+            .undo_history
+            .iter()
+            .flat_map(|entry| super::super::undo_run::trash_restore_receipts(&entry.actions))
+            .collect();
+        // Limpieza antes de afirmar: el archivo vuelve de la Papelera del usuario.
+        let restored = naygo_platform::trash::restore_from_trash(&receipts);
+        assert_eq!(receipts.len(), 1, "{:?}", c.undo_history);
+        assert!(restored.is_ok(), "{restored:?}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"contenido");
     }
 
     #[test]

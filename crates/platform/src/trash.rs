@@ -194,6 +194,14 @@ pub enum TrashError {
     },
 }
 
+/// Una restauración que no terminó entera: qué recibos sí volvieron (por índice, en el orden
+/// recibido) y el error.
+#[derive(Debug)]
+pub struct RestoreFailure {
+    pub restored: Vec<bool>,
+    pub error: TrashError,
+}
+
 impl std::fmt::Display for TrashError {
     /// Texto de diagnóstico sin el formato de depuración. Los casos que el usuario ve llevan un
     /// código estable (`TRASH_NOT_SUPPORTED`, `TRASH_RESTORED_ELSEWHERE`) que la UI traduce.
@@ -1078,8 +1086,29 @@ pub fn restore_from_trash(receipts: &[TrashReceipt]) -> Result<(), TrashError> {
 #[cfg(windows)]
 fn restore_from_trash_with_enumerator(
     receipts: &[TrashReceipt],
-    mut enumerate: impl FnMut() -> Result<Vec<windows::Win32::UI::Shell::IShellItem>, String>,
+    enumerate: impl FnMut() -> Result<Vec<windows::Win32::UI::Shell::IShellItem>, String>,
 ) -> Result<(), TrashError> {
+    restore_counted(receipts, enumerate).map_err(|(_, error)| error)
+}
+
+/// Como [`restore_from_trash`], pero si falla informa qué recibos sí volvieron (por índice).
+#[cfg(windows)]
+pub fn restore_from_trash_reporting(receipts: &[TrashReceipt]) -> Result<(), RestoreFailure> {
+    restore_counted(receipts, enumerate_recycle_bin_items).map_err(|(count, error)| {
+        RestoreFailure {
+            // Los recibos se restauran en orden y el primero que falla corta el lote.
+            restored: (0..receipts.len()).map(|index| index < count).collect(),
+            error,
+        }
+    })
+}
+
+/// Restaura en orden; si falla, devuelve cuántos recibos (los primeros) ya volvieron.
+#[cfg(windows)]
+fn restore_counted(
+    receipts: &[TrashReceipt],
+    mut enumerate: impl FnMut() -> Result<Vec<windows::Win32::UI::Shell::IShellItem>, String>,
+) -> Result<(), (usize, TrashError)> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{Interface, GUID, PCSTR, PCWSTR};
     use windows::Win32::Foundation::PROPERTYKEY;
@@ -1108,6 +1137,7 @@ fn restore_from_trash_with_enumerator(
         })
         .collect();
     let receipts = &normalized[..];
+    let mut restored_count = 0usize;
     unsafe {
         let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let needs_uninit = hr.is_ok();
@@ -1375,13 +1405,14 @@ fn restore_from_trash_with_enumerator(
                 if let Ok(mut cache) = recycle_item_names().lock() {
                     cache.remove(&recycle_cache_key(receipt));
                 }
+                restored_count += 1;
             }
             Ok(())
         })();
         if needs_uninit {
             CoUninitialize();
         }
-        result
+        result.map_err(|error| (restored_count, error))
     }
 }
 
@@ -1565,6 +1596,20 @@ mod linux_trash;
 
 #[cfg(target_os = "linux")]
 pub use linux_trash::{move_to_trash, move_to_trash_with_progress, restore_from_trash};
+
+/// Como [`restore_from_trash`], pero si falla informa qué recibos sí volvieron (por índice).
+#[cfg(not(windows))]
+pub fn restore_from_trash_reporting(receipts: &[TrashReceipt]) -> Result<(), RestoreFailure> {
+    restore_from_trash(receipts).map_err(|error| {
+        let restored = match &error {
+            TrashError::Partial { failures, .. } => (0..receipts.len())
+                .map(|index| !failures.iter().any(|f| f.source_index == index))
+                .collect(),
+            _ => vec![false; receipts.len()],
+        };
+        RestoreFailure { restored, error }
+    })
+}
 
 /// Stub para plataformas sin backend de papelera.
 #[cfg(all(not(windows), not(target_os = "linux")))]
@@ -1878,6 +1923,38 @@ mod tests {
         assert!(message.contains("el destino está ocupado"), "{message}");
         assert_eq!(enumeration_calls, 0);
         assert!(path_entry_exists(&junction).unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn restaurar_con_fallo_informa_que_recibos_volvieron() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("vuelve.txt");
+        let second = dir.path().join("ocupado.txt");
+        std::fs::write(&first, b"uno").unwrap();
+        std::fs::write(&second, b"dos").unwrap();
+        let receipts =
+            move_to_trash(&[first.clone(), second.clone()]).expect("reciclar el fixture");
+        assert_eq!(receipts.len(), 2);
+        let second_index = receipts
+            .iter()
+            .position(|r| windows_paths_equal(&r.original, &second))
+            .expect("recibo del segundo");
+        let first_index = 1 - second_index;
+        // El segundo tiene ahora otro archivo en su ruta: ése no vuelve. Se restaura primero el
+        // que sí puede volver.
+        let ordered = vec![
+            receipts[first_index].clone(),
+            receipts[second_index].clone(),
+        ];
+        std::fs::write(&second, b"ocupante").unwrap();
+        let failure = restore_from_trash_reporting(&ordered).expect_err("el segundo falla");
+        assert_eq!(failure.restored, vec![true, false]);
+        assert_eq!(std::fs::read(&first).unwrap(), b"uno");
+        assert_eq!(std::fs::read(&second).unwrap(), b"ocupante");
+        // Limpieza: devolver el segundo a su lugar (sale de la Papelera del usuario).
+        std::fs::remove_file(&second).unwrap();
+        restore_from_trash(&ordered[1..]).expect("restaurar el segundo");
     }
 
     #[cfg(windows)]
