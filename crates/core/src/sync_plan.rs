@@ -696,4 +696,28 @@ mod tests {
             Err(SyncError::NestedFolders)
         );
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn anidamiento_con_prefijo_verbatim_se_detecta() {
+        // `\\?\C:\…\Padre` y `C:\…\Padre\Origen` son la misma jerarquía escrita distinto.
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("Padre");
+        let child = parent.join("Origen");
+        fs::create_dir_all(&child).unwrap();
+        let verbatim = |p: &Path| PathBuf::from(format!(r"\\?\{}", p.display()));
+        let token = CancellationToken::new();
+        assert_eq!(
+            plan_sync(&verbatim(&parent), &child, delete_both(), &token),
+            Err(SyncError::NestedFolders)
+        );
+        assert_eq!(
+            plan_sync(&parent, &verbatim(&child), delete_both(), &token),
+            Err(SyncError::NestedFolders)
+        );
+        assert_eq!(
+            plan_sync(&verbatim(&parent), &parent, delete_both(), &token),
+            Err(SyncError::SameFolder)
+        );
+    }
 }
