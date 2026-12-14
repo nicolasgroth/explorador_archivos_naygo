@@ -250,6 +250,7 @@ fn check_extraction_cancel(preexisting: bool) {
             }
         },
         &token,
+        &PlatformNoReplaceRename,
     );
     assert!(interrupted && matches!(result, Err(ArchiveError::Cancelled)));
     if preexisting {

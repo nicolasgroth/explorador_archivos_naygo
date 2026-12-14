@@ -183,6 +183,9 @@ impl OpsCtrl {
                         &mut on_conflict,
                         &mut on_progress,
                         &token_worker,
+                        // Sin «Sobrescribir», publicar nunca pisa un destino que apareció
+                        // mientras se extraía (MoveFileExW sin REPLACE_EXISTING).
+                        &naygo_platform::move_rename::PlatformNoReplaceRename,
                     );
                     if record_undo {
                         let acts = match &r {
