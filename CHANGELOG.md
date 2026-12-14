@@ -47,6 +47,28 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - El panel de Operaciones muestra el verbo e ícono reales al renombrar, crear, comprimir y
   extraer (antes decía «Copiar»), y sus textos de estado salen en el idioma elegido.
 
+### Deshacer
+- Deshacer una copia sobre una carpeta que ya existía ya no manda esa carpeta a la Papelera con
+  tu contenido: solo se quita lo que la copia creó. Lo mismo con «Nueva carpeta» sobre una
+  existente.
+- Un archivo que la operación escribió sobre otro se deja como está (el anterior no se puede
+  devolver). La vista previa del deshacer avisa cuántos archivos se dejan así.
+- Si después de la operación modificaste un archivo u otro ocupó su lugar, deshacer no lo toca:
+  ese elemento queda en el Historial con el motivo.
+- Una carpeta copiada entera que sigue intacta va a la Papelera como un solo elemento, y las
+  carpetas que quedan vacías se quitan al final. Deshacer un movimiento por pasos ya no deja
+  carpetas vacías en el destino.
+- Ctrl+Z deshace la operación más reciente y avisa «Deshaciendo: …». Si esa no se puede deshacer,
+  avisa el motivo en vez de deshacer una anterior sin decirlo.
+- Una entrada se marca deshecha solo cuando terminó. Si un paso falla o se cancela, queda en el
+  Historial con lo que falta y un aviso dice cuántos pasos no se pudieron deshacer.
+- El Historial comprueba en segundo plano qué se puede deshacer («Comprobando…»): abrirlo con
+  muchas operaciones ya no frena la ventana. Antes de deshacer se vuelve a comprobar.
+- Lo que hace Deshacer ya no aparece como una operación nueva en el Historial: un segundo Ctrl+Z
+  ya no restaura desde la Papelera lo que el primero quitó.
+- Si cancelas una extracción de `.zip`, lo que alcanzó a extraerse queda en el Historial y se
+  puede deshacer.
+
 ## [0.5.7] - 2026-12-12
 
 ### Operaciones de archivos

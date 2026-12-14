@@ -195,8 +195,6 @@ La propuesta visual quedó implementada (ver el CHANGELOG y
 punto se hizo). Quedan estos pendientes, de mayor a menor importancia.
 
 Seguridad de datos y operaciones:
-- Deshacer un Move de carpeta por pasos deja en el destino las carpetas vacías (no se borran para no
-  arriesgar contenido ajeno; falta un «quitar si quedó vacía» en el motor).
 - Deshacer un Move entre discos cuyo conflicto se resolvió renombrando (`a (2).txt`) falla ese
   archivo: vuelve con un rename directo a su ruta original, que no cruza volúmenes. No pierde nada
   (queda en el destino), pero no se devuelve.
@@ -207,13 +205,10 @@ Seguridad de datos y operaciones:
   Papelera muy grande puede tardar segundos (corre en un worker, pero el deshacer espera).
 - `restore_from_trash` corta en el primer recibo incierto y no intenta los siguientes del lote.
 - `undo::validate` no rechaza nombres que `is_valid_name` rechaza (p. ej. `informe.`): el pedido
-  falla al planificarse, con la entrada ya marcada deshecha. No crea otro nombre, pero el deshacer
-  queda a medias.
+  falla al planificarse. No crea otro nombre y la entrada queda en el Historial con lo que falta,
+  pero debería bloquearse antes con el motivo.
 - Restaurar desde Papelera (`platform/src/trash.rs`) todavía manda sus motivos en español al panel
   de operaciones. La clave `undo.invalid` quedó sin uso.
-- El deshacer se marca hecho (`undone = true`, `workspace_ctrl/ops.rs` en `undo_entry` y
-  `op_undo_last`) antes de correr los pedidos: si uno falla, la entrada queda deshecha igual.
-  Preexistente.
 
 Operaciones y barra de tareas:
 - **«Saltar» el archivo en curso** (ver sección 2): el botón está oculto hasta que el motor lo soporte.
@@ -238,11 +233,6 @@ Interfaz:
   toolbar; con tres grupos plegados a ancho 0 el modo compacto suma ~3 px de espaciado.
 Tras el lote A de integridad (revisión externa del 2026-12-13):
 
-- **Lote B, Deshacer** (siguiente): registrar si cada ruta se creó, se reutilizó o se reemplazó
-  (hoy deshacer una copia fusionada manda a la Papelera la carpeta que ya existía); Ctrl+Z dice qué
-  deshace y no salta entradas bloqueadas; marcar deshecho solo al terminar; sacar `undo::validate`
-  del hilo de UI (`history_rows`). Activar los 3 `#[ignore]` de
-  `crates/platform/tests/integridad_operaciones.rs`.
 - Al bloquear un reemplazo interrumpido, lanzar la recuperación del destino apartado (hoy se
   recupera al listar la carpeta padre).
 - Sobrescribir al extraer reemplaza el archivo (rename): ya no conserva ACL, atributos, fecha de
