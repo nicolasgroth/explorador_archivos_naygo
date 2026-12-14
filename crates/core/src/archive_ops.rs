@@ -342,6 +342,8 @@ fn collect_entries(
 /// Extrae `zip` dentro de `dest_dir`. Zip-slip: entradas con `..`/absolutas o que escapen de
 /// `dest_dir` se RECHAZAN (Skipped). Progreso por bytes (total = suma de tamaños descomprimidos).
 /// Conflicto (destino existe) → `on_conflict`. Cancelar → aborta; lo extraído PERMANECE.
+/// Cada archivo se escribe en un temporal de la misma carpeta y se publica con `rename` solo
+/// cuando está completo: cancelar o fallar a media entrada nunca toca el destino previo.
 pub fn extract_zip(
     zip: &Path,
     dest_dir: &Path,
@@ -421,6 +423,9 @@ pub fn extract_zip(
         // — la sobrescritura no es deshacible de forma segura). KeepBoth escribe en una ruta "(2)"
         // que SÍ es nueva, así que vuelve a `true`.
         let mut created = true;
+        // `true` solo si el usuario eligió Sobrescribir para ESTA entrada: es lo único que autoriza
+        // reemplazar lo que haya en `final_target` al publicar.
+        let mut overwrite = false;
         if final_target.exists() {
             match on_conflict(&final_target) {
                 ExtractConflict::Skip => {
@@ -433,7 +438,10 @@ pub fn extract_zip(
                 }
                 ExtractConflict::Cancel => return Err(ArchiveError::Cancelled),
                 // Overwrite: el archivo YA existía. No es una ruta creada por la op → no trasheable.
-                ExtractConflict::Overwrite => created = false,
+                ExtractConflict::Overwrite => {
+                    created = false;
+                    overwrite = true;
+                }
                 ExtractConflict::KeepBoth => {
                     // La ruta con sufijo "(2)" es nueva (creada por la op) → trasheable.
                     final_target = unique_path(&final_target);
@@ -441,61 +449,121 @@ pub fn extract_zip(
                 }
             }
         }
-        match std::fs::File::create(&final_target) {
-            Ok(mut out) => {
-                let mut buf = [0u8; 64 * 1024];
-                // Captura el error real del OS (lectura del zip o escritura del disco) para el
-                // resumen, en vez de un genérico "write". `None` = se copió completo.
-                let mut fail_msg: Option<String> = None;
-                loop {
-                    if token.is_cancelled() {
-                        // Cancelado a media entrada: borrar el parcial (consistente con el
-                        // motor de copia); el undo nunca lo limpiaría. Se suelta el handle
-                        // ANTES de borrar (Windows no deja borrar un archivo abierto).
-                        drop(out);
-                        let _ = std::fs::remove_file(&final_target);
-                        return Err(ArchiveError::Cancelled);
-                    }
-                    let n = match entry.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(n) => n,
-                        Err(e) => {
-                            fail_msg = Some(e.to_string());
-                            break;
-                        }
-                    };
-                    if let Err(e) = out.write_all(&buf[..n]) {
-                        fail_msg = Some(e.to_string());
-                        break;
-                    }
-                    done += n as u64;
-                    // Acota a `total`: un zip con `size` declarado menor al real haría done > total
-                    // (barra >100%). Nunca reportamos progreso por encima del total.
-                    on_progress(done.min(total), total);
-                }
-                if fail_msg.is_some() {
-                    // Falló a media entrada: el parcial queda inútil en disco y el undo solo
-                    // trashea los Done → borrarlo, consistente con el motor de copia (que sí
-                    // limpia sus parciales). Handle soltado antes de borrar (Windows).
-                    drop(out);
-                    let _ = std::fs::remove_file(&final_target);
-                }
+        // INTEGRIDAD: nunca se escribe sobre la ruta definitiva. La entrada va a un temporal
+        // exclusivo en la MISMA carpeta y solo al terminar completa se publica con `rename`. Así,
+        // cancelar o fallar a media entrada borra SOLO el temporal y el archivo previo del usuario
+        // queda byte a byte (antes, `File::create` lo truncaba y el borrado del parcial lo perdía).
+        let (mut out, part) = match create_part_file(&final_target) {
+            Ok(pair) => pair,
+            Err(e) => {
                 items.push(ArchiveOpItem {
                     path: final_target,
-                    outcome: match fail_msg {
-                        Some(m) => ArchiveOutcome::Failed(m),
-                        None => ArchiveOutcome::Done,
-                    },
-                    // `created` solo importa para los Done (el undo solo trashea Done); un Overwrite
-                    // sobre preexistente lo dejó en `false` para no trashear lo que ya existía.
-                    created,
+                    outcome: ArchiveOutcome::Failed(e.to_string()),
+                    created: false, // no se pudo crear el temporal: nada en disco que deshacer
+                });
+                continue;
+            }
+        };
+        let mut buf = [0u8; 64 * 1024];
+        // Captura el error real del OS (lectura del zip o escritura del disco) para el resumen,
+        // en vez de un genérico "write". `None` = se copió completo.
+        let mut fail_msg: Option<String> = None;
+        loop {
+            if token.is_cancelled() {
+                // Cancelado a media entrada: borrar SOLO el temporal. Se suelta el handle ANTES de
+                // borrar (Windows no deja borrar un archivo abierto).
+                drop(out);
+                let _ = std::fs::remove_file(&part);
+                return Err(ArchiveError::Cancelled);
+            }
+            let n = match entry.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) => {
+                    fail_msg = Some(e.to_string());
+                    break;
+                }
+            };
+            if let Err(e) = out.write_all(&buf[..n]) {
+                fail_msg = Some(e.to_string());
+                break;
+            }
+            done += n as u64;
+            // Acota a `total`: un zip con `size` declarado menor al real haría done > total
+            // (barra >100%). Nunca reportamos progreso por encima del total.
+            on_progress(done.min(total), total);
+        }
+        if fail_msg.is_none() {
+            if let Err(e) = out.flush() {
+                fail_msg = Some(e.to_string());
+            }
+        }
+        // Handle soltado antes de borrar o renombrar el temporal (Windows).
+        drop(out);
+        if let Some(m) = fail_msg {
+            // Falló a media entrada: el temporal es inútil y el destino previo no se tocó.
+            let _ = std::fs::remove_file(&part);
+            items.push(ArchiveOpItem {
+                path: final_target,
+                outcome: ArchiveOutcome::Failed(m),
+                created: false,
+            });
+            continue;
+        }
+        // El destino pudo aparecer MIENTRAS se extraía (otro programa, otra op). Si el usuario no
+        // eligió Sobrescribir, publicar lo reemplazaría sin permiso: se vuelve a preguntar.
+        // Queda una ventana mínima entre esta comprobación y el `rename` (no hay rename sin
+        // reemplazo en `std`); es la misma carrera que tenía `File::create` y es mucho más corta.
+        let mut skipped = false;
+        while !overwrite && final_target.exists() {
+            match on_conflict(&final_target) {
+                ExtractConflict::Skip => {
+                    skipped = true;
+                    break;
+                }
+                ExtractConflict::Cancel => {
+                    let _ = std::fs::remove_file(&part);
+                    return Err(ArchiveError::Cancelled);
+                }
+                ExtractConflict::Overwrite => {
+                    // Lo que apareció no lo creó esta op: deshacer no debe trashearlo.
+                    created = false;
+                    overwrite = true;
+                }
+                ExtractConflict::KeepBoth => {
+                    final_target = unique_path(&final_target);
+                    created = true;
+                }
+            }
+        }
+        if skipped {
+            let _ = std::fs::remove_file(&part);
+            items.push(ArchiveOpItem {
+                path: final_target,
+                outcome: ArchiveOutcome::Skipped,
+                created: false,
+            });
+            continue;
+        }
+        // `std::fs::rename` reemplaza el destino en Windows (MoveFileEx con REPLACE_EXISTING) y
+        // en POSIX: el archivo previo cambia de una vez por la versión completa, nunca por un
+        // parcial.
+        match std::fs::rename(&part, &final_target) {
+            Ok(()) => items.push(ArchiveOpItem {
+                path: final_target,
+                outcome: ArchiveOutcome::Done,
+                // `created` solo importa para los Done (el undo solo trashea Done); un Overwrite
+                // sobre preexistente lo dejó en `false` para no trashear lo que ya existía.
+                created,
+            }),
+            Err(e) => {
+                let _ = std::fs::remove_file(&part);
+                items.push(ArchiveOpItem {
+                    path: final_target,
+                    outcome: ArchiveOutcome::Failed(e.to_string()),
+                    created: false,
                 });
             }
-            Err(e) => items.push(ArchiveOpItem {
-                path: final_target,
-                outcome: ArchiveOutcome::Failed(e.to_string()),
-                created: false, // no se pudo crear el archivo: nada en disco que deshacer
-            }),
         }
     }
     Ok(items)
@@ -541,6 +609,34 @@ fn unique_path(path: &Path) -> PathBuf {
         }
     }
     path.to_path_buf()
+}
+
+/// Sufijo de los temporales de extracción. Si un corte de luz deja uno, su nombre lo delata.
+const PART_MARKER: &str = ".naygo-part-";
+
+/// Crea, con `create_new` (nunca pisa nada), el temporal donde se escribe una entrada antes de
+/// publicarla en `target`: `.<nombre>.naygo-part-<n>` en la MISMA carpeta (mismo volumen, así el
+/// `rename` final es atómico y no copia). Prueba `n` creciente si el nombre está ocupado.
+fn create_part_file(target: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
+    let parent = target.parent().unwrap_or(Path::new(""));
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "entry".to_string());
+    let mut last_err = None;
+    for n in 1..1000u32 {
+        let part = parent.join(format!(".{name}{PART_MARKER}{n}"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)
+        {
+            Ok(file) => return Ok((file, part)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last_err = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("no free temporary name")))
 }
 
 #[cfg(test)]
@@ -1265,5 +1361,215 @@ mod tests {
             !items.iter().any(|i| i.created),
             "una entrada rechazada por zip-slip no es created"
         );
+    }
+
+    // --- Integridad: el destino previo nunca se trunca ni se pierde (lote A1) ---
+
+    /// Ningún temporal `.naygo-part-` debe quedar en `dir` tras extraer (ok, fallo o cancelación).
+    fn assert_no_part_files(dir: &Path) {
+        let leftovers: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(PART_MARKER))
+            .collect();
+        assert!(leftovers.is_empty(), "quedaron temporales: {leftovers:?}");
+    }
+
+    #[test]
+    fn extract_overwrite_cancelado_conserva_el_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = vec![7u8; 512 * 1024];
+        let zip_path = make_zip(dir.path(), "z.zip", &[("dato.bin", &big)]);
+        let dest = dir.path().join("d");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("dato.bin"), b"original").unwrap();
+        let token = CancellationToken::new();
+        let t = token.clone();
+        let mut progress = |done: u64, total: u64| {
+            if done > 0 && done < total {
+                t.cancel();
+            }
+        };
+        let r = extract_zip(
+            &zip_path,
+            &dest,
+            &mut always_overwrite(),
+            &mut progress,
+            &token,
+        );
+        assert!(matches!(r, Err(ArchiveError::Cancelled)));
+        assert_eq!(std::fs::read(dest.join("dato.bin")).unwrap(), b"original");
+        assert_no_part_files(&dest);
+    }
+
+    #[test]
+    fn extract_overwrite_con_entrada_corrupta_conserva_el_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("danado.zip");
+        {
+            let f = std::fs::File::create(&zip_path).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            z.start_file("malo.txt", opts).unwrap();
+            z.write_all(&vec![b'A'; 4096]).unwrap();
+            z.finish().unwrap();
+        }
+        let mut bytes = std::fs::read(&zip_path).unwrap();
+        for b in bytes.iter_mut().skip(30 + "malo.txt".len()).take(16) {
+            *b ^= 0xFF;
+        }
+        std::fs::write(&zip_path, &bytes).unwrap();
+        let dest = dir.path().join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("malo.txt"), b"mio").unwrap();
+        let token = CancellationToken::new();
+        let items = extract_zip(
+            &zip_path,
+            &dest,
+            &mut always_overwrite(),
+            &mut noop_progress(),
+            &token,
+        )
+        .unwrap();
+        assert!(items
+            .iter()
+            .any(|i| matches!(i.outcome, ArchiveOutcome::Failed(_))));
+        assert_eq!(std::fs::read(dest.join("malo.txt")).unwrap(), b"mio");
+        assert_no_part_files(&dest);
+    }
+
+    #[test]
+    fn extract_exito_no_deja_temporales() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = make_zip(dir.path(), "z.zip", &[("a.txt", b"uno"), ("b.txt", b"dos")]);
+        let dest = dir.path().join("d");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("a.txt"), b"viejo").unwrap();
+        let token = CancellationToken::new();
+        extract_zip(
+            &zip_path,
+            &dest,
+            &mut always_overwrite(),
+            &mut noop_progress(),
+            &token,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(dest.join("a.txt")).unwrap(), b"uno");
+        assert_eq!(std::fs::read(dest.join("b.txt")).unwrap(), b"dos");
+        assert_no_part_files(&dest);
+    }
+
+    /// Extrae una entrada grande mientras, desde el progreso, "otro programa" crea el destino.
+    /// Devuelve el resultado y cuántas veces se preguntó.
+    fn extract_with_late_arrival(
+        decision: ExtractConflict,
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        Result<Vec<ArchiveOpItem>, ArchiveError>,
+        usize,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let big = vec![3u8; 512 * 1024];
+        let zip_path = make_zip(dir.path(), "z.zip", &[("dato.bin", &big)]);
+        let dest = dir.path().join("d");
+        std::fs::create_dir_all(&dest).unwrap();
+        let target = dest.join("dato.bin");
+        let token = CancellationToken::new();
+        let mut asked = 0usize;
+        let mut on_conflict = |_p: &Path| {
+            asked += 1;
+            decision
+        };
+        let arrival = target.clone();
+        let mut progress = move |done: u64, _total: u64| {
+            if done > 0 && !arrival.exists() {
+                std::fs::write(&arrival, b"llego despues").unwrap();
+            }
+        };
+        let r = extract_zip(&zip_path, &dest, &mut on_conflict, &mut progress, &token);
+        (dir, dest, r, asked)
+    }
+
+    #[test]
+    fn extract_destino_que_aparece_se_vuelve_a_preguntar_skip() {
+        let (_dir, dest, r, asked) = extract_with_late_arrival(ExtractConflict::Skip);
+        let items = r.unwrap();
+        assert_eq!(asked, 1, "se pregunta antes de publicar");
+        assert_eq!(items[0].outcome, ArchiveOutcome::Skipped);
+        assert!(!items[0].created);
+        assert_eq!(
+            std::fs::read(dest.join("dato.bin")).unwrap(),
+            b"llego despues"
+        );
+        assert_no_part_files(&dest);
+    }
+
+    #[test]
+    fn extract_destino_que_aparece_se_vuelve_a_preguntar_keepboth() {
+        let (_dir, dest, r, _) = extract_with_late_arrival(ExtractConflict::KeepBoth);
+        let items = r.unwrap();
+        assert_eq!(items[0].path, dest.join("dato (2).bin"));
+        assert!(items[0].created);
+        assert_eq!(
+            std::fs::read(dest.join("dato.bin")).unwrap(),
+            b"llego despues"
+        );
+        assert_eq!(
+            std::fs::read(dest.join("dato (2).bin")).unwrap().len(),
+            512 * 1024
+        );
+        assert_no_part_files(&dest);
+    }
+
+    #[test]
+    fn extract_destino_que_aparece_se_vuelve_a_preguntar_cancel() {
+        let (_dir, dest, r, _) = extract_with_late_arrival(ExtractConflict::Cancel);
+        assert!(matches!(r, Err(ArchiveError::Cancelled)));
+        assert_eq!(
+            std::fs::read(dest.join("dato.bin")).unwrap(),
+            b"llego despues"
+        );
+        assert_no_part_files(&dest);
+    }
+
+    #[test]
+    fn extract_destino_que_aparece_se_vuelve_a_preguntar_overwrite() {
+        let (_dir, dest, r, _) = extract_with_late_arrival(ExtractConflict::Overwrite);
+        let items = r.unwrap();
+        assert_eq!(items[0].outcome, ArchiveOutcome::Done);
+        assert!(!items[0].created, "lo reemplazado no lo creó la op");
+        assert_eq!(
+            std::fs::read(dest.join("dato.bin")).unwrap().len(),
+            512 * 1024
+        );
+        assert_no_part_files(&dest);
+    }
+
+    #[test]
+    fn extract_overwrite_elegido_no_vuelve_a_preguntar() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = make_zip(dir.path(), "z.zip", &[("dato.txt", b"nuevo")]);
+        let dest = dir.path().join("d");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("dato.txt"), b"viejo").unwrap();
+        let token = CancellationToken::new();
+        let mut asked = 0usize;
+        let mut on_conflict = |_p: &Path| {
+            asked += 1;
+            ExtractConflict::Overwrite
+        };
+        extract_zip(
+            &zip_path,
+            &dest,
+            &mut on_conflict,
+            &mut noop_progress(),
+            &token,
+        )
+        .unwrap();
+        assert_eq!(asked, 1);
+        assert_eq!(std::fs::read(dest.join("dato.txt")).unwrap(), b"nuevo");
     }
 }
