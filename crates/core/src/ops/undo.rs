@@ -735,13 +735,18 @@ fn missing_parent(back_to: &Path) -> UndoBlock {
 /// enlaces) y tener exactamente esa huella; si no se puede leer, se bloquea (fail-closed). Sin
 /// huella (carpetas, historiales previos) basta con que exista, como antes.
 fn check_identity(path: &Path, expected: Option<&DestFingerprint>) -> Result<(), UndoBlock> {
+    // Sin huella (carpeta movida entera, enlace): basta con que la ruta exista, sin seguir
+    // enlaces. Un enlace cuyo destino se borró sigue ahí y se devuelve como enlace.
     let Some(expected) = expected else {
-        return if path.exists() {
-            Ok(())
-        } else {
-            Err(UndoBlock::Gone {
+        return match std::fs::symlink_metadata(path) {
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(UndoBlock::Gone {
                 path: path.to_path_buf(),
-            })
+            }),
+            Err(error) => Err(UndoBlock::CheckFailed {
+                path: path.to_path_buf(),
+                detail: error.to_string(),
+            }),
         };
     };
     match std::fs::symlink_metadata(path) {
@@ -2442,6 +2447,30 @@ mod tests {
         assert!(!dst.join("enlace").exists());
         assert_eq!(std::fs::read(target.join("dato.txt")).unwrap(), b"d");
         assert_eq!(std::fs::read(link.join("dato.txt")).unwrap(), b"d");
+        let _ = std::fs::remove_dir(&link);
+    }
+
+    #[test]
+    fn mover_un_enlace_colgante_y_deshacer_lo_devuelve() {
+        // El destino del junction se borró después de moverlo: el enlace sigue ahí y vuelve.
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("objetivo");
+        std::fs::create_dir(&target).unwrap();
+        let link = dir.path().join("enlace");
+        if !super::super::make_junction(&link, &target) {
+            return;
+        }
+        let dst = dir.path().join("dst");
+        std::fs::create_dir(&dst).unwrap();
+        let req = super::super::transfer(true, vec![link.clone()], dst.clone());
+        let summary = run(&req);
+        assert_eq!(summary.count_done(), 1, "{summary:?}");
+        std::fs::remove_dir(&target).unwrap();
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Ok(()), "{actions:?}");
+        apply_undo_in_fixture(&actions);
+        assert!(std::fs::symlink_metadata(&link).is_ok(), "el enlace volvió");
+        assert!(std::fs::symlink_metadata(dst.join("enlace")).is_err());
         let _ = std::fs::remove_dir(&link);
     }
 
