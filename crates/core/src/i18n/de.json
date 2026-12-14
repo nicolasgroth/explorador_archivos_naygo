@@ -383,6 +383,7 @@
   "sync.apply": "Plan ausführen",
   "sync.need_two": "Mindestens zwei Dateipanels sind erforderlich",
   "sync.same_folder": "Beide Panels zeigen denselben Ordner",
+  "sync.nested_folders": "Ein Ordner liegt im anderen. Wählen Sie zwei unabhängige Ordner.",
   "sync.unreadable": "Einer der Ordner konnte nicht gelesen werden",
   "sync.operation": "Synchronisierung",
   "sync.copy_lr": "Kopieren →",

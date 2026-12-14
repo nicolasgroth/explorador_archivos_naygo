@@ -1306,6 +1306,34 @@ fn asistente_sync_planifica_en_worker_y_publica_preview() {
 }
 
 #[test]
+fn asistente_sync_rechaza_carpeta_dentro_de_la_otra() {
+    // `padre` y `padre/origen`: con «Eliminar sobrantes» el plan habría propuesto mandar el
+    // origen a la Papelera. Se rechaza con el aviso propio y sin plan ni Aplicar.
+    let cfg = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().join("padre");
+    let child = parent.join("origen");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::write(child.join("a.txt"), b"x").unwrap();
+    let mut c = WorkspaceCtrl::new_in(child.clone(), cfg.path().to_path_buf());
+    assert!(drain(&mut c));
+    let first = c.ws.active_id().unwrap();
+    let second = c.ws.add_pane(PanePurpose::Files, parent.clone());
+    c.ws.layout.split_leaf(first, SplitDir::Horizontal, second);
+    c.ws.set_active(first);
+    c.last_active_files = Some(first);
+    assert!(c.sync_open());
+    assert!(drain_sync(&mut c));
+    c.sync_set_delete_extras(true);
+    assert!(drain_sync(&mut c));
+    let vm = c.sync_vm();
+    assert_eq!(vm.error.as_str(), c.config.t("sync.nested_folders"));
+    assert_eq!(vm.rows.row_count(), 0);
+    assert!(!vm.can_apply);
+    assert!(!c.sync_apply(), "sin plan no se aplica nada");
+}
+
+#[test]
 fn vista_profunda_transformar_texto_conserva_lote_y_relista() {
     let cfg = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();

@@ -381,6 +381,7 @@
   "sync.apply": "Ejecutar plan",
   "sync.need_two": "Se necesitan al menos dos paneles de archivos",
   "sync.same_folder": "Los dos paneles muestran la misma carpeta",
+  "sync.nested_folders": "Una carpeta está dentro de la otra. Elige dos carpetas independientes.",
   "sync.unreadable": "No se pudo leer una de las carpetas",
   "sync.operation": "Sincronización",
   "sync.copy_lr": "Copiar →",

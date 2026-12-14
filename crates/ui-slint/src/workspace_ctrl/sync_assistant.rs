@@ -163,6 +163,7 @@ impl WorkspaceCtrl {
             Ok(Err(error)) => {
                 state.error = Some(match error {
                     SyncError::SameFolder => self.config.t("sync.same_folder"),
+                    SyncError::NestedFolders => self.config.t("sync.nested_folders"),
                     SyncError::Unreadable(path) => {
                         format!("{}: {}", self.config.t("sync.unreadable"), path.display())
                     }

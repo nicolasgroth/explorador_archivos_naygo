@@ -383,6 +383,7 @@
   "sync.apply": "Executar plano",
   "sync.need_two": "São necessários pelo menos dois painéis de arquivos",
   "sync.same_folder": "Os dois painéis mostram a mesma pasta",
+  "sync.nested_folders": "Uma pasta está dentro da outra. Escolha duas pastas independentes.",
   "sync.unreadable": "Não foi possível ler uma das pastas",
   "sync.operation": "Sincronização",
   "sync.copy_lr": "Copiar →",

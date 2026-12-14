@@ -383,6 +383,7 @@
   "sync.apply": "계획 실행",
   "sync.need_two": "파일 패널이 두 개 이상 필요합니다",
   "sync.same_folder": "두 패널이 같은 폴더를 표시합니다",
+  "sync.nested_folders": "한 폴더가 다른 폴더 안에 있습니다. 서로 독립된 두 폴더를 선택하세요.",
   "sync.unreadable": "폴더 중 하나를 읽을 수 없습니다",
   "sync.operation": "동기화",
   "sync.copy_lr": "복사 →",
