@@ -480,9 +480,10 @@ fn map_directory_entry<T>(entry: std::io::Result<T>, directory: &Path) -> Result
     entry.map_err(|_| PlanError::SourceUnreadable(directory.to_path_buf()))
 }
 
-/// `true` si los metadatos (sin seguir el enlace) describen un symlink o un junction.
-/// `file_type().is_symlink()` basta: std en Windows lo marca para las etiquetas de reanálisis
-/// "name surrogate" (symlink y mount point/junction). NO se debe mirar solo el atributo
+/// `true` si los metadatos (sin seguir el enlace) describen un symlink o un junction. Es la única
+/// definición de «enlace» del motor y del deshacer. `file_type().is_symlink()` basta: std en
+/// Windows lo marca cuando hay atributo REPARSE_POINT y la etiqueta es «name surrogate» (bit
+/// 0x20000000: symlink y mount point/junction; ver `FileType::new` en `sys/fs/windows.rs`). NO se debe mirar solo el atributo
 /// REPARSE_POINT: los placeholders de nube (OneDrive/Dropbox) lo llevan y no son enlaces, así
 /// que se rechazarían por error.
 pub(super) fn is_link_like(meta: &std::fs::Metadata) -> bool {

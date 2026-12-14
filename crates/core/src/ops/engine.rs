@@ -326,15 +326,15 @@ pub fn run_plan_with_no_replace_rename(
             files_done += 1;
         }
         let resolved = matches!(outcome, OpOutcome::Done | OpOutcome::Skipped);
-        // Huella del archivo recién publicado, en su ruta real de este momento (dentro del staging
-        // si es un reemplazo de árbol: publicarlo después renombra la carpeta, no el archivo).
-        // Si no se pudo leer (error de E/S) o no es un archivo normal (un enlace movido), se anota:
-        // deshacer no actuará sin poder verificar.
-        let (dest_fingerprint, fingerprint_unreadable) =
+        // Huella de lo recién publicado, en su ruta real de este momento (dentro del staging si es
+        // un reemplazo de árbol: publicarlo después renombra la carpeta, no el archivo). Ver
+        // `published_state`: una carpeta renombrada o un enlace movido no llevan huella pero se
+        // deshacen; un archivo sin huella legible queda no verificable.
+        let (dest_fingerprint, fingerprint_unreadable, published_dir) =
             if outcome == OpOutcome::Done && kind_publishes_files(kind) && !original_step.is_dir {
-                super::DestFingerprint::read_published(&record_path)
+                published_state(kind, &record_path)
             } else {
-                (None, false)
+                (None, false, false)
             };
         // «Renombrar el existente»: el archivo que ocupaba el destino quedó apartado. Sin su
         // huella no se podría devolver con seguridad: también cuenta como no verificable.
@@ -376,7 +376,7 @@ pub fn run_plan_with_no_replace_rename(
         step_item_indices.push(Some(summary.items.len()));
         summary.items.push(OpItem {
             dest_state: record.dest_state,
-            is_dir: original_step.is_dir,
+            is_dir: original_step.is_dir || published_dir,
             dest_fingerprint,
             fingerprint_unreadable,
             displaced,
@@ -653,6 +653,33 @@ fn guard_failure(
 
 /// ¿Los pasos `Done` de este tipo de operación dejan un archivo publicado en su destino? Sólo para
 /// ellos se toma la huella (un borrado no deja nada que leer).
+/// Qué dejó en `path` un paso que no es de carpeta: `(huella, no_verificable, es_carpeta)`.
+/// - Una carpeta de verdad (renombrar una carpeta): sin huella pero verificable; deshacer la
+///   devuelve con un rename que nunca reemplaza, igual que una carpeta movida como unidad.
+/// - Un enlace (symlink o junction) trasladado por Move/Rename: sin huella pero verificable; el
+///   deshacer renombra el enlace mismo, sin tocar lo enlazado ni sobrescribir nada.
+/// - Lo demás: la huella del archivo; si no se puede leer, queda no verificable (fail-closed).
+///
+/// Hace E/S: corre en el worker del motor.
+fn published_state(kind: &OpKind, path: &Path) -> (Option<super::DestFingerprint>, bool, bool) {
+    let moves_in_place = matches!(
+        kind,
+        OpKind::Move | OpKind::Rename { .. } | OpKind::BatchRename { .. }
+    );
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if super::plan::is_link_like(&metadata) && moves_in_place => {
+            (None, false, false)
+        }
+        Ok(metadata) if metadata.is_dir() && !super::plan::is_link_like(&metadata) => {
+            (None, false, true)
+        }
+        _ => {
+            let (fingerprint, unreadable) = super::DestFingerprint::read_published(path);
+            (fingerprint, unreadable, false)
+        }
+    }
+}
+
 fn kind_publishes_files(kind: &OpKind) -> bool {
     matches!(
         kind,
@@ -2239,8 +2266,10 @@ fn exec_copy_step(
             }
         }
     }
-    // Deshacer: un destino ocupado no se pisa ni se omite en silencio; falla con el motivo.
-    if conflict == ConflictPolicy::FailIfOccupied && step.to.exists() {
+    // Deshacer: un destino ocupado no se pisa ni se omite en silencio; falla con el motivo. Sin
+    // seguir enlaces: un enlace colgante también ocupa la ruta.
+    let fail_if_occupied = conflict == ConflictPolicy::FailIfOccupied;
+    if fail_if_occupied && std::fs::symlink_metadata(&step.to).is_ok() {
         return (
             step.to.clone(),
             OpOutcome::Failed(super::destination_occupied_failure(&step.to)),
@@ -2332,6 +2361,11 @@ fn exec_copy_step(
             }
             Err(error)
                 if error.kind() == std::io::ErrorKind::CrossesDevices || overwrite_destination => {}
+            // Algo ocupó el destino tras el chequeo: no se pisó; se dice así.
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let failure = super::destination_occupied_failure(&to);
+                return (to, OpOutcome::Failed(failure), 0, true);
+            }
             Err(error) => return (to, OpOutcome::Failed(error.to_string()), 0, true),
         }
     }
@@ -2378,9 +2412,14 @@ fn exec_copy_step(
             (to, OpOutcome::Done, step.bytes, true)
         }
         Ok(false) => {
-            // El parcial vive en un temporal junto al destino y se limpia al descartarlo.
-            // El destino anterior nunca se abre ni se trunca antes de publicar.
+            // Sólo por cancelación: el parcial vive en un temporal junto al destino y se limpia
+            // al descartarlo. El destino anterior nunca se abre ni se trunca antes de publicar.
             (to, OpOutcome::Skipped, 0, true)
+        }
+        // Publicar sin reemplazo encontró el destino ocupado (apareció durante la copia).
+        Err(e) if !overwrite_destination && e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let failure = super::destination_occupied_failure(&to);
+            (to, OpOutcome::Failed(failure), 0, true)
         }
         Err(e) => {
             // El temporal se limpia al salir; cualquier destino previo se conserva.
@@ -7098,6 +7137,41 @@ mod tests {
     }
 
     #[test]
+    fn fallar_si_ocupado_cuenta_un_enlace_colgante_como_ocupado() {
+        // Un junction cuyo destino ya no existe: `exists()` dice que no (sigue el enlace), pero la
+        // ruta está tomada. No se pisa y el motivo es «ocupada».
+        let dir = tempfile::tempdir().unwrap();
+        let dst = dir.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        let target = dir.path().join("objetivo");
+        fs::create_dir(&target).unwrap();
+        if !super::super::make_junction(&dst.join("a.txt"), &target) {
+            return;
+        }
+        fs::remove_dir(&target).unwrap();
+        for kind_move in [true, false] {
+            let src = dir.path().join("a.txt");
+            fs::write(&src, b"vuelve").unwrap();
+            let mut req = super::super::transfer(kind_move, vec![src.clone()], dst.clone());
+            req.conflict = ConflictPolicy::FailIfOccupied;
+            let summary = run_req(&req, &plan(&req).unwrap());
+            let OpOutcome::Failed(detail) = &summary.items[0].outcome else {
+                panic!("{summary:?}");
+            };
+            assert!(
+                matches!(
+                    super::super::parse_failure(detail),
+                    Some(super::super::OpFailure::DestinationOccupied { .. })
+                ),
+                "{detail}"
+            );
+            assert_eq!(fs::read(&src).unwrap(), b"vuelve");
+            assert!(fs::symlink_metadata(dst.join("a.txt")).is_ok());
+        }
+        let _ = fs::remove_dir(dst.join("a.txt"));
+    }
+
+    #[test]
     fn renombrar_hacia_un_nombre_ocupado_falla_con_motivo_codificado() {
         let dir = tempfile::tempdir().unwrap();
         let from = dir.path().join("a (1).txt");
@@ -7148,25 +7222,35 @@ mod tests {
 
     #[test]
     fn publicado_sin_huella_de_archivo_queda_no_verificable() {
-        // Un enlace movido no es un archivo normal: su «huella» es `Ok(None)`. Deshacer no puede
-        // comprobar después que lo que encuentre sea lo que dejó la op (fail-closed).
+        // Un ARCHIVO normal cuya huella no se puede leer (aquí desapareció justo después de
+        // publicarse) queda no verificable: deshacer no actúa sin poder comprobar (fail-closed).
         let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("ya-no-esta.txt");
+        assert_eq!(
+            published_state(&OpKind::Copy, &gone),
+            (None, true, false),
+            "sin huella legible: no verificable"
+        );
+        // Un enlace movido o una carpeta renombrada no llevan huella pero sí se deshacen.
         let target = dir.path().join("objetivo");
         fs::create_dir(&target).unwrap();
+        assert_eq!(
+            published_state(
+                &OpKind::Rename {
+                    new_name: "x".into()
+                },
+                &target
+            ),
+            (None, false, true)
+        );
         let link = dir.path().join("enlace");
         if !super::super::make_junction(&link, &target) {
             return;
         }
-        let dst = dir.path().join("dst");
-        fs::create_dir(&dst).unwrap();
-        let req = super::super::transfer(true, vec![link.clone()], dst.clone());
-        let summary = run_req(&req, &plan(&req).unwrap());
-        let item = &summary.items[0];
-        assert_eq!(item.outcome, OpOutcome::Done, "{summary:?}");
-        assert!(!item.is_dir);
-        assert_eq!(item.dest_fingerprint, None);
-        assert!(item.fingerprint_unreadable, "{item:?}");
-        let _ = fs::remove_dir(dst.join("enlace"));
+        assert_eq!(published_state(&OpKind::Move, &link), (None, false, false));
+        // Fuera de Move/Rename un enlace no es algo que la op haya trasladado: fail-closed.
+        assert_eq!(published_state(&OpKind::Copy, &link), (None, true, false));
+        let _ = fs::remove_dir(&link);
     }
 
     #[test]

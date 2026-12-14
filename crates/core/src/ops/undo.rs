@@ -193,13 +193,14 @@ pub fn resolve_guarded_trash(targets: &[TrashTarget]) -> GuardedTrash {
     out
 }
 
-/// ¿Entre `root` (incluida) y `path` (excluido) hay un enlace u otro reparse point, o una ruta que
-/// no se pudo consultar? Fail-closed: ante la duda, sí. Hace E/S: sólo desde un worker.
+/// ¿Entre `root` (incluida) y `path` (excluido) hay un enlace (symlink o junction) o una ruta que
+/// no se pudo consultar? Fail-closed: ante la duda, sí. Un marcador de nube (OneDrive, Dropbox)
+/// no es un enlace: ver [`super::plan::is_link_like`]. Hace E/S: sólo desde un worker.
 fn crosses_link(root: &Path, path: &Path) -> bool {
     let root_key = crate::path_identity::key(root);
     for ancestor in path.ancestors().skip(1) {
         match std::fs::symlink_metadata(ancestor) {
-            Ok(metadata) if !is_reparse_or_link(&metadata) => {}
+            Ok(metadata) if !super::plan::is_link_like(&metadata) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             _ => return true,
         }
@@ -227,26 +228,9 @@ pub fn tree_expectation(
     expected
 }
 
-/// ¿Es un enlace o cualquier otro reparse point (junction, placeholder de nube, dedup…)?
-fn is_reparse_or_link(metadata: &std::fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
-}
-
 /// ¿`root` contiene sólo lo que dejó la operación? Recorre con `symlink_metadata` (nunca sigue
-/// enlaces) y responde `false` ante cualquier duda: un reparse point de cualquier tipo (también
-/// la raíz), una entrada que no esté en `expected`, un archivo con otra huella, una carpeta donde
+/// enlaces) y responde `false` ante cualquier duda: un enlace, symlink o junction (también la
+/// raíz; un marcador de nube no cuenta como enlace), una entrada que no esté en `expected`, un archivo con otra huella, una carpeta donde
 /// se esperaba un archivo (o al revés) o un error de lectura. Lo esperado que ya no está no
 /// impide (mandar a la Papelera menos no daña nada). Hace E/S: sólo desde un worker.
 pub fn tree_is_exclusively_ours(
@@ -254,7 +238,7 @@ pub fn tree_is_exclusively_ours(
     expected: &HashMap<PathIdentityKey, Option<DestFingerprint>>,
 ) -> bool {
     match std::fs::symlink_metadata(root) {
-        Ok(metadata) if metadata.is_dir() && !is_reparse_or_link(&metadata) => {}
+        Ok(metadata) if metadata.is_dir() && !super::plan::is_link_like(&metadata) => {}
         _ => return false,
     }
     let mut pending = vec![root.to_path_buf()];
@@ -270,7 +254,7 @@ pub fn tree_is_exclusively_ours(
             let Ok(metadata) = std::fs::symlink_metadata(&path) else {
                 return false;
             };
-            if is_reparse_or_link(&metadata) {
+            if super::plan::is_link_like(&metadata) {
                 return false;
             }
             match expected.get(&crate::path_identity::key(&path)) {
@@ -2373,6 +2357,131 @@ mod tests {
         std::fs::write(&moved, b"un archivo ajeno con otro largo").unwrap();
         assert_eq!(validate(&actions), Err(UndoBlock::Changed { path: moved }));
         assert!(!src.exists(), "nada se devolvió");
+    }
+
+    #[test]
+    fn solo_symlinks_y_junctions_cuentan_como_enlace() {
+        // Un marcador de nube (OneDrive/Dropbox) no se puede construir aquí; lo que sí: una
+        // carpeta y un archivo normales no son enlaces, un junction sí.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("raiz");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub").join("a.txt"), b"a").unwrap();
+        assert!(!crosses_link(&root, &root.join("sub").join("a.txt")));
+        let meta = std::fs::symlink_metadata(root.join("sub").join("a.txt")).unwrap();
+        assert!(!super::super::plan::is_link_like(&meta));
+        let link = root.join("enlace");
+        if !super::super::make_junction(&link, &root.join("sub")) {
+            return;
+        }
+        assert!(super::super::plan::is_link_like(
+            &std::fs::symlink_metadata(&link).unwrap()
+        ));
+        assert!(crosses_link(&root, &link.join("a.txt")));
+        let _ = std::fs::remove_dir(&link);
+    }
+
+    #[test]
+    fn renombrar_una_carpeta_se_deshace() {
+        let dir = tempfile::tempdir().unwrap();
+        let fotos = dir.path().join("fotos");
+        std::fs::create_dir(&fotos).unwrap();
+        std::fs::write(fotos.join("a.jpg"), b"a").unwrap();
+        let req = super::super::rename(fotos.clone(), "imagenes".into());
+        let summary = run(&req);
+        assert_eq!(summary.count_done(), 1, "{summary:?}");
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Ok(()), "{actions:?}");
+        apply_undo_in_fixture(&actions);
+        assert_eq!(std::fs::read(fotos.join("a.jpg")).unwrap(), b"a");
+        assert!(!dir.path().join("imagenes").exists());
+    }
+
+    #[test]
+    fn renombrar_en_lote_un_archivo_y_una_carpeta_se_deshacen_ambos() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("informe.txt");
+        let folder = dir.path().join("fotos");
+        std::fs::write(&file, b"i").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.jpg"), b"a").unwrap();
+        let req = super::super::batch_rename(
+            vec![file.clone(), folder.clone()],
+            vec!["informe-2026.txt".into(), "fotos-2026".into()],
+        );
+        let summary = run(&req);
+        assert_eq!(summary.count_done(), 2, "{summary:?}");
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Ok(()), "{actions:?}");
+        apply_undo_in_fixture(&actions);
+        assert_eq!(std::fs::read(&file).unwrap(), b"i");
+        assert_eq!(std::fs::read(folder.join("a.jpg")).unwrap(), b"a");
+        assert!(!dir.path().join("informe-2026.txt").exists());
+        assert!(!dir.path().join("fotos-2026").exists());
+    }
+
+    #[test]
+    fn mover_un_enlace_y_deshacer_lo_devuelve_sin_tocar_lo_enlazado() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("objetivo");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("dato.txt"), b"d").unwrap();
+        let link = dir.path().join("enlace");
+        if !super::super::make_junction(&link, &target) {
+            return;
+        }
+        let dst = dir.path().join("dst");
+        std::fs::create_dir(&dst).unwrap();
+        let req = super::super::transfer(true, vec![link.clone()], dst.clone());
+        let summary = run(&req);
+        assert_eq!(summary.count_done(), 1, "{summary:?}");
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Ok(()), "{actions:?}");
+        apply_undo_in_fixture(&actions);
+        assert!(std::fs::symlink_metadata(&link).is_ok(), "el enlace volvió");
+        assert!(!dst.join("enlace").exists());
+        assert_eq!(std::fs::read(target.join("dato.txt")).unwrap(), b"d");
+        assert_eq!(std::fs::read(link.join("dato.txt")).unwrap(), b"d");
+        let _ = std::fs::remove_dir(&link);
+    }
+
+    #[test]
+    fn move_por_pasos_con_un_enlace_adentro_se_deshace_completo() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, dest) = folder_fixture(dir.path());
+        let target = dir.path().join("objetivo");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("dato.txt"), b"d").unwrap();
+        if !super::super::make_junction(&folder.join("enlace"), &target) {
+            return;
+        }
+        let req = super::super::transfer(true, vec![folder.clone()], dest.clone());
+        let mut plan = super::super::plan::plan(&req).unwrap();
+        plan.allow_directory_rename = false;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (_d, conflicts) = std::sync::mpsc::channel();
+        let summary = super::super::engine::run_plan(
+            &plan,
+            &req.kind,
+            req.conflict,
+            &crate::cancel::CancellationToken::new(),
+            &tx,
+            &conflicts,
+            None,
+        );
+        assert!(!folder.exists(), "{summary:?}");
+        let actions = build_undo(&req, &summary).expect("deshacible");
+        assert_eq!(validate(&actions), Ok(()), "{actions:?}");
+        apply_undo_in_fixture(&actions);
+        assert_eq!(std::fs::read(folder.join("a.txt")).unwrap(), b"a");
+        assert_eq!(
+            std::fs::read(folder.join("sub").join("b.txt")).unwrap(),
+            b"b"
+        );
+        assert!(std::fs::symlink_metadata(folder.join("enlace")).is_ok());
+        assert_eq!(std::fs::read(target.join("dato.txt")).unwrap(), b"d");
+        assert!(!dest.join("carpeta").exists(), "el destino quedó limpio");
+        let _ = std::fs::remove_dir(folder.join("enlace"));
     }
 
     #[test]

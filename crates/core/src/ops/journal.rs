@@ -456,22 +456,38 @@ mod tests {
 
     #[test]
     fn journal_previo_sin_huellas_se_lee_y_se_retoma() {
-        // Journal escrito por 0.5.7: el plan no tiene `guards`.
+        // Journal escrito por 0.5.7, tal cual: sin `guards` ni ningún campo posterior.
         let dir = tempfile::tempdir().unwrap();
-        let (plan, src) = sample_plan(dir.path());
-        let j = OpJournal::new("viejo".into(), OpKind::Copy, ConflictPolicy::Skip, plan);
-        let value = serde_json::to_value(&j).unwrap();
-        assert!(
-            value["plan"].get("guards").is_none(),
-            "sin huellas no se escribe el campo (forma de 0.5.7)"
-        );
-        let old = serde_json::to_string(&value).unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"hola").unwrap();
+        let dst = dir.path().join("dst").join("a.txt");
+        let quoted = |path: &Path| serde_json::to_string(path).unwrap();
+        let mtime = FileFingerprint::of(&src).unwrap().mtime_secs;
+        let old = r#"{
+            "id": "op-7",
+            "kind": "Copy",
+            "conflict": "Skip",
+            "plan": {
+                "steps": [{"from": SRC, "to": DST, "bytes": 4, "is_dir": false}],
+                "total_bytes": 4,
+                "total_files": 1,
+                "pre_delete": [],
+                "allow_directory_rename": false
+            },
+            "done_through": 0,
+            "source_fingerprints": [{"len": 4, "mtime_secs": MTIME}]
+        }"#
+        .replace("SRC", &quoted(&src))
+        .replace("DST", &quoted(&dst))
+        .replace("MTIME", &mtime.to_string());
         let back: OpJournal = serde_json::from_str(&old).expect("journal 0.5.7 válido");
         assert!(back.plan.guards.is_empty());
+        assert_eq!(back.conflict, ConflictPolicy::Skip);
         let resumed = resume_plan(&back);
         assert!(resumed.plan.guards.is_empty());
         assert_eq!(resumed.plan.steps.len(), 1);
         assert_eq!(resumed.plan.steps[0].from.as_deref(), Some(src.as_path()));
+        assert_eq!(resumed.plan.steps[0].to, dst);
     }
 
     use std::time::{Duration, Instant};
