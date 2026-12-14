@@ -1370,9 +1370,10 @@ fn asistente_sync_no_envia_a_la_papelera_si_la_copia_falla() {
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let notice = notice.expect("se avisa que no se envió nada a la Papelera");
-    assert!(
-        notice.contains('1'),
-        "el aviso cuenta los elementos: {notice}"
+    assert_eq!(
+        notice,
+        c.config.t("sync.deletes_held").replace("{n}", "1"),
+        "el aviso es el texto i18n completo con el conteo"
     );
     assert!(right.join("sobrante.txt").exists());
     assert!(
