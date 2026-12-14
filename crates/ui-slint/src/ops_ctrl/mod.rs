@@ -214,9 +214,6 @@ pub struct ActiveOp {
     pub finished: finished::FinishedFiles,
 }
 
-/// Mapa origen → bytes de un plan (solo archivos; las carpetas no muestran tamaño). Excluye los
-/// pasos que la planificación ya dio por fallidos: no se sabe si son archivos, y ofrecerlos en
-/// "Reintentar" haría que `retry::review` rechazara el lote entero si resultan ser carpetas.
 /// Resumen de una op cuyo hilo de trabajo se detuvo sin informar resultado: un único ítem
 /// fallido (con el destino, si se conoce) para que el historial lo muestre como error.
 fn worker_stopped_summary(request: Option<&OpRequest>) -> OpSummary {
@@ -232,6 +229,9 @@ fn worker_stopped_summary(request: Option<&OpRequest>) -> OpSummary {
     }
 }
 
+/// Mapa origen → bytes de un plan (solo archivos; las carpetas no muestran tamaño). Excluye los
+/// pasos que la planificación ya dio por fallidos: no se sabe si son archivos, y ofrecerlos en
+/// "Reintentar" haría que `retry::review` rechazara el lote entero si resultan ser carpetas.
 fn size_map_of(plan: &OpPlan) -> HashMap<PathBuf, u64> {
     plan.steps
         .iter()
@@ -1231,6 +1231,8 @@ impl OpsCtrl {
                 op.summary = Some(worker_stopped_summary(op.request.as_ref()));
                 op.finished_epoch_secs = Some(now_epoch_secs());
                 op.staging_guards.clear();
+                let op_id = op.id;
+                self.settle_chained(op_id, false);
                 continue;
             }
 
@@ -1249,6 +1251,9 @@ impl OpsCtrl {
                 op.summary = Some(OpSummary::default());
                 op.finished_epoch_secs = Some(now_epoch_secs());
                 op.staging_guards.clear();
+                // Lo encadenado a una op que ni siquiera planificó no se lanza.
+                let op_id = op.id;
+                self.settle_chained(op_id, false);
                 continue;
             }
 
@@ -1334,6 +1339,8 @@ impl OpsCtrl {
             let mut new_conflict: Option<ConflictPrompt> = None;
             // `false` si el terminal fue Cancelled/Failed: decide si se lanzan sus encadenadas.
             let mut ended_done = true;
+            // `true` si el worker se fue sin terminal: su journal se conserva para retomar.
+            let mut worker_lost = false;
             let op = &mut self.active_ops[i];
             if let Some(rx) = op.rx.as_ref() {
                 loop {
@@ -1348,6 +1355,7 @@ impl OpsCtrl {
                                 op.id
                             ));
                             ended_done = false;
+                            worker_lost = true;
                             finished = Some(worker_stopped_summary(op.request.as_ref()));
                             break;
                         }
@@ -1511,9 +1519,17 @@ impl OpsCtrl {
                         }
                     }
                 }
-                // Borrar el journal: la op terminó, ya no hay que retomarla.
+                // Borrar el journal: la op terminó, ya no hay que retomarla. Si el worker se cayó
+                // sin informar, el journal es lo único que sabe hasta dónde llegó: se conserva
+                // para que el próximo arranque ofrezca «Retomar».
                 if let Some(jid) = self.active_ops[i].journal_id.take() {
-                    journal::remove(&self.config_dir, &jid);
+                    if worker_lost {
+                        crate::logging::log_line(&format!(
+                            "journal {jid} conservado: la op terminó sin resultado"
+                        ));
+                    } else {
+                        journal::remove(&self.config_dir, &jid);
+                    }
                 }
                 self.active_ops[i].summary = Some(summary);
                 self.active_ops[i].finished_epoch_secs = Some(now_epoch_secs());
@@ -1850,10 +1866,11 @@ impl OpsCtrl {
 
     /// Cancela TODAS las operaciones activas de un golpe (botón "Cancelar todo" del panel, tras
     /// confirmar). Itera `active_ops` y cancela el token de cada op que NO terminó (las del
-    /// historial ya no tienen nada que cancelar). Cubre los tres estados activos: copiando (el motor
-    /// ve el token), "Calculando…" (el worker de plan ve el token) y en cola (su token queda
-    /// cancelado y el siguiente `pump_ops` la cierra sin lanzarla: `close_cancelled_queued`). Una op detenida en un conflicto también
-    /// se cancela (el worker sale del `recv_timeout` y aborta). Devuelve cuántas ops se cancelaron.
+    /// historial ya no tienen nada que cancelar). Cubre los tres estados activos: copiando (el
+    /// motor ve el token), "Calculando…" (el worker de plan ve el token) y en cola (su token queda
+    /// cancelado y el siguiente `pump_ops` la cierra sin lanzarla: `close_cancelled_queued`). Una
+    /// op detenida en un conflicto también se cancela (el worker sale del `recv_timeout` y
+    /// aborta). Devuelve cuántas ops se cancelaron.
     pub fn cancel_all_ops(&mut self) -> usize {
         let mut n = 0;
         for op in self.active_ops.iter() {
@@ -4463,11 +4480,93 @@ mod tests {
         op.rx = None;
         op.plan_rx = Some(plan_rx);
         controller.active_ops.push(op);
+        controller.run_after_success(72, chained_noop(tmp.path()));
         drop(tx);
         controller.pump_ops();
         let op = &controller.active_ops[0];
         assert!(op.plan_rx.is_none(), "deja de mostrarse «Calculando…»");
         assert_eq!(op.summary.as_ref().map(|s| s.count_failed()), Some(1));
+        assert_eq!(
+            controller.take_held_chained().len(),
+            1,
+            "encadenada retenida"
+        );
+    }
+
+    /// Op encadenada de prueba: borrado permanente de una ruta inexistente del TempDir.
+    fn chained_noop(dir: &Path) -> ChainedOp {
+        ChainedOp {
+            req: naygo_core::ops::delete(vec![dir.join("no-existe")], false),
+            label: "Borrar".into(),
+            record_undo: false,
+        }
+    }
+
+    #[test]
+    fn planificacion_cancelada_o_fallida_retiene_sus_encadenadas() {
+        for msg in [
+            PlanMsg::Cancelled,
+            PlanMsg::Failed(naygo_core::ops::PlanError::MissingDest),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut controller = OpsCtrl::new(tmp.path().to_path_buf());
+            let mut op = fake_active_op(73);
+            let (tx, plan_rx) = std::sync::mpsc::channel::<PlanMsg>();
+            op.rx = None;
+            op.plan_rx = Some(plan_rx);
+            controller.active_ops.push(op);
+            controller.run_after_success(73, chained_noop(tmp.path()));
+            tx.send(msg).unwrap();
+            controller.pump_ops();
+            assert!(controller.active_ops[0].summary.is_some());
+            assert_eq!(
+                controller.take_held_chained().len(),
+                1,
+                "encadenada retenida"
+            );
+            assert!(controller.chained_after.is_empty());
+            assert_eq!(controller.active_ops.len(), 1, "no se lanzó nada");
+        }
+    }
+
+    #[test]
+    fn worker_caido_conserva_el_journal_para_retomar() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        std::fs::create_dir_all(&cfg).unwrap();
+        let src = tmp.path().join("a.txt");
+        std::fs::write(&src, b"a").unwrap();
+        let req = naygo_core::ops::transfer(false, vec![src], tmp.path().join("dst"));
+        let plan = naygo_core::ops::plan(&req).unwrap();
+        let mut writers = Vec::new();
+        let mut controller = OpsCtrl::new(cfg.clone());
+        for (id, jid) in [(74, "op-caida"), (75, "op-terminada")] {
+            writers.push(JournalWriter::new(
+                &cfg,
+                OpJournal::new(jid.into(), OpKind::Copy, ConflictPolicy::Ask, plan.clone()),
+            ));
+            let mut op = fake_active_op(id);
+            op.journal_id = Some(jid.into());
+            controller.active_ops.push(op);
+        }
+        // 74: el worker se cae sin terminal. 75: termina normal con Done.
+        let (tx_lost, rx_lost) = std::sync::mpsc::channel();
+        controller.active_ops[0].rx = Some(rx_lost);
+        drop(tx_lost);
+        let (tx_done, rx_done) = std::sync::mpsc::channel();
+        controller.active_ops[1].rx = Some(rx_done);
+        tx_done.send(OpMsg::Done(OpSummary::default())).unwrap();
+        controller.pump_ops();
+        let ids: Vec<String> = naygo_core::ops::scan(&cfg)
+            .into_iter()
+            .map(|j| j.id)
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["op-caida".to_string()],
+            "solo queda la de la caída"
+        );
+        drop(writers);
     }
 
     #[test]
