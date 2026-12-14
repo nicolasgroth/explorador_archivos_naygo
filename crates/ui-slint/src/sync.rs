@@ -1169,7 +1169,10 @@ pub(crate) fn build_sync(
             let file_position_template = c.config.t("ops.file_position");
             let op_rows: Vec<OpRowVm> = c
                 .ops
-                .op_rows(c.config.settings.date_format)
+                .op_rows(
+                    c.config.settings.date_format,
+                    &crate::ops_ctrl::OpStatusTexts::from_i18n(&c.config.i18n),
+                )
                 .into_iter()
                 .map(|row| to_op_row_vm(row, &file_position_template))
                 .collect();

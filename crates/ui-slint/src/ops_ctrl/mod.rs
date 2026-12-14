@@ -2065,7 +2065,11 @@ impl OpsCtrl {
     /// Calcula al vuelo el transcurrido, la velocidad media (bytes_done/elapsed), la velocidad
     /// pico (acumulada en el poll) y la ETA (bytes restantes / velocidad media). Los tamaños se
     /// formatean con `SizeFormat::Auto` (el OpsCtrl no tiene acceso a Settings).
-    pub fn op_rows(&self, date_fmt: naygo_core::format::DateFormat) -> Vec<OpRowData> {
+    pub fn op_rows(
+        &self,
+        date_fmt: naygo_core::format::DateFormat,
+        texts: &OpStatusTexts,
+    ) -> Vec<OpRowData> {
         use naygo_core::format::{
             format_duration, format_size, format_speed, format_time, SizeFormat,
         };
@@ -2148,38 +2152,38 @@ impl OpsCtrl {
                     // "Calculando… N archivos, M tamaño". El texto base "Calculando…" lo pinta el
                     // panel con Tr; aquí van los contadores del escaneo (ya formateados).
                     if o.scan_files > 0 {
-                        format!(
-                            "{} archivos · {}",
-                            o.scan_files,
-                            format_size(o.scan_bytes, FMT)
-                        )
+                        texts
+                            .scanning
+                            .replace("{files}", &o.scan_files.to_string())
+                            .replace("{size}", &format_size(o.scan_bytes, FMT))
                     } else {
                         String::new()
                     }
                 } else if in_queue {
-                    "en cola".to_string()
+                    texts.queued.clone()
                 } else if let Some(s) = &o.summary {
-                    let mut t = format!(
-                        "hecho: {} copiados, {} saltados, {} fallidos",
-                        s.count_done(),
-                        s.count_skipped(),
-                        s.count_failed()
-                    );
+                    let mut t = texts
+                        .done
+                        .replace("{done}", &s.count_done().to_string())
+                        .replace("{skipped}", &s.count_skipped().to_string())
+                        .replace("{failed}", &s.count_failed().to_string());
                     // Al RETOMAR: avisar los orígenes que cambiaron/desaparecieron y se omitieron
                     // (antes se descartaban en silencio).
                     if o.resume_skipped > 0 {
-                        t.push_str(&format!(
-                            " · {} omitidos por cambios al retomar",
-                            o.resume_skipped
-                        ));
+                        t.push_str(" · ");
+                        t.push_str(
+                            &texts
+                                .resume_skipped
+                                .replace("{n}", &o.resume_skipped.to_string()),
+                        );
                     }
                     t
                 } else if paused {
-                    "pausada".to_string()
+                    texts.paused.clone()
                 } else if o.awaiting_conflict.is_some() || o.awaiting_folders.is_some() {
-                    "esperando decisión…".to_string()
+                    texts.awaiting.clone()
                 } else {
-                    "en curso…".to_string()
+                    texts.running.clone()
                 };
 
                 OpRowData {
@@ -2824,6 +2828,37 @@ pub fn op_kind_code(kind: &OpKind) -> i32 {
         OpKind::Extract => 4,
         // Rename/BatchRename/CreateDir/CreateFile y cualquier otra → "otro".
         _ => 5,
+    }
+}
+
+/// Textos i18n ya resueltos del estado de cada fila del panel de operaciones (`op_rows`). El
+/// controlador no conoce i18n: los arma quien tiene el idioma activo, una vez por refresco.
+#[derive(Clone, Debug)]
+pub struct OpStatusTexts {
+    /// Contadores del escaneo («Calculando…»), con `{files}` y `{size}`.
+    pub scanning: String,
+    pub queued: String,
+    /// Resumen de una op terminada, con `{done}`, `{skipped}` y `{failed}`.
+    pub done: String,
+    /// Agregado del resumen al retomar, con `{n}`.
+    pub resume_skipped: String,
+    pub paused: String,
+    pub awaiting: String,
+    pub running: String,
+}
+
+impl OpStatusTexts {
+    pub fn from_i18n(i18n: &naygo_core::i18n::I18n) -> Self {
+        let t = |key: &str| i18n.t(key).to_string();
+        Self {
+            scanning: t("ops.status.scanning"),
+            queued: t("ops.status.queued"),
+            done: t("ops.status.done"),
+            resume_skipped: t("ops.status.resume_skipped"),
+            paused: t("ops.status.paused"),
+            awaiting: t("ops.status.awaiting"),
+            running: t("ops.status.running"),
+        }
     }
 }
 
@@ -4006,6 +4041,54 @@ mod tests {
         assert_eq!(c.resume_rows().len(), 1);
     }
 
+    /// Textos de estado del panel en español (los embebidos), para las pruebas de `op_rows`.
+    fn status_texts() -> OpStatusTexts {
+        status_texts_in("es")
+    }
+
+    fn status_texts_in(lang: &str) -> OpStatusTexts {
+        OpStatusTexts::from_i18n(&naygo_core::i18n::I18n::embedded(
+            &naygo_core::i18n::LangId::new(lang),
+        ))
+    }
+
+    #[test]
+    fn el_estado_de_las_filas_sale_traducido() {
+        let mut controller = OpsCtrl::new(std::env::temp_dir());
+        let mut done = fake_active_op(81);
+        done.rx = None;
+        done.summary = Some(OpSummary::default());
+        done.resume_skipped = 2;
+        controller.active_ops.push(done);
+        let mut queued = fake_active_op(82);
+        queued.rx = None;
+        queued.started = false;
+        controller.active_ops.push(queued);
+        controller.active_ops.push(fake_active_op(83));
+        let status = |texts: &OpStatusTexts, id: i32| {
+            controller
+                .op_rows(naygo_core::format::DateFormat::default(), texts)
+                .into_iter()
+                .find(|row| row.index == id)
+                .unwrap()
+                .status
+        };
+        let es = status_texts();
+        assert_eq!(
+            status(&es, 81),
+            "hecho: 0 copiados, 0 saltados, 0 fallidos · 2 omitidos por cambios al retomar"
+        );
+        assert_eq!(status(&es, 82), "en cola");
+        assert_eq!(status(&es, 83), "en curso…");
+        let en = status_texts_in("en");
+        assert_eq!(
+            status(&en, 81),
+            "done: 0 copied, 0 skipped, 0 failed · 2 skipped because they changed before resuming"
+        );
+        assert_eq!(status(&en, 82), "queued");
+        assert_eq!(status(&en, 83), "in progress…");
+    }
+
     /// Construye una `ActiveOp` mínima "en curso" con el id dado, sin tocar el motor. Sirve para
     /// probar la resolución por id tras reordenar el vector, aislada de canales/hilos reales.
     fn fake_active_op(id: u64) -> ActiveOp {
@@ -4197,11 +4280,13 @@ mod tests {
         controller.active_ops.push(op);
         assert!(controller.pump_type_counts());
         assert_eq!(controller.active_ops[0].type_count_cursor, 512);
-        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row =
+            &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!((row.known_files, row.unknown_entries), (0, 1025));
         assert!(controller.pump_type_counts());
         assert!(!controller.pump_type_counts());
-        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row =
+            &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!((row.known_files, row.unknown_entries), (1025, 0));
     }
 
@@ -4244,7 +4329,8 @@ mod tests {
         });
         controller.active_ops.push(op);
         let position = |controller: &OpsCtrl| {
-            controller.op_rows(naygo_core::format::DateFormat::default())[0].file_position_n
+            controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0]
+                .file_position_n
         };
         // Todo se salta: el motor deja `files_done` en 0, pero N avanza archivo a archivo.
         // El vaivén destino/origen del mismo archivo no cuenta dos veces.
@@ -4298,7 +4384,8 @@ mod tests {
             tx.send(progress_at(current)).unwrap();
         }
         controller.pump_ops();
-        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row =
+            &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!(row.kind, 0);
         assert_eq!(row.recent_finished, vec!["a.txt"]);
         assert_eq!(row.current_file, "b.jpg");
@@ -4307,11 +4394,13 @@ mod tests {
         tx.send(progress_at("src/fotos/b.jpg")).unwrap();
         tx.send(progress_at("src/fotos/b.jpg")).unwrap();
         controller.pump_ops();
-        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row =
+            &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!(row.recent_finished, vec!["a.txt"]);
         tx.send(progress_at("dst/fotos/c.jpg")).unwrap();
         controller.pump_ops();
-        let row = &controller.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row =
+            &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!(row.recent_finished, vec!["b.jpg", "a.txt"]);
 
         // Una operación nueva no hereda la lista de la anterior.
@@ -4321,7 +4410,7 @@ mod tests {
         controller.active_ops.push(other);
         other_tx.send(progress_at("x/primero.bin")).unwrap();
         controller.pump_ops();
-        let rows = controller.op_rows(naygo_core::format::DateFormat::default());
+        let rows = controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts());
         let fresh = rows.iter().find(|row| row.index == 52).unwrap();
         assert!(fresh.recent_finished.is_empty());
         assert_eq!(fresh.current_file, "primero.bin");
@@ -4395,7 +4484,7 @@ mod tests {
         controller.active_ops.push(op);
         tx.send(OpMsg::Failed("lectura rechazada".into())).unwrap();
         controller.pump_ops();
-        let rows = controller.op_rows(naygo_core::format::DateFormat::default());
+        let rows = controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts());
         assert!(rows[0].has_errors && rows[0].has_file_list);
         let files = controller.op_file_list(41);
         assert_eq!(files.len(), 1);
@@ -4442,7 +4531,7 @@ mod tests {
         assert_eq!(failed, 2);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].source, PathBuf::from("D:/src/bad"));
-        let row = &c.op_rows(naygo_core::format::DateFormat::default())[0];
+        let row = &c.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert!(
             row.has_errors && row.has_file_list,
             "failures always have accessible detail"
@@ -5029,7 +5118,7 @@ mod tests {
         // "Ver archivos" (caben en la fila).
         let (_tmp, c, _id) = copia_n_archivos(2);
         let row = c
-            .op_rows(naygo_core::format::DateFormat::default())
+            .op_rows(naygo_core::format::DateFormat::default(), &status_texts())
             .into_iter()
             .find(|r| r.kind == 2)
             .expect("hay una fila de historial");
@@ -5049,7 +5138,7 @@ mod tests {
         // archivos", y `op_file_list` devuelve los 5 con estado Done.
         let (_tmp, c, id) = copia_n_archivos(5);
         let row = c
-            .op_rows(naygo_core::format::DateFormat::default())
+            .op_rows(naygo_core::format::DateFormat::default(), &status_texts())
             .into_iter()
             .find(|r| r.kind == 2)
             .expect("hay una fila de historial");
@@ -5136,7 +5225,7 @@ mod tests {
         c.active_ops.push(mk_done(3, 300));
         c.active_ops.push(mk_done(4, 200));
 
-        let rows = c.op_rows(naygo_core::format::DateFormat::default());
+        let rows = c.op_rows(naygo_core::format::DateFormat::default(), &status_texts());
         // La fila en curso (id 2) sigue presente y con kind==0.
         let running: Vec<i32> = rows
             .iter()
