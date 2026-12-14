@@ -585,6 +585,7 @@ pub(crate) fn to_op_dialog_vm(d: ops_ctrl::OpDialogVmData) -> OpDialogVm {
         incoming_date: SharedString::from(d.incoming_date.as_str()),
         incoming_ext: SharedString::from(d.incoming_ext.as_str()),
         incoming_is_dir: d.incoming_is_dir,
+        conflict_advanced: d.conflict_advanced,
         name_title: SharedString::from(d.name_title.as_str()),
         name_value: SharedString::from(d.name_value.as_str()),
         name_valid: d.name_valid,

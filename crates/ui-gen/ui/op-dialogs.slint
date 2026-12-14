@@ -425,7 +425,8 @@ export component OpDialogs inherits Rectangle {
                 }
                 if root.conflict-more: VerticalLayout {
                     spacing: 8px;
-                    HorizontalLayout {
+                    // Solo si la operación las cumple de verdad (la extracción de .zip no).
+                    if root.vm.conflict-advanced: HorizontalLayout {
                         alignment: stretch;
                         spacing: 8px;
                         // "Renombrar…" pide un NOMBRE nuevo para el entrante (abre el modal de
@@ -766,7 +767,7 @@ export component OpDialogs inherits Rectangle {
                 if (event.text == "s" || event.text == "S") { root.conflict-decide(1, root.conflict-apply-all); return accept; }
                 if (event.text == "m" || event.text == "M") { root.conflict-decide(2, root.conflict-apply-all); return accept; }
                 if (event.text == "o" || event.text == "O") { root.conflict-decide(0, root.conflict-apply-all); return accept; }
-                if (event.text == "r" || event.text == "R") { root.conflict-rename(); return accept; }
+                if ((event.text == "r" || event.text == "R") && root.vm.conflict-advanced) { root.conflict-rename(); return accept; }
             }
             if (root.vm.kind == 4) {
                 if (event.text == "c" || event.text == "C") { root.paste-confirm(); return accept; }

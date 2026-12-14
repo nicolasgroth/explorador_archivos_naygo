@@ -1853,6 +1853,7 @@ impl OpsCtrl {
                     incoming_date: in_date,
                     incoming_ext: in_ext,
                     incoming_is_dir: prompt.incoming_is_dir,
+                    conflict_advanced: op_kind != op_kind_code(&OpKind::Extract),
                     ..Default::default()
                 }
             }
@@ -2672,6 +2673,9 @@ pub struct OpDialogVmData {
     pub incoming_date: String,
     pub incoming_ext: String,
     pub incoming_is_dir: bool,
+    /// `true` si la op en conflicto cumple «Renombrar…», «Renombrar el existente» y «Saltar
+    /// idénticos». La extracción de .zip no (ver `map_action_to_extract`): el diálogo las oculta.
+    pub conflict_advanced: bool,
 }
 
 /// Mapea el tipo de operación al código que consume el panel (`OpRowVm.op-kind`).
@@ -2801,15 +2805,17 @@ fn zip_undo_actions_from_items(
         .collect()
 }
 
-/// Mapea la acción que eligió el usuario en el diálogo de conflicto (genérico de copiar/mover) a la
-/// variante de `ExtractConflict` que entiende `extract_zip`. El diálogo ofrece más acciones que las
-/// que la extracción soporta, así que se colapsan:
-/// - `Overwrite` → sobrescribe el archivo del destino.
-/// - `Skip` / `SkipIdentical` → no extrae ese archivo (deja el del disco).
-/// - `Rename` / `RenameTo` / `RenameExisting` → `KeepBoth`: el ENTRANTE se extrae con sufijo "(2)"
-///   (lo hace `extract_zip` con `unique_path`) y el existente queda intacto. Es una aproximación:
-///   `RenameTo` (nombre elegido) y `RenameExisting` (renombrar el del disco) no tienen equivalente
-///   exacto en `ExtractConflict`; en los tres casos quedan AMBOS archivos, con el entrante renombrado.
+/// Mapea la acción que eligió el usuario en el diálogo de conflicto a la variante de
+/// `ExtractConflict` que entiende `extract_zip`. La extracción solo cumple tres acciones:
+/// - `Overwrite` → reemplaza el archivo del destino.
+/// - `Skip` → no extrae ese archivo (deja el del disco).
+/// - `Rename` («Mantener ambos») → `KeepBoth`: el ENTRANTE se extrae con sufijo "(2)" (lo hace
+///   `extract_zip` con `unique_path`) y el existente queda intacto.
+///
+/// `RenameTo` (nombre elegido), `RenameExisting` (apartar el del disco) y `SkipIdentical` no
+/// tienen equivalente: el diálogo NO las ofrece en una extracción (`conflict_advanced = false`).
+/// Si igual llegaran, se degradan a lo más seguro que deja ambos archivos o no toca nada:
+/// `RenameTo`/`RenameExisting` → `KeepBoth`, `SkipIdentical` → `Skip`.
 fn map_action_to_extract(a: ConflictAction) -> naygo_core::archive_ops::ExtractConflict {
     use naygo_core::archive_ops::ExtractConflict;
     match a {
@@ -4564,6 +4570,65 @@ mod tests {
         // Las fechas se leyeron del disco (no "—").
         assert_ne!(vm.existing_date, "—");
         assert_ne!(vm.incoming_date, "—");
+    }
+
+    #[test]
+    fn dialog_vm_de_copia_ofrece_opciones_avanzadas() {
+        let (mut c, _rx, _tmp) = ctrl_en_conflicto_de_archivo();
+        assert!(c.dialog_vm().conflict_advanced, "copiar cumple Renombrar…");
+        c.active_ops[0].plan_kind = OpKind::Extract;
+        let vm = c.dialog_vm();
+        assert_eq!(vm.op_kind, 4);
+        assert!(!vm.conflict_advanced, "extraer no cumple Renombrar…");
+    }
+
+    #[test]
+    fn conflicto_de_extraccion_muestra_la_entrada_del_zip() {
+        // El lado "nuevo" del diálogo debe ser la ENTRADA del zip (10 bytes), no el archivo
+        // existente comparado consigo mismo (3 bytes). Y solo ofrece lo que la extracción cumple.
+        let tmp = tempfile::tempdir().unwrap();
+        let zip_path = tmp.path().join("in.zip");
+        {
+            let f = std::fs::File::create(&zip_path).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            z.start_file("dato.txt", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut z, b"0123456789").unwrap();
+            z.finish().unwrap();
+        }
+        let dest = tmp.path().join("destino");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("dato.txt"), b"mio").unwrap();
+        let req = OpRequest {
+            kind: OpKind::Extract,
+            sources: vec![zip_path],
+            dest_dir: Some(dest.clone()),
+            conflict: ConflictPolicy::Ask,
+        };
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.start_op(req, "Extraer".into(), true);
+        let mut vm = None;
+        for _ in 0..4000 {
+            c.pump_ops();
+            if let Some(OpDialog::Conflict { op_id, .. }) = c.pending_dialog.clone() {
+                vm = Some(c.dialog_vm());
+                c.resolve_conflict(op_id, ConflictAction::Skip, false);
+            }
+            if c.active_ops.iter().all(|o| o.summary.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let vm = vm.expect("se abrió el diálogo de conflicto");
+        assert_eq!(vm.op_kind, 4, "el verbo del encabezado es Extraer");
+        assert!(!vm.conflict_advanced);
+        assert_eq!(vm.incoming_name, "dato.txt");
+        assert_ne!(vm.incoming_size, vm.existing_size, "lados distintos");
+        assert_eq!(
+            vm.incoming_size,
+            naygo_core::format::format_size(10, naygo_core::format::SizeFormat::Auto)
+        );
+        assert_eq!(std::fs::read(dest.join("dato.txt")).unwrap(), b"mio");
     }
 
     #[test]

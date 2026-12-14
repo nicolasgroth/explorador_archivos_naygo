@@ -45,6 +45,49 @@ pub enum ExtractConflict {
     Cancel,
 }
 
+/// Lado "entrante" de un conflicto al extraer: la ENTRADA del zip que choca con `target`.
+/// Se arma desde la cabecera del zip, sin leer disco, para que el diálogo compare el archivo
+/// existente con lo que realmente llega (antes comparaba el existente consigo mismo).
+#[derive(Clone, Copy, Debug)]
+pub struct ExtractConflictInfo<'a> {
+    /// Ruta del disco que ya existe y que la entrada reemplazaría.
+    pub target: &'a Path,
+    /// Ruta relativa de la entrada dentro del zip (ya saneada contra zip-slip).
+    pub entry_name: &'a Path,
+    /// Tamaño descomprimido declarado por la entrada, en bytes.
+    pub size: u64,
+    /// Fecha de modificación de la entrada como "hora de pared" (ver `dos_wall_clock_secs`):
+    /// segundos desde 1970-01-01 00:00 de la fecha/hora DOS tal cual, SIN zona. No es UTC: quien
+    /// la muestre debe restar el desfase local para obtener un epoch UTC. `None` si la entrada
+    /// trae una fecha DOS inválida.
+    pub modified_wall_clock: Option<u64>,
+    /// `true` si la entrada es una carpeta.
+    pub is_dir: bool,
+}
+
+/// Convierte una fecha DOS del zip (hora local de quien lo creó, sin zona) a segundos desde
+/// 1970-01-01 00:00 leyendo sus campos tal cual, como si fueran UTC. Es la única conversión
+/// honesta sin conocer la zona de origen: la convención de ZIP es que la fecha se interpreta en la
+/// zona local de quien extrae, así que la UI le resta su propio desfase y muestra la misma hora de
+/// pared que verían el Explorador de Windows o 7-Zip. `None` si la fecha es inválida.
+fn dos_wall_clock_secs(dt: zip::DateTime) -> Option<u64> {
+    if !dt.is_valid() {
+        return None;
+    }
+    // Días desde la época civil (algoritmo days_from_civil de H. Hinnant).
+    let (y, m, d) = (dt.year() as i64, dt.month() as i64, dt.day() as i64);
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs =
+        days * 86_400 + dt.hour() as i64 * 3600 + dt.minute() as i64 * 60 + dt.second() as i64;
+    u64::try_from(secs).ok()
+}
+
 /// Error tipado de las operaciones de archivo comprimido. Ningún panic.
 #[derive(Debug)]
 pub enum ArchiveError {
@@ -347,7 +390,7 @@ fn collect_entries(
 pub fn extract_zip(
     zip: &Path,
     dest_dir: &Path,
-    on_conflict: &mut dyn FnMut(&Path) -> ExtractConflict,
+    on_conflict: &mut dyn FnMut(&ExtractConflictInfo<'_>) -> ExtractConflict,
     on_progress: &mut dyn FnMut(u64, u64),
     token: &CancellationToken,
 ) -> Result<Vec<ArchiveOpItem>, ArchiveError> {
@@ -416,6 +459,19 @@ pub fn extract_zip(
             let _ = std::fs::create_dir_all(parent);
         }
         let mut final_target = target.clone();
+        // Metadatos del lado entrante, leídos de la cabecera ANTES de consumir la entrada.
+        let incoming_size = entry.size();
+        let incoming_modified = entry.last_modified().and_then(dos_wall_clock_secs);
+        let incoming_is_dir = entry.is_dir();
+        let mut conflict_info = |target: &Path| -> ExtractConflict {
+            on_conflict(&ExtractConflictInfo {
+                target,
+                entry_name: &rel,
+                size: incoming_size,
+                modified_wall_clock: incoming_modified,
+                is_dir: incoming_is_dir,
+            })
+        };
         // ¿La ruta destino del archivo CREADA por esta op es nueva? Arranca asumiendo que el
         // archivo no existía (extracción limpia → ruta nueva → trasheable al deshacer). El conflicto
         // la baja a `false` si vamos a PISAR un archivo preexistente (Overwrite): ese archivo ya
@@ -427,7 +483,7 @@ pub fn extract_zip(
         // reemplazar lo que haya en `final_target` al publicar.
         let mut overwrite = false;
         if final_target.exists() {
-            match on_conflict(&final_target) {
+            match conflict_info(&final_target) {
                 ExtractConflict::Skip => {
                     items.push(ArchiveOpItem {
                         path: final_target,
@@ -516,7 +572,7 @@ pub fn extract_zip(
         // reemplazo en `std`); es la misma carrera que tenía `File::create` y es mucho más corta.
         let mut skipped = false;
         while !overwrite && final_target.exists() {
-            match on_conflict(&final_target) {
+            match conflict_info(&final_target) {
                 ExtractConflict::Skip => {
                     skipped = true;
                     break;
@@ -926,7 +982,7 @@ mod tests {
         }
     }
 
-    fn always_overwrite() -> impl FnMut(&Path) -> ExtractConflict {
+    fn always_overwrite() -> impl FnMut(&ExtractConflictInfo<'_>) -> ExtractConflict {
         |_p| ExtractConflict::Overwrite
     }
 
@@ -1001,7 +1057,7 @@ mod tests {
         std::fs::create_dir_all(&dest).unwrap();
         std::fs::write(dest.join("dato.txt"), b"viejo").unwrap();
         let token = CancellationToken::new();
-        let mut skip = |_p: &Path| ExtractConflict::Skip;
+        let mut skip = |_: &ExtractConflictInfo<'_>| ExtractConflict::Skip;
         extract_zip(&zip_path, &dest, &mut skip, &mut noop_progress(), &token).unwrap();
         assert_eq!(
             std::fs::read(dest.join("dato.txt")).unwrap(),
@@ -1018,7 +1074,7 @@ mod tests {
         std::fs::create_dir_all(&dest).unwrap();
         std::fs::write(dest.join("dato.txt"), b"viejo").unwrap();
         let token = CancellationToken::new();
-        let mut keep = |_p: &Path| ExtractConflict::KeepBoth;
+        let mut keep = |_: &ExtractConflictInfo<'_>| ExtractConflict::KeepBoth;
         extract_zip(&zip_path, &dest, &mut keep, &mut noop_progress(), &token).unwrap();
         // El existente se conserva y el nuevo va con sufijo.
         assert_eq!(std::fs::read(dest.join("dato.txt")).unwrap(), b"viejo");
@@ -1308,7 +1364,7 @@ mod tests {
         std::fs::create_dir_all(&dest).unwrap();
         std::fs::write(dest.join("dato.txt"), b"viejo").unwrap();
         let token = CancellationToken::new();
-        let mut keep = |_p: &Path| ExtractConflict::KeepBoth;
+        let mut keep = |_: &ExtractConflictInfo<'_>| ExtractConflict::KeepBoth;
         let items = extract_zip(&zip_path, &dest, &mut keep, &mut noop_progress(), &token).unwrap();
         // El item es la ruta con sufijo y es created=true.
         let item = items
@@ -1332,7 +1388,7 @@ mod tests {
         std::fs::create_dir_all(&dest).unwrap();
         std::fs::write(dest.join("dato.txt"), b"viejo").unwrap();
         let token = CancellationToken::new();
-        let mut skip = |_p: &Path| ExtractConflict::Skip;
+        let mut skip = |_: &ExtractConflictInfo<'_>| ExtractConflict::Skip;
         let items = extract_zip(&zip_path, &dest, &mut skip, &mut noop_progress(), &token).unwrap();
         let item = items
             .iter()
@@ -1479,7 +1535,7 @@ mod tests {
         let target = dest.join("dato.bin");
         let token = CancellationToken::new();
         let mut asked = 0usize;
-        let mut on_conflict = |_p: &Path| {
+        let mut on_conflict = |_: &ExtractConflictInfo<'_>| {
             asked += 1;
             decision
         };
@@ -1557,7 +1613,7 @@ mod tests {
         std::fs::write(dest.join("dato.txt"), b"viejo").unwrap();
         let token = CancellationToken::new();
         let mut asked = 0usize;
-        let mut on_conflict = |_p: &Path| {
+        let mut on_conflict = |_: &ExtractConflictInfo<'_>| {
             asked += 1;
             ExtractConflict::Overwrite
         };
@@ -1571,5 +1627,62 @@ mod tests {
         .unwrap();
         assert_eq!(asked, 1);
         assert_eq!(std::fs::read(dest.join("dato.txt")).unwrap(), b"nuevo");
+    }
+
+    #[test]
+    fn extract_conflicto_informa_los_datos_de_la_entrada() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = dir.path().join("z.zip");
+        {
+            let f = std::fs::File::create(&zip_path).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            let when = zip::DateTime::from_date_and_time(2024, 3, 15, 10, 30, 20).unwrap();
+            let opts = zip::write::SimpleFileOptions::default().last_modified_time(when);
+            z.start_file("sub/dato.txt", opts).unwrap();
+            z.write_all(b"contenido nuevo").unwrap();
+            z.finish().unwrap();
+        }
+        let dest = dir.path().join("d");
+        std::fs::create_dir_all(dest.join("sub")).unwrap();
+        std::fs::write(dest.join("sub/dato.txt"), b"viejo").unwrap();
+        let token = CancellationToken::new();
+        let mut seen = Vec::new();
+        let mut on_conflict = |info: &ExtractConflictInfo<'_>| {
+            seen.push((
+                info.target.to_path_buf(),
+                info.entry_name.to_path_buf(),
+                info.size,
+                info.modified_wall_clock,
+                info.is_dir,
+            ));
+            ExtractConflict::Skip
+        };
+        extract_zip(
+            &zip_path,
+            &dest,
+            &mut on_conflict,
+            &mut noop_progress(),
+            &token,
+        )
+        .unwrap();
+        assert_eq!(
+            seen,
+            vec![(
+                dest.join("sub/dato.txt"),
+                PathBuf::from("sub/dato.txt"),
+                "contenido nuevo".len() as u64,
+                // 2024-03-15 10:30:20 leída tal cual (hora de pared, sin zona).
+                Some(1_710_498_620),
+                false,
+            )]
+        );
+    }
+
+    #[test]
+    fn dos_wall_clock_lee_los_campos_tal_cual() {
+        let epoch_dos = zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0).unwrap();
+        assert_eq!(dos_wall_clock_secs(epoch_dos), Some(315_532_800));
+        let leap = zip::DateTime::from_date_and_time(2000, 2, 29, 23, 59, 58).unwrap();
+        assert_eq!(dos_wall_clock_secs(leap), Some(951_868_798));
     }
 }
