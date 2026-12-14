@@ -581,7 +581,21 @@ pub fn extract_zip(
         // REPLACE_EXISTING en Windows): el archivo previo cambia por la versión completa, nunca
         // por un parcial.
         let mut durable = false;
+        let mut attempts = 0u32;
+        // Texto del sistema del último `AlreadyExists`, para el fallo si se agota el tope.
+        let mut last_exists_error = String::new();
         let published = loop {
+            // Cada vuelta puede venir de un «Mantener ambos» automático («aplicar a todos»): se
+            // revisa la cancelación y se topa el número de intentos, para que un destino que el
+            // rename siempre ve ocupado no deje el worker girando sin fin.
+            if token.is_cancelled() {
+                let _ = std::fs::remove_file(&part);
+                return Err(ArchiveError::Cancelled);
+            }
+            attempts += 1;
+            if attempts > MAX_PUBLISH_ATTEMPTS {
+                break Publish::Failed(crate::ops::publish_failed_failure(&last_exists_error));
+            }
             let result = if overwrite {
                 // Se va a reemplazar un archivo del usuario: el contenido nuevo debe estar en
                 // disco ANTES del rename, o un corte de luz justo después podría dejar el destino
@@ -600,6 +614,7 @@ pub fn extract_zip(
             match result {
                 Ok(()) => break Publish::Done,
                 Err(e) if !overwrite && e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    last_exists_error = e.to_string();
                     match conflict_info(&final_target) {
                         ExtractConflict::Skip => break Publish::Skipped,
                         ExtractConflict::Cancel => {
@@ -667,9 +682,15 @@ pub fn unique_zip_name(dir: &Path, name: &str) -> String {
         .unwrap_or_else(|| name.to_string())
 }
 
+/// ¿Hay algo en `path`? Cuenta también un enlace simbólico roto: `exists()` lo sigue y dice
+/// `false`, pero el nombre está ocupado y un rename sin reemplazo fallaría con `AlreadyExists`.
+fn name_taken(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
 /// Devuelve una variante de `path` que no existe: "a.txt" → "a (2).txt" → "a (3).txt"…
 fn unique_path(path: &Path) -> PathBuf {
-    if !path.exists() {
+    if !name_taken(path) {
         return path.to_path_buf();
     }
     let parent = path.parent().unwrap_or(Path::new(""));
@@ -684,12 +705,16 @@ fn unique_path(path: &Path) -> PathBuf {
             None => format!("{stem} ({n})"),
         };
         let cand = parent.join(name);
-        if !cand.exists() {
+        if !name_taken(&cand) {
             return cand;
         }
     }
     path.to_path_buf()
 }
+
+/// Tope de intentos de publicar una entrada (cada «Mantener ambos» o «Sobrescribir» tras un
+/// `AlreadyExists` es un intento). Superarlo deja la entrada como fallida.
+const MAX_PUBLISH_ATTEMPTS: u32 = 32;
 
 /// Resultado de publicar el temporal de una entrada en su destino.
 enum Publish {
@@ -1670,6 +1695,132 @@ mod tests {
                 std::fs::write(to, b"concurrente").unwrap();
             }
             crate::ops::NativeNoReplaceRename.rename_noreplace(from, to)
+        }
+    }
+
+    /// Rename sin reemplazo que siempre ve el destino ocupado (como un enlace roto que
+    /// `exists()` no ve).
+    struct AlwaysTaken;
+    impl NoReplaceRename for AlwaysTaken {
+        fn rename_noreplace(&self, _from: &Path, _to: &Path) -> std::io::Result<()> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "ocupado",
+            ))
+        }
+    }
+
+    #[test]
+    fn extract_keepboth_contra_un_destino_siempre_ocupado_termina_en_fallo() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = make_zip(dir.path(), "in.zip", &[("dato.txt", b"del zip")]);
+        let dest = dir.path().join("salida");
+        let token = CancellationToken::new();
+        let mut asked = 0u32;
+        let mut keep = |_: &ExtractConflictInfo<'_>| {
+            asked += 1;
+            ExtractConflict::KeepBoth
+        };
+        let items = extract_zip(
+            &zip_path,
+            &dest,
+            &mut keep,
+            &mut noop_progress(),
+            &token,
+            &AlwaysTaken,
+        )
+        .unwrap();
+        assert!(
+            matches!(&items[0].outcome, ArchiveOutcome::Failed(m)
+                if crate::ops::parse_failure(m).is_some()),
+            "{:?}",
+            items[0]
+        );
+        assert!(!items[0].created);
+        assert_eq!(
+            asked, MAX_PUBLISH_ATTEMPTS,
+            "una pregunta por intento, con tope"
+        );
+        assert_no_part_files(&dest);
+    }
+
+    #[test]
+    fn extract_cancelar_durante_los_reintentos_de_publicacion_sale_limpio() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = make_zip(dir.path(), "in.zip", &[("dato.txt", b"del zip")]);
+        let dest = dir.path().join("salida");
+        let token = CancellationToken::new();
+        let mut keep = |_: &ExtractConflictInfo<'_>| {
+            token.cancel();
+            ExtractConflict::KeepBoth
+        };
+        let r = extract_zip(
+            &zip_path,
+            &dest,
+            &mut keep,
+            &mut noop_progress(),
+            &token,
+            &AlwaysTaken,
+        );
+        assert!(matches!(r, Err(ArchiveError::Cancelled)));
+        assert_no_part_files(&dest);
+    }
+
+    #[test]
+    fn unique_path_trata_un_enlace_roto_como_ocupado() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("dato.txt");
+        if !make_broken_symlink(dir.path(), &link) {
+            return; // sin permiso para crear enlaces (Windows sin modo desarrollador)
+        }
+        assert!(!link.exists(), "exists() sigue el enlace roto");
+        assert_eq!(unique_path(&link), dir.path().join("dato (2).txt"));
+    }
+
+    #[test]
+    fn extract_keepboth_sobre_un_enlace_roto_publica_al_lado() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip_path = make_zip(dir.path(), "in.zip", &[("dato.txt", b"del zip")]);
+        let dest = dir.path().join("salida");
+        std::fs::create_dir_all(&dest).unwrap();
+        let link = dest.join("dato.txt");
+        if !make_broken_symlink(&dest, &link) {
+            return;
+        }
+        let token = CancellationToken::new();
+        let mut keep = |_: &ExtractConflictInfo<'_>| ExtractConflict::KeepBoth;
+        let items = extract_zip(
+            &zip_path,
+            &dest,
+            &mut keep,
+            &mut noop_progress(),
+            &token,
+            &crate::ops::NativeNoReplaceRename,
+        )
+        .unwrap();
+        assert_eq!(items[0].outcome, ArchiveOutcome::Done);
+        assert_eq!(items[0].path, dest.join("dato (2).txt"));
+        assert!(
+            std::fs::symlink_metadata(&link).is_ok(),
+            "el enlace sigue ahí"
+        );
+        assert_no_part_files(&dest);
+    }
+
+    /// Crea en `link` un enlace simbólico a un archivo inexistente de `dir`. `false` si el sistema
+    /// no lo permite (en Windows exige modo desarrollador o privilegios): el test se salta.
+    fn make_broken_symlink(dir: &Path, link: &Path) -> bool {
+        let missing = dir.join("no-existe.txt");
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&missing, link);
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&missing, link);
+        match made {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("se salta: no se pudo crear el enlace ({e})");
+                false
+            }
         }
     }
 
