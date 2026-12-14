@@ -7,8 +7,8 @@
 //! copias dentro de ese árbol. Nunca se ejecutan órdenes de Papelera.
 //! Las aserciones expresan el comportamiento deseado al proteger datos ajenos.
 //!
-//! Los casos de Deshacer marcados `#[ignore]` corresponden al lote B (Deshacer) y se activan
-//! cuando ese lote registre qué rutas se crearon, reutilizaron o reemplazaron.
+//! Los casos de Deshacer se apoyan en lo que registra el motor desde el lote B: qué rutas se
+//! crearon, reutilizaron o reemplazaron, y la huella de cada archivo publicado.
 
 #![cfg(windows)]
 
@@ -94,7 +94,6 @@ fn fresh_file_can_be_undone() {
 }
 
 #[test]
-#[ignore = "lote B (Deshacer): registrar carpetas reutilizadas"]
 fn undo_merge_keeps_existing_folder() {
     let dir = tempfile::tempdir().unwrap();
     let (source, destination, existing) = prepare_folders(dir.path());
@@ -113,7 +112,6 @@ fn undo_merge_keeps_existing_folder() {
 }
 
 #[test]
-#[ignore = "lote B (Deshacer): no trashear una carpeta que ya existía"]
 fn undo_mkdir_does_not_trash_existing_folder() {
     let dir = tempfile::tempdir().unwrap();
     let (_, destination, existing) = prepare_folders(dir.path());
@@ -131,7 +129,6 @@ fn undo_mkdir_does_not_trash_existing_folder() {
 }
 
 #[test]
-#[ignore = "lote B (Deshacer): identidad del elemento creado"]
 fn undo_preserves_replacement_at_same_path() {
     let dir = tempfile::tempdir().unwrap();
     let (source, destination, _) = prepare_folders(dir.path());
