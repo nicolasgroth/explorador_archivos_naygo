@@ -68,6 +68,24 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   ya no restaura desde la Papelera lo que el primero quitó.
 - Si cancelas una extracción de `.zip`, lo que alcanzó a extraerse queda en el Historial y se
   puede deshacer.
+- Deshacer nunca reemplaza nada: si algo ocupó la ruta a la que un elemento debía volver, ese
+  elemento no se mueve, el panel dice «la ruta está ocupada» y queda pendiente en el Historial.
+  «Reintentar» sobre un paso fallido del deshacer tampoco reemplaza ni devuelve un archivo que
+  editaste después del fallo.
+- Deshacer un movimiento con «Renombrar el existente» devuelve también el archivo apartado a su
+  nombre.
+- Si en lugar de un archivo que debía volver ahora hay una carpeta, no se mueve ni ella ni su
+  contenido. Tampoco se manda a la Papelera nada a través de un enlace puesto en lugar de una
+  carpeta copiada.
+- Lo que ya no existe se informa como «ya no existe» y no como «se modificó».
+- Una carpeta que no se pudo devolver entera queda pendiente con lo que falta, en vez de marcarse
+  deshecha. Lo mismo al restaurar desde la Papelera: lo restaurado sale de la entrada y lo demás
+  queda.
+- Un enlace movido (junction o symlink) no se puede deshacer: Naygo no puede verificar después
+  que sea el mismo.
+- Si la comprobación de una entrada se interrumpe, la fila lo dice en vez de quedar en
+  «Comprobando…».
+- Deshacer muchas carpetas copiadas ya no frena la ventana al terminar la copia.
 
 ## [0.5.7] - 2026-12-12
 

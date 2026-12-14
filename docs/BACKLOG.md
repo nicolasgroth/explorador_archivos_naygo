@@ -209,6 +209,22 @@ Seguridad de datos y operaciones:
   pero debería bloquearse antes con el motivo.
 - Restaurar desde Papelera (`platform/src/trash.rs`) todavía manda sus motivos en español al panel
   de operaciones. La clave `undo.invalid` quedó sin uso.
+- Deshacer (lote B): la comprobación de validez y la revalidación no tienen timeout. Con un disco
+  de red colgado, la fila queda en «Comprobando…» hasta que el sistema responda (si el worker
+  muere, ya lo dice).
+- Deshacer: una carpeta que volvió a medias queda como un `MoveBack` por archivo pendiente, sin
+  huella (la carpeta original tampoco la tenía). No se pisa nada (la vuelta nunca reemplaza), pero
+  no se detecta si ese archivo se editó después.
+- Deshacer: mover un enlace (junction o symlink) no se puede deshacer (queda como no verificable).
+  Haría falta una huella del enlace (su destino) para devolverlo con seguridad.
+- Deshacer: el corte de la Papelera por archivo ante un reparse point que no es enlace (p. ej. un
+  marcador de OneDrive) no tiene test aislado; los junctions sí.
+- Renombrar en lote iniciado por el usuario planifica en el hilo de UI (`plan_batch_rename` hace
+  `exists()` por nombre). El del deshacer ya planifica en un worker. Moverlo cambia la política de
+  conflicto de ese camino (`Overwrite` → la del worker): va con su propio test.
+- Historial: el botón «Deshacer» (86 px) corta el texto en alemán e hindi.
+- Historial: `has_purpose(History)` cuenta también pestañas ocultas; en ese caso se comprueban
+  todas las entradas aunque el panel no se vea.
 
 Operaciones y barra de tareas:
 - **«Saltar» el archivo en curso** (ver sección 2): el botón está oculto hasta que el motor lo soporte.
