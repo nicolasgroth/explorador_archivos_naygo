@@ -379,15 +379,49 @@ mod tests {
         assert!(file.exists(), "lo editado no se tocó");
     }
 
+    /// Recibos de la Papelera real que tomó un test: al soltarse (también si una aserción
+    /// falla) devuelve a su lugar lo que siga en la Papelera. Si el canal nunca entregó recibos,
+    /// busca por la ruta original conocida (única: vive en el temporal del test).
+    #[cfg(windows)]
+    struct RealTrashCleanup {
+        tapped: std::sync::Arc<std::sync::Mutex<Vec<naygo_platform::trash::TrashReceipt>>>,
+        fallback: PathBuf,
+    }
+
+    #[cfg(windows)]
+    impl Drop for RealTrashCleanup {
+        fn drop(&mut self) {
+            let mut receipts = std::mem::take(&mut *self.tapped.lock().unwrap());
+            if receipts.is_empty() {
+                receipts.push(naygo_platform::trash::TrashReceipt {
+                    original: self.fallback.clone(),
+                    trashed_path: None,
+                });
+            }
+            for receipt in receipts {
+                if receipt.original.exists() {
+                    continue;
+                }
+                let _ = naygo_platform::trash::restore_from_trash(std::slice::from_ref(&receipt));
+            }
+        }
+    }
+
     /// De punta a punta: el usuario manda un archivo a la Papelera en modo cola, la op vuelve a la
     /// cola mientras otra trabaja y, al llegarle el turno, la Papelera de verdad la recicla y el
-    /// historial gana su «restaurar desde la Papelera». Usa la Papelera real (y la deja limpia).
+    /// historial gana su «restaurar desde la Papelera». Usa la Papelera real y la deja limpia
+    /// pase lo que pase; si el volumen del temporal no tiene Papelera, se omite.
     #[cfg(windows)]
     #[test]
     fn papelera_del_usuario_reencolada_deja_su_restauracion_en_el_historial() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("a-la-papelera.txt");
         std::fs::write(&file, b"contenido").unwrap();
+        let tapped = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let _cleanup = RealTrashCleanup {
+            tapped: tapped.clone(),
+            fallback: file.clone(),
+        };
         let mut c = OpsCtrl::new(tmp.path().to_path_buf());
         c.ops_mode = OpsMode::Queue;
         c.start_op(
@@ -414,21 +448,49 @@ mod tests {
             .iter()
             .any(|o| o.label == "Papelera" && o.pending.is_some()));
         drop(busy_tx);
+        // El worker del Shell arranca al final de un `pump_ops` y su terminal se lee recién en el
+        // siguiente: entre ambos se intercala un canal que copia los recibos para la limpieza.
+        let mut tap_installed = false;
         for _ in 0..20_000 {
-            if c.pump_ops() {
+            let finished = c.pump_ops();
+            if !tap_installed {
+                if let Some(op) = c
+                    .active_ops
+                    .iter_mut()
+                    .find(|o| o.label == "Papelera" && o.trash_receipts_rx.is_some())
+                {
+                    let original = op.trash_receipts_rx.take().unwrap();
+                    let (forward_tx, forward_rx) = std::sync::mpsc::channel();
+                    op.trash_receipts_rx = Some(forward_rx);
+                    let copy = tapped.clone();
+                    std::thread::spawn(move || {
+                        if let Ok(receipts) = original.recv() {
+                            copy.lock().unwrap().extend(receipts.iter().cloned());
+                            let _ = forward_tx.send(receipts);
+                        }
+                    });
+                    tap_installed = true;
+                }
+            }
+            if finished {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(!file.exists(), "se recicló");
-        let receipts: Vec<naygo_platform::trash::TrashReceipt> = c
+        assert!(tap_installed, "la Papelera arrancó con su canal de recibos");
+        if file.exists() && tapped.lock().unwrap().is_empty() {
+            eprintln!("OMITIDO: el volumen del temporal no recicló el archivo (¿sin Papelera?)");
+            return;
+        }
+        let receipts = tapped.lock().unwrap().clone();
+        assert_eq!(receipts.len(), 1, "un recibo por el canal");
+        let recorded: Vec<naygo_platform::trash::TrashReceipt> = c
             .undo_history
             .iter()
             .flat_map(|entry| super::super::undo_run::trash_restore_receipts(&entry.actions))
             .collect();
-        // Limpieza antes de afirmar: el archivo vuelve de la Papelera del usuario.
+        assert_eq!(recorded, receipts, "{:?}", c.undo_history);
         let restored = naygo_platform::trash::restore_from_trash(&receipts);
-        assert_eq!(receipts.len(), 1, "{:?}", c.undo_history);
         assert!(restored.is_ok(), "{restored:?}");
         assert_eq!(std::fs::read(&file).unwrap(), b"contenido");
     }

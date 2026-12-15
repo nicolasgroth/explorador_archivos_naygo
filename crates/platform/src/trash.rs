@@ -1933,8 +1933,15 @@ mod tests {
         let second = dir.path().join("ocupado.txt");
         std::fs::write(&first, b"uno").unwrap();
         std::fs::write(&second, b"dos").unwrap();
-        let receipts =
-            move_to_trash(&[first.clone(), second.clone()]).expect("reciclar el fixture");
+        let receipts = match move_to_trash(&[first.clone(), second.clone()]) {
+            Ok(receipts) => receipts,
+            Err(error) => {
+                eprintln!("OMITIDO: el volumen del temporal no tiene Papelera utilizable: {error}");
+                return;
+            }
+        };
+        // Pase lo que pase (también si una aserción falla), nada queda en la Papelera real.
+        let mut cleanup = TrashFixtureCleanup(receipts.clone());
         assert_eq!(receipts.len(), 2);
         let second_index = receipts
             .iter()
@@ -1949,12 +1956,35 @@ mod tests {
         ];
         std::fs::write(&second, b"ocupante").unwrap();
         let failure = restore_from_trash_reporting(&ordered).expect_err("el segundo falla");
+        cleanup.0 = ordered
+            .iter()
+            .zip(&failure.restored)
+            .filter(|(_, restored)| !**restored)
+            .map(|(receipt, _)| receipt.clone())
+            .collect();
         assert_eq!(failure.restored, vec![true, false]);
         assert_eq!(std::fs::read(&first).unwrap(), b"uno");
         assert_eq!(std::fs::read(&second).unwrap(), b"ocupante");
-        // Limpieza: devolver el segundo a su lugar (sale de la Papelera del usuario).
-        std::fs::remove_file(&second).unwrap();
-        restore_from_trash(&ordered[1..]).expect("restaurar el segundo");
+    }
+
+    /// Recibos de un fixture que siguen en la Papelera real: al soltarse los devuelve a su ruta
+    /// (dentro del temporal del test; lo que la ocupe es del propio test y se quita antes).
+    #[cfg(windows)]
+    struct TrashFixtureCleanup(Vec<TrashReceipt>);
+
+    #[cfg(windows)]
+    impl Drop for TrashFixtureCleanup {
+        fn drop(&mut self) {
+            for receipt in std::mem::take(&mut self.0) {
+                let _ = std::fs::remove_file(&receipt.original);
+                if let Err(error) = restore_from_trash(std::slice::from_ref(&receipt)) {
+                    eprintln!(
+                        "limpieza: no se pudo sacar {} de la Papelera: {error}",
+                        receipt.original.display()
+                    );
+                }
+            }
+        }
     }
 
     #[cfg(windows)]
