@@ -225,7 +225,10 @@ Seguridad de datos y operaciones:
 - Deshacer: si después de validar aparece una CARPETA en la ruta a la que vuelve una carpeta
   movida, la vuelta por pasos entra en ella: lo que no choca se mueve adentro y lo que choca falla
   con «ocupada». No se pisa nada, pero se mezcla con una carpeta ajena. Evaluar tratar la raíz
-  ocupada por una carpeta como ocupada (sin entrar).
+  ocupada por una carpeta como ocupada (sin entrar). Propuesta del revisor: antes del primer hijo
+  de un pedido con `FailIfOccupied`, comprobar con `symlink_metadata` el `to` de cada raíz del
+  pedido y dar «ocupada» si ya existe. No aplicarlo a `RestoreDir`, que sí debe entrar en la
+  carpeta que crea.
 - Arrastrar a Naygo: `drop_target/hdrop_tree.rs` rechaza cualquier reparse point (`& 0x400`).
   Comprobar si eso rechaza archivos o carpetas de OneDrive/Dropbox arrastrados a Naygo.
 - Papelera (Windows): `restore_counted` no cuenta como restaurado un recibo que sí volvió si la
