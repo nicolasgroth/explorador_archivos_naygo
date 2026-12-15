@@ -75,4 +75,5 @@ resaltado de cambios en vivo y abrir archivos con la aplicación destino cerrada
 
 ## Resultado
 
-_(completar al validar: fecha, build probado y lo que falló)_
+2026-12-15: Nicolás validó la lista con el `dist/` del 2026-12-15 (lote C incluido) y dio el OK:
+todo funcionó. Con esa validación se publicó 0.5.8.
