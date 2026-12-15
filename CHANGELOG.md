@@ -82,7 +82,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   queda.
 - Renombrar una carpeta (también en un renombrado por lotes) se puede deshacer.
 - Un enlace movido (junction o symlink), solo o dentro de una carpeta, se deshace devolviendo el
-  enlace mismo: no se toca lo enlazado ni se reemplaza nada.
+  enlace mismo: no se toca lo enlazado ni se reemplaza nada. También vuelve si lo enlazado se
+  borró después.
 - Las carpetas de OneDrive o Dropbox con archivos solo en la nube ya no se tratan como enlaces al
   deshacer una copia.
 - Si una carpeta vuelve a medias, al terminar lo que falta se quitan las carpetas que quedaron
