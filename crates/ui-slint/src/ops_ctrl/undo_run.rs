@@ -274,9 +274,9 @@ pub(crate) fn trash_restore_receipts(
 ///
 /// Sólo dentro de una carpeta en la que la operación llegó a hacer algo: si no tocó nada de esa
 /// raíz, su `MoveBack` sigue entero, como unidad. Un paso cubierto por una carpeta que volvió
-/// entera con un solo rename (su ancestro quedó `Done`) tampoco cuenta como pendiente. Las
-/// carpetas no se agregan: las rehace la vuelta de cada archivo y las del destino se quitan si
-/// quedan vacías. Sin I/O.
+/// entera con un solo rename (su ancestro quedó `Done`) tampoco cuenta como pendiente. De las
+/// carpetas sólo se agregan las que no tienen nada del plan adentro (vacías): las demás las rehace
+/// la vuelta de su contenido y las del destino se quitan si quedan vacías. Sin I/O.
 pub(crate) fn with_unattempted_steps(mut summary: OpSummary, steps: &[PlanStep]) -> OpSummary {
     let step_keys: HashSet<PathIdentityKey> = steps.iter().map(|(from, _, _)| key(from)).collect();
     // Raíz de un paso: su ancestro (o él mismo) más alto que también es un paso del plan.
@@ -299,8 +299,13 @@ pub(crate) fn with_unattempted_steps(mut summary: OpSummary, steps: &[PlanStep])
             entered.insert(root);
         }
     }
+    // Carpetas con algo del plan adentro: las rehace la vuelta de su contenido.
+    let with_content: HashSet<PathIdentityKey> = steps
+        .iter()
+        .filter_map(|(from, _, _)| from.parent().map(key))
+        .collect();
     for (from, to, is_dir) in steps {
-        if *is_dir || reported.contains(&key(from)) {
+        if (*is_dir && with_content.contains(&key(from))) || reported.contains(&key(from)) {
             continue;
         }
         if from
@@ -400,6 +405,7 @@ pub(crate) fn remaining_after(
     }
 
     let mut pending: Vec<UndoAction> = Vec::new();
+    let mut restore_dirs_seen: HashSet<PathIdentityKey> = HashSet::new();
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut informative: Vec<UndoAction> = Vec::new();
     for action in actions {
@@ -435,7 +441,7 @@ pub(crate) fn remaining_after(
                 }
                 dirs.extend(tree_dirs.iter().cloned());
             }
-            UndoAction::MoveBack { now, .. } => {
+            UndoAction::MoveBack { now, back_to, .. } => {
                 let now_key = key(now);
                 let left: Vec<usize> = unfinished_under
                     .get(&now_key)
@@ -449,13 +455,32 @@ pub(crate) fn remaining_after(
                     .unwrap_or_default();
                 if !left.is_empty() {
                     // Volvió a medias: queda lo que falta, ítem por ítem, y al final se quitan las
-                    // carpetas del destino que queden vacías (de la más profunda a `now`).
+                    // carpetas del destino que queden vacías (de la más profunda a `now`). Las
+                    // carpetas de origen que lo reciben se rehacen si faltan (`RestoreDir`, de
+                    // `back_to` hacia adentro): sin ellas el resto quedaría trabado.
+                    let root_key = key(back_to);
                     for &i in &left {
                         let src = unfinished[i].0;
                         for ancestor in src.ancestors().skip(1) {
                             dirs.push(ancestor.to_path_buf());
                             if key(ancestor) == now_key {
                                 break;
+                            }
+                        }
+                        let mut chain = Vec::new();
+                        for ancestor in unfinished[i].1.ancestors().skip(1) {
+                            chain.push(ancestor);
+                            if key(ancestor) == root_key {
+                                break;
+                            }
+                        }
+                        if chain.last().is_some_and(|last| key(last) == root_key) {
+                            for dir in chain.into_iter().rev() {
+                                if restore_dirs_seen.insert(key(dir)) {
+                                    pending.push(UndoAction::RestoreDir {
+                                        back_to: dir.to_path_buf(),
+                                    });
+                                }
                             }
                         }
                     }
@@ -1522,14 +1547,18 @@ mod tests {
         )];
         let (remaining, count) = remaining_after(&actions, &results);
         assert_eq!(count, 1, "{remaining:?}");
-        assert_eq!(
-            remaining[0],
-            UndoAction::MoveBack {
-                now: p("D:/dst/fotos/viaje/b.jpg"),
-                back_to: p("D:/src/fotos/viaje/b.jpg"),
-                expected: None,
-            }
-        );
+        assert!(remaining.contains(&UndoAction::MoveBack {
+            now: p("D:/dst/fotos/viaje/b.jpg"),
+            back_to: p("D:/src/fotos/viaje/b.jpg"),
+            expected: None,
+        }));
+        // Sus carpetas de origen se rehacen si faltan (no cuentan como pasos aparte).
+        for dir in ["D:/src/fotos", "D:/src/fotos/viaje"] {
+            assert!(
+                remaining.contains(&UndoAction::RestoreDir { back_to: p(dir) }),
+                "{dir}: {remaining:?}"
+            );
+        }
         // Al final se quitan las carpetas que quedan vacías en el destino (si quedan vacías).
         for dir in ["D:/dst/fotos/viaje", "D:/dst/fotos"] {
             assert!(
@@ -1537,7 +1566,7 @@ mod tests {
                 "{dir}: {remaining:?}"
             );
         }
-        assert_eq!(remaining.len(), 3, "{remaining:?}");
+        assert_eq!(remaining.len(), 5, "{remaining:?}");
     }
 
     #[test]
@@ -1674,6 +1703,93 @@ mod tests {
         root.is_dir = true;
         let completed = with_unattempted_steps(summary(vec![root]), &steps);
         assert_eq!(completed.items.len(), 1, "{:?}", completed.items);
+    }
+
+    /// Tras cancelar a mitad, lo que quedó se puede deshacer de verdad: sus carpetas de origen
+    /// se rehacen (no queda trabado por «falta la carpeta») y una subcarpeta vacía no intentada
+    /// también vuelve.
+    #[test]
+    fn lo_que_quedo_tras_cancelar_se_deshace_con_sus_carpetas() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src").join("fotos");
+        let dst = tmp.path().join("dst").join("fotos");
+        std::fs::create_dir_all(dst.join("viaje")).unwrap();
+        std::fs::create_dir_all(dst.join("vacia")).unwrap();
+        std::fs::write(dst.join("viaje").join("b.jpg"), b"b").unwrap();
+        std::fs::write(dst.join("c.jpg"), b"c").unwrap();
+        // a.jpg ya volvió antes de cancelar (su carpeta de origen se creó para recibirlo).
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("a.jpg"), b"a").unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        push_entry(
+            &mut c,
+            5,
+            "Mover",
+            vec![UndoAction::MoveBack {
+                now: dst.clone(),
+                back_to: src.clone(),
+                expected: None,
+            }],
+        );
+        let step = |from: PathBuf, to: PathBuf, is_dir: bool| naygo_core::ops::OpStep {
+            from: Some(from),
+            to,
+            bytes: 0,
+            is_dir,
+            planned_failure: None,
+        };
+        let plan = naygo_core::ops::OpPlan {
+            steps: vec![
+                step(dst.join("a.jpg"), src.join("a.jpg"), false),
+                step(dst.join("vacia"), src.join("vacia"), true),
+                step(
+                    dst.join("viaje").join("b.jpg"),
+                    src.join("viaje").join("b.jpg"),
+                    false,
+                ),
+                step(dst.join("viaje"), src.join("viaje"), true),
+                step(dst.join("c.jpg"), src.join("c.jpg"), false),
+                step(dst.clone(), src.clone(), true),
+            ],
+            total_bytes: 0,
+            total_files: 3,
+            allow_directory_rename: true,
+            pre_delete: Vec::new(),
+            guards: Vec::new(),
+        };
+        let mut op = crate::ops_ctrl::test_active_op(77);
+        let (tx, rx) = std::sync::mpsc::channel::<OpMsg>();
+        op.rx = Some(rx);
+        c.active_ops.push(op);
+        c.undo.runs.push(UndoRun {
+            entry_id: 5,
+            op_label: "Deshacer".into(),
+            phases: VecDeque::new(),
+            current: vec![(77, UndoStep::Move)],
+            results: Vec::new(),
+        });
+        c.undo.note_plan(77, &plan);
+        tx.send(OpMsg::Cancelled(summary(vec![OpItem::new(
+            src.join("a.jpg"),
+            OpOutcome::Done,
+            Some(dst.join("a.jpg")),
+        )])))
+        .unwrap();
+        drop(tx);
+        pump_all(&mut c);
+        let actions = c.undo_history[0].actions.clone();
+        assert!(!c.undo_history[0].undone);
+        assert_eq!(undo::validate(&actions), Ok(()), "{actions:?}");
+        c.begin_undo_run(5, "Deshacer".into());
+        pump_all(&mut c);
+        assert_eq!(
+            std::fs::read(src.join("viaje").join("b.jpg")).unwrap(),
+            b"b"
+        );
+        assert_eq!(std::fs::read(src.join("c.jpg")).unwrap(), b"c");
+        assert!(src.join("vacia").is_dir(), "la subcarpeta vacía volvió");
+        assert!(!dst.exists(), "el destino quedó vacío y se quitó");
+        assert!(c.undo_history[0].undone, "{:?}", c.undo_history[0].actions);
     }
 
     #[test]
