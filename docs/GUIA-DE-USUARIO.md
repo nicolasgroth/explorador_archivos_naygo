@@ -612,7 +612,8 @@ eliminan directamente, sin pasar por la Papelera (no hay nada que recuperar en e
 - **Nunca reemplaza.** Si algo ocupó la ruta a la que un elemento debía volver, ese elemento no se
   mueve: el panel dice que la ruta está ocupada y la entrada queda en el Historial. Lo mismo si en
   lugar del archivo ahora hay una carpeta, o si una carpeta copiada fue reemplazada por un enlace:
-  no se toca nada a través de él.
+  no se toca nada a través de él. «Reintentar» sobre un paso fallido del deshacer sigue estas
+  mismas reglas.
 - **Por pasos.** Deshacer corre en orden: primero devuelve y manda a la Papelera, y al final quita
   las carpetas que quedaron vacías. Si un paso falla o lo cancelas, la entrada queda en el
   Historial con lo que falta y un aviso dice cuántos pasos no se pudieron deshacer. La entrada

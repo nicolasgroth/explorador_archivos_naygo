@@ -1323,10 +1323,13 @@ impl OpsCtrl {
                 // IFileOperation, aunque esta operación no registre Undo. Antes se reutilizaba
                 // `undo_req`; con confirmación de papelera desactivada (`record_undo=false`) eso
                 // convertía `sources` en un vector vacío y el Shell terminaba OK sin borrar nada.
-                let execution_req = if matches!(
-                    kind,
-                    OpKind::Delete { to_trash: true } | OpKind::TrashIfUnchanged { .. }
-                ) {
+                // Las del deshacer también lo conservan (sin registrar historial, ver el terminal):
+                // «Reintentar» lo necesita para ofrecer un paso fallido con sus huellas.
+                let execution_req = if undo_op
+                    || matches!(
+                        kind,
+                        OpKind::Delete { to_trash: true } | OpKind::TrashIfUnchanged { .. }
+                    ) {
                     req.clone()
                 } else {
                     undo_req.clone()
@@ -1525,7 +1528,14 @@ impl OpsCtrl {
                 // contexto (tipo, origen, destino) y calcular las rutas relativas al destino (PUNTO
                 // 3). Las ops terminadas están topeadas a 20 (HISTORY_CAP), así que el costo de
                 // retener el request es despreciable.
-                if let Some(req) = self.active_ops[i].request.clone() {
+                // Las operaciones de un deshacer conservan su pedido (para «Reintentar») pero no
+                // crean un «deshacer el deshacer».
+                let registers_undo = !self.undo.is_tracked(op_id);
+                if let Some(req) = self.active_ops[i]
+                    .request
+                    .clone()
+                    .filter(|_| registers_undo)
+                {
                     // El deshacer de comprimir/extraer NO lo arma `build_undo` (devuelve None para
                     // Compress/Extract): el motor de ops no procesó esta op. El inverso lo calculó el
                     // WORKER (que tiene los `ArchiveOpItem` con el flag `created`) y lo mandó por
@@ -2401,7 +2411,7 @@ impl OpsCtrl {
     pub fn retry_files(&self, op_id: u64) -> Option<RetryOffer> {
         let op = self.active_ops.iter().find(|o| o.id == op_id)?;
         let request = op.request.as_ref()?;
-        if !matches!(request.kind, OpKind::Copy | OpKind::Move) {
+        if !(request.kind == OpKind::Copy || request.kind.is_move()) {
             return None;
         }
         let summary = op.summary.as_ref()?;

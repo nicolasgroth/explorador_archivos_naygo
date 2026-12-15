@@ -1744,6 +1744,64 @@ mod tests {
         assert!(!c.undo_history[0].undone);
     }
 
+    /// Un paso del deshacer que falló por una ruta ocupada se puede reintentar desde su fila, con
+    /// las huellas heredadas y sin reemplazar nada; el reintento no crea entradas de historial.
+    #[test]
+    fn un_paso_fallido_del_deshacer_ofrece_reintentar_sin_crear_historial() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("origen");
+        let dst = tmp.path().join("destino");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let a = dst.join("a.txt");
+        std::fs::write(&a, b"movido").unwrap();
+        std::fs::write(src.join("a.txt"), b"ocupante").unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        push_entry(
+            &mut c,
+            6,
+            "Mover",
+            vec![UndoAction::MoveBack {
+                now: a.clone(),
+                back_to: src.join("a.txt"),
+                expected: Some(real_fp(&a)),
+            }],
+        );
+        c.begin_undo_run(6, "Deshacer".into());
+        pump_all(&mut c);
+        let op_id = c
+            .active_ops
+            .iter()
+            .find(|o| {
+                o.summary.as_ref().is_some_and(|s| {
+                    s.items
+                        .iter()
+                        .any(|i| i.src.as_deref() == Some(a.as_path()))
+                })
+            })
+            .map(|o| o.id)
+            .expect("op del deshacer");
+        let offer = c.retry_files(op_id).expect("se ofrece reintentar");
+        assert_eq!(offer.conflict, ConflictPolicy::FailIfOccupied);
+        assert_eq!(offer.guards, vec![(a.clone(), real_fp(&a))]);
+        assert_eq!(offer.files.len(), 1);
+        // El usuario libera la ruta y reintenta: vuelve, sin agregar entradas.
+        std::fs::remove_file(src.join("a.txt")).unwrap();
+        let review = naygo_core::ops::retry::review(offer.files, &CancellationToken::new())
+            .expect("revisión");
+        c.start_preplanned_with(
+            review.plan(&offer.guards),
+            offer.kind,
+            "Reintentar".into(),
+            offer.conflict,
+        )
+        .expect("reintento");
+        pump_all(&mut c);
+        assert_eq!(std::fs::read(src.join("a.txt")).unwrap(), b"movido");
+        assert!(!a.exists());
+        assert_eq!(c.undo_history.len(), 1, "{:?}", c.undo_history);
+    }
+
     #[test]
     fn cancelar_una_fase_no_lanza_las_siguientes() {
         let tmp = tempfile::tempdir().unwrap();

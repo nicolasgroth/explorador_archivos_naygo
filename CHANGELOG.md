@@ -70,7 +70,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   puede deshacer.
 - Deshacer nunca reemplaza nada: si algo ocupó la ruta a la que un elemento debía volver, ese
   elemento no se mueve, el panel dice «la ruta está ocupada» y queda pendiente en el Historial.
-  Un enlace colgante en esa ruta también cuenta como ocupada.
+  Un enlace colgante en esa ruta también cuenta como ocupada. «Reintentar» sobre un paso fallido
+  del deshacer tampoco reemplaza ni devuelve un archivo que editaste después del fallo, y no
+  agrega entradas al Historial.
 - Deshacer un movimiento con «Renombrar el existente» devuelve también el archivo apartado a su
   nombre.
 - Si en lugar de un archivo que debía volver ahora hay una carpeta, no se mueve ni ella ni su

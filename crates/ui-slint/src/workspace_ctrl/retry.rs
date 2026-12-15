@@ -82,7 +82,7 @@ impl WorkspaceCtrl {
         else {
             return;
         };
-        let kind_label = self.config.t(if kind == OpKind::Move {
+        let kind_label = self.config.t(if kind.is_move() {
             "ops.file_kind_move"
         } else {
             "ops.file_kind_copy"
