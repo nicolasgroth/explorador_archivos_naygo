@@ -73,8 +73,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   Un enlace colgante en esa ruta también cuenta como ocupada. «Reintentar» sobre un paso fallido
   del deshacer tampoco reemplaza ni devuelve un archivo que editaste después del fallo, y no
   agrega entradas al Historial: lo que vuelve sale de la entrada del deshacer, que queda deshecha
-  cuando ya no falta nada. Esto vale aunque el deshacer siga corriendo o la entrada ya no esté en
-  el Historial. El panel de la carpeta adonde vuelve el archivo se actualiza.
+  cuando ya no falta nada, también si el deshacer sigue corriendo. Si la entrada ya salió del
+  Historial, el reintento tampoco agrega una nueva. El panel de la carpeta adonde vuelve el
+  archivo se actualiza.
 - Si un movimiento no pudo retirar la carpeta de origen (en uso, acceso denegado), «Reintentar»
   sigue ofreciendo los archivos de adentro que fallaron.
 - Al deshacer, los paneles y la vista profunda muestran enseguida lo que volvió. Las carpetas a las
