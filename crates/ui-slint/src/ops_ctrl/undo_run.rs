@@ -398,10 +398,49 @@ pub(crate) fn remaining_after(
     // contiene: una carpeta devuelta por pasos con la raíz `Done` y un hijo fallido no volvió.
     let mut unfinished: Vec<(&PathBuf, &PathBuf)> = Vec::new();
     let mut unfinished_under: HashMap<PathIdentityKey, Vec<usize>> = HashMap::new();
+    // Lo que algún resultado dejó `Done` no queda sin terminar aunque otro lo informe fallido: un
+    // «Reintentar» que termina con el deshacer aún en curso completa el paso fallido de su fase.
+    let done_moves: HashSet<PathIdentityKey> = results
+        .iter()
+        .filter(|(step, _)| *step == UndoStep::Move)
+        .flat_map(|(_, summary)| &summary.items)
+        .filter(|item| item.outcome == OpOutcome::Done)
+        .filter_map(|item| item.src.as_deref().map(key))
+        .collect();
+    // Subcarpetas (bajo el `now` de un `MoveBack`) con algo adentro que volvió: si el paso de su
+    // carpeta no alcanzó a correr quedan vacías en el destino y se quitan con la raíz.
+    let move_roots: HashSet<PathIdentityKey> = actions
+        .iter()
+        .filter_map(|action| match action {
+            UndoAction::MoveBack { now, .. } => Some(key(now)),
+            _ => None,
+        })
+        .collect();
+    let mut emptied_subdirs: HashMap<PathIdentityKey, Vec<PathBuf>> = HashMap::new();
+    let mut emptied_seen: HashSet<PathIdentityKey> = HashSet::new();
     for (step, summary) in results {
         for item in &summary.items {
             let done = item.outcome == OpOutcome::Done;
+            if let (UndoStep::Move, true, Some(src)) = (step, done, &item.src) {
+                let mut chain = Vec::new();
+                for ancestor in src.ancestors().skip(1) {
+                    let ancestor_key = key(ancestor);
+                    if move_roots.contains(&ancestor_key) {
+                        let subdirs = emptied_subdirs.entry(ancestor_key).or_default();
+                        for dir in chain {
+                            if emptied_seen.insert(key(dir)) {
+                                subdirs.push(PathBuf::from(dir));
+                            }
+                        }
+                        break;
+                    }
+                    chain.push(ancestor);
+                }
+            }
             if let (UndoStep::Move, false, Some(src)) = (step, done, &item.src) {
+                if done_moves.contains(&key(src)) {
+                    continue;
+                }
                 let index = unfinished.len();
                 unfinished.push((src, &item.dest));
                 for ancestor in src.ancestors() {
@@ -443,6 +482,10 @@ pub(crate) fn remaining_after(
                 }
             }
         }
+    }
+
+    for subdirs in emptied_subdirs.values_mut() {
+        subdirs.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
     }
 
     let mut pending: Vec<UndoAction> = Vec::new();
@@ -530,11 +573,18 @@ pub(crate) fn remaining_after(
                         back_to: unfinished[i].1.clone(),
                         expected: None,
                     }));
+                    if let Some(subdirs) = emptied_subdirs.get(&now_key) {
+                        dirs.extend(subdirs.iter().cloned());
+                    }
                 } else if moved.contains(&now_key) {
                     // Volvió entera.
                 } else if moved_under.contains(&now_key) {
                     // Todo su contenido volvió pero la carpeta no se pudo retirar: moverla otra
-                    // vez es imposible (su vuelta ya existe). Sólo queda quitarla si está vacía.
+                    // vez es imposible (su vuelta ya existe). Sólo queda quitarla si está vacía,
+                    // con las subcarpetas cuyo paso no alcanzó a correr.
+                    if let Some(subdirs) = emptied_subdirs.get(&now_key) {
+                        dirs.extend(subdirs.iter().cloned());
+                    }
                     dirs.push(now.clone());
                 } else {
                     pending.push(action.clone());
@@ -1865,6 +1915,107 @@ mod tests {
         assert!(src.join("vacia").is_dir(), "la subcarpeta vacía volvió");
         assert!(!dst.exists(), "el destino quedó vacío y se quitó");
         assert!(c.undo_history[0].undone, "{:?}", c.undo_history[0].actions);
+    }
+
+    /// Un reintento que termina mientras el deshacer de su entrada sigue corriendo: el hijo de la
+    /// carpeta que falló en la fase y volvió con el reintento no queda pendiente.
+    #[test]
+    fn reintento_que_termina_con_el_deshacer_en_curso_no_retraba_la_entrada() {
+        let mut c = OpsCtrl::new(std::env::temp_dir());
+        push_entry(
+            &mut c,
+            5,
+            "Mover",
+            vec![
+                UndoAction::MoveBack {
+                    now: p("D:/dst/fotos"),
+                    back_to: p("D:/src/fotos"),
+                    expected: None,
+                },
+                UndoAction::MoveBack {
+                    now: p("D:/dst/x.txt"),
+                    back_to: p("D:/otro/x.txt"),
+                    expected: None,
+                },
+            ],
+        );
+        let fake = |c: &mut OpsCtrl, id: u64| {
+            let mut op = crate::ops_ctrl::test_active_op(id);
+            let (tx, rx) = std::sync::mpsc::channel::<OpMsg>();
+            op.rx = Some(rx);
+            c.active_ops.push(op);
+            tx
+        };
+        let tx_fotos = fake(&mut c, 77);
+        let tx_x = fake(&mut c, 78);
+        c.undo.runs.push(UndoRun {
+            entry_id: 5,
+            op_label: "Deshacer".into(),
+            phases: VecDeque::new(),
+            current: vec![(77, UndoStep::Move), (78, UndoStep::Move)],
+            results: Vec::new(),
+        });
+        let mut root = done("D:/src/fotos", Some("D:/dst/fotos"));
+        root.is_dir = true;
+        tx_fotos
+            .send(OpMsg::Done(summary(vec![
+                done("D:/src/fotos/a.jpg", Some("D:/dst/fotos/a.jpg")),
+                OpItem::new(
+                    p("D:/src/fotos/b.jpg"),
+                    OpOutcome::Failed("en uso".into()),
+                    Some(p("D:/dst/fotos/b.jpg")),
+                ),
+                root,
+            ])))
+            .unwrap();
+        drop(tx_fotos);
+        // El reintento de b.jpg termina antes que la op de x.txt.
+        let tx_retry = fake(&mut c, 90);
+        c.undo.link_retry(90, 5);
+        tx_retry
+            .send(OpMsg::Done(summary(vec![done(
+                "D:/src/fotos/b.jpg",
+                Some("D:/dst/fotos/b.jpg"),
+            )])))
+            .unwrap();
+        drop(tx_retry);
+        for _ in 0..20 {
+            c.pump_ops();
+        }
+        assert!(!c.undo_history[0].undone, "x.txt todavía no terminó");
+        tx_x.send(OpMsg::Done(summary(vec![done(
+            "D:/otro/x.txt",
+            Some("D:/dst/x.txt"),
+        )])))
+        .unwrap();
+        drop(tx_x);
+        pump_all(&mut c);
+        assert!(c.undo_history[0].undone, "{:?}", c.undo_history[0].actions);
+    }
+
+    /// Todo el contenido volvió pero los pasos de sus carpetas no alcanzaron a correr: las
+    /// subcarpetas del destino también se quitan si quedan vacías, no sólo la raíz.
+    #[test]
+    fn subcarpetas_vaciadas_se_quitan_aunque_su_paso_no_corriera() {
+        let actions = vec![UndoAction::MoveBack {
+            now: p("D:/dst/fotos"),
+            back_to: p("D:/src/fotos"),
+            expected: None,
+        }];
+        let results = vec![(
+            UndoStep::Move,
+            summary(vec![
+                done("D:/src/fotos/a.jpg", Some("D:/dst/fotos/a.jpg")),
+                done("D:/src/fotos/viaje/b.jpg", Some("D:/dst/fotos/viaje/b.jpg")),
+            ]),
+        )];
+        let (remaining, _) = remaining_after(&actions, &results);
+        for dir in ["D:/dst/fotos", "D:/dst/fotos/viaje"] {
+            assert!(
+                remaining.contains(&UndoAction::RemoveDirIfEmpty { path: p(dir) }),
+                "{dir}: {remaining:?}"
+            );
+        }
     }
 
     #[test]
