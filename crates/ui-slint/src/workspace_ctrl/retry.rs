@@ -22,6 +22,8 @@ pub struct RetryState {
     /// Huellas del pedido original (Deshacer): el plan del reintento las hereda.
     guards: Vec<(PathBuf, DestFingerprint)>,
     conflict: ConflictPolicy,
+    /// Op cuyos fallos se reintentan (liga el reintento a su entrada del deshacer).
+    origin: Option<u64>,
 }
 impl Default for RetryState {
     fn default() -> Self {
@@ -35,6 +37,7 @@ impl Default for RetryState {
             confirming: false,
             guards: Vec::new(),
             conflict: ConflictPolicy::Ask,
+            origin: None,
         }
     }
 }
@@ -50,6 +53,7 @@ impl RetryState {
             confirming: false,
             guards: Vec::new(),
             conflict: ConflictPolicy::Ask,
+            origin: None,
         }
     }
     pub fn busy(&self) -> bool {
@@ -88,6 +92,7 @@ impl WorkspaceCtrl {
             "ops.file_kind_copy"
         });
         self.retry = RetryState::new(kind);
+        self.retry.origin = Some(id);
         self.retry.guards = guards;
         self.retry.conflict = conflict;
         self.retry.report = format!(
@@ -143,7 +148,14 @@ impl WorkspaceCtrl {
                         let label = self.config.t("retry.title");
                         let plan = review.plan(&self.retry.guards);
                         let conflict = self.retry.conflict;
-                        self.ops.start_preplanned_with(plan, kind, label, conflict);
+                        match self.retry.origin {
+                            Some(origin) => {
+                                self.ops.start_retry(origin, plan, kind, label, conflict);
+                            }
+                            None => {
+                                self.ops.start_preplanned_with(plan, kind, label, conflict);
+                            }
+                        }
                     }
                     self.retry_close();
                     // pump_ops ya pasó en este tick. Mantener el timer una vuelta más

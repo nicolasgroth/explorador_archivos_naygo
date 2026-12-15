@@ -416,6 +416,10 @@ impl OpsCtrl {
     pub fn last_transfer_destinations(&self, limit: usize) -> Vec<PathBuf> {
         let mut out = Vec::new();
         for op in self.active_ops.iter().rev() {
+            // Las del deshacer devuelven cosas a su lugar: no son un destino elegido.
+            if self.undo.is_undo_op(op.id) {
+                continue;
+            }
             if let Some(dest) = op.request.as_ref().and_then(|r| r.dest_dir.clone()) {
                 if !out.contains(&dest) {
                     out.push(dest);
@@ -812,15 +816,58 @@ impl OpsCtrl {
         label: String,
         conflict: ConflictPolicy,
     ) -> Option<u64> {
+        self.start_preplanned_for(plan, kind, label, conflict, None)
+    }
+
+    /// «Reintentar» los archivos fallidos de la op `origin_op`. Si esa op es de un deshacer, el
+    /// reintento queda ligado a su entrada del historial: al terminar, lo que volvió sale de ella
+    /// (y la entrada queda deshecha si no falta nada). Tampoco lleva journal.
+    pub fn start_retry(
+        &mut self,
+        origin_op: u64,
+        plan: OpPlan,
+        kind: OpKind,
+        label: String,
+        conflict: ConflictPolicy,
+    ) -> Option<u64> {
+        let entry = self.undo.entry_of(origin_op);
+        self.start_preplanned_for(plan, kind, label, conflict, entry)
+    }
+
+    fn start_preplanned_for(
+        &mut self,
+        plan: OpPlan,
+        kind: OpKind,
+        label: String,
+        conflict: ConflictPolicy,
+        undo_entry: Option<u64>,
+    ) -> Option<u64> {
         if plan.steps.is_empty() {
             return None;
         }
         self.prune_finished();
+        // El reintento de un deshacer conserva un pedido (tipo, huellas y política) para que su
+        // propia fila pueda volver a ofrecer «Reintentar»; no registra historial (ver terminal).
+        let request = undo_entry.map(|_| OpRequest {
+            kind: kind.clone(),
+            sources: plan.steps.iter().filter_map(|s| s.from.clone()).collect(),
+            dest_dir: None,
+            conflict,
+            guards: plan.guards.clone(),
+        });
         if self.ops_mode == OpsMode::Queue && self.any_running() {
             // Al arrancar desde la cola conserva este mismo id (ver `pump_ops`).
-            return Some(self.push_queued(plan, kind, conflict, label, None, Vec::new()));
+            let id = self.push_queued(plan, kind, conflict, label, request, Vec::new());
+            if let Some(entry) = undo_entry {
+                self.undo.link_retry(id, entry);
+            }
+            return Some(id);
         }
         let id = self.alloc_op_id();
+        // Antes de arrancar el motor: decide el journal.
+        if let Some(entry) = undo_entry {
+            self.undo.link_retry(id, entry);
+        }
         self.spawn_op(
             id,
             CancellationToken::new(),
@@ -828,7 +875,7 @@ impl OpsCtrl {
             kind,
             conflict,
             label,
-            None,
+            request,
             Vec::new(),
         );
         Some(id)
@@ -1166,7 +1213,7 @@ impl OpsCtrl {
     /// ¿La op `id` lleva journal? Las de Deshacer no: retomarlas tras un cierre las ejecutaría
     /// sin revalidar, fuera de su entrada del historial (lo pendiente queda en la entrada).
     fn wants_journal(&self, id: u64, kind: &OpKind) -> bool {
-        Self::journalable(kind) && !self.undo.is_tracked(id)
+        Self::journalable(kind) && !self.undo.is_tracked(id) && !self.undo.is_undo_op(id)
     }
 
     /// ¿Hay alguna op realmente trabajando? Cuenta tanto las que copian (canal del motor vivo)
@@ -1484,6 +1531,8 @@ impl OpsCtrl {
             if let Some(summary) = finished {
                 let op_id = self.active_ops[i].id;
                 self.settle_chained(op_id, ended_done && summary.count_failed() == 0);
+                let kind = self.active_ops[i].plan_kind.clone();
+                self.finish_undo_retry(op_id, &kind, &summary);
                 if let Some(req) = self.active_ops[i].request.clone() {
                     if matches!(req.kind, OpKind::BatchRename { .. }) {
                         // Reconciliar cada resultado real en orden de ejecución: una operación
@@ -1530,7 +1579,7 @@ impl OpsCtrl {
                 // retener el request es despreciable.
                 // Las operaciones de un deshacer conservan su pedido (para «Reintentar») pero no
                 // crean un «deshacer el deshacer».
-                let registers_undo = !self.undo.is_tracked(op_id);
+                let registers_undo = !self.undo.is_tracked(op_id) && !self.undo.is_undo_op(op_id);
                 if let Some(req) = self.active_ops[i]
                     .request
                     .clone()
@@ -2046,6 +2095,8 @@ impl OpsCtrl {
                 true
             }
         });
+        let alive: std::collections::HashSet<u64> = self.active_ops.iter().map(|o| o.id).collect();
+        self.undo.retain_ops(&alive);
     }
 
     // --- Datos para la UI (modal activo + filas de progreso) ---
@@ -2427,12 +2478,27 @@ impl OpsCtrl {
             .filter(|i| matches!(i.outcome, OpOutcome::Done))
             .map(|i| &i.dest)
             .collect();
+        // Carpetas del destino que no se pudieron crear (p. ej. un archivo ocupa su nombre): lo de
+        // adentro no se ofrece, la revisión del reintento fallaría entera por su carpeta.
+        let failed_dirs: std::collections::HashSet<_> = summary
+            .items
+            .iter()
+            .filter(|i| i.is_dir && matches!(i.outcome, OpOutcome::Failed(_)))
+            .map(|i| naygo_core::path_identity::key(&i.dest))
+            .collect();
         let mut seen = std::collections::HashSet::new();
         let mut files = Vec::new();
         for item in &summary.items {
             let OpOutcome::Failed(detail) = &item.outcome else {
                 continue;
             };
+            if item
+                .dest
+                .ancestors()
+                .any(|dir| failed_dirs.contains(&naygo_core::path_identity::key(dir)))
+            {
+                continue;
+            }
             // Enlaces (resultado previsto), lo ya publicado en el destino con el origen conservado
             // (chocaría con su propia copia) y carpetas ilegibles no se reintentan: ver
             // `is_retryable_failure`.

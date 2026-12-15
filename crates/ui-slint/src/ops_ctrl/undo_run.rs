@@ -135,6 +135,12 @@ pub struct UndoCoordinator {
     /// Pasos del plan de cada operación de un deshacer en curso (origen, destino, es carpeta),
     /// los anota [`UndoCoordinator::note_plan`] al arrancar el motor.
     plans: HashMap<u64, Vec<PlanStep>>,
+    /// Operaciones de deshacer (de sus fases y sus reintentos) → entrada del historial. Dura lo
+    /// que la op en el panel (se poda con él): «Reintentar» una de ellas liga el reintento a su
+    /// entrada.
+    op_entries: HashMap<u64, u64>,
+    /// Reintentos de un paso del deshacer en curso: al terminar se aplican a su entrada.
+    retries: HashSet<u64>,
     notices: VecDeque<UndoNotice>,
     validator: UndoValidator,
 }
@@ -153,6 +159,8 @@ impl Default for UndoCoordinator {
             runs: Vec::new(),
             terminals: HashMap::new(),
             plans: HashMap::new(),
+            op_entries: HashMap::new(),
+            retries: HashSet::new(),
             notices: VecDeque::new(),
             validator: Arc::new(|actions: &[UndoAction]| undo::validate(actions)),
         }
@@ -216,6 +224,39 @@ impl UndoCoordinator {
     pub(crate) fn forget(&mut self, id: u64) {
         self.validity.remove(&id);
         self.stamps.remove(&id);
+        let ops: Vec<u64> = self
+            .op_entries
+            .iter()
+            .filter(|(_, entry)| **entry == id)
+            .map(|(op, _)| *op)
+            .collect();
+        for op in ops {
+            self.op_entries.remove(&op);
+            self.retries.remove(&op);
+        }
+    }
+
+    /// ¿La op `op_id` es de un deshacer (una fase o un reintento)? No registra historial, no
+    /// lleva journal y su destino no cuenta como «reciente».
+    pub(crate) fn is_undo_op(&self, op_id: u64) -> bool {
+        self.op_entries.contains_key(&op_id)
+    }
+
+    /// Entrada del historial de la op `op_id`, si es de un deshacer.
+    pub(crate) fn entry_of(&self, op_id: u64) -> Option<u64> {
+        self.op_entries.get(&op_id).copied()
+    }
+
+    /// Liga el reintento `retry_id` a la entrada `entry_id`: su resultado se le aplica al terminar.
+    pub(crate) fn link_retry(&mut self, retry_id: u64, entry_id: u64) {
+        self.op_entries.insert(retry_id, entry_id);
+        self.retries.insert(retry_id);
+    }
+
+    /// Olvida las ops que ya no están en el panel.
+    pub(crate) fn retain_ops(&mut self, alive: &HashSet<u64>) {
+        self.op_entries.retain(|op, _| alive.contains(op));
+        self.retries.retain(|op| alive.contains(op));
     }
 
     /// ¿No hay nada del deshacer pendiente? (para dejar dormir el timer).
@@ -871,12 +912,15 @@ impl OpsCtrl {
         while let Some(phase) = self.undo.runs[idx].phases.pop_front() {
             let label = self.undo.runs[idx].op_label.clone();
             let mut current = Vec::new();
+            let entry_id = self.undo.runs[idx].entry_id;
             for req in phase.requests {
                 let step = UndoStep::of(&req.kind);
                 let id = self.start_undo_op(req, label.clone());
+                self.undo.op_entries.insert(id, entry_id);
                 current.push((id, step));
             }
             if let Some(id) = self.start_trash_restore(phase.receipts, label) {
+                self.undo.op_entries.insert(id, entry_id);
                 current.push((id, UndoStep::RestoreTrash));
             }
             if !current.is_empty() {
@@ -885,6 +929,37 @@ impl OpsCtrl {
             }
         }
         false
+    }
+
+    /// Terminó la op `op_id`: si es un reintento de un paso del deshacer, su resultado se aplica a
+    /// la entrada (a su deshacer en curso, si sigue corriendo). Lo que volvió sale de la entrada; si
+    /// no queda nada, queda deshecha. Un reintento que vuelve a fallar la deja como estaba.
+    pub(super) fn finish_undo_retry(&mut self, op_id: u64, kind: &OpKind, summary: &OpSummary) {
+        if !self.undo.retries.remove(&op_id) {
+            return;
+        }
+        let Some(entry_id) = self.undo.entry_of(op_id) else {
+            return;
+        };
+        let result = (UndoStep::of(kind), summary.clone());
+        if let Some(run) = self.undo.runs.iter_mut().find(|r| r.entry_id == entry_id) {
+            run.results.push(result);
+            return;
+        }
+        let Some(entry) = self.undo_history.iter_mut().find(|e| e.id == entry_id) else {
+            return;
+        };
+        if entry.undone {
+            return;
+        }
+        let (remaining, count) = remaining_after(&entry.actions, std::slice::from_ref(&result));
+        if count == 0 {
+            entry.undone = true;
+        } else {
+            entry.actions = remaining;
+        }
+        self.undo.touch(entry_id);
+        self.request_undo_check();
     }
 
     /// Recoge las fases terminadas, lanza las siguientes y cierra los deshacer completos.
@@ -1905,7 +1980,8 @@ mod tests {
         std::fs::remove_file(src.join("a.txt")).unwrap();
         let review = naygo_core::ops::retry::review(offer.files, &CancellationToken::new())
             .expect("revisión");
-        c.start_preplanned_with(
+        c.start_retry(
+            op_id,
             review.plan(&offer.guards),
             offer.kind,
             "Reintentar".into(),
@@ -1916,6 +1992,153 @@ mod tests {
         assert_eq!(std::fs::read(src.join("a.txt")).unwrap(), b"movido");
         assert!(!a.exists());
         assert_eq!(c.undo_history.len(), 1, "{:?}", c.undo_history);
+    }
+
+    /// Deshacer [a, b]: `a` falla por una ruta ocupada y `b` vuelve. Un reintento que vuelve a
+    /// fallar deja la entrada como estaba; uno que funciona la deja deshecha (no trabada en un
+    /// `MoveBack` que ya volvió). El reintento no lleva journal.
+    #[test]
+    fn reintentar_un_paso_del_deshacer_completa_su_entrada() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("origen");
+        let dst = tmp.path().join("destino");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let a = dst.join("a.txt");
+        let b = dst.join("b.txt");
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"b").unwrap();
+        std::fs::write(src.join("a.txt"), b"ocupante").unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        let move_a = UndoAction::MoveBack {
+            now: a.clone(),
+            back_to: src.join("a.txt"),
+            expected: Some(real_fp(&a)),
+        };
+        push_entry(
+            &mut c,
+            7,
+            "Mover",
+            vec![
+                move_a.clone(),
+                UndoAction::MoveBack {
+                    now: b.clone(),
+                    back_to: src.join("b.txt"),
+                    expected: Some(real_fp(&b)),
+                },
+            ],
+        );
+        c.begin_undo_run(7, "Deshacer".into());
+        pump_all(&mut c);
+        assert_eq!(std::fs::read(src.join("b.txt")).unwrap(), b"b");
+        assert_eq!(c.undo_history[0].actions, vec![move_a.clone()]);
+        let failed_op = |c: &OpsCtrl| {
+            c.active_ops
+                .iter()
+                .rev()
+                .find(|o| {
+                    o.summary.as_ref().is_some_and(|s| {
+                        s.items.iter().any(|i| {
+                            i.src.as_deref() == Some(a.as_path())
+                                && matches!(i.outcome, OpOutcome::Failed(_))
+                        })
+                    })
+                })
+                .map(|o| o.id)
+                .expect("op con a fallido")
+        };
+        let retry = |c: &mut OpsCtrl, origin: u64| {
+            let offer = c.retry_files(origin).expect("se ofrece reintentar");
+            let review = naygo_core::ops::retry::review(offer.files, &CancellationToken::new())
+                .expect("revisión");
+            let id = c
+                .start_retry(
+                    origin,
+                    review.plan(&offer.guards),
+                    offer.kind,
+                    "Reintentar".into(),
+                    offer.conflict,
+                )
+                .expect("reintento");
+            let op = c.active_ops.iter().find(|o| o.id == id).unwrap();
+            assert!(
+                op.journal_id.is_none(),
+                "el reintento del deshacer no lleva journal"
+            );
+            pump_all(c);
+        };
+        // Sigue ocupada: el reintento vuelve a fallar y la entrada queda igual.
+        let first = failed_op(&c);
+        retry(&mut c, first);
+        assert_eq!(std::fs::read(src.join("a.txt")).unwrap(), b"ocupante");
+        assert_eq!(c.undo_history[0].actions, vec![move_a]);
+        assert!(!c.undo_history[0].undone);
+        // Liberada: el reintento (de la op del reintento anterior) la completa.
+        std::fs::remove_file(src.join("a.txt")).unwrap();
+        let second = failed_op(&c);
+        assert_ne!(
+            first, second,
+            "se reintenta desde la fila del reintento fallido"
+        );
+        retry(&mut c, second);
+        assert_eq!(std::fs::read(src.join("a.txt")).unwrap(), b"a");
+        assert!(c.undo_history[0].undone, "{:?}", c.undo_history[0].actions);
+        assert_eq!(c.undo_history.len(), 1);
+        // Los destinos del deshacer no cuentan como «recientes» de Copiar/Mover a.
+        assert!(c.last_transfer_destinations(5).is_empty());
+    }
+
+    /// Si la carpeta que debía volver como unidad no se pudo rehacer (un archivo ocupa su
+    /// nombre), lo de adentro no se ofrece: la revisión del reintento fallaría entera. Se ofrece
+    /// sólo lo que sí se puede reintentar.
+    #[test]
+    fn reintentar_no_ofrece_lo_de_una_carpeta_que_no_se_pudo_rehacer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("origen");
+        let dst = tmp.path().join("destino");
+        std::fs::create_dir_all(dst.join("carpeta").join("sub")).unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(dst.join("carpeta").join("a.txt"), b"a").unwrap();
+        std::fs::write(dst.join("carpeta").join("sub").join("b.txt"), b"b").unwrap();
+        std::fs::write(dst.join("x.txt"), b"x").unwrap();
+        // Después de validar, un archivo ocupa el nombre de la carpeta y otro el de x.txt.
+        std::fs::write(src.join("carpeta"), b"ocupa").unwrap();
+        std::fs::write(src.join("x.txt"), b"ocupa").unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        push_entry(
+            &mut c,
+            9,
+            "Mover",
+            vec![
+                UndoAction::MoveBack {
+                    now: dst.join("carpeta"),
+                    back_to: src.join("carpeta"),
+                    expected: None,
+                },
+                UndoAction::MoveBack {
+                    now: dst.join("x.txt"),
+                    back_to: src.join("x.txt"),
+                    expected: Some(real_fp(&dst.join("x.txt"))),
+                },
+            ],
+        );
+        c.begin_undo_run(9, "Deshacer".into());
+        pump_all(&mut c);
+        let op_id = c
+            .active_ops
+            .iter()
+            .find(|o| o.summary.is_some())
+            .map(|o| o.id)
+            .expect("op del deshacer");
+        let offer = c.retry_files(op_id).expect("x.txt sí se puede reintentar");
+        assert_eq!(
+            offer.files,
+            vec![naygo_core::ops::retry::RetryFile {
+                source: dst.join("x.txt"),
+                destination: src.join("x.txt"),
+            }]
+        );
+        assert!(naygo_core::ops::retry::review(offer.files, &CancellationToken::new()).is_ok());
     }
 
     #[test]
