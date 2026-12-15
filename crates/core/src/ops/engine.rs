@@ -238,6 +238,7 @@ pub fn run_plan_with_no_replace_rename(
                     files_done,
                     files_total: plan.total_files,
                     current: root.to.clone(),
+                    verifying: false,
                 }));
                 continue;
             }
@@ -286,6 +287,7 @@ pub fn run_plan_with_no_replace_rename(
             files_done,
             files_total: plan.total_files,
             current: original_step.to.clone(),
+            verifying: false,
         }));
 
         // Acumulados en este punto: lo ya copiado (archivos previos) es el piso del
@@ -313,6 +315,7 @@ pub fn run_plan_with_no_replace_rename(
             &mut record,
             &mut created_dirs,
             staged_move,
+            plan.verify_after_copy,
             conflict,
             token,
             tx,
@@ -1972,6 +1975,7 @@ fn exec_step(
     record: &mut StepRecord,
     created_dirs: &mut CreatedDirs,
     durable_copy: bool,
+    verify: bool,
     conflict: ConflictPolicy,
     token: &CancellationToken,
     tx: &Sender<OpMsg>,
@@ -1989,6 +1993,7 @@ fn exec_step(
             token,
             false,
             durable_copy,
+            verify,
             tx,
             conflict_rx,
             applied_all,
@@ -2003,6 +2008,7 @@ fn exec_step(
             token,
             true,
             true,
+            verify,
             tx,
             conflict_rx,
             applied_all,
@@ -2179,6 +2185,7 @@ fn exec_copy_step(
     token: &CancellationToken,
     is_move: bool,
     durable: bool,
+    verify: bool,
     tx: &Sender<OpMsg>,
     conflict_rx: &Receiver<ConflictDecision>,
     applied_all: &mut Option<ConflictAction>,
@@ -2380,6 +2387,7 @@ fn exec_copy_step(
             files_done: progress.files_done,
             files_total: progress.files_total,
             current: from.clone(),
+            verifying: false,
         }));
     };
 
@@ -2397,6 +2405,44 @@ fn exec_copy_step(
         Ok(true) => {
             if overwrite_destination {
                 record.dest_state = DestState::Replaced;
+            }
+            // «Verificar después de copiar»: releer origen y destino ANTES de retirar el origen
+            // de un Move. Si no coinciden (o no se puede releer) el origen queda intacto; el
+            // destino se borra solo si lo creó esta op (si reemplazó otro archivo, ese ya se
+            // sustituyó al publicar y queda la copia dudosa: el fallo avisa para reintentar).
+            if verify {
+                let mut on_verify = |_checked: u64| {
+                    let _ = tx.send(OpMsg::Progress(OpProgress {
+                        bytes_done: progress.prev_bytes + step.bytes,
+                        bytes_total: progress.bytes_total,
+                        files_done: progress.files_done,
+                        files_total: progress.files_total,
+                        current: from.clone(),
+                        verifying: true,
+                    }));
+                };
+                let verdict = verify_same_content(&from, &to, token, &mut on_verify);
+                let discard_created = |to: &Path| {
+                    if !overwrite_destination {
+                        let _ = std::fs::remove_file(to);
+                    }
+                };
+                match verdict {
+                    Ok(VerifyVerdict::Same) => {}
+                    Ok(VerifyVerdict::Cancelled) => {
+                        discard_created(&to);
+                        return (to, OpOutcome::Skipped, 0, true);
+                    }
+                    Ok(VerifyVerdict::Different) => {
+                        discard_created(&to);
+                        let failure = super::verify_mismatch_failure(&to);
+                        return (to, OpOutcome::Failed(failure), 0, true);
+                    }
+                    Err(error) => {
+                        discard_created(&to);
+                        return (to, OpOutcome::Failed(error.to_string()), 0, true);
+                    }
+                }
             }
             if is_move {
                 // Borrar el origen solo tras una copia publicada (fin del move cross-volume).
@@ -2424,6 +2470,69 @@ fn exec_copy_step(
         Err(e) => {
             // El temporal se limpia al salir; cualquier destino previo se conserva.
             (to, OpOutcome::Failed(e.to_string()), 0, true)
+        }
+    }
+}
+
+/// Resultado de comparar origen y destino tras copiar.
+#[derive(Debug, PartialEq, Eq)]
+enum VerifyVerdict {
+    Same,
+    Different,
+    Cancelled,
+}
+
+/// Lee de `reader` hasta llenar `buf` o llegar al final; devuelve los bytes leídos.
+fn read_full(reader: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match reader.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(filled)
+}
+
+/// Compara byte a byte `from` con `to` en bloques de `BUF_SIZE`, sin hash ni dependencias. Es
+/// cancelable (y respeta la pausa) entre bloques; `on_checked` recibe los bytes ya comparados
+/// con throttle (~100 ms). Limitación: Windows puede servir `to` desde su caché, así que esto no
+/// garantiza lo que hay en el disco físico.
+fn verify_same_content(
+    from: &Path,
+    to: &Path,
+    token: &CancellationToken,
+    mut on_checked: impl FnMut(u64),
+) -> std::io::Result<VerifyVerdict> {
+    let mut a = std::fs::File::open(from)?;
+    let mut b = std::fs::File::open(to)?;
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(VerifyVerdict::Different);
+    }
+    let mut buf_a = vec![0u8; BUF_SIZE];
+    let mut buf_b = vec![0u8; BUF_SIZE];
+    let mut checked: u64 = 0;
+    let mut last_emit = std::time::Instant::now();
+    on_checked(0);
+    loop {
+        token.wait_if_paused();
+        if token.is_cancelled() {
+            return Ok(VerifyVerdict::Cancelled);
+        }
+        let n_a = read_full(&mut a, &mut buf_a)?;
+        let n_b = read_full(&mut b, &mut buf_b)?;
+        if n_a != n_b || buf_a[..n_a] != buf_b[..n_b] {
+            return Ok(VerifyVerdict::Different);
+        }
+        if n_a == 0 {
+            return Ok(VerifyVerdict::Same);
+        }
+        checked += n_a as u64;
+        if last_emit.elapsed() >= std::time::Duration::from_millis(100) {
+            on_checked(checked);
+            last_emit = std::time::Instant::now();
         }
     }
 }
@@ -3132,6 +3241,7 @@ mod tests {
             total_bytes: 0,
             total_files: 0,
             allow_directory_rename: true,
+            verify_after_copy: false,
             pre_delete: Vec::new(),
             guards: Vec::new(),
         }
@@ -4754,6 +4864,7 @@ mod tests {
             total_files: 1,
             // El origen entero, marcado (erróneamente) para borrar antes de copiar.
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: vec![origen.clone()],
             guards: Vec::new(),
         };
@@ -4800,6 +4911,7 @@ mod tests {
             total_bytes: 1,
             total_files: 1,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: vec![],
             guards: Vec::new(),
         };
@@ -4887,6 +4999,7 @@ mod tests {
             total_bytes: 1,
             total_files: 1,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: vec![ancestro.clone()],
             guards: Vec::new(),
         };
@@ -4949,6 +5062,7 @@ mod tests {
             total_bytes: 17,
             total_files: 1,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: vec![origen_otra_grafia],
             guards: Vec::new(),
         };
@@ -5665,6 +5779,7 @@ mod tests {
             total_bytes: 9,
             total_files: 3,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
@@ -6381,6 +6496,192 @@ mod tests {
         );
         assert!(!source.exists(), "se retira el origen tras publicar");
         assert_eq!(fs::read(dest.join("source.txt")).unwrap(), b"payload");
+    }
+
+    // --- «Verificar después de copiar» ---
+
+    /// Qué hace `Saboteador` justo después de publicar la copia.
+    #[derive(Clone, Copy)]
+    enum Sabotaje {
+        Ninguno,
+        /// Cambia un byte del destino (mismo tamaño) antes de la verificación.
+        AlterarDestino,
+        /// Cancela la operación justo después de publicar (la verificación se interrumpe).
+        Cancelar,
+    }
+
+    /// Copia con el motor nativo y luego sabotea el destino; opcionalmente simula otro volumen.
+    struct Saboteador {
+        sabotaje: Sabotaje,
+        otro_volumen: bool,
+    }
+
+    impl NoReplaceRename for Saboteador {
+        fn rename_noreplace(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+            if self.otro_volumen {
+                Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
+            } else {
+                NativeNoReplaceRename.rename_noreplace(from, to)
+            }
+        }
+        fn copy_and_publish(
+            &self,
+            from: &Path,
+            to: &Path,
+            overwrite: bool,
+            durable: bool,
+            token: &CancellationToken,
+            on_bytes: &mut dyn FnMut(u64),
+        ) -> std::io::Result<bool> {
+            let published = NativeNoReplaceRename
+                .copy_and_publish(from, to, overwrite, durable, token, on_bytes)?;
+            match self.sabotaje {
+                Sabotaje::Ninguno => {}
+                Sabotaje::AlterarDestino => {
+                    let mut bytes = fs::read(to)?;
+                    let last = bytes.len() - 1;
+                    bytes[last] ^= 0xFF;
+                    fs::write(to, bytes)?;
+                }
+                Sabotaje::Cancelar => token.cancel(),
+            }
+            Ok(published)
+        }
+    }
+
+    /// Ejecuta una transferencia de `payload` con el saboteador; devuelve (resumen, mensajes,
+    /// ruta origen, ruta destino).
+    fn transferir_verificando(
+        kind_move: bool,
+        verify: bool,
+        sabotaje: Sabotaje,
+        otro_volumen: bool,
+        destino_previo: Option<&[u8]>,
+    ) -> (OpSummary, Vec<OpMsg>, PathBuf, PathBuf, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("grande.bin");
+        let dest_dir = dir.path().join("dest");
+        // Más de un bloque (256 KiB) para recorrer varios ciclos de lectura.
+        let payload: Vec<u8> = (0..600 * 1024).map(|i| (i % 251) as u8).collect();
+        fs::write(&source, &payload).unwrap();
+        fs::create_dir(&dest_dir).unwrap();
+        let dest = dest_dir.join("grande.bin");
+        let mut request = super::super::transfer(kind_move, vec![source.clone()], dest_dir);
+        if let Some(previo) = destino_previo {
+            fs::write(&dest, previo).unwrap();
+            request.conflict = ConflictPolicy::Overwrite;
+        }
+        let mut plan = plan(&request).unwrap();
+        plan.verify_after_copy = verify;
+        let token = CancellationToken::new();
+        let (tx, rx) = mpsc::channel();
+        let (_conflict_tx, conflict_rx) = mpsc::channel();
+        let summary = run_plan_with_no_replace_rename(
+            &plan,
+            &request.kind,
+            request.conflict,
+            &token,
+            &tx,
+            &conflict_rx,
+            None,
+            &Saboteador {
+                sabotaje,
+                otro_volumen,
+            },
+        );
+        drop(tx);
+        (summary, rx.try_iter().collect(), source, dest, dir)
+    }
+
+    #[test]
+    fn verificar_copia_identica_pasa_y_reporta_fase_verificando() {
+        let (summary, msgs, source, dest, _dir) =
+            transferir_verificando(false, true, Sabotaje::Ninguno, false, None);
+        assert_eq!(summary.count_done(), 1);
+        assert_eq!(summary.count_failed(), 0);
+        assert_eq!(fs::read(&source).unwrap(), fs::read(&dest).unwrap());
+        assert!(
+            msgs.iter()
+                .any(|m| matches!(m, OpMsg::Progress(p) if p.verifying)),
+            "debe haber progreso de la fase de verificación"
+        );
+    }
+
+    #[test]
+    fn verificar_detecta_destino_alterado_y_borra_el_que_creo() {
+        let (summary, _msgs, source, dest, _dir) =
+            transferir_verificando(false, true, Sabotaje::AlterarDestino, false, None);
+        assert_eq!(summary.count_done(), 0);
+        assert_eq!(summary.count_failed(), 1);
+        let OpOutcome::Failed(reason) = &summary.items[0].outcome else {
+            panic!("se esperaba un fallo: {:?}", summary.items[0].outcome);
+        };
+        assert!(
+            matches!(
+                super::super::parse_failure(reason),
+                Some(super::super::OpFailure::VerifyMismatch { .. })
+            ),
+            "motivo codificado: {reason}"
+        );
+        assert!(!dest.exists(), "el destino que creó la op se borra");
+        assert!(source.exists(), "el origen no se toca");
+        assert!(super::super::is_retryable_failure(reason));
+    }
+
+    #[test]
+    fn verificar_move_entre_volumenes_no_borra_el_origen_si_no_coincide() {
+        let (summary, _msgs, source, dest, _dir) =
+            transferir_verificando(true, true, Sabotaje::AlterarDestino, true, None);
+        assert_eq!(summary.count_failed(), 1);
+        assert!(source.exists(), "sin coincidencia no se borra el origen");
+        assert!(!dest.exists());
+        // Con la copia íntegra, el move sí retira el origen.
+        let (summary, _msgs, source, dest, _dir) =
+            transferir_verificando(true, true, Sabotaje::Ninguno, true, None);
+        assert_eq!(summary.count_done(), 1);
+        assert!(!source.exists());
+        assert!(dest.exists());
+    }
+
+    #[test]
+    fn verificar_con_destino_reemplazado_falla_pero_no_borra_el_destino() {
+        let (summary, _msgs, source, dest, _dir) = transferir_verificando(
+            false,
+            true,
+            Sabotaje::AlterarDestino,
+            false,
+            Some(b"contenido previo"),
+        );
+        assert_eq!(summary.count_failed(), 1);
+        assert!(source.exists());
+        // El reemplazo ya se publicó: el destino sigue ahí (la copia dudosa), documentado.
+        assert!(dest.exists());
+    }
+
+    #[test]
+    fn verificar_cancelado_limpia_como_copia_cancelada() {
+        let (summary, _msgs, source, dest, _dir) =
+            transferir_verificando(false, true, Sabotaje::Cancelar, false, None);
+        assert_eq!(summary.count_done(), 0);
+        assert_eq!(summary.count_failed(), 0);
+        assert_eq!(summary.count_skipped(), 1);
+        assert!(!dest.exists(), "la copia cancelada no deja el destino");
+        assert!(source.exists());
+    }
+
+    #[test]
+    fn con_el_ajuste_apagado_no_se_relee_nada() {
+        // Si se releyera, el destino alterado se detectaría; apagado, el paso termina Done.
+        let (summary, msgs, _source, dest, _dir) =
+            transferir_verificando(false, false, Sabotaje::AlterarDestino, false, None);
+        assert_eq!(summary.count_done(), 1);
+        assert!(dest.exists());
+        assert!(
+            !msgs
+                .iter()
+                .any(|m| matches!(m, OpMsg::Progress(p) if p.verifying)),
+            "sin ajuste no hay fase de verificación"
+        );
     }
 
     // Confirma la causa raíz del bug "pegar+sobrescribir copió solo unos MB de un archivo

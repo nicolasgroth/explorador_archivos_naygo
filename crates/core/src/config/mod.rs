@@ -388,6 +388,11 @@ pub struct Settings {
     /// Es independiente de la confirmación de arrastres internos entre paneles. Default `true`.
     #[serde(default = "default_confirm_external_drops")]
     pub confirm_external_drops: bool,
+    /// «Verificar después de copiar»: tras copiar cada archivo (Copy y Move entre volúmenes) se
+    /// releen origen y destino y se comparan byte a byte. Default `false` (cuesta una lectura
+    /// extra); un `settings.json` anterior sin el campo queda apagado.
+    #[serde(default)]
+    pub verify_after_copy: bool,
     /// Geometría de la ventana principal (tamaño/posición/maximizado) para restaurar al
     /// abrir. `None` = nunca se guardó (primera vez) → la app usa el tamaño por defecto.
     #[serde(default)]
@@ -702,6 +707,7 @@ impl Default for Settings {
             hide_dotfiles: false,
             confirm_drop_between_panes: true,
             confirm_external_drops: true,
+            verify_after_copy: false,
             window: None,
             global_hotkey_enabled: true,
             global_hotkey: default_global_hotkey(),
@@ -1200,6 +1206,7 @@ mod tests {
             hide_dotfiles: true,
             confirm_drop_between_panes: false,
             confirm_external_drops: true,
+            verify_after_copy: true,
             window: Some(WindowGeometry {
                 width: 1280,
                 height: 800,
@@ -1746,6 +1753,15 @@ mod tests {
             s.confirm_drop_between_panes,
             "por defecto se pregunta antes de copiar/mover entre paneles"
         );
+    }
+
+    #[test]
+    fn settings_verify_after_copy_default_es_false_y_json_viejo_lo_apaga() {
+        assert!(!Settings::default().verify_after_copy);
+        let mut json = serde_json::to_value(Settings::default()).unwrap();
+        json.as_object_mut().unwrap().remove("verify_after_copy");
+        let viejo: Settings = serde_json::from_value(json).unwrap();
+        assert!(!viejo.verify_after_copy);
     }
 
     #[test]

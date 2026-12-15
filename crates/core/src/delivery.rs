@@ -561,6 +561,7 @@ pub fn execute_tracked(
         total_bytes: plan.total_bytes,
         total_files: plan.entries.iter().filter(|e| !e.is_dir()).count(),
         allow_directory_rename: false,
+        verify_after_copy: false,
         pre_delete: Vec::new(),
         guards: Vec::new(),
     };
@@ -665,6 +666,7 @@ pub fn execute_tracked(
                     files_done: 0,
                     files_total: 0,
                     current: plan.destination.clone(),
+                    verifying: false,
                 }));
             };
             let results =

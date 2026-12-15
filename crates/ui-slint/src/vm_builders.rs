@@ -302,6 +302,7 @@ pub(crate) fn build_settings_vm(c: &config_ctrl::ConfigCtrl) -> SettingsVm {
         confirm_trash: s.confirm_trash,
         confirm_drop_between_panes: s.confirm_drop_between_panes,
         confirm_external_drops: s.confirm_external_drops,
+        verify_after_copy: s.verify_after_copy,
         skip_external_drop_confirmation_session: c.skip_external_drop_confirmation_session,
         show_op_summary: s.show_op_summary,
         auto_hide_operations: s.auto_hide_operations,
@@ -683,6 +684,8 @@ pub(crate) struct OpDetailTexts {
     pub gone_since_operation: String,
     /// Plantilla con `{path}`: la ruta de llegada está ocupada y no se reemplazó.
     pub destination_occupied: String,
+    /// Plantilla con `{path}`: la copia verificada no coincide con el original.
+    pub verify_mismatch: String,
 }
 
 impl OpDetailTexts {
@@ -704,6 +707,7 @@ impl OpDetailTexts {
             changed_since_operation: config.t("ops.skipped.changed"),
             gone_since_operation: config.t("ops.skipped.gone"),
             destination_occupied: config.t("ops.failed.occupied"),
+            verify_mismatch: config.t("ops.failed.verify_mismatch"),
         }
     }
 
@@ -763,6 +767,9 @@ impl OpDetailTexts {
             }
             Some(OpFailure::GoneSinceOperation { path }) => {
                 self.gone_since_operation.replace("{path}", path)
+            }
+            Some(OpFailure::VerifyMismatch { path }) => {
+                self.verify_mismatch.replace("{path}", path)
             }
             Some(OpFailure::DestinationOccupied { path }) => {
                 self.destination_occupied.replace("{path}", path)
@@ -1029,6 +1036,7 @@ mod tests {
             changed_since_operation: "T-CHANGED {path}".into(),
             gone_since_operation: "T-GONE {path}".into(),
             destination_occupied: "T-OCCUPIED {path}".into(),
+            verify_mismatch: "T-VERIFY {path}".into(),
         }
     }
 
@@ -1125,6 +1133,10 @@ mod tests {
             detail_of(&naygo_core::ops::destination_occupied_failure(kept)),
             "T-OCCUPIED C:\\o\\a.txt"
         );
+        assert_eq!(
+            detail_of(&naygo_core::ops::verify_mismatch_failure(kept)),
+            "T-VERIFY C:\\o\\a.txt"
+        );
         // Un texto previo sin código (journal viejo) se muestra sin cambios.
         assert_eq!(
             detail_of("enlace no copiado: C:\\l"),
@@ -1169,6 +1181,7 @@ mod tests {
             ("ops.skipped.changed", &texts.changed_since_operation),
             ("ops.skipped.gone", &texts.gone_since_operation),
             ("ops.failed.occupied", &texts.destination_occupied),
+            ("ops.failed.verify_mismatch", &texts.verify_mismatch),
         ] {
             assert_ne!(text, key, "falta la clave {key}");
         }

@@ -688,6 +688,7 @@ where
     tr.set_cfg_title_folder_app(c.t("slint.cfg.title_folder_app").into());
     tr.set_cfg_confirm_trash(c.t("slint.cfg.confirm_trash").into());
     tr.set_cfg_confirm_drop(c.t("slint.cfg.confirm_drop").into());
+    tr.set_cfg_verify_after_copy(c.t("slint.cfg.verify_after_copy").into());
     tr.set_cfg_confirm_external_drop(c.t("slint.cfg.confirm_external_drop").into());
     tr.set_cfg_skip_external_drop_session(c.t("slint.cfg.skip_external_drop_session").into());
     tr.set_cfg_show_op_summary(c.t("slint.cfg.show_op_summary").into());
@@ -792,6 +793,7 @@ where
     tr.set_cfg_tip_ops_mode(c.t("slint.cfg.tip.ops_mode").into());
     tr.set_cfg_tip_confirm_trash(c.t("slint.cfg.tip.confirm_trash").into());
     tr.set_cfg_tip_confirm_drop(c.t("slint.cfg.tip.confirm_drop").into());
+    tr.set_cfg_tip_verify_after_copy(c.t("slint.cfg.tip.verify_after_copy").into());
     tr.set_cfg_tip_confirm_external_drop(c.t("slint.cfg.tip.confirm_external_drop").into());
     tr.set_cfg_tip_skip_external_drop_session(
         c.t("slint.cfg.tip.skip_external_drop_session").into(),

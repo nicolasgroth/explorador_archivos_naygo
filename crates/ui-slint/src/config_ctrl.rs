@@ -722,6 +722,12 @@ impl ConfigCtrl {
         self.save();
     }
 
+    /// «Verificar después de copiar»: el motor relee y compara cada copia. Persiste.
+    pub fn set_verify_after_copy(&mut self, v: bool) {
+        self.settings.verify_after_copy = v;
+        self.save();
+    }
+
     /// Preguntar antes de aceptar arrastres desde aplicaciones externas (OLE).
     pub fn set_confirm_external_drops(&mut self, v: bool) {
         self.settings.confirm_external_drops = v;

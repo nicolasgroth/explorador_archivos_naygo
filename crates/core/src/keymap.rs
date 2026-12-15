@@ -682,9 +682,9 @@ mod tests {
     }
 
     #[test]
-    fn all_tiene_67_acciones_con_clave_i18n_unica() {
+    fn all_tiene_68_acciones_con_clave_i18n_unica() {
         let all = Action::all();
-        assert_eq!(all.len(), 67);
+        assert_eq!(all.len(), 68);
         let mut keys: Vec<&str> = all.iter().map(|a| a.i18n_key()).collect();
         keys.sort_unstable();
         keys.dedup();
