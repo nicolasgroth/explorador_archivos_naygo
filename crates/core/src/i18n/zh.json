@@ -1321,6 +1321,7 @@
   "ops.failed.verify_mismatch": "副本与原文件不一致；副本已丢弃，源文件保持不变：{path}",
   "ops.failed.verify_mismatch_replaced": "副本与原文件不一致，且已保留在目标位置；之前的文件已不存在。源文件保持不变：{path}",
   "ops.failed.verify_unreadable": "无法验证副本：{reason}",
+  "ops.failed.verify_discard_failed": "无法验证副本，也无法删除；它仍在目标位置：{path}（{reason}）",
   "ops.status.awaiting": "等待决定…",
   "ops.status.paused": "已暂停",
   "ops.status.resume_skipped": "因恢复前已更改而跳过 {n} 个",

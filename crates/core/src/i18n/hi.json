@@ -1321,6 +1321,7 @@
   "ops.failed.verify_mismatch": "प्रति मूल फ़ाइल से मेल नहीं खाती; उसे हटा दिया गया और स्रोत अछूता रहा: {path}",
   "ops.failed.verify_mismatch_replaced": "प्रति मूल फ़ाइल से मेल नहीं खाती और गंतव्य पर प्रकाशित रह गई; पहले वाली फ़ाइल अब नहीं है। स्रोत अछूता रहा: {path}",
   "ops.failed.verify_unreadable": "प्रति का सत्यापन नहीं हो सका: {reason}",
+  "ops.failed.verify_discard_failed": "प्रति का सत्यापन नहीं हो सका और उसे हटाया भी नहीं जा सका; वह अभी भी गंतव्य पर है: {path} ({reason})",
   "ops.status.awaiting": "निर्णय की प्रतीक्षा…",
   "ops.status.paused": "रुकी हुई",
   "ops.status.resume_skipped": "{n} छोड़े गए, क्योंकि फिर से शुरू करने से पहले वे बदल गए थे",

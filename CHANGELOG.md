@@ -16,7 +16,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - **Verificar después de copiar** (Configuración → Operaciones, apagado por defecto): relee y
   compara byte a byte cada archivo copiado; en un Mover entre discos lo hace antes de borrar el
   origen. Una copia que no coincide falla con un motivo claro, se puede reintentar y no se borra
-  el origen. No garantiza el disco físico (Windows puede servir el destino desde caché).
+  el origen. Si la copia dudosa no se puede borrar (por ejemplo, otro programa la tiene abierta),
+  se avisa que quedó en el destino en vez de dejarla en silencio. No garantiza el disco físico
+  (Windows puede servir el destino desde caché).
 
 ### Barra de ruta
 - Nuevo botón **Menú de Windows** (cuatro cuadros), a la derecha de la vista profunda: abre el

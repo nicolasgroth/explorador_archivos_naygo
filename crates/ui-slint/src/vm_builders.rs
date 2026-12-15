@@ -690,6 +690,8 @@ pub(crate) struct OpDetailTexts {
     pub verify_mismatch_replaced: String,
     /// Plantilla con `{reason}`: no se pudo releer para verificar.
     pub verify_unreadable: String,
+    /// Plantilla con `{path}` y `{reason}`: la copia dudosa no se pudo borrar.
+    pub verify_discard_failed: String,
 }
 
 impl OpDetailTexts {
@@ -714,6 +716,7 @@ impl OpDetailTexts {
             verify_mismatch: config.t("ops.failed.verify_mismatch"),
             verify_mismatch_replaced: config.t("ops.failed.verify_mismatch_replaced"),
             verify_unreadable: config.t("ops.failed.verify_unreadable"),
+            verify_discard_failed: config.t("ops.failed.verify_discard_failed"),
         }
     }
 
@@ -782,6 +785,12 @@ impl OpDetailTexts {
             }
             Some(OpFailure::VerifyUnreadable { reason }) => {
                 self.verify_unreadable.replace("{reason}", reason)
+            }
+            Some(OpFailure::VerifyDiscardFailed { path, reason }) => {
+                naygo_core::i18n::fill_placeholders(
+                    &self.verify_discard_failed,
+                    &[("path", path), ("reason", reason)],
+                )
             }
             Some(OpFailure::DestinationOccupied { path }) => {
                 self.destination_occupied.replace("{path}", path)
@@ -1051,6 +1060,7 @@ mod tests {
             verify_mismatch: "T-VERIFY {path}".into(),
             verify_mismatch_replaced: "T-VERIFY-REPL {path}".into(),
             verify_unreadable: "T-VERIFY-IO {reason}".into(),
+            verify_discard_failed: "T-VERIFY-LEFT {path} {reason}".into(),
         }
     }
 
@@ -1159,6 +1169,12 @@ mod tests {
             detail_of(&naygo_core::ops::verify_unreadable_failure("io")),
             "T-VERIFY-IO io"
         );
+        assert_eq!(
+            detail_of(&naygo_core::ops::verify_discard_failed_failure(
+                kept, "en uso"
+            )),
+            "T-VERIFY-LEFT C:\\o\\a.txt en uso"
+        );
         // Un texto previo sin código (journal viejo) se muestra sin cambios.
         assert_eq!(
             detail_of("enlace no copiado: C:\\l"),
@@ -1209,6 +1225,10 @@ mod tests {
                 &texts.verify_mismatch_replaced,
             ),
             ("ops.failed.verify_unreadable", &texts.verify_unreadable),
+            (
+                "ops.failed.verify_discard_failed",
+                &texts.verify_discard_failed,
+            ),
         ] {
             assert_ne!(text, key, "falta la clave {key}");
         }

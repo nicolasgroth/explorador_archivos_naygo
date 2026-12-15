@@ -187,6 +187,11 @@ pub const VERIFY_MISMATCH_REPLACED_FAILURE: &str = "naygo:verify-mismatch-replac
 /// error del sistema.
 pub const VERIFY_UNREADABLE_FAILURE: &str = "naygo:verify-unreadable";
 
+/// «Verificar después de copiar»: la copia no se pudo verificar o se canceló y la copia dudosa
+/// que creó la op NO se pudo borrar (p. ej. bloqueada por otro programa). Campos: ruta del
+/// destino y error del sistema.
+pub const VERIFY_DISCARD_FAILED_FAILURE: &str = "naygo:verify-discard-failed";
+
 /// El hilo de trabajo de una operación terminó sin informar su resultado (p. ej. un panic). La
 /// UI lo muestra como fallo: el estado del destino es incierto. Sin campos.
 pub const WORKER_STOPPED_FAILURE: &str = "naygo:worker-stopped";
@@ -214,6 +219,7 @@ pub enum OpFailure<'a> {
     VerifyMismatch { path: &'a str },
     VerifyMismatchReplaced { path: &'a str },
     VerifyUnreadable { reason: &'a str },
+    VerifyDiscardFailed { path: &'a str, reason: &'a str },
 }
 
 impl OpFailure<'_> {
@@ -298,6 +304,15 @@ pub fn verify_mismatch_replaced_failure(path: &Path) -> String {
 /// Fallo estructurado: no se pudo releer origen o destino para verificar.
 pub fn verify_unreadable_failure(reason: &str) -> String {
     coded_failure(VERIFY_UNREADABLE_FAILURE, &[reason])
+}
+
+/// Fallo estructurado: la copia dudosa que creó la op no se pudo borrar tras una verificación
+/// fallida o cancelada; sigue en el destino.
+pub fn verify_discard_failed_failure(path: &Path, reason: &str) -> String {
+    coded_failure(
+        VERIFY_DISCARD_FAILED_FAILURE,
+        &[&path.display().to_string(), reason],
+    )
 }
 
 /// Fallo estructurado: árbol publicado, origen conservado porque no se pudo retirar.
@@ -406,6 +421,10 @@ pub fn parse_failure(detail: &str) -> Option<OpFailure<'_>> {
         VERIFY_MISMATCH_FAILURE => Some(OpFailure::VerifyMismatch { path: rest }),
         VERIFY_MISMATCH_REPLACED_FAILURE => Some(OpFailure::VerifyMismatchReplaced { path: rest }),
         VERIFY_UNREADABLE_FAILURE => Some(OpFailure::VerifyUnreadable { reason: rest }),
+        VERIFY_DISCARD_FAILED_FAILURE => {
+            let (path, reason) = rest.split_once(PLANNED_FAILURE_SEPARATOR)?;
+            Some(OpFailure::VerifyDiscardFailed { path, reason })
+        }
         _ => None,
     }
 }
@@ -518,6 +537,9 @@ pub fn plain_failure_text(detail: &str) -> std::borrow::Cow<'_, str> {
         Some(OpFailure::VerifyUnreadable { reason }) => {
             Cow::Owned(format!("no se pudo verificar la copia: {reason}"))
         }
+        Some(OpFailure::VerifyDiscardFailed { path, reason }) => Cow::Owned(format!(
+            "la copia no se verificó y no se pudo borrar; sigue en el destino: {path} ({reason})"
+        )),
         None => Cow::Borrowed(detail),
     }
 }

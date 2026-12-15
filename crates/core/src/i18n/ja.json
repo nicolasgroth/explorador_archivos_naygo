@@ -1321,6 +1321,7 @@
   "ops.failed.verify_mismatch": "コピーが元のファイルと一致しません。コピーは破棄され、コピー元は変更されていません: {path}",
   "ops.failed.verify_mismatch_replaced": "コピーが元のファイルと一致せず、コピー先に残っています。以前あったファイルはもうありません。コピー元は変更されていません: {path}",
   "ops.failed.verify_unreadable": "コピーを検証できませんでした: {reason}",
+  "ops.failed.verify_discard_failed": "コピーを検証できず、削除もできませんでした。コピー先に残っています: {path} ({reason})",
   "ops.status.awaiting": "判断待ち…",
   "ops.status.paused": "一時停止中",
   "ops.status.resume_skipped": "再開前に変更されたため {n} 件をスキップ",

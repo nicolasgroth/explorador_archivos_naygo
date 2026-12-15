@@ -1321,6 +1321,7 @@
   "ops.failed.verify_mismatch": "The copy does not match the original; it was discarded and the source was left untouched: {path}",
   "ops.failed.verify_mismatch_replaced": "The copy does not match the original and was left published over the destination; the file that was there before is gone. The source was left untouched: {path}",
   "ops.failed.verify_unreadable": "Could not verify the copy: {reason}",
+  "ops.failed.verify_discard_failed": "The copy could not be verified and could not be deleted either; it is still at the destination: {path} ({reason})",
   "ops.status.awaiting": "waiting for a decision…",
   "ops.status.paused": "paused",
   "ops.status.resume_skipped": "{n} skipped because they changed before resuming",

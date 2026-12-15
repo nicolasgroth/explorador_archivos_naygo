@@ -1321,6 +1321,7 @@
   "ops.failed.verify_mismatch": "La copie ne correspond pas à l'original ; elle a été supprimée et la source est intacte : {path}",
   "ops.failed.verify_mismatch_replaced": "La copie ne correspond pas à l'original et reste publiée sur la destination ; le fichier précédent n'existe plus. La source est intacte : {path}",
   "ops.failed.verify_unreadable": "Impossible de vérifier la copie : {reason}",
+  "ops.failed.verify_discard_failed": "La copie n'a pas pu être vérifiée ni supprimée ; elle est toujours à la destination : {path} ({reason})",
   "ops.status.awaiting": "en attente d'une décision…",
   "ops.status.paused": "en pause",
   "ops.status.resume_skipped": "{n} ignorés car modifiés avant la reprise",

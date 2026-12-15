@@ -2422,29 +2422,45 @@ fn exec_copy_step(
                     }));
                 };
                 let verdict = verify_same_content(&from, &to, token, &mut on_verify);
-                let discard_created = |to: &Path| {
-                    if !overwrite_destination {
-                        let _ = std::fs::remove_file(to);
+                // Borra la copia dudosa solo si la creó esta op. La copia hereda «solo lectura»
+                // del origen: se quita antes de borrar. Si aun así no se puede (otro programa
+                // la tiene abierta), se informa en vez de dejarla en silencio.
+                let discard_created = |to: &Path| -> Result<(), String> {
+                    if overwrite_destination {
+                        return Ok(());
+                    }
+                    clear_readonly(to);
+                    match std::fs::remove_file(to) {
+                        Ok(()) => Ok(()),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                        Err(error) => {
+                            Err(super::verify_discard_failed_failure(to, &error.to_string()))
+                        }
                     }
                 };
                 match verdict {
                     Ok(VerifyVerdict::Same) => {}
                     Ok(VerifyVerdict::Cancelled) => {
-                        discard_created(&to);
-                        return (to, OpOutcome::Skipped, 0, true);
+                        return match discard_created(&to) {
+                            Ok(()) => (to, OpOutcome::Skipped, 0, true),
+                            Err(failure) => (to, OpOutcome::Failed(failure), 0, true),
+                        };
                     }
                     Ok(VerifyVerdict::Different) => {
-                        discard_created(&to);
-                        let failure = if overwrite_destination {
-                            super::verify_mismatch_replaced_failure(&to)
-                        } else {
-                            super::verify_mismatch_failure(&to)
+                        let failure = match discard_created(&to) {
+                            Err(failure) => failure,
+                            Ok(()) if overwrite_destination => {
+                                super::verify_mismatch_replaced_failure(&to)
+                            }
+                            Ok(()) => super::verify_mismatch_failure(&to),
                         };
                         return (to, OpOutcome::Failed(failure), 0, true);
                     }
                     Err(error) => {
-                        discard_created(&to);
-                        let failure = super::verify_unreadable_failure(&error.to_string());
+                        let failure = match discard_created(&to) {
+                            Err(failure) => failure,
+                            Ok(()) => super::verify_unreadable_failure(&error.to_string()),
+                        };
                         return (to, OpOutcome::Failed(failure), 0, true);
                     }
                 }
@@ -6545,10 +6561,20 @@ mod tests {
             match self.sabotaje {
                 Sabotaje::Ninguno => {}
                 Sabotaje::AlterarDestino => {
+                    // Si la copia heredó «solo lectura», se abre para escribir y se vuelve a
+                    // dejar igual: la verificación debe encontrar el atributo intacto.
+                    let original = fs::metadata(to)?.permissions();
+                    if original.readonly() {
+                        let mut writable = original.clone();
+                        #[allow(clippy::permissions_set_readonly_false)]
+                        writable.set_readonly(false);
+                        fs::set_permissions(to, writable)?;
+                    }
                     let mut bytes = fs::read(to)?;
                     let last = bytes.len() - 1;
                     bytes[last] ^= 0xFF;
                     fs::write(to, bytes)?;
+                    fs::set_permissions(to, original)?;
                 }
                 Sabotaje::Cancelar => token.cancel(),
                 Sabotaje::BorrarDestino => fs::remove_file(to)?,
@@ -6566,12 +6592,37 @@ mod tests {
         otro_volumen: bool,
         destino_previo: Option<&[u8]>,
     ) -> (OpSummary, Vec<OpMsg>, PathBuf, PathBuf, tempfile::TempDir) {
+        transferir_verificando_con(
+            kind_move,
+            verify,
+            sabotaje,
+            otro_volumen,
+            destino_previo,
+            false,
+        )
+    }
+
+    /// Como [`transferir_verificando`], con la opción de marcar el origen como de solo lectura
+    /// (la copia hereda el atributo en Windows).
+    fn transferir_verificando_con(
+        kind_move: bool,
+        verify: bool,
+        sabotaje: Sabotaje,
+        otro_volumen: bool,
+        destino_previo: Option<&[u8]>,
+        origen_solo_lectura: bool,
+    ) -> (OpSummary, Vec<OpMsg>, PathBuf, PathBuf, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("grande.bin");
         let dest_dir = dir.path().join("dest");
         // Más de un bloque (256 KiB) para recorrer varios ciclos de lectura.
         let payload: Vec<u8> = (0..600 * 1024).map(|i| (i % 251) as u8).collect();
         fs::write(&source, &payload).unwrap();
+        if origen_solo_lectura {
+            let mut permissions = fs::metadata(&source).unwrap().permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&source, permissions).unwrap();
+        }
         fs::create_dir(&dest_dir).unwrap();
         let dest = dest_dir.join("grande.bin");
         let mut request = super::super::transfer(kind_move, vec![source.clone()], dest_dir);
@@ -6634,6 +6685,31 @@ mod tests {
         assert!(!dest.exists(), "el destino que creó la op se borra");
         assert!(source.exists(), "el origen no se toca");
         assert!(super::super::is_retryable_failure(reason));
+    }
+
+    #[test]
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn verificar_borra_la_copia_dudosa_aunque_herede_solo_lectura() {
+        let (summary, _msgs, source, dest, _dir) =
+            transferir_verificando_con(false, true, Sabotaje::AlterarDestino, false, None, true);
+        assert_eq!(summary.count_failed(), 1, "{:?}", summary.items);
+        let OpOutcome::Failed(reason) = &summary.items[0].outcome else {
+            panic!("se esperaba un fallo: {:?}", summary.items[0].outcome);
+        };
+        assert!(
+            matches!(
+                super::super::parse_failure(reason),
+                Some(super::super::OpFailure::VerifyMismatch { .. })
+            ),
+            "motivo codificado: {reason}"
+        );
+        assert!(
+            !dest.exists(),
+            "la copia dudosa de solo lectura que creó la op se borra"
+        );
+        let mut permissions = fs::metadata(&source).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(&source, permissions).unwrap();
     }
 
     #[test]
