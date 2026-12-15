@@ -73,11 +73,15 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   Un enlace colgante en esa ruta también cuenta como ocupada. «Reintentar» sobre un paso fallido
   del deshacer tampoco reemplaza ni devuelve un archivo que editaste después del fallo, y no
   agrega entradas al Historial: lo que vuelve sale de la entrada del deshacer, que queda deshecha
-  cuando ya no falta nada.
+  cuando ya no falta nada. Esto vale aunque el deshacer siga corriendo o la entrada ya no esté en
+  el Historial. El panel de la carpeta adonde vuelve el archivo se actualiza.
+- Si un movimiento no pudo retirar la carpeta de origen (en uso, acceso denegado), «Reintentar»
+  sigue ofreciendo los archivos de adentro que fallaron.
 - Al deshacer, los paneles y la vista profunda muestran enseguida lo que volvió. Las carpetas a las
   que vuelve algo no aparecen en «Recientes» de Copiar a / Mover a.
 - Si cancelas un deshacer a mitad, lo que faltaba queda en el Historial con sus carpetas (también
-  las vacías) y se puede deshacer después.
+  las vacías) y se puede deshacer después. Las subcarpetas que quedaron vacías en el destino
+  también se quitan.
 - Deshacer un movimiento con «Renombrar el existente» devuelve también el archivo apartado a su
   nombre.
 - Si en lugar de un archivo que debía volver ahora hay una carpeta, no se mueve ni ella ni su
