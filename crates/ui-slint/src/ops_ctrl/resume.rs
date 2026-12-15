@@ -39,7 +39,8 @@ impl OpsCtrl {
         let Some(journal) = journal else {
             return false;
         };
-        let resume = journal::resume_plan(&journal);
+        let mut resume = journal::resume_plan(&journal);
+        self.stamp_verify(&mut resume.plan);
         // Cuántos orígenes se omiten por haber cambiado/desaparecido o por pertenecer a un
         // reemplazo de carpeta que ya no se puede publicar completo (se reporta al usuario).
         let resume_skipped = resume.skipped_changed.len();
@@ -269,5 +270,93 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(dst.join("a.txt").exists());
+    }
+
+    // --- «Verificar después de copiar»: cableado en lanzar, promover y retomar ---
+
+    fn copy_fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        let dst = tmp.path().join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(src.join("a.txt"), b"hola").unwrap();
+        (tmp, src, dst)
+    }
+
+    fn copy_plan_of(src: &Path, dst: &Path) -> OpPlan {
+        let req = naygo_core::ops::transfer(false, vec![src.join("a.txt")], dst.to_path_buf());
+        naygo_core::ops::plan(&req).unwrap()
+    }
+
+    fn drain_ops(c: &mut OpsCtrl) {
+        for _ in 0..8000 {
+            c.pump_ops();
+            if c.active_ops.iter().all(|o| o.summary.is_some()) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("las operaciones no terminaron");
+    }
+
+    #[test]
+    fn lanzar_una_op_aplica_el_ajuste_de_verificar_al_plan() {
+        let (tmp, src, dst) = copy_fixture();
+        let mut c = OpsCtrl::new(tmp.path().join("cfg"));
+        c.verify_after_copy = true;
+        c.start_preplanned(copy_plan_of(&src, &dst), OpKind::Copy, "t".into())
+            .unwrap();
+        assert_eq!(c.last_stamped_verify, Some(true));
+        drain_ops(&mut c);
+        c.verify_after_copy = false;
+        let dst2 = tmp.path().join("dst2");
+        std::fs::create_dir_all(&dst2).unwrap();
+        c.start_preplanned(copy_plan_of(&src, &dst2), OpKind::Copy, "t".into())
+            .unwrap();
+        assert_eq!(c.last_stamped_verify, Some(false));
+        drain_ops(&mut c);
+    }
+
+    #[test]
+    fn promover_una_op_planificada_aplica_el_ajuste_de_verificar() {
+        let (tmp, src, dst) = copy_fixture();
+        let mut c = OpsCtrl::new(tmp.path().join("cfg"));
+        c.verify_after_copy = true;
+        c.active_ops.push(test_active_op(9));
+        c.promote_planning_to_copy(
+            0,
+            copy_plan_of(&src, &dst),
+            OpKind::Copy,
+            ConflictPolicy::Overwrite,
+            None,
+        );
+        assert_eq!(c.last_stamped_verify, Some(true));
+        drain_ops(&mut c);
+        assert!(dst.join("a.txt").exists());
+    }
+
+    /// Escribe un journal pendiente con `verify` en su plan y lo retoma con el ajuste dado.
+    fn retomar_con(plan_verify: bool, setting: bool) -> Option<bool> {
+        let (tmp, src, dst) = copy_fixture();
+        let cfg = tmp.path().join("cfg");
+        std::fs::create_dir_all(&cfg).unwrap();
+        let mut plan = copy_plan_of(&src, &dst);
+        plan.verify_after_copy = plan_verify;
+        let j = OpJournal::new("op-v".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
+        let _w = JournalWriter::new(&cfg, j);
+        let mut c = OpsCtrl::new(cfg);
+        c.verify_after_copy = setting;
+        c.scan_resume();
+        assert!(c.resume("op-v"));
+        drain_ops(&mut c);
+        c.last_stamped_verify
+    }
+
+    #[test]
+    fn retomar_verifica_si_el_plan_o_el_ajuste_lo_piden() {
+        assert_eq!(retomar_con(false, false), Some(false));
+        assert_eq!(retomar_con(false, true), Some(true));
+        assert_eq!(retomar_con(true, false), Some(true));
     }
 }

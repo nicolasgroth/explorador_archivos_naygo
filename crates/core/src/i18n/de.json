@@ -1319,6 +1319,8 @@
   "ops.status.running": "läuft…",
   "ops.status.verifying": "wird überprüft…",
   "ops.failed.verify_mismatch": "Die Kopie stimmt nicht mit dem Original überein; sie wurde verworfen und die Quelle blieb unverändert: {path}",
+  "ops.failed.verify_mismatch_replaced": "Die Kopie stimmt nicht mit dem Original überein und liegt nun am Ziel; die vorherige Datei existiert nicht mehr. Die Quelle blieb unverändert: {path}",
+  "ops.failed.verify_unreadable": "Die Kopie konnte nicht überprüft werden: {reason}",
   "ops.status.awaiting": "wartet auf eine Entscheidung…",
   "ops.status.paused": "pausiert",
   "ops.status.resume_skipped": "{n} übersprungen, weil sie sich vor dem Fortsetzen geändert haben",

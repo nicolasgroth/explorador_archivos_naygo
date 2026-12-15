@@ -7704,6 +7704,11 @@ fn sync_elegir_otro_destino_recalcula_con_esas_rutas() {
     // Un índice inexistente no cambia nada.
     c.sync_set_dest(9);
     assert!(!c.sync_vm().planning);
+    // Elegir el destino ya elegido no replanifica.
+    let generation = c.sync_assistant.as_ref().unwrap().generation;
+    c.sync_set_dest(1);
+    assert!(!c.sync_vm().planning);
+    assert_eq!(c.sync_assistant.as_ref().unwrap().generation, generation);
     c.sync_close();
 }
 

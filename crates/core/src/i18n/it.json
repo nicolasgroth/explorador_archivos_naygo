@@ -1319,6 +1319,8 @@
   "ops.status.running": "in corso…",
   "ops.status.verifying": "verifica in corso…",
   "ops.failed.verify_mismatch": "La copia non coincide con l'originale; è stata scartata e l'origine non è stata toccata: {path}",
+  "ops.failed.verify_mismatch_replaced": "La copia non coincide con l'originale ed è rimasta pubblicata sulla destinazione; il file precedente non c'è più. L'origine non è stata toccata: {path}",
+  "ops.failed.verify_unreadable": "Impossibile verificare la copia: {reason}",
   "ops.status.awaiting": "in attesa di una decisione…",
   "ops.status.paused": "in pausa",
   "ops.status.resume_skipped": "{n} saltati perché modificati prima della ripresa",

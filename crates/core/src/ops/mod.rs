@@ -179,6 +179,14 @@ pub const DESTINATION_OCCUPIED_FAILURE: &str = "naygo:destination-occupied";
 /// se pudo releer). El origen NO se tocó. Campo: ruta del destino.
 pub const VERIFY_MISMATCH_FAILURE: &str = "naygo:verify-mismatch";
 
+/// Como [`VERIFY_MISMATCH_FAILURE`], pero la copia había REEMPLAZADO un archivo existente: la
+/// copia dudosa quedó publicada y el original reemplazado ya no está. Campo: ruta del destino.
+pub const VERIFY_MISMATCH_REPLACED_FAILURE: &str = "naygo:verify-mismatch-replaced";
+
+/// «Verificar después de copiar»: no se pudo releer origen o destino para compararlos. Campo:
+/// error del sistema.
+pub const VERIFY_UNREADABLE_FAILURE: &str = "naygo:verify-unreadable";
+
 /// El hilo de trabajo de una operación terminó sin informar su resultado (p. ej. un panic). La
 /// UI lo muestra como fallo: el estado del destino es incierto. Sin campos.
 pub const WORKER_STOPPED_FAILURE: &str = "naygo:worker-stopped";
@@ -204,6 +212,8 @@ pub enum OpFailure<'a> {
     GoneSinceOperation { path: &'a str },
     DestinationOccupied { path: &'a str },
     VerifyMismatch { path: &'a str },
+    VerifyMismatchReplaced { path: &'a str },
+    VerifyUnreadable { reason: &'a str },
 }
 
 impl OpFailure<'_> {
@@ -275,6 +285,19 @@ pub fn destination_occupied_failure(path: &Path) -> String {
 /// Fallo estructurado: la verificación posterior a la copia no coincide con el origen.
 pub fn verify_mismatch_failure(path: &Path) -> String {
     coded_failure(VERIFY_MISMATCH_FAILURE, &[&path.display().to_string()])
+}
+
+/// Fallo estructurado: la verificación falló sobre un destino que la copia había reemplazado.
+pub fn verify_mismatch_replaced_failure(path: &Path) -> String {
+    coded_failure(
+        VERIFY_MISMATCH_REPLACED_FAILURE,
+        &[&path.display().to_string()],
+    )
+}
+
+/// Fallo estructurado: no se pudo releer origen o destino para verificar.
+pub fn verify_unreadable_failure(reason: &str) -> String {
+    coded_failure(VERIFY_UNREADABLE_FAILURE, &[reason])
 }
 
 /// Fallo estructurado: árbol publicado, origen conservado porque no se pudo retirar.
@@ -381,6 +404,8 @@ pub fn parse_failure(detail: &str) -> Option<OpFailure<'_>> {
         GONE_SINCE_OPERATION_FAILURE => Some(OpFailure::GoneSinceOperation { path: rest }),
         DESTINATION_OCCUPIED_FAILURE => Some(OpFailure::DestinationOccupied { path: rest }),
         VERIFY_MISMATCH_FAILURE => Some(OpFailure::VerifyMismatch { path: rest }),
+        VERIFY_MISMATCH_REPLACED_FAILURE => Some(OpFailure::VerifyMismatchReplaced { path: rest }),
+        VERIFY_UNREADABLE_FAILURE => Some(OpFailure::VerifyUnreadable { reason: rest }),
         _ => None,
     }
 }
@@ -486,6 +511,12 @@ pub fn plain_failure_text(detail: &str) -> std::borrow::Cow<'_, str> {
         )),
         Some(OpFailure::VerifyMismatch { path }) => {
             Cow::Owned(format!("la copia no coincide con el original: {path}"))
+        }
+        Some(OpFailure::VerifyMismatchReplaced { path }) => Cow::Owned(format!(
+            "la copia no coincide con el original y quedó publicada sobre el destino: {path}"
+        )),
+        Some(OpFailure::VerifyUnreadable { reason }) => {
+            Cow::Owned(format!("no se pudo verificar la copia: {reason}"))
         }
         None => Cow::Borrowed(detail),
     }

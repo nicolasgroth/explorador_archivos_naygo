@@ -77,13 +77,27 @@ impl WorkspaceCtrl {
         let Some(state) = self.sync_assistant.as_ref() else {
             return;
         };
-        let (left_pane, left, options) = (state.left_pane, state.left.clone(), state.options);
+        let (left_pane, left, options, current_right) = (
+            state.left_pane,
+            state.left.clone(),
+            state.options,
+            state.right_pane,
+        );
+        // El panel de origen se cerró: los índices del desplegable ya no significan lo mismo.
+        if self.ws.pane(left_pane).is_none() {
+            self.sync_close();
+            return;
+        }
         let Some(right_pane) = usize::try_from(index)
             .ok()
             .and_then(|i| self.sync_dest_candidates(left_pane).get(i).copied())
         else {
             return;
         };
+        // Elegir el destino que ya está elegido no recalcula nada.
+        if current_right == right_pane {
+            return;
+        }
         let Some(right) = self.pane_dir(right_pane) else {
             return;
         };

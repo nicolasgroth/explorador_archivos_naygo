@@ -195,6 +195,8 @@ La propuesta visual quedó implementada (ver el CHANGELOG y
 punto se hizo). Quedan estos pendientes, de mayor a menor importancia.
 
 Seguridad de datos y operaciones:
+- «Verificar después de copiar» no cubre las entregas (Preparar entrega, `delivery.rs`): sus copias
+  corren con la verificación apagada. Falta decidir si deben respetar el ajuste.
 - Deshacer un Move entre discos cuyo conflicto se resolvió renombrando (`a (2).txt`) falla ese
   archivo: vuelve con un rename directo a su ruta original, que no cruza volúmenes. No pierde nada
   (queda en el destino), pero no se devuelve.

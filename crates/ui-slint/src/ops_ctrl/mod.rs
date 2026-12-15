@@ -292,6 +292,9 @@ pub struct OpsCtrl {
     pub active_ops: Vec<ActiveOp>,
     /// «Verificar después de copiar»: se copia al plan de cada Copy/Move al lanzarlo.
     pub verify_after_copy: bool,
+    /// Tests: último valor que `stamp_verify` puso en un plan al lanzar/promover/retomar.
+    #[cfg(test)]
+    pub(crate) last_stamped_verify: Option<bool>,
     /// Preparaciones OLE transitorias: se eliminan al terminar, sin crear historial falso.
     drop_preparations: HashSet<u64>,
     pub pending_dialog: Option<OpDialog>,
@@ -393,6 +396,8 @@ impl OpsCtrl {
         OpsCtrl {
             active_ops: Vec::new(),
             verify_after_copy: false,
+            #[cfg(test)]
+            last_stamped_verify: None,
             drop_preparations: HashSet::new(),
             pending_dialog: None,
             undo_history: Vec::new(),
@@ -1075,7 +1080,7 @@ impl OpsCtrl {
         request: Option<OpRequest>,
         staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
     ) {
-        plan.verify_after_copy = self.verify_after_copy;
+        self.stamp_verify(&mut plan);
         // Deshacer: qué pasos tenía, por si se cancela antes de intentarlos todos.
         self.undo.note_plan(id, &plan);
         let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
@@ -1153,7 +1158,7 @@ impl OpsCtrl {
         conflict: ConflictPolicy,
         request: Option<OpRequest>,
     ) {
-        plan.verify_after_copy = self.verify_after_copy;
+        self.stamp_verify(&mut plan);
         if matches!(
             kind,
             OpKind::Delete { to_trash: true } | OpKind::TrashIfUnchanged { .. }
@@ -1235,6 +1240,17 @@ impl OpsCtrl {
 
     /// ¿La op `id` lleva journal? Las de Deshacer no: retomarlas tras un cierre las ejecutaría
     /// sin revalidar, fuera de su entrada del historial (lo pendiente queda en la entrada).
+    /// Aplica «Verificar después de copiar» al plan que está por lanzarse. Es el ESTRICTO de los
+    /// dos: si el plan ya lo traía (un retomar de una op que lo tenía) o el ajuste actual está
+    /// encendido, se verifica.
+    pub(crate) fn stamp_verify(&mut self, plan: &mut OpPlan) {
+        plan.verify_after_copy |= self.verify_after_copy;
+        #[cfg(test)]
+        {
+            self.last_stamped_verify = Some(plan.verify_after_copy);
+        }
+    }
+
     fn wants_journal(&self, id: u64, kind: &OpKind) -> bool {
         Self::journalable(kind) && !self.undo.is_tracked(id) && !self.undo.is_undo_op(id)
     }

@@ -358,6 +358,8 @@ mod failure_message_tests {
             gone_since_operation: String::new(),
             destination_occupied: String::new(),
             verify_mismatch: String::new(),
+            verify_mismatch_replaced: String::new(),
+            verify_unreadable: String::new(),
         };
         let summary = naygo_core::ops::OpSummary {
             items: vec![naygo_core::ops::OpItem::new(

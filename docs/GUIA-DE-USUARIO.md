@@ -807,7 +807,13 @@ discos la verificación ocurre **antes** de borrar el origen: si la copia no coi
 no se toca. Un archivo que no coincide queda como fallo («La copia no coincide con el original»),
 se puede **reintentar**, y el destino se borra solo si lo creó esa operación; si la copia había
 reemplazado un archivo existente, ese reemplazo ya se hizo al publicar y el destino queda como
-está (con el fallo avisado). Es más lento, porque lee todo dos veces. **Limitación:** Windows puede
+está (con el fallo avisado, con un texto propio: la copia dudosa quedó publicada y el archivo
+reemplazado ya no está; con «Renombrar el existente» el anterior queda apartado como «nombre (N)»).
+Si cancelas durante la verificación de una copia que reemplazó un archivo, esa copia queda
+publicada. Si no se puede releer origen o destino, el fallo dice «No se pudo verificar la copia»
+con el motivo. Un origen que cambia mientras se copia, o un antivirus que bloquea la relectura,
+pueden dar un falso positivo (el origen siempre queda intacto). Las **entregas** (Preparar
+entrega) no usan este ajuste. Es más lento, porque lee todo dos veces. **Limitación:** Windows puede
 servir el destino desde su caché de archivos, así que la comparación no garantiza lo que hay
 grabado en el disco físico (detecta copias truncadas o corruptas en el camino, no fallos del
 medio que aún no se escribió).

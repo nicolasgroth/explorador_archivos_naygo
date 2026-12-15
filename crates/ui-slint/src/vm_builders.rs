@@ -686,6 +686,10 @@ pub(crate) struct OpDetailTexts {
     pub destination_occupied: String,
     /// Plantilla con `{path}`: la copia verificada no coincide con el original.
     pub verify_mismatch: String,
+    /// Plantilla con `{path}`: la copia dudosa reemplazó al destino.
+    pub verify_mismatch_replaced: String,
+    /// Plantilla con `{reason}`: no se pudo releer para verificar.
+    pub verify_unreadable: String,
 }
 
 impl OpDetailTexts {
@@ -708,6 +712,8 @@ impl OpDetailTexts {
             gone_since_operation: config.t("ops.skipped.gone"),
             destination_occupied: config.t("ops.failed.occupied"),
             verify_mismatch: config.t("ops.failed.verify_mismatch"),
+            verify_mismatch_replaced: config.t("ops.failed.verify_mismatch_replaced"),
+            verify_unreadable: config.t("ops.failed.verify_unreadable"),
         }
     }
 
@@ -770,6 +776,12 @@ impl OpDetailTexts {
             }
             Some(OpFailure::VerifyMismatch { path }) => {
                 self.verify_mismatch.replace("{path}", path)
+            }
+            Some(OpFailure::VerifyMismatchReplaced { path }) => {
+                self.verify_mismatch_replaced.replace("{path}", path)
+            }
+            Some(OpFailure::VerifyUnreadable { reason }) => {
+                self.verify_unreadable.replace("{reason}", reason)
             }
             Some(OpFailure::DestinationOccupied { path }) => {
                 self.destination_occupied.replace("{path}", path)
@@ -1037,6 +1049,8 @@ mod tests {
             gone_since_operation: "T-GONE {path}".into(),
             destination_occupied: "T-OCCUPIED {path}".into(),
             verify_mismatch: "T-VERIFY {path}".into(),
+            verify_mismatch_replaced: "T-VERIFY-REPL {path}".into(),
+            verify_unreadable: "T-VERIFY-IO {reason}".into(),
         }
     }
 
@@ -1137,6 +1151,14 @@ mod tests {
             detail_of(&naygo_core::ops::verify_mismatch_failure(kept)),
             "T-VERIFY C:\\o\\a.txt"
         );
+        assert_eq!(
+            detail_of(&naygo_core::ops::verify_mismatch_replaced_failure(kept)),
+            "T-VERIFY-REPL C:\\o\\a.txt"
+        );
+        assert_eq!(
+            detail_of(&naygo_core::ops::verify_unreadable_failure("io")),
+            "T-VERIFY-IO io"
+        );
         // Un texto previo sin código (journal viejo) se muestra sin cambios.
         assert_eq!(
             detail_of("enlace no copiado: C:\\l"),
@@ -1182,6 +1204,11 @@ mod tests {
             ("ops.skipped.gone", &texts.gone_since_operation),
             ("ops.failed.occupied", &texts.destination_occupied),
             ("ops.failed.verify_mismatch", &texts.verify_mismatch),
+            (
+                "ops.failed.verify_mismatch_replaced",
+                &texts.verify_mismatch_replaced,
+            ),
+            ("ops.failed.verify_unreadable", &texts.verify_unreadable),
         ] {
             assert_ne!(text, key, "falta la clave {key}");
         }

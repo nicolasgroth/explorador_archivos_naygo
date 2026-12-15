@@ -1319,6 +1319,8 @@
   "ops.status.running": "진행 중…",
   "ops.status.verifying": "확인 중…",
   "ops.failed.verify_mismatch": "사본이 원본과 일치하지 않습니다. 사본은 삭제되었고 원본은 그대로입니다: {path}",
+  "ops.failed.verify_mismatch_replaced": "사본이 원본과 일치하지 않지만 대상에 게시된 채로 남았습니다. 이전 파일은 더 이상 없습니다. 원본은 그대로입니다: {path}",
+  "ops.failed.verify_unreadable": "사본을 확인할 수 없습니다: {reason}",
   "ops.status.awaiting": "결정 대기 중…",
   "ops.status.paused": "일시 중지됨",
   "ops.status.resume_skipped": "재개 전에 변경되어 {n}개 건너뜀",

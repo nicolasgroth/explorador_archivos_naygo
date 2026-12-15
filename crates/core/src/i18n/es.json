@@ -1319,6 +1319,8 @@
   "ops.status.running": "en curso…",
   "ops.status.verifying": "verificando…",
   "ops.failed.verify_mismatch": "La copia no coincide con el original; se descartó y el origen quedó intacto: {path}",
+  "ops.failed.verify_mismatch_replaced": "La copia no coincide con el original y quedó publicada sobre el destino; el archivo que había antes ya no está. El origen quedó intacto: {path}",
+  "ops.failed.verify_unreadable": "No se pudo verificar la copia: {reason}",
   "ops.status.awaiting": "esperando decisión…",
   "ops.status.paused": "pausada",
   "ops.status.resume_skipped": "{n} omitidos por cambios al retomar",

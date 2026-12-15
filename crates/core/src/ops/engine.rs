@@ -2435,12 +2435,17 @@ fn exec_copy_step(
                     }
                     Ok(VerifyVerdict::Different) => {
                         discard_created(&to);
-                        let failure = super::verify_mismatch_failure(&to);
+                        let failure = if overwrite_destination {
+                            super::verify_mismatch_replaced_failure(&to)
+                        } else {
+                            super::verify_mismatch_failure(&to)
+                        };
                         return (to, OpOutcome::Failed(failure), 0, true);
                     }
                     Err(error) => {
                         discard_created(&to);
-                        return (to, OpOutcome::Failed(error.to_string()), 0, true);
+                        let failure = super::verify_unreadable_failure(&error.to_string());
+                        return (to, OpOutcome::Failed(failure), 0, true);
                     }
                 }
             }
@@ -6508,6 +6513,8 @@ mod tests {
         AlterarDestino,
         /// Cancela la operación justo después de publicar (la verificación se interrumpe).
         Cancelar,
+        /// Borra el destino recién publicado: la relectura falla con un error de E/S.
+        BorrarDestino,
     }
 
     /// Copia con el motor nativo y luego sabotea el destino; opcionalmente simula otro volumen.
@@ -6544,6 +6551,7 @@ mod tests {
                     fs::write(to, bytes)?;
                 }
                 Sabotaje::Cancelar => token.cancel(),
+                Sabotaje::BorrarDestino => fs::remove_file(to)?,
             }
             Ok(published)
         }
@@ -6656,6 +6664,40 @@ mod tests {
         assert!(source.exists());
         // El reemplazo ya se publicó: el destino sigue ahí (la copia dudosa), documentado.
         assert!(dest.exists());
+        let OpOutcome::Failed(reason) = &summary.items[0].outcome else {
+            panic!("se esperaba un fallo");
+        };
+        assert!(matches!(
+            super::super::parse_failure(reason),
+            Some(super::super::OpFailure::VerifyMismatchReplaced { .. })
+        ));
+    }
+
+    #[test]
+    fn verificar_con_destino_ilegible_da_fallo_codificado_no_texto_crudo() {
+        let (summary, _msgs, source, _dest, _dir) =
+            transferir_verificando(false, true, Sabotaje::BorrarDestino, false, None);
+        assert_eq!(summary.count_failed(), 1);
+        let OpOutcome::Failed(reason) = &summary.items[0].outcome else {
+            panic!("se esperaba un fallo");
+        };
+        assert!(
+            matches!(
+                super::super::parse_failure(reason),
+                Some(super::super::OpFailure::VerifyUnreadable { .. })
+            ),
+            "{reason}"
+        );
+        assert!(source.exists());
+    }
+
+    #[test]
+    fn verificar_move_cancelado_durante_la_verificacion_deja_el_origen() {
+        let (summary, _msgs, source, dest, _dir) =
+            transferir_verificando(true, true, Sabotaje::Cancelar, true, None);
+        assert_eq!(summary.count_failed(), 0);
+        assert!(source.exists(), "cancelado: el origen no se borra");
+        assert!(!dest.exists(), "y no queda la copia");
     }
 
     #[test]

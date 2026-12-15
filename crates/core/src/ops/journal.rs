@@ -371,7 +371,7 @@ pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
             total_bytes,
             total_files,
             allow_directory_rename: false,
-            verify_after_copy: false,
+            verify_after_copy: journal.plan.verify_after_copy,
             pre_delete: if restart_replacement {
                 journal
                     .plan
@@ -697,6 +697,13 @@ mod tests {
         let mut j = OpJournal::new("p1".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
         j.done_through = 1;
         let r = resume_plan(&j);
+        assert!(!r.plan.verify_after_copy);
+        let mut j2 = j.clone();
+        j2.plan.verify_after_copy = true;
+        assert!(
+            resume_plan(&j2).plan.verify_after_copy,
+            "retomar conserva «verificar después de copiar»"
+        );
         assert_eq!(r.plan.steps.len(), 2);
         assert_eq!(r.plan.total_bytes, 7);
         assert_eq!(r.plan.total_files, 2);
