@@ -1929,8 +1929,13 @@ mod tests {
     #[test]
     fn restaurar_con_fallo_informa_que_recibos_volvieron() {
         let dir = tempfile::tempdir().unwrap();
-        let first = dir.path().join("vuelve.txt");
-        let second = dir.path().join("ocupado.txt");
+        // Como en el runner de CI (`RUNNER~1`): se trabaja bajo un alias 8.3 si el volumen lo
+        // genera, y el Shell informa los recibos en forma larga.
+        let folder = dir.path().join("Carpeta larga de restauracion");
+        std::fs::create_dir(&folder).unwrap();
+        let folder = short_alias_of(&folder).unwrap_or(folder);
+        let first = folder.join("vuelve.txt");
+        let second = folder.join("ocupado.txt");
         std::fs::write(&first, b"uno").unwrap();
         std::fs::write(&second, b"dos").unwrap();
         let receipts = match move_to_trash(&[first.clone(), second.clone()]) {
@@ -1945,7 +1950,8 @@ mod tests {
         assert_eq!(receipts.len(), 2);
         let second_index = receipts
             .iter()
-            .position(|r| windows_paths_equal(&r.original, &second))
+            // El recibo viene en forma larga; `second` puede tener componentes 8.3.
+            .position(|r| same_path_normalizing(&r.original, &second))
             .expect("recibo del segundo");
         let first_index = 1 - second_index;
         // El segundo tiene ahora otro archivo en su ruta: ése no vuelve. Se restaura primero el
@@ -2039,6 +2045,27 @@ mod tests {
         );
         assert_eq!(std::fs::read(&copies[0]).unwrap(), b"contenido original");
         std::fs::remove_file(&copies[0]).unwrap();
+    }
+
+    /// Alias 8.3 de una ruta existente, si el volumen lo genera y es distinto de la ruta dada.
+    #[cfg(windows)]
+    fn short_alias_of(path: &std::path::Path) -> Option<PathBuf> {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let required = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), None) };
+        if required == 0 {
+            return None;
+        }
+        let mut output = vec![0u16; required as usize];
+        let written = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), Some(&mut output)) };
+        if written == 0 || written as usize >= output.len() {
+            return None;
+        }
+        let short = PathBuf::from(std::ffi::OsString::from_wide(&output[..written as usize]));
+        (!windows_paths_equal(&short, path)).then_some(short)
     }
 
     /// Equivalencia de rutas para tests: normaliza cada lado UNA vez (forma larga) y compara
