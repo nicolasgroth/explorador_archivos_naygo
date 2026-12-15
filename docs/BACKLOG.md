@@ -215,12 +215,24 @@ Seguridad de datos y operaciones:
 - Deshacer: una carpeta que volvió a medias queda como un `MoveBack` por archivo pendiente, sin
   huella (la carpeta original tampoco la tenía). No se pisa nada (la vuelta nunca reemplaza), pero
   no se detecta si ese archivo se editó después.
-- Deshacer: un enlace movido vuelve sin huella (como una carpeta movida entera): nunca pisa nada,
-  pero no se detecta si alguien lo cambió por otro enlace en la misma ruta.
+- Deshacer: un `MoveBack` sin huella (enlace movido, carpeta movida entera) devuelve lo que haya
+  en su ruta actual aunque alguien lo haya cambiado por otro enlace, un archivo o una carpeta.
+  Nunca pisa nada en el origen, pero no se detecta el cambio.
 - Deshacer: que un marcador de nube (OneDrive/Dropbox) no cuente como enlace no tiene test
   aislado (no se puede construir sin el proveedor); symlinks y junctions sí. Otros usos del
   atributo REPARSE_POINT a secas siguen en `platform` (`comparison_point_store::recycle`,
   `drop_target/hdrop_tree`): revisar si deben aceptar marcadores de nube.
+- Arrastrar a Naygo: `drop_target/hdrop_tree.rs` rechaza cualquier reparse point (`& 0x400`).
+  Comprobar si eso rechaza archivos o carpetas de OneDrive/Dropbox arrastrados a Naygo.
+- Papelera (Windows): `restore_counted` no cuenta como restaurado un recibo que sí volvió si la
+  comprobación posterior da un error de E/S. Esa entrada queda bloqueada como «ocupado» (falla
+  hacia el lado seguro).
+- Papelera (Linux): `restore_from_trash_reporting` marca todo como no restaurado ante cualquier
+  error que no sea `Partial`, aunque parte del lote haya vuelto.
+- Deshacer: con `MoveBack` anidados (sólo se arman desde la vista profunda), `moved_under` podría
+  dar por vuelto el contenido del padre cuando sólo volvió un hijo.
+- `copy_file.rs` devuelve `AlreadyExists` al agotar los 8 nombres temporales: el usuario vería
+  «ruta ocupada» en vez del motivo real.
 - Renombrar en lote iniciado por el usuario planifica en el hilo de UI (`plan_batch_rename` hace
   `exists()` por nombre). El del deshacer ya planifica en un worker. Moverlo cambia la política de
   conflicto de ese camino (`Overwrite` → la del worker): va con su propio test.
