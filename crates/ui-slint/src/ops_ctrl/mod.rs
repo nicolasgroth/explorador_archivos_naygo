@@ -122,6 +122,15 @@ pub struct PendingFolderPlan {
     pub conflicts: Vec<FolderConflict>,
 }
 
+/// De dónde viene una op ya planificada: de nada en particular o del reintento de un paso de un
+/// deshacer (ligado a su entrada, o sin entrada si ésta ya salió del historial). La op de un
+/// deshacer no registra historial ni lleva journal.
+#[derive(Clone, Copy)]
+enum UndoOrigin {
+    None,
+    Undo(Option<u64>),
+}
+
 /// Lo que «Reintentar» puede ofrecer de una operación terminada.
 pub struct RetryOffer {
     pub kind: OpKind,
@@ -816,7 +825,7 @@ impl OpsCtrl {
         label: String,
         conflict: ConflictPolicy,
     ) -> Option<u64> {
-        self.start_preplanned_for(plan, kind, label, conflict, None)
+        self.start_preplanned_for(plan, kind, label, conflict, UndoOrigin::None)
     }
 
     /// «Reintentar» los archivos fallidos de la op `origin_op`. Si esa op es de un deshacer, el
@@ -830,8 +839,21 @@ impl OpsCtrl {
         label: String,
         conflict: ConflictPolicy,
     ) -> Option<u64> {
-        let entry = self.undo.entry_of(origin_op);
-        self.start_preplanned_for(plan, kind, label, conflict, entry)
+        let origin = if self.undo.is_undo_op(origin_op) {
+            UndoOrigin::Undo(self.undo.entry_of(origin_op))
+        } else {
+            UndoOrigin::None
+        };
+        self.start_preplanned_for(plan, kind, label, conflict, origin)
+    }
+
+    /// Liga la op `id` al deshacer del que viene (ver [`UndoOrigin`]).
+    fn link_undo_origin(&mut self, id: u64, origin: UndoOrigin) {
+        match origin {
+            UndoOrigin::None => {}
+            UndoOrigin::Undo(Some(entry)) => self.undo.link_retry(id, entry),
+            UndoOrigin::Undo(None) => self.undo.mark_undo_op(id),
+        }
     }
 
     fn start_preplanned_for(
@@ -840,7 +862,7 @@ impl OpsCtrl {
         kind: OpKind,
         label: String,
         conflict: ConflictPolicy,
-        undo_entry: Option<u64>,
+        origin: UndoOrigin,
     ) -> Option<u64> {
         if plan.steps.is_empty() {
             return None;
@@ -848,7 +870,7 @@ impl OpsCtrl {
         self.prune_finished();
         // El reintento de un deshacer conserva un pedido (tipo, huellas y política) para que su
         // propia fila pueda volver a ofrecer «Reintentar»; no registra historial (ver terminal).
-        let request = undo_entry.map(|_| OpRequest {
+        let request = matches!(origin, UndoOrigin::Undo(_)).then(|| OpRequest {
             kind: kind.clone(),
             sources: plan.steps.iter().filter_map(|s| s.from.clone()).collect(),
             dest_dir: None,
@@ -858,16 +880,12 @@ impl OpsCtrl {
         if self.ops_mode == OpsMode::Queue && self.any_running() {
             // Al arrancar desde la cola conserva este mismo id (ver `pump_ops`).
             let id = self.push_queued(plan, kind, conflict, label, request, Vec::new());
-            if let Some(entry) = undo_entry {
-                self.undo.link_retry(id, entry);
-            }
+            self.link_undo_origin(id, origin);
             return Some(id);
         }
         let id = self.alloc_op_id();
         // Antes de arrancar el motor: decide el journal.
-        if let Some(entry) = undo_entry {
-            self.undo.link_retry(id, entry);
-        }
+        self.link_undo_origin(id, origin);
         self.spawn_op(
             id,
             CancellationToken::new(),
@@ -1569,8 +1587,31 @@ impl OpsCtrl {
                     } else {
                         None
                     };
-                    self.completed_changes
-                        .push((req, summary.count_done() > 0, actual));
+                    let success = summary.count_done() > 0;
+                    if req.dest_dir.is_none() && req.kind.is_move() && self.undo.is_undo_op(op_id) {
+                        // El reintento de un paso del deshacer no tiene una carpeta destino: los
+                        // archivos vuelven a la suya. Se refresca cada carpeta adonde volvió algo
+                        // (y, con el pedido, la de origen).
+                        let mut parents = std::collections::HashSet::new();
+                        for item in &summary.items {
+                            if item.outcome != naygo_core::ops::OpOutcome::Done {
+                                continue;
+                            }
+                            if let Some(parent) = item.dest.parent() {
+                                if parents.insert(naygo_core::path_identity::key(parent)) {
+                                    let change = OpRequest {
+                                        kind: req.kind.clone(),
+                                        sources: Vec::new(),
+                                        dest_dir: Some(parent.to_path_buf()),
+                                        conflict: req.conflict,
+                                        guards: Vec::new(),
+                                    };
+                                    self.completed_changes.push((change, success, None));
+                                }
+                            }
+                        }
+                    }
+                    self.completed_changes.push((req, success, actual));
                 }
                 // Registrar el deshacer si corresponde. NO se hace `.take()` del request: se CONSERVA
                 // en la op terminada para que el popup "Archivos de la operación" pueda mostrar el
