@@ -217,6 +217,9 @@ pub enum Action {
     /// Shift+Enter. Si no hay otro panel, divide y abre en el nuevo (misma resolución que
     /// Ctrl+doble-clic, vía `request_action`).
     OpenFocusedOtherPane,
+    /// Reabrir la última pestaña de archivos cerrada (Ctrl+Shift+W). Ctrl+Shift+T ya es
+    /// «Dividir», así que este atajo es el vecino mnemotécnico de «cerrar pestaña».
+    ReopenClosedTab,
 }
 
 impl Action {
@@ -291,6 +294,7 @@ impl Action {
             OpenConfig,
             LayoutsMenu,
             OpenFocusedOtherPane,
+            ReopenClosedTab,
         ]
     }
 
@@ -365,6 +369,7 @@ impl Action {
             OpenConfig => "action.open_config",
             LayoutsMenu => "action.layouts_menu",
             OpenFocusedOtherPane => "action.open_focused_other_pane",
+            ReopenClosedTab => "action.reopen_closed_tab",
         }
     }
 
@@ -479,6 +484,8 @@ impl KeyMap {
             (LayoutsMenu, vec![Chord::ctrl_shift(Char('l'))]),
             // Shift+Enter: abrir la carpeta enfocada en OTRO panel (Activate usa Enter a secas).
             (OpenFocusedOtherPane, vec![Chord::shift(Enter)]),
+            // Reabrir pestaña cerrada: Ctrl+Shift+T lo ocupa «Dividir».
+            (ReopenClosedTab, vec![Chord::ctrl_shift(Char('w'))]),
         ];
         KeyMap { bindings: b }
     }
@@ -705,6 +712,10 @@ mod tests {
             (Chord::ctrl(KeyCode::Char('d')), Action::Duplicate),
             (Chord::ctrl_shift(KeyCode::Char('o')), Action::OpenConfig),
             (Chord::ctrl_shift(KeyCode::Char('l')), Action::LayoutsMenu),
+            (
+                Chord::ctrl_shift(KeyCode::Char('w')),
+                Action::ReopenClosedTab,
+            ),
         ] {
             assert_eq!(
                 km.chords_for(action).len(),

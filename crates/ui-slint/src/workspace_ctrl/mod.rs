@@ -182,6 +182,8 @@ pub struct WorkspaceCtrl {
     pub automatic_operations_prior: HashSet<u64>,
     /// Presentación temporal; nunca se serializa ni sustituye el layout guardado.
     pub maximized_pane: Option<PaneId>,
+    /// Últimas pestañas de archivos cerradas (LIFO, tope `CLOSED_TABS_MAX`); solo en memoria.
+    closed_tabs: Vec<closed_tabs::ClosedTab>,
     /// Configuración de la app (settings + i18n + temas + atajos), cargada del core y
     /// persistida en el directorio portable. El keymap vive aquí (`config.keymap`).
     pub config: crate::config_ctrl::ConfigCtrl,
@@ -831,6 +833,7 @@ pub struct BatchRenameState {
 // Cada uno aporta su propio `impl WorkspaceCtrl`. Rust permite varios `impl` del
 // mismo tipo repartidos en módulos del mismo crate.
 mod basket;
+mod closed_tabs;
 mod columns;
 mod comparison_points;
 mod context;
@@ -929,6 +932,7 @@ impl WorkspaceCtrl {
             automatic_operations_pane: None,
             automatic_operations_prior: HashSet::new(),
             maximized_pane: None,
+            closed_tabs: Vec::new(),
             config,
             startup_load_rx: None,
             startup_async_enabled: false,

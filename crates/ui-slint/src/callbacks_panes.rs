@@ -198,6 +198,26 @@ pub(crate) fn wire_panes(ui: &AppWindow, ctx: &WireCtx) {
         let ctrl = ctrl.clone();
         let sync_layout = sync_layout.clone();
         let start_timer = start_timer.clone();
+        ui.on_sync_set_dest(move |index| {
+            ctrl.borrow_mut().sync_set_dest(index);
+            start_timer();
+            sync_layout();
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        let sync_layout = sync_layout.clone();
+        let start_timer = start_timer.clone();
+        ui.on_sync_swap(move || {
+            ctrl.borrow_mut().sync_swap();
+            start_timer();
+            sync_layout();
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        let sync_layout = sync_layout.clone();
+        let start_timer = start_timer.clone();
         ui.on_sync_set_delete(move |value| {
             ctrl.borrow_mut().sync_set_delete_extras(value);
             start_timer();
@@ -304,6 +324,18 @@ pub(crate) fn wire_panes(ui: &AppWindow, ctx: &WireCtx) {
         let sync_layout = sync_layout.clone();
         ui.on_tab_close(move |id| {
             ctrl.borrow_mut().close_tab(PaneId(id as u64));
+            sync_layout();
+        });
+    }
+    {
+        // «Reabrir pestaña cerrada» (menú de la pestaña): igual que el atajo.
+        let ctrl = ctrl.clone();
+        let sync_layout = sync_layout.clone();
+        let start_timer = start_timer.clone();
+        ui.on_tab_reopen(move || {
+            if ctrl.borrow_mut().reopen_closed_tab() {
+                start_timer();
+            }
             sync_layout();
         });
     }

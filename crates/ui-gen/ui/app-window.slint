@@ -491,6 +491,8 @@ export component AppWindow inherits Window {
     callback basket-open-list();
     in property <SyncVm> sync-vm;
     callback sync-set-mode(int);
+    callback sync-set-dest(int);
+    callback sync-swap();
     callback sync-set-delete(bool);
     callback sync-toggle(int);
     callback sync-apply();
@@ -662,6 +664,8 @@ export component AppWindow inherits Window {
     callback tab-select(int);            // activar la pestaña (PaneId)
     callback tab-close(int);             // cerrar la pestaña (PaneId)
     callback tab-detach(int);            // separar la pestaña de su grupo (PaneId)
+    callback tab-reopen();               // reabrir la última pestaña cerrada
+    in property <bool> can-reopen-tab: false;
     // Reacomodo por arrastre (drag-to-rearrange):
     callback pane-drag-move(int, length, length); // (PaneId, x, y) en coords de contenido
     callback pane-drag-drop(int, length, length); // soltar: recompone el layout
@@ -1413,6 +1417,8 @@ export component AppWindow inherits Window {
                         }
                     }
                     detach(id) => { root.tab-detach(id); }
+                    can-reopen: root.can-reopen-tab;
+                    reopen() => { root.tab-reopen(); }
                     // La barra está en (0,0) del panel: sus coords + el origen del panel = contenido.
                     drag-move(id, x, y) => { root.pane-drag-move(id, p.x + x, p.y + y); }
                     drag-drop(id, x, y) => { root.pane-drag-drop(id, p.x + x, p.y + y); }
@@ -2784,6 +2790,8 @@ export component AppWindow inherits Window {
     SyncDialog {
         width: 100%; height: 100%; vm: root.sync-vm;
         set-mode(mode) => { root.sync-set-mode(mode); }
+        set-dest(index) => { root.sync-set-dest(index); }
+        swap() => { root.sync-swap(); }
         set-delete-extras(value) => { root.sync-set-delete(value); }
         toggle(index) => { root.sync-toggle(index); }
         apply() => { root.sync-apply(); }

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 
-import { Button, CheckBox, ListView } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, ListView } from "std-widgets.slint";
 import { SyncVm } from "types.slint";
 import { Tr } from "i18n.slint";
 import { Theme } from "theme.slint";
@@ -23,7 +23,12 @@ component ModeChoice inherits Rectangle {
 export component SyncDialog inherits Rectangle {
     in property <SyncVm> vm;
     callback set-mode(int);
+    callback set-dest(int);
+    callback swap();
     callback set-delete-extras(bool);
+    property <int> dest-sel: -1;
+    // El índice lo decide el controlador (desplegable o ⇄): se refleja sin romper el binding.
+    changed vm => { root.dest-sel = root.vm.dest-index; }
     callback toggle(int);
     callback apply();
     callback close();
@@ -44,9 +49,26 @@ export component SyncDialog inherits Rectangle {
             Text { text: Tr.sync-title; color: Theme.text; font-size: 18px; font-weight: 700; }
             HorizontalLayout {
                 spacing: 8px;
-                VerticalLayout { Text { text: Tr.sync-left; color: Theme.text-dim; font-size: 10px; } Text { text: root.vm.left; color: Theme.text; overflow: elide; } }
-                Text { text: "⇄"; color: Theme.accent; font-size: 20px; vertical-alignment: center; }
-                VerticalLayout { Text { text: Tr.sync-right; color: Theme.text-dim; font-size: 10px; } Text { text: root.vm.right; color: Theme.text; overflow: elide; } }
+                VerticalLayout { horizontal-stretch: 1; Text { text: Tr.sync-left; color: Theme.text-dim; font-size: 10px; } Text { text: root.vm.left; color: Theme.text; overflow: elide; } }
+                Rectangle {
+                    width: 34px;
+                    border-radius: Theme.radius-sm;
+                    background: swap-touch.has-hover ? Theme.hover-bg : transparent;
+                    accessible-role: button;
+                    accessible-label: Tr.sync-swap;
+                    accessible-action-default => { root.swap(); }
+                    Text { text: "⇄"; color: Theme.accent; font-size: 20px; horizontal-alignment: center; vertical-alignment: center; }
+                    swap-touch := TouchArea { clicked => { root.swap(); } }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Text { text: Tr.sync-right; color: Theme.text-dim; font-size: 10px; }
+                    ComboBox {
+                        model: root.vm.dest-options;
+                        current-index <=> root.dest-sel;
+                        selected(_) => { root.set-dest(root.dest-sel); }
+                    }
+                }
             }
             HorizontalLayout {
                 spacing: 5px;

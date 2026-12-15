@@ -247,6 +247,7 @@ where
     tr.set_sync_title(c.t("sync.title").into());
     tr.set_sync_left(c.t("sync.left").into());
     tr.set_sync_right(c.t("sync.right").into());
+    tr.set_sync_swap(c.t("sync.swap").into());
     tr.set_sync_left_to_right(c.t("sync.left_to_right").into());
     tr.set_sync_right_to_left(c.t("sync.right_to_left").into());
     tr.set_sync_bidirectional(c.t("sync.bidirectional").into());
@@ -545,6 +546,7 @@ where
     tr.set_pane_close_tip(c.t("slint.pane.close_tip").into());
     tr.set_tab_menu_close(c.t("slint.tab.close").into());
     tr.set_tab_menu_detach(c.t("slint.tab.detach").into());
+    tr.set_tab_menu_reopen(c.t("action.reopen_closed_tab").into());
     tr.set_tab_drag_tip(c.t("slint.tab.drag_tip").into());
     tr.set_drop_as_tab(c.t("slint.drop.as_tab").into());
     // Ventana de configuración.

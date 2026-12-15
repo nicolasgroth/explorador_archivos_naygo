@@ -927,6 +927,8 @@ impl WorkspaceCtrl {
             // `run_action` no recibe el área de contenido (viene de teclado/paleta): usa la última
             // área conocida (`self.last_area`, que la UI mantiene al día vía `set_area`).
             Action::SplitPanel => self.add_pane_split(self.last_area),
+            // Reabrir pestaña cerrada (Ctrl+Shift+W): la última de la pila de la sesión.
+            Action::ReopenClosedTab => return self.reopen_closed_tab(),
             // Mostrar/ocultar ocultos (Ctrl+H): togglea el flag, re-arma los árboles filtrados y deja
             // que el `sync_rows` posterior refiltre los paneles. Mismo efecto que la casilla del ojo.
             Action::ToggleHidden => {
@@ -1116,6 +1118,18 @@ impl WorkspaceCtrl {
             Action::EditPath,
         ];
         for &a in CURATED {
+            out.push(Command {
+                label: self.config.t(a.i18n_key()),
+                category: CommandCategory::Action,
+                shortcut: self.config.chord_text_for(a),
+                payload: CommandPayload::Action(a),
+            });
+        }
+
+        // Reabrir pestaña cerrada: solo se ofrece si hay algo en la pila (la paleta no tiene
+        // filas deshabilitadas).
+        if self.can_reopen_closed_tab() {
+            let a = Action::ReopenClosedTab;
             out.push(Command {
                 label: self.config.t(a.i18n_key()),
                 category: CommandCategory::Action,

@@ -557,6 +557,9 @@ export struct SyncRowVm {
 
 export struct SyncVm {
     active: bool,
+    // Paneles de archivos elegibles como destino (su carpeta actual) y el índice del elegido.
+    dest-options: [string],
+    dest-index: int,
     left: string,
     right: string,
     mode: int,
