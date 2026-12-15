@@ -61,6 +61,37 @@ impl Catalog {
     }
 }
 
+/// Rellena los `{nombre}` de `template` con `values` en UNA sola pasada: lo insertado no se vuelve
+/// a revisar, así que una etiqueta o una ruta que traiga `{path}` o `{reason}` sale tal cual. Un
+/// marcador sin valor queda como está.
+pub fn fill_placeholders(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let value = after.find('}').and_then(|close| {
+            let name = &after[..close];
+            values
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value, close))
+        });
+        match value {
+            Some((value, close)) => {
+                out.push_str(value);
+                rest = &after[close + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Catálogos embebidos en el binario (siempre disponibles).
 const ES_JSON: &str = include_str!("es.json");
 const EN_JSON: &str = include_str!("en.json");
@@ -186,6 +217,20 @@ fn embedded_catalogs() -> HashMap<String, Catalog> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rellenar_marcadores_es_de_una_pasada() {
+        let text = fill_placeholders(
+            "«{label}»: {reason}",
+            &[
+                ("label", "informe {reason}"),
+                ("reason", "ocupado: {label}"),
+            ],
+        );
+        assert_eq!(text, "«informe {reason}»: ocupado: {label}");
+        assert_eq!(fill_placeholders("{x} y {", &[]), "{x} y {");
+        assert_eq!(fill_placeholders("ñ {a}é", &[("a", "ü")]), "ñ üé");
+    }
 
     fn i18n_de_prueba() -> I18n {
         I18n::load(Path::new("Z:/no/existe/naygo-test"), &LangId::new("es"))

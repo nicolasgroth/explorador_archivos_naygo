@@ -354,15 +354,18 @@ mod failure_message_tests {
             source_kept_incomplete: String::new(),
             source_kept_journal: String::new(),
             worker_stopped: String::new(),
+            changed_since_operation: String::new(),
+            gone_since_operation: String::new(),
+            destination_occupied: String::new(),
         };
         let summary = naygo_core::ops::OpSummary {
-            items: vec![naygo_core::ops::OpItem {
-                dest: std::path::PathBuf::from("d"),
-                src: None,
-                outcome: naygo_core::ops::OpOutcome::Failed(
-                    naygo_core::ops::unreadable_folder_failure("denied"),
-                ),
-            }],
+            items: vec![naygo_core::ops::OpItem::new(
+                std::path::PathBuf::from("d"),
+                naygo_core::ops::OpOutcome::Failed(naygo_core::ops::unreadable_folder_failure(
+                    "denied",
+                )),
+                None,
+            )],
             ..Default::default()
         };
         let message = delivery_failure_message("TITLE", &texts, &summary);

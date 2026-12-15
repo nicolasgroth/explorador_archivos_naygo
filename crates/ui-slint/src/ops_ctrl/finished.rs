@@ -146,6 +146,7 @@ mod tests {
                 .collect(),
             dest_dir: Some(PathBuf::from(dest_dir)),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         }
     }
 

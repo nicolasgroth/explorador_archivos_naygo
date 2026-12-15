@@ -59,6 +59,7 @@ export component HistoryPanel inherits Rectangle {
                     //    aplicó; NO es un botón). Distingue de "no deshacible".
                     //  - no deshacible (Delete, o el inverso ya no aplica) → botón inerte y atenuado
                     //    con el motivo de tooltip.
+                    //  - comprobándose o deshaciéndose → el estado («Comprobando…») atenuado e inerte.
                     Rectangle {
                         width: 86px;
                         background: e.undone
@@ -68,7 +69,8 @@ export component HistoryPanel inherits Rectangle {
                         border-width: e.undone ? 1px : 0px;
                         border-color: Theme.accent;
                         Text {
-                            text: e.undone ? Tr.history-undone : Tr.history-undo;
+                            text: e.undone ? Tr.history-undone : (e.status != "" ? e.status : Tr.history-undo);
+                            overflow: elide;
                             color: e.undone ? Theme.accent : (e.undoable ? Theme.text : Theme.text-dim);
                             font-weight: e.undone ? 700 : 400;
                             horizontal-alignment: center;

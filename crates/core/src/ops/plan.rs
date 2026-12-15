@@ -24,10 +24,22 @@ pub enum PlanError {
     SourceUnreadable(PathBuf),
 }
 
-/// Planifica una `OpRequest`: produce los pasos + totales, o un `PlanError`.
+/// Planifica una `OpRequest`: produce los pasos + totales, o un `PlanError`. Las huellas
+/// esperadas del pedido ([`OpRequest::guards`]) pasan al plan para que el motor las recompruebe.
 pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
+    plan_unguarded(req).map(|plan| with_guards(plan, req))
+}
+
+/// Copia al plan las huellas esperadas del pedido (Deshacer). Lo usan [`plan`] y el
+/// planificador en segundo plano, que llama directo a las variantes `*_with`.
+pub fn with_guards(mut plan: OpPlan, req: &OpRequest) -> OpPlan {
+    plan.guards = req.guards.clone();
+    plan
+}
+
+fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
     match &req.kind {
-        OpKind::Copy | OpKind::Move => plan_transfer(req),
+        OpKind::Copy | OpKind::Move | OpKind::MoveAs { .. } => plan_transfer(req),
         OpKind::Duplicate => plan_duplicate(req),
         OpKind::Delete { .. } => {
             let mut sink = |_files: usize, _bytes: u64| {};
@@ -38,9 +50,8 @@ pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 return Err(PlanError::InvalidName(new_name.clone()));
             }
             let from = req.sources.first().cloned();
-            // Sin `dest_dir`, renombra en su carpeta. Con `dest_dir` (deshacer un Move cuyo
-            // conflicto se resolvió renombrando), lo devuelve a esa carpeta con ese nombre en un
-            // solo rename sin reemplazo.
+            // Sin `dest_dir`, renombra en su carpeta. Con `dest_dir`, un solo rename sin reemplazo
+            // hacia esa carpeta (no cruza volúmenes; Deshacer usa `MoveAs` para eso).
             let to = match &req.dest_dir {
                 Some(dir) => from.as_ref().map(|_| dir.join(new_name)),
                 None => from
@@ -61,6 +72,7 @@ pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 total_files: 1,
                 allow_directory_rename: false,
                 pre_delete: Vec::new(),
+                guards: Vec::new(),
             })
         }
         OpKind::BatchRename { new_names } => plan_batch_rename(req, new_names),
@@ -94,8 +106,49 @@ pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 total_files: if is_dir { 0 } else { 1 },
                 allow_directory_rename: false,
                 pre_delete: Vec::new(),
+                guards: Vec::new(),
             })
         }
+        // Deshacer: una carpeta por paso, en el orden pedido (la más profunda primero). Sin I/O:
+        // el motor comprueba cada carpeta justo antes de quitarla.
+        // Papelera de Deshacer: un paso por elemento, sólo para mostrar y contar. No hay I/O aquí:
+        // el worker de Papelera recomprueba cada huella justo antes de enviar.
+        OpKind::TrashIfUnchanged { .. } => Ok(OpPlan {
+            steps: req
+                .sources
+                .iter()
+                .map(|path| OpStep {
+                    from: Some(path.clone()),
+                    to: path.clone(),
+                    bytes: 0,
+                    is_dir: false,
+                    planned_failure: None,
+                })
+                .collect(),
+            total_bytes: 0,
+            total_files: req.sources.len(),
+            allow_directory_rename: false,
+            pre_delete: Vec::new(),
+            guards: Vec::new(),
+        }),
+        OpKind::RemoveEmptyDirs => Ok(OpPlan {
+            steps: req
+                .sources
+                .iter()
+                .map(|dir| OpStep {
+                    from: None,
+                    to: dir.clone(),
+                    bytes: 0,
+                    is_dir: true,
+                    planned_failure: None,
+                })
+                .collect(),
+            total_bytes: 0,
+            total_files: 0,
+            allow_directory_rename: false,
+            pre_delete: Vec::new(),
+            guards: Vec::new(),
+        }),
         // Compress/Extract NO pasan por este planificador: las maneja el worker de zip
         // (ui-slint) con su propia lógica. Si llegaran aquí, devolvemos un plan vacío
         // (sin pasos) en vez de inventar semántica del motor de copia.
@@ -105,6 +158,7 @@ pub fn plan(req: &OpRequest) -> Result<OpPlan, PlanError> {
             total_files: 0,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         }),
     }
 }
@@ -185,6 +239,7 @@ fn plan_batch_rename(req: &OpRequest, new_names: &[String]) -> Result<OpPlan, Pl
         total_files: n,
         allow_directory_rename: false,
         pre_delete: Vec::new(),
+        guards: Vec::new(),
     })
 }
 
@@ -225,6 +280,7 @@ pub(super) fn plan_duplicate_with(
         total_files: expansion.total_files,
         allow_directory_rename: false,
         pre_delete: Vec::new(),
+        guards: Vec::new(),
     })
 }
 
@@ -283,10 +339,16 @@ pub(super) fn plan_transfer_with_reader(
     reader: &dyn PlanDirReader,
 ) -> Result<OpPlan, PlanError> {
     let dest = req.dest_dir.clone().ok_or(PlanError::MissingDest)?;
+    if let OpKind::MoveAs { new_name } = &req.kind {
+        // Un único origen con un nombre válido: varios orígenes irían al mismo nombre.
+        if !is_valid_name(new_name) || req.sources.len() != 1 {
+            return Err(PlanError::InvalidName(new_name.clone()));
+        }
+    }
     for src in &req.sources {
         // Igual que `follow_root_link`: en Copy un origen enlace se sigue una vez (cuenta como
         // carpeta); en Move se evalúa el enlace en sí (moverlo dentro de su destino es inocuo).
-        let src_is_dir = if matches!(&req.kind, OpKind::Move) {
+        let src_is_dir = if req.kind.is_move() {
             std::fs::symlink_metadata(src)
                 .map(|m| m.is_dir() && !is_link_like(&m))
                 .unwrap_or(false)
@@ -297,13 +359,16 @@ pub(super) fn plan_transfer_with_reader(
             return Err(PlanError::DestInsideSource);
         }
     }
-    let is_move = matches!(&req.kind, OpKind::Move);
+    let is_move = req.kind.is_move();
     let mut expansion = Expansion::new(sink, cancelled, is_move, reader);
     for src in &req.sources {
         if cancelled() {
             break;
         }
-        let base_to = dest.join(src.file_name().unwrap_or_default());
+        let base_to = match &req.kind {
+            OpKind::MoveAs { new_name } => dest.join(new_name),
+            _ => dest.join(src.file_name().unwrap_or_default()),
+        };
         // Copiar/mover un origen a SU PROPIO lugar (`dest.join(name) == src`) es un no-op: no
         // generamos pasos `from == to` (que serían ruidosos y, en el caso de carpeta, podrían
         // alimentar un `pre_delete` peligroso aguas arriba). Saltamos ese origen. Comparamos
@@ -333,6 +398,7 @@ pub(super) fn plan_transfer_with_reader(
         total_files: expansion.total_files,
         allow_directory_rename: is_move && !cancelled(),
         pre_delete: Vec::new(),
+        guards: Vec::new(),
     })
 }
 
@@ -364,6 +430,7 @@ pub fn plan_delete_with(
         total_files: total_items,
         allow_directory_rename: false,
         pre_delete: Vec::new(),
+        guards: Vec::new(),
     })
 }
 
@@ -421,9 +488,10 @@ fn map_directory_entry<T>(entry: std::io::Result<T>, directory: &Path) -> Result
     entry.map_err(|_| PlanError::SourceUnreadable(directory.to_path_buf()))
 }
 
-/// `true` si los metadatos (sin seguir el enlace) describen un symlink o un junction.
-/// `file_type().is_symlink()` basta: std en Windows lo marca para las etiquetas de reanálisis
-/// "name surrogate" (symlink y mount point/junction). NO se debe mirar solo el atributo
+/// `true` si los metadatos (sin seguir el enlace) describen un symlink o un junction. Es la única
+/// definición de «enlace» del motor y del deshacer. `file_type().is_symlink()` basta: std en
+/// Windows lo marca cuando hay atributo REPARSE_POINT y la etiqueta es «name surrogate» (bit
+/// 0x20000000: symlink y mount point/junction; ver `FileType::new` en `sys/fs/windows.rs`). NO se debe mirar solo el atributo
 /// REPARSE_POINT: los placeholders de nube (OneDrive/Dropbox) lo llevan y no son enlaces, así
 /// que se rechazarían por error.
 pub(super) fn is_link_like(meta: &std::fs::Metadata) -> bool {
@@ -1015,6 +1083,7 @@ mod tests {
             sources,
             dest_dir: dest,
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         }
     }
 

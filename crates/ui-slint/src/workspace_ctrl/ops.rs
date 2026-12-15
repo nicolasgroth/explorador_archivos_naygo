@@ -165,6 +165,7 @@ impl WorkspaceCtrl {
             sources: paths,
             dest_dir: None,
             conflict: naygo_core::ops::ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         self.ensure_ops_pane();
         self.ops
@@ -961,6 +962,7 @@ impl WorkspaceCtrl {
             sources: vec![zip],
             dest_dir: Some(dest),
             conflict: naygo_core::ops::ConflictPolicy::Ask,
+            guards: Vec::new(),
         };
         self.ensure_ops_pane();
         let label = self.config.t("ops.kind_extract");
@@ -1259,8 +1261,9 @@ impl WorkspaceCtrl {
     }
 
     /// Arma el texto de PREVISUALIZACIÓN del deshacer para el popup de confirmación (antes de
-    /// ejecutar). Devuelve `None` si la entrada no existe, ya se deshizo, o el inverso ya no aplica
-    /// (`validate`). Todo se compone con `config.t(...)` (i18n) para respetar el idioma activo.
+    /// ejecutar). Devuelve `None` si la entrada no existe o no está lista para deshacer según la
+    /// última comprobación del worker (ya deshecha, deshaciéndose, comprobándose o bloqueada): no
+    /// toca el disco. Todo se compone con `config.t(...)` (i18n) para respetar el idioma activo.
     ///
     /// El resultado `(resumen, lineas)`:
     /// - `resumen`: una frase con el verbo y el conteo, p. ej. "Deshacer «Copiar»: se borrarán 2
@@ -1271,17 +1274,27 @@ impl WorkspaceCtrl {
     pub fn undo_preview(&self, id: u64) -> Option<(String, Vec<String>)> {
         let idx = self.ops.undo_history.iter().position(|e| e.id == id)?;
         let entry = &self.ops.undo_history[idx];
-        if entry.undone || naygo_core::ops::undo::validate(&entry.actions).is_err() {
+        if self.ops.undo_status(entry) != crate::ops_ctrl::UndoStatus::Ready {
             return None;
         }
         // Las carpetas que sólo se recrean en el origen (`RestoreDir`) no se cuentan ni se listan:
         // lo que vuelve es su contenido. Sólo si el deshacer no devuelve nada más (mover una
-        // carpeta vacía), se muestran ellas.
+        // carpeta vacía), se muestran ellas. Igual con las carpetas que sólo se quitan si quedan
+        // vacías y con los archivos sobrescritos que se dejan (no se mueven ni van a Papelera).
         let shown: Vec<&naygo_core::ops::undo::UndoAction> = {
             let content: Vec<_> = entry
                 .actions
                 .iter()
-                .filter(|a| !matches!(a, naygo_core::ops::undo::UndoAction::RestoreDir { .. }))
+                .filter(|a| {
+                    !matches!(
+                        a,
+                        naygo_core::ops::undo::UndoAction::RestoreDir { .. }
+                            | naygo_core::ops::undo::UndoAction::RemoveDirIfEmpty { .. }
+                            | naygo_core::ops::undo::UndoAction::KeptReplaced { .. }
+                            | naygo_core::ops::undo::UndoAction::KeptExisting { .. }
+                            | naygo_core::ops::undo::UndoAction::Unverifiable { .. }
+                    )
+                })
                 .collect();
             if content.is_empty() {
                 entry.actions.iter().collect()
@@ -1308,11 +1321,26 @@ impl WorkspaceCtrl {
             "slint.undo.will_delete"
         };
         let phrase = self.config.t(phrase_key).replace("{n}", &n.to_string());
-        let summary = self
+        let mut summary = self
             .config
             .t("slint.undo.summary")
             .replace("{label}", &entry.label)
             .replace("{detail}", &phrase);
+        // Lo que la op escribió sobre archivos que ya existían no vuelve atrás: se avisa.
+        let kept = entry
+            .actions
+            .iter()
+            .filter(|a| matches!(a, naygo_core::ops::undo::UndoAction::KeptReplaced { .. }))
+            .count();
+        if kept > 0 {
+            summary.push('\n');
+            summary.push_str(
+                &self
+                    .config
+                    .t("slint.undo.kept_replaced")
+                    .replace("{n}", &kept.to_string()),
+            );
+        }
         // Lista: una línea por acción. TrashCreated → "<nombre> → Papelera"; MoveBack → "<nombre> →
         // <carpeta destino>". Los nombres/carpetas se derivan de las rutas de cada acción.
         let to_trash = self.config.t("slint.undo.to_trash");
@@ -1330,10 +1358,11 @@ impl WorkspaceCtrl {
         let lines: Vec<String> = shown
             .iter()
             .map(|a| match a {
-                naygo_core::ops::undo::UndoAction::TrashCreated { path } => {
+                naygo_core::ops::undo::UndoAction::TrashCreated { path, .. }
+                | naygo_core::ops::undo::UndoAction::TrashCreatedTree { root: path, .. } => {
                     format!("{} {} {}", file_name(path), to_arrow, to_trash)
                 }
-                naygo_core::ops::undo::UndoAction::MoveBack { now, back_to } => {
+                naygo_core::ops::undo::UndoAction::MoveBack { now, back_to, .. } => {
                     format!("{} {} {}", file_name(now), to_arrow, folder_of(back_to))
                 }
                 // Bloquea `validate`: una entrada así nunca llega a la vista previa.
@@ -1343,6 +1372,10 @@ impl WorkspaceCtrl {
                 naygo_core::ops::undo::UndoAction::RestoreDir { back_to } => {
                     format!("{} {} {}", file_name(back_to), to_arrow, folder_of(back_to))
                 }
+                naygo_core::ops::undo::UndoAction::RemoveDirIfEmpty { path }
+                | naygo_core::ops::undo::UndoAction::KeptReplaced { path }
+                | naygo_core::ops::undo::UndoAction::KeptExisting { path }
+                | naygo_core::ops::undo::UndoAction::Unverifiable { path } => file_name(path),
                 naygo_core::ops::undo::UndoAction::RestoreTrash { original, .. } => {
                     format!(
                         "{} {} {}",
@@ -1356,71 +1389,75 @@ impl WorkspaceCtrl {
         Some((summary, lines))
     }
 
-    /// Deshace la entrada del historial con `id` (botón "Deshacer" del panel Historial).
-    /// Valida, re-emite el inverso y la marca deshecha. Devuelve true si arrancó algo.
+    /// Deshace la entrada del historial con `id` (botón "Deshacer" del panel Historial, tras
+    /// confirmar). La revalida en un worker y recién con ese resultado arranca (fase por fase) o
+    /// avisa el motivo. La entrada queda deshecha sólo cuando terminó. Devuelve true si quedó
+    /// algo en marcha.
     pub fn undo_entry(&mut self, id: u64) -> bool {
-        let Some(idx) = self.ops.undo_history.iter().position(|e| e.id == id) else {
+        let Some(entry) = self.ops.undo_history.iter().find(|e| e.id == id) else {
             return false;
         };
-        if self.ops.undo_history[idx].undone
-            || naygo_core::ops::undo::validate(&self.ops.undo_history[idx].actions).is_err()
-        {
-            return false;
-        }
-        let actions = self.ops.undo_history[idx].actions.clone();
-        let reqs = naygo_core::ops::undo::to_requests(&actions);
-        let receipts = trash_restore_receipts(&actions);
-        self.ops.undo_history[idx].undone = true;
-        let label = self.config.t("undo.button");
-        for req in reqs {
-            self.ops.start_op(req, label.clone(), false);
-        }
-        self.ops.start_trash_restore(receipts, label);
-        true
+        let op_label = self.undo_op_label(entry);
+        self.ops.request_undo(id, op_label)
     }
 
-    /// Deshace la última entrada deshacible del historial. Devuelve true si arrancó algo.
+    /// Ctrl+Z: deshace la entrada MÁS RECIENTE no deshecha. Si está bloqueada, comprobándose o
+    /// deshaciéndose, sólo avisa con un toast (no deshace una anterior). Devuelve true si arrancó
+    /// algo o dejó un aviso (el tick debe correr para mostrarlo).
     pub fn op_undo_last(&mut self) -> bool {
-        // Buscar la última entrada no-deshecha y deshacible.
-        let idx = self
-            .ops
-            .undo_history
-            .iter()
-            .rposition(|e| !e.undone && naygo_core::ops::undo::validate(&e.actions).is_ok());
-        let Some(idx) = idx else {
-            return false;
-        };
-        let actions = self.ops.undo_history[idx].actions.clone();
-        let reqs = naygo_core::ops::undo::to_requests(&actions);
-        let receipts = trash_restore_receipts(&actions);
-        self.ops.undo_history[idx].undone = true;
-        let label = self.config.t("undo.button");
-        for req in reqs {
-            self.ops.start_op(req, label.clone(), false);
-        }
-        self.ops.start_trash_restore(receipts, label);
-        true
+        let config = &self.config;
+        self.ops
+            .request_undo_last(|entry| Self::undo_op_label_with(config, entry))
     }
-}
 
-/// Convierte las acciones de restauración de core a los recibos Shell que la capa
-/// platform necesita. Mantenerlo aquí preserva la frontera: core no depende de Windows.
-fn trash_restore_receipts(
-    actions: &[naygo_core::ops::undo::UndoAction],
-) -> Vec<naygo_platform::trash::TrashReceipt> {
-    actions
-        .iter()
-        .filter_map(|action| match action {
-            naygo_core::ops::undo::UndoAction::RestoreTrash {
-                original,
-                trashed_path,
-            } => Some(naygo_platform::trash::TrashReceipt {
-                original: original.clone(),
-                trashed_path: trashed_path.clone(),
-            }),
-            _ => None,
+    /// Etiqueta de las operaciones de un deshacer en el panel («Deshacer: <op>»).
+    fn undo_op_label(&self, entry: &naygo_core::ops::undo::UndoEntry) -> String {
+        Self::undo_op_label_with(&self.config, entry)
+    }
+
+    fn undo_op_label_with(
+        config: &crate::config_ctrl::ConfigCtrl,
+        entry: &naygo_core::ops::undo::UndoEntry,
+    ) -> String {
+        config.t("undo.label").replace("{label}", &entry.label)
+    }
+
+    /// Avisos del deshacer traducidos para el toast (el último manda si llegaron varios juntos).
+    pub fn take_undo_toast(&mut self) -> Option<String> {
+        use crate::ops_ctrl::UndoNotice;
+        let notices = self.ops.take_undo_notices();
+        let fill = naygo_core::i18n::fill_placeholders;
+        notices.last().map(|notice| match notice {
+            UndoNotice::Started { label } => {
+                fill(&self.config.t("undo.toast.started"), &[("label", label)])
+            }
+            UndoNotice::AlreadyRunning { label } => {
+                fill(&self.config.t("undo.toast.running"), &[("label", label)])
+            }
+            UndoNotice::Checking { label } => {
+                fill(&self.config.t("undo.toast.checking"), &[("label", label)])
+            }
+            UndoNotice::Blocked { label, block } => {
+                // Una pasada: una etiqueta con «{reason}» o un motivo con «{label}» salen tal cual.
+                let reason = crate::bridge::undo_block_text(|key| self.config.t(key), block);
+                fill(
+                    &self.config.t("undo.toast.blocked"),
+                    &[("label", label), ("reason", &reason)],
+                )
+            }
+            UndoNotice::Partial { label, remaining } => fill(
+                &self.config.t("undo.toast.partial"),
+                &[("label", label), ("count", &remaining.to_string())],
+            ),
         })
-        .collect()
+    }
+
+    /// Avisa a las operaciones si el panel Historial está a la vista: al aparecer se recomprueba
+    /// todo el historial (en un worker). Lo llama el tick antes de `pump_ops`.
+    pub fn note_history_panel(&mut self) {
+        let visible = self.has_purpose(naygo_core::workspace::PanePurpose::History);
+        self.ops.set_history_visible(visible);
+    }
 }
 
 #[cfg(test)]
@@ -1487,6 +1524,7 @@ mod undo_preview_tests {
                 UndoAction::MoveBack {
                     now: dest.join("nueva.jpg"),
                     back_to: root.path().join("fotos/nueva.jpg"),
+                    expected: None,
                 },
                 UndoAction::RestoreDir {
                     back_to: root.path().join("fotos"),
@@ -1495,8 +1533,94 @@ mod undo_preview_tests {
             undone: false,
         });
 
+        // Sin comprobación del worker todavía, no hay vista previa (no se valida aquí).
+        assert!(c.undo_preview(7).is_none());
+        pump_ops_idle(&mut c);
         let (_summary, lines) = c.undo_preview(7).expect("deshacible");
         assert_eq!(lines.len(), 1, "sólo el archivo que vuelve: {lines:?}");
         assert!(lines[0].starts_with("nueva.jpg"));
+    }
+
+    fn pump_ops_idle(c: &mut WorkspaceCtrl) {
+        c.ops.request_undo_check();
+        for _ in 0..8000 {
+            if c.ops.pump_ops() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        panic!("las operaciones no terminaron");
+    }
+
+    #[test]
+    fn historial_dice_comprobando_hasta_que_responde_el_worker() {
+        let root = tempfile::tempdir().unwrap();
+        let cfg = tempfile::tempdir().unwrap();
+        let mut c = WorkspaceCtrl::new_in(root.path().to_path_buf(), cfg.path().to_path_buf());
+        c.ops.undo_history.push(UndoEntry {
+            id: 1,
+            label: "Copiar".into(),
+            when_epoch_secs: 0,
+            actions: vec![UndoAction::TrashCreated {
+                path: root.path().join("no-existe.txt"),
+                expected: None,
+            }],
+            undone: false,
+        });
+        let rows = c.history_rows();
+        assert_eq!(rows[0].status, c.config.t("slint.history.checking"));
+        assert!(!rows[0].undoable && rows[0].reason.is_empty());
+        pump_ops_idle(&mut c);
+        let rows = c.history_rows();
+        assert!(rows[0].status.is_empty());
+        assert!(!rows[0].undoable && rows[0].reason.contains("no-existe.txt"));
+    }
+
+    #[test]
+    fn ctrl_z_bloqueado_avisa_el_motivo_traducido() {
+        let root = tempfile::tempdir().unwrap();
+        let cfg = tempfile::tempdir().unwrap();
+        let mut c = WorkspaceCtrl::new_in(root.path().to_path_buf(), cfg.path().to_path_buf());
+        c.ops.undo_history.push(UndoEntry {
+            id: 1,
+            label: "Copiar".into(),
+            when_epoch_secs: 0,
+            actions: vec![UndoAction::TrashCreated {
+                path: root.path().join("no-existe.txt"),
+                expected: None,
+            }],
+            undone: false,
+        });
+        pump_ops_idle(&mut c);
+        assert!(c.op_undo_last());
+        let toast = c.take_undo_toast().expect("avisa");
+        assert!(
+            toast.contains("Copiar") && toast.contains("no-existe.txt"),
+            "{toast}"
+        );
+        assert!(c.take_undo_toast().is_none(), "se consume una vez");
+    }
+
+    #[test]
+    fn el_aviso_de_bloqueo_no_reinterpreta_el_motivo() {
+        // Un motivo cuya ruta trae «{label}» se muestra tal cual, sin meterle la etiqueta.
+        let root = tempfile::tempdir().unwrap();
+        let cfg = tempfile::tempdir().unwrap();
+        let mut c = WorkspaceCtrl::new_in(root.path().to_path_buf(), cfg.path().to_path_buf());
+        c.ops.undo_history.push(UndoEntry {
+            id: 1,
+            label: "Copiar".into(),
+            when_epoch_secs: 0,
+            actions: vec![UndoAction::TrashCreated {
+                path: root.path().join("no-existe-{label}.txt"),
+                expected: None,
+            }],
+            undone: false,
+        });
+        pump_ops_idle(&mut c);
+        assert!(c.op_undo_last());
+        let toast = c.take_undo_toast().expect("avisa");
+        assert!(toast.contains("no-existe-{label}.txt"), "{toast}");
+        assert_eq!(toast.matches("Copiar").count(), 1, "{toast}");
     }
 }

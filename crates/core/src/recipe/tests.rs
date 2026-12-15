@@ -309,3 +309,92 @@ fn month_filter_zip_and_relative_layout_reuse_reviewed_inventory() {
     assert!(manifest["entries"][0]["sha256"].is_string());
     assert!(source.exists());
 }
+#[test]
+fn undo_of_a_delivery_keeps_what_the_user_added_afterwards() {
+    use crate::ops::{undo, OpKind, OpRequest};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("a.pdf"), b"first").unwrap();
+    std::fs::write(dir.path().join("sub").join("b.pdf"), b"second").unwrap();
+    let prepared = review(draft(), params(dir.path()), vec![]).unwrap();
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let summary = delivery::execute_tracked(
+        &prepared.plan,
+        &CancellationToken::new(),
+        &tx,
+        &crate::ops::NativeNoReplaceRename,
+    )
+    .unwrap();
+    let out = prepared.plan.destination.clone();
+    // El resumen habla del destino, no del staging, y trae la huella de cada archivo.
+    assert!(
+        summary.items.iter().all(|i| i.dest.starts_with(&out)),
+        "{summary:?}"
+    );
+    assert!(summary
+        .items
+        .iter()
+        .filter(|i| !i.is_dir)
+        .all(|i| i.dest_fingerprint.is_some()));
+    let req = OpRequest {
+        kind: OpKind::Copy,
+        sources: Vec::new(),
+        dest_dir: out.parent().map(Path::to_path_buf),
+        conflict: crate::ops::ConflictPolicy::Skip,
+        guards: Vec::new(),
+    };
+    let actions = undo::build_undo(&req, &summary).expect("deshacible");
+    assert!(matches!(&actions[0], undo::UndoAction::TrashCreatedTree { root, .. } if *root == out));
+    // Intacta: se manda entera.
+    let targets = |actions: &[undo::UndoAction]| {
+        undo::to_requests(actions)
+            .concat()
+            .into_iter()
+            .find_map(|r| match r.kind {
+                OpKind::TrashIfUnchanged { targets } => Some(targets),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        undo::resolve_guarded_trash(&targets(&actions)).paths,
+        vec![out.clone()]
+    );
+
+    std::fs::write(out.join("mine.txt"), b"added later").unwrap();
+    assert_eq!(undo::validate(&actions), Ok(()));
+    for phase in undo::to_requests(&actions) {
+        for req in phase {
+            if let OpKind::TrashIfUnchanged { targets } = &req.kind {
+                // Simula la Papelera dentro del TempDir.
+                for path in undo::resolve_guarded_trash(targets).paths {
+                    assert!(!path.is_dir(), "no manda la carpeta entera");
+                    std::fs::remove_file(path).unwrap();
+                }
+            } else {
+                let plan = crate::ops::plan(&req).unwrap();
+                let (tx, _rx) = std::sync::mpsc::channel();
+                let (_d, conflicts) = std::sync::mpsc::channel();
+                crate::ops::engine::run_plan(
+                    &plan,
+                    &req.kind,
+                    req.conflict,
+                    &CancellationToken::new(),
+                    &tx,
+                    &conflicts,
+                    None,
+                );
+            }
+        }
+    }
+    let mut left: Vec<_> = std::fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    left.sort();
+    assert_eq!(left, vec![std::ffi::OsString::from("mine.txt")]);
+    assert!(
+        dir.path().join("a.pdf").exists(),
+        "los originales no se tocan"
+    );
+}

@@ -195,8 +195,6 @@ La propuesta visual quedó implementada (ver el CHANGELOG y
 punto se hizo). Quedan estos pendientes, de mayor a menor importancia.
 
 Seguridad de datos y operaciones:
-- Deshacer un Move de carpeta por pasos deja en el destino las carpetas vacías (no se borran para no
-  arriesgar contenido ajeno; falta un «quitar si quedó vacía» en el motor).
 - Deshacer un Move entre discos cuyo conflicto se resolvió renombrando (`a (2).txt`) falla ese
   archivo: vuelve con un rename directo a su ruta original, que no cruza volúmenes. No pierde nada
   (queda en el destino), pero no se devuelve.
@@ -207,13 +205,51 @@ Seguridad de datos y operaciones:
   Papelera muy grande puede tardar segundos (corre en un worker, pero el deshacer espera).
 - `restore_from_trash` corta en el primer recibo incierto y no intenta los siguientes del lote.
 - `undo::validate` no rechaza nombres que `is_valid_name` rechaza (p. ej. `informe.`): el pedido
-  falla al planificarse, con la entrada ya marcada deshecha. No crea otro nombre, pero el deshacer
-  queda a medias.
+  falla al planificarse. No crea otro nombre y la entrada queda en el Historial con lo que falta,
+  pero debería bloquearse antes con el motivo.
 - Restaurar desde Papelera (`platform/src/trash.rs`) todavía manda sus motivos en español al panel
   de operaciones. La clave `undo.invalid` quedó sin uso.
-- El deshacer se marca hecho (`undone = true`, `workspace_ctrl/ops.rs` en `undo_entry` y
-  `op_undo_last`) antes de correr los pedidos: si uno falla, la entrada queda deshecha igual.
-  Preexistente.
+- Deshacer (lote B): la comprobación de validez y la revalidación no tienen timeout. Con un disco
+  de red colgado, la fila queda en «Comprobando…» hasta que el sistema responda (si el worker
+  muere, ya lo dice).
+- Deshacer: una carpeta que volvió a medias queda como un `MoveBack` por archivo pendiente, sin
+  huella (la carpeta original tampoco la tenía). No se pisa nada (la vuelta nunca reemplaza), pero
+  no se detecta si ese archivo se editó después.
+- Deshacer: un `MoveBack` sin huella (enlace movido, carpeta movida entera) devuelve lo que haya
+  en su ruta actual aunque alguien lo haya cambiado por otro enlace, un archivo o una carpeta.
+  Nunca pisa nada en el origen, pero no se detecta el cambio.
+- Deshacer: que un marcador de nube (OneDrive/Dropbox) no cuente como enlace no tiene test
+  aislado (no se puede construir sin el proveedor); symlinks y junctions sí. Otros usos del
+  atributo REPARSE_POINT a secas siguen en `platform` (`comparison_point_store::recycle`,
+  `drop_target/hdrop_tree`): revisar si deben aceptar marcadores de nube.
+- Deshacer: si después de validar aparece una CARPETA en la ruta a la que vuelve una carpeta
+  movida, la vuelta por pasos entra en ella: lo que no choca se mueve adentro y lo que choca falla
+  con «ocupada». No se pisa nada, pero se mezcla con una carpeta ajena. Evaluar tratar la raíz
+  ocupada por una carpeta como ocupada (sin entrar). Propuesta del revisor: antes del primer hijo
+  de un pedido con `FailIfOccupied`, comprobar con `symlink_metadata` el `to` de cada raíz del
+  pedido y dar «ocupada» si ya existe. No aplicarlo a `RestoreDir`, que sí debe entrar en la
+  carpeta que crea.
+- Reintentar: `is_dir_source_kept_failure` reconoce «carpeta creada pero el origen no se pudo
+  retirar» por un prefijo de texto, no por un código estructurado (`OpFailure`). Si cambia el
+  mensaje, la oferta de reintento vuelve a excluir esos hijos en silencio (solo lo detecta el
+  test). Pasarlo a un código.
+- Arrastrar a Naygo: `drop_target/hdrop_tree.rs` rechaza cualquier reparse point (`& 0x400`).
+  Comprobar si eso rechaza archivos o carpetas de OneDrive/Dropbox arrastrados a Naygo.
+- Papelera (Windows): `restore_counted` no cuenta como restaurado un recibo que sí volvió si la
+  comprobación posterior da un error de E/S. Esa entrada queda bloqueada como «ocupado» (falla
+  hacia el lado seguro).
+- Papelera (Linux): `restore_from_trash_reporting` marca todo como no restaurado ante cualquier
+  error que no sea `Partial`, aunque parte del lote haya vuelto.
+- Deshacer: con `MoveBack` anidados (sólo se arman desde la vista profunda), `moved_under` podría
+  dar por vuelto el contenido del padre cuando sólo volvió un hijo.
+- `copy_file.rs` devuelve `AlreadyExists` al agotar los 8 nombres temporales: el usuario vería
+  «ruta ocupada» en vez del motivo real.
+- Renombrar en lote iniciado por el usuario planifica en el hilo de UI (`plan_batch_rename` hace
+  `exists()` por nombre). El del deshacer ya planifica en un worker. Moverlo cambia la política de
+  conflicto de ese camino (`Overwrite` → la del worker): va con su propio test.
+- Historial: el botón «Deshacer» (86 px) corta el texto en alemán e hindi.
+- Historial: `has_purpose(History)` cuenta también pestañas ocultas; en ese caso se comprueban
+  todas las entradas aunque el panel no se vea.
 
 Operaciones y barra de tareas:
 - **«Saltar» el archivo en curso** (ver sección 2): el botón está oculto hasta que el motor lo soporte.
@@ -238,11 +274,6 @@ Interfaz:
   toolbar; con tres grupos plegados a ancho 0 el modo compacto suma ~3 px de espaciado.
 Tras el lote A de integridad (revisión externa del 2026-12-13):
 
-- **Lote B, Deshacer** (siguiente): registrar si cada ruta se creó, se reutilizó o se reemplazó
-  (hoy deshacer una copia fusionada manda a la Papelera la carpeta que ya existía); Ctrl+Z dice qué
-  deshace y no salta entradas bloqueadas; marcar deshecho solo al terminar; sacar `undo::validate`
-  del hilo de UI (`history_rows`). Activar los 3 `#[ignore]` de
-  `crates/platform/tests/integridad_operaciones.rs`.
 - Al bloquear un reemplazo interrumpido, lanzar la recuperación del destino apartado (hoy se
   recupera al listar la carpeta padre).
 - Sobrescribir al extraer reemplaza el archivo (rename): ya no conserva ACL, atributos, fecha de

@@ -443,6 +443,8 @@ export struct HistRow {
     // "Deshecho ✓" en color de acento, para distinguirlo del caso "no deshacible".
     undone: bool,
     reason: string,
+    // Estado transitorio («Comprobando…», «Deshaciendo…»): reemplaza al botón, inerte.
+    status: string,
 }
 
 // Fila del árbol aplanado: sangría por `depth`, estado de carga/expansión, disco (-1 = n/a).

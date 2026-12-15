@@ -68,6 +68,7 @@ impl OpsCtrl {
             sources: Vec::new(),
             dest_dir: plan.destination.parent().map(Path::to_path_buf),
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         };
         self.active_ops.push(ActiveOp {
             id,
@@ -108,27 +109,24 @@ impl OpsCtrl {
             // Mismo copiador de plataforma que el resto de las operaciones (CopyFile2: ADS,
             // atributos y offload SMB), no la copia por buffers de core.
             let copier = naygo_platform::move_rename::PlatformNoReplaceRename;
-            let message = match naygo_core::delivery::execute(&plan, &token, &tx, &copier) {
-                Ok(destination) => OpMsg::Done(OpSummary {
-                    items: vec![naygo_core::ops::OpItem {
-                        dest: destination,
-                        src: None,
-                        outcome: OpOutcome::Done,
-                    }],
+            // El resumen detalla lo publicado (cada carpeta y archivo con su huella): deshacer la
+            // entrega se comporta como deshacer una copia y no se lleva lo que el usuario agregó.
+            let message = match naygo_core::delivery::execute_tracked(&plan, &token, &tx, &copier) {
+                Ok(summary) => OpMsg::Done(OpSummary {
                     bytes_done: plan.total_bytes,
                     elapsed_secs: start.elapsed().as_secs_f64(),
-                    stepwise_dirs: Vec::new(),
+                    ..summary
                 }),
                 Err(naygo_core::delivery::DeliveryError::Cancelled) => {
                     OpMsg::Cancelled(OpSummary::default())
                 }
                 // Conservar el fallo por destino: el historial no debe mostrar un falso «hecho: 0».
                 Err(error) => OpMsg::Done(OpSummary {
-                    items: vec![OpItem {
-                        dest: plan.destination.clone(),
-                        src: None,
-                        outcome: OpOutcome::Failed(error.to_string()),
-                    }],
+                    items: vec![OpItem::new(
+                        plan.destination.clone(),
+                        OpOutcome::Failed(error.to_string()),
+                        None,
+                    )],
                     elapsed_secs: start.elapsed().as_secs_f64(),
                     ..Default::default()
                 }),

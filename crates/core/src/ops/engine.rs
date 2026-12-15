@@ -10,8 +10,8 @@
 
 use super::journal::JournalWriter;
 use super::{
-    ConflictAction, ConflictDecision, ConflictPolicy, ConflictPrompt, OpItem, OpKind, OpMsg,
-    OpOutcome, OpPlan, OpProgress, OpStep, OpSummary,
+    ConflictAction, ConflictDecision, ConflictPolicy, ConflictPrompt, DestState, OpItem, OpKind,
+    OpMsg, OpOutcome, OpPlan, OpProgress, OpStep, OpSummary,
 };
 use crate::cancel::CancellationToken;
 use serde::{Deserialize, Serialize};
@@ -171,15 +171,28 @@ pub fn run_plan_with_no_replace_rename(
         }
     }
     let mut step_item_indices = Vec::with_capacity(plan.steps.len());
+    // Con huellas (Deshacer) cada origen se recomprueba paso a paso: nada se mueve como unidad
+    // sin revisar lo que lleva dentro.
     let mut local_trees = if plan.allow_directory_rename
-        && matches!(kind, OpKind::Move)
+        && kind.is_move()
         && plan.pre_delete.is_empty()
+        && plan.guards.is_empty()
     {
         local_move_trees(plan)
     } else {
         Vec::new()
     };
     let mut moved_through = 0;
+    // Carpetas que creó esta ejecución. En Move la carpeta va DESPUÉS de su contenido (postorden)
+    // y la crean antes sus hijos como carpeta padre: sin este registro su paso la vería «ya
+    // existente» y deshacer no sabría que es de esta op.
+    let mut created_dirs = CreatedDirs::default();
+    // Deshacer: huella esperada de cada origen. Se recomprueba justo antes de tocarlo.
+    let guards: std::collections::HashMap<_, _> = plan
+        .guards
+        .iter()
+        .map(|(path, fingerprint)| (crate::path_identity::key(path), *fingerprint))
+        .collect();
 
     for (idx, step) in execution_plan.steps.iter().enumerate() {
         if idx < moved_through {
@@ -206,10 +219,10 @@ pub fn run_plan_with_no_replace_rename(
                     files_done += usize::from(!child.is_dir);
                 }
                 let receipt = summary.items.len();
+                // El rename sin reemplazo exige un destino libre: la carpeta es nueva.
                 summary.items.push(OpItem {
-                    dest: root.to.clone(),
-                    outcome: OpOutcome::Done,
-                    src: root.from.clone(),
+                    is_dir: true,
+                    ..OpItem::new(root.to.clone(), OpOutcome::Done, root.from.clone())
                 });
                 step_item_indices.resize(tree.end, Some(receipt));
                 if !barrier_hit {
@@ -236,12 +249,30 @@ pub fn run_plan_with_no_replace_rename(
         // Levanta la barrera del journal igual que cualquier otro fallo.
         if let Some(reason) = &original_step.planned_failure {
             step_item_indices.push(Some(summary.items.len()));
-            summary.items.push(OpItem {
-                dest: original_step.to.clone(),
-                outcome: OpOutcome::Failed(reason.clone()),
-                src: original_step.from.clone(),
-            });
+            summary.items.push(OpItem::new(
+                original_step.to.clone(),
+                OpOutcome::Failed(reason.clone()),
+                original_step.from.clone(),
+            ));
             barrier_hit = true;
+            continue;
+        }
+        // Deshacer: si el origen ya no es el archivo que dejó la operación (se modificó, lo
+        // reemplazó otro o no está), no se toca. Queda omitido con el motivo codificado.
+        if let Some(reason) = original_step
+            .from
+            .as_deref()
+            .and_then(|from| guard_failure(&guards, from))
+        {
+            step_item_indices.push(Some(summary.items.len()));
+            summary.items.push(OpItem {
+                skip_reason: Some(reason),
+                ..OpItem::new(
+                    original_step.to.clone(),
+                    OpOutcome::Skipped,
+                    original_step.from.clone(),
+                )
+            });
             continue;
         }
         let staged = replacements.iter().any(|replacement| {
@@ -267,7 +298,7 @@ pub fn run_plan_with_no_replace_rename(
         };
         // Los pasos dentro de un árbol de reemplazo siempre copian al staging. Un Move retira
         // sus fuentes sólo tras publicar el árbol completo.
-        let staged_move = staged && matches!(kind, OpKind::Move);
+        let staged_move = staged && kind.is_move();
         let step_kind = if staged_move {
             OpKind::Copy
         } else {
@@ -275,9 +306,12 @@ pub fn run_plan_with_no_replace_rename(
         };
         // Aunque el paso corra como Copy, pertenece a un Move: sus orígenes se borran al
         // finalizar el árbol, así que la copia debe quedar en disco antes (corte de luz).
+        let mut record = StepRecord::default();
         let (record_path, outcome, bytes_added, counts_as_file) = exec_step(
             step,
             &step_kind,
+            &mut record,
+            &mut created_dirs,
             staged_move,
             conflict,
             token,
@@ -292,17 +326,47 @@ pub fn run_plan_with_no_replace_rename(
             files_done += 1;
         }
         let resolved = matches!(outcome, OpOutcome::Done | OpOutcome::Skipped);
+        // Huella de lo recién publicado, en su ruta real de este momento (dentro del staging si es
+        // un reemplazo de árbol: publicarlo después renombra la carpeta, no el archivo). Ver
+        // `published_state`: una carpeta renombrada o un enlace movido no llevan huella pero se
+        // deshacen; un archivo sin huella legible queda no verificable.
+        let (dest_fingerprint, fingerprint_unreadable, published_dir) =
+            if outcome == OpOutcome::Done && kind_publishes_files(kind) && !original_step.is_dir {
+                published_state(kind, &record_path)
+            } else {
+                (None, false, false)
+            };
+        // «Renombrar el existente»: el archivo que ocupaba el destino quedó apartado. Sin su
+        // huella no se podría devolver con seguridad: también cuenta como no verificable.
+        let mut fingerprint_unreadable = fingerprint_unreadable;
+        let displaced = match record.displaced.take() {
+            Some(apartado) if outcome == OpOutcome::Done => {
+                match super::DestFingerprint::read(&apartado) {
+                    Ok(Some(fingerprint)) => {
+                        Some((rebase_from_staging(&replacements, apartado), fingerprint))
+                    }
+                    _ => {
+                        fingerprint_unreadable = true;
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
         // Provenance explícita: `dest` es el destino REAL del paso (puede diferir de `step.to`
         // por conflict-rename); `src` es el origen del paso (`step.from`, `None` al crear vacío).
         // Guardar el origen aquí es lo que permite deshacer un Move sin re-derivarlo por nombre.
-        let record_path = replacements
-            .iter()
-            .find_map(|replacement| {
-                rebase_path(&record_path, &replacement.staging, &replacement.destination)
-            })
-            .unwrap_or(record_path);
+        let record_path = rebase_from_staging(&replacements, record_path);
+        // Un reemplazo de árbol ocupa el lugar de una carpeta que ya existía: ni su raíz ni nada
+        // de lo que se publica dentro es nuevo para el usuario (lo anterior se reemplazó y no
+        // vuelve). Deshacer no debe mandar a la Papelera ese contenido dejando la carpeta vacía.
+        if replacements.iter().any(|replacement| {
+            super::plan::path_starts_with_ci(&record_path, &replacement.destination)
+        }) {
+            record.dest_state = DestState::Replaced;
+        }
         // Carpeta de un Move recorrida por pasos: deshacer la recrea, no la mueve como unidad.
-        if original_step.is_dir && matches!(kind, OpKind::Move) && outcome == OpOutcome::Done {
+        if original_step.is_dir && kind.is_move() && outcome == OpOutcome::Done {
             if let Some(from) = &original_step.from {
                 summary
                     .stepwise_dirs
@@ -311,9 +375,12 @@ pub fn run_plan_with_no_replace_rename(
         }
         step_item_indices.push(Some(summary.items.len()));
         summary.items.push(OpItem {
-            dest: record_path,
-            outcome,
-            src: original_step.from.clone(),
+            dest_state: record.dest_state,
+            is_dir: original_step.is_dir || published_dir,
+            dest_fingerprint,
+            fingerprint_unreadable,
+            displaced,
+            ..OpItem::new(record_path, outcome, original_step.from.clone())
         });
 
         // El cursor del journal avanza solo mientras los pasos se resuelven de forma
@@ -363,40 +430,39 @@ pub fn run_plan_with_no_replace_rename(
                 &step_item_indices,
                 &mut summary,
             );
-            summary.items.push(OpItem {
-                dest: replacement.destination.clone(),
-                outcome: OpOutcome::Failed(format!(
-                    "no se publicaron los cambios porque no se pudieron aplicar permisos de carpeta: {error}"
-                )),
-                src: Some(replacement.source.clone()),
-            });
+            let reason = format!(
+                "no se publicaron los cambios porque no se pudieron aplicar permisos de carpeta: {error}"
+            );
+            summary.items.push(OpItem::new(
+                replacement.destination.clone(),
+                OpOutcome::Failed(reason),
+                Some(replacement.source.clone()),
+            ));
             continue;
         }
 
-        match publish_tree_replacement(replacement, no_replace_rename, matches!(kind, OpKind::Move))
-        {
+        match publish_tree_replacement(replacement, no_replace_rename, kind.is_move()) {
             Ok(backup) => {
                 replacement.published = true;
                 let backup_removed = match &backup.backup {
                     Some(path) => match remove_tree_entry_cancelable(path, token) {
                         Ok(true) => true,
                         Ok(false) => {
-                            summary.items.push(OpItem {
-                                dest: path.clone(),
-                                outcome: OpOutcome::Skipped,
-                                src: None,
-                            });
+                            summary
+                                .items
+                                .push(OpItem::new(path.clone(), OpOutcome::Skipped, None));
                             false
                         }
                         Err(error) => {
-                            summary.items.push(OpItem {
-                                dest: path.clone(),
-                                outcome: OpOutcome::Failed(format!(
-                                    "el árbol nuevo quedó publicado; se conservó el respaldo anterior en {}: {error}",
-                                    path.display()
-                                )),
-                                src: None,
-                            });
+                            let reason = format!(
+                                "el árbol nuevo quedó publicado; se conservó el respaldo anterior en {}: {error}",
+                                path.display()
+                            );
+                            summary.items.push(OpItem::new(
+                                path.clone(),
+                                OpOutcome::Failed(reason),
+                                None,
+                            ));
                             false
                         }
                     },
@@ -404,14 +470,15 @@ pub fn run_plan_with_no_replace_rename(
                 };
                 if backup_removed {
                     if let Err(error) = finalize_tree_replacement(&backup) {
-                        summary.items.push(OpItem {
-                            dest: replacement.destination.clone(),
-                            outcome: OpOutcome::Failed(format!(
-                                "el árbol nuevo quedó publicado; se conserva el registro de recuperación {}: {error}",
-                                backup.journal.display()
-                            )),
-                            src: Some(replacement.source.clone()),
-                        });
+                        let reason = format!(
+                            "el árbol nuevo quedó publicado; se conserva el registro de recuperación {}: {error}",
+                            backup.journal.display()
+                        );
+                        summary.items.push(OpItem::new(
+                            replacement.destination.clone(),
+                            OpOutcome::Failed(reason),
+                            Some(replacement.source.clone()),
+                        ));
                     }
                 }
             }
@@ -422,11 +489,11 @@ pub fn run_plan_with_no_replace_rename(
                     &step_item_indices,
                     &mut summary,
                 );
-                summary.items.push(OpItem {
-                    dest: replacement.destination.clone(),
-                    outcome: OpOutcome::Failed(error),
-                    src: Some(replacement.source.clone()),
-                });
+                summary.items.push(OpItem::new(
+                    replacement.destination.clone(),
+                    OpOutcome::Failed(error),
+                    Some(replacement.source.clone()),
+                ));
             }
         }
     }
@@ -456,7 +523,7 @@ pub fn run_plan_with_no_replace_rename(
             }
             None => Ok(()),
         };
-        if matches!(kind, OpKind::Move) {
+        if kind.is_move() {
             for replacement in &replacements {
                 let step_indices = replacement_step_indices(&plan.steps, &replacement.destination);
                 if let Err(error) = &journal_written {
@@ -479,7 +546,7 @@ pub fn run_plan_with_no_replace_rename(
                 );
             }
         }
-    } else if matches!(kind, OpKind::Move) {
+    } else if kind.is_move() {
         // Otro ítem de la op falló, se omitió o se canceló. Cada árbol YA publicado se finaliza
         // por su cuenta: sus propios pasos estaban todos Done antes de publicarlo (staged_ok), y
         // su destino ya reemplazó al anterior. Si no se puede finalizar, sus orígenes se
@@ -527,8 +594,102 @@ pub fn run_plan_with_no_replace_rename(
         }
     }
 
+    // Carpetas creadas por esta ejecución, para que deshacer las quite si quedan vacías. Las del
+    // staging de un reemplazo quedan fuera: publicadas son parte del árbol reemplazado (no se
+    // quitan) y sin publicar ya se limpiaron con el staging.
+    summary.created_dirs = created_dirs
+        .paths
+        .into_iter()
+        .filter(|dir| {
+            !replacements
+                .iter()
+                .any(|replacement| super::plan::path_starts_with_ci(dir, &replacement.staging))
+        })
+        .collect();
     summary.elapsed_secs = start.elapsed().as_secs_f64();
     summary
+}
+
+/// Ruta real de algo escrito dentro del staging de un reemplazo de árbol, una vez publicado.
+fn rebase_from_staging(replacements: &[TreeReplacementStage], path: PathBuf) -> PathBuf {
+    replacements
+        .iter()
+        .find_map(|replacement| rebase_path(&path, &replacement.staging, &replacement.destination))
+        .unwrap_or(path)
+}
+
+/// ¿`from` ya no es el archivo esperado? `None` si sigue siéndolo o si no hay huella registrada
+/// para esa ruta ni para una carpeta que la contenga (lo normal fuera de Deshacer). Con huella:
+/// debe existir, ser un archivo normal (no enlace ni carpeta) y coincidir exactamente; si no, el
+/// motivo codificado («ya no existe» o «cambió»). Un paso que cae DENTRO de una ruta protegida es
+/// contenido de algo que ya no es el archivo esperado (pasó a ser carpeta): «cambió».
+fn guard_failure(
+    guards: &std::collections::HashMap<
+        crate::path_identity::PathIdentityKey,
+        super::DestFingerprint,
+    >,
+    from: &Path,
+) -> Option<String> {
+    if guards.is_empty() {
+        return None;
+    }
+    if from
+        .ancestors()
+        .skip(1)
+        .any(|ancestor| guards.contains_key(&crate::path_identity::key(ancestor)))
+    {
+        return Some(super::changed_since_operation_failure(from));
+    }
+    let expected = guards.get(&crate::path_identity::key(from))?;
+    match super::DestFingerprint::read(from) {
+        Ok(Some(current)) if current == *expected => None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(super::gone_since_operation_failure(from))
+        }
+        _ => Some(super::changed_since_operation_failure(from)),
+    }
+}
+
+/// ¿Los pasos `Done` de este tipo de operación dejan un archivo publicado en su destino? Sólo para
+/// ellos se toma la huella (un borrado no deja nada que leer).
+/// Qué dejó en `path` un paso que no es de carpeta: `(huella, no_verificable, es_carpeta)`.
+/// - Una carpeta de verdad (renombrar una carpeta): sin huella pero verificable; deshacer la
+///   devuelve con un rename que nunca reemplaza, igual que una carpeta movida como unidad.
+/// - Un enlace (symlink o junction) trasladado por Move/Rename: sin huella pero verificable; el
+///   deshacer renombra el enlace mismo, sin tocar lo enlazado ni sobrescribir nada.
+/// - Lo demás: la huella del archivo; si no se puede leer, queda no verificable (fail-closed).
+///
+/// Hace E/S: corre en el worker del motor.
+fn published_state(kind: &OpKind, path: &Path) -> (Option<super::DestFingerprint>, bool, bool) {
+    let moves_in_place = matches!(
+        kind,
+        OpKind::Move | OpKind::MoveAs { .. } | OpKind::Rename { .. } | OpKind::BatchRename { .. }
+    );
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if super::plan::is_link_like(&metadata) && moves_in_place => {
+            (None, false, false)
+        }
+        Ok(metadata) if metadata.is_dir() && !super::plan::is_link_like(&metadata) => {
+            (None, false, true)
+        }
+        _ => {
+            let (fingerprint, unreadable) = super::DestFingerprint::read_published(path);
+            (fingerprint, unreadable, false)
+        }
+    }
+}
+
+fn kind_publishes_files(kind: &OpKind) -> bool {
+    matches!(
+        kind,
+        OpKind::Copy
+            | OpKind::Duplicate
+            | OpKind::Move
+            | OpKind::MoveAs { .. }
+            | OpKind::Rename { .. }
+            | OpKind::BatchRename { .. }
+            | OpKind::CreateFile { .. }
+    )
 }
 
 /// Índices de los pasos del plan que escriben dentro del destino de un reemplazo de árbol.
@@ -819,36 +980,36 @@ fn prepare_tree_replacements(
             })
         });
         if unsafe_target {
-            summary.items.push(OpItem {
-                dest: target.clone(),
-                outcome: OpOutcome::Failed(
+            summary.items.push(OpItem::new(
+                target.clone(),
+                OpOutcome::Failed(
                     "reemplazo rechazado: el destino es (o contiene) un origen de la operación"
                         .into(),
                 ),
-                src: source_root.cloned(),
-            });
+                source_root.cloned(),
+            ));
             return Err(());
         }
 
         let Some(parent) = target.parent() else {
-            summary.items.push(OpItem {
-                dest: target.clone(),
-                outcome: OpOutcome::Failed("destino sin carpeta padre para staging".into()),
-                src: source_root.cloned(),
-            });
+            summary.items.push(OpItem::new(
+                target.clone(),
+                OpOutcome::Failed("destino sin carpeta padre para staging".into()),
+                source_root.cloned(),
+            ));
             return Err(());
         };
         let active_targets =
             match recover_tree_replacements_in_parent(parent, token, no_replace_rename) {
                 Ok(active_targets) => active_targets,
                 Err(error) => {
-                    summary.items.push(OpItem {
-                        dest: target.clone(),
-                        outcome: OpOutcome::Failed(format!(
+                    summary.items.push(OpItem::new(
+                        target.clone(),
+                        OpOutcome::Failed(format!(
                         "no se pudo recuperar el reemplazo interrumpido antes de continuar: {error}"
                     )),
-                        src: source_root.cloned(),
-                    });
+                        source_root.cloned(),
+                    ));
                     return Err(());
                 }
             };
@@ -856,14 +1017,14 @@ fn prepare_tree_replacements(
             .iter()
             .any(|name| super::plan::paths_eq_ci(&parent.join(name), target))
         {
-            summary.items.push(OpItem {
-                dest: target.clone(),
-                outcome: OpOutcome::Failed(
+            summary.items.push(OpItem::new(
+                target.clone(),
+                OpOutcome::Failed(
                     "ya hay un reemplazo de esta carpeta en curso; inténtalo de nuevo al terminar"
                         .into(),
                 ),
-                src: source_root.cloned(),
-            });
+                source_root.cloned(),
+            ));
             return Err(());
         }
 
@@ -871,44 +1032,41 @@ fn prepare_tree_replacements(
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => {
-                summary.items.push(OpItem {
-                    dest: target.clone(),
-                    outcome: OpOutcome::Failed(error.to_string()),
-                    src: source_root.cloned(),
-                });
+                summary.items.push(OpItem::new(
+                    target.clone(),
+                    OpOutcome::Failed(error.to_string()),
+                    source_root.cloned(),
+                ));
                 return Err(());
             }
         };
         if target_metadata.file_type().is_symlink() {
-            summary.items.push(OpItem {
-                dest: target.clone(),
-                outcome: OpOutcome::Failed(
-                    "el destino es un enlace; no se reemplazó para evitar seguir o retirar su destino"
-                        .into(),
-                ),
-                src: source_root.cloned(),
-            });
+            let reason =
+                "el destino es un enlace; no se reemplazó para evitar seguir o retirar su destino";
+            summary.items.push(OpItem::new(
+                target.clone(),
+                OpOutcome::Failed(reason.into()),
+                source_root.cloned(),
+            ));
             return Err(());
         }
         if !target_metadata.is_dir() {
-            summary.items.push(OpItem {
-                dest: target.clone(),
-                outcome: OpOutcome::Failed(
-                    "el destino dejó de ser una carpeta; no se reemplazó".into(),
-                ),
-                src: source_root.cloned(),
-            });
+            summary.items.push(OpItem::new(
+                target.clone(),
+                OpOutcome::Failed("el destino dejó de ser una carpeta; no se reemplazó".into()),
+                source_root.cloned(),
+            ));
             continue;
         }
         let Some(source_root) = source_root else {
-            summary.items.push(OpItem {
-                dest: target.clone(),
-                outcome: OpOutcome::Failed(
+            summary.items.push(OpItem::new(
+                target.clone(),
+                OpOutcome::Failed(
                     "reemplazo rechazado: falta la raíz de origen correspondiente en el plan"
                         .into(),
                 ),
-                src: None,
-            });
+                None,
+            ));
             return Err(());
         };
         let transaction_id = unique_replacement_id();
@@ -916,13 +1074,11 @@ fn prepare_tree_replacements(
         let backup = match unique_replacement_backup_path(target) {
             Ok(path) => path,
             Err(error) => {
-                summary.items.push(OpItem {
-                    dest: target.clone(),
-                    outcome: OpOutcome::Failed(format!(
-                        "no se pudo reservar respaldo del destino: {error}"
-                    )),
-                    src: Some(source_root.clone()),
-                });
+                summary.items.push(OpItem::new(
+                    target.clone(),
+                    OpOutcome::Failed(format!("no se pudo reservar respaldo del destino: {error}")),
+                    Some(source_root.clone()),
+                ));
                 return Err(());
             }
         };
@@ -938,26 +1094,26 @@ fn prepare_tree_replacements(
         let journal = match record_data {
             Ok(path) => path,
             Err(error) => {
-                summary.items.push(OpItem {
-                    dest: target.clone(),
-                    outcome: OpOutcome::Failed(format!(
+                summary.items.push(OpItem::new(
+                    target.clone(),
+                    OpOutcome::Failed(format!(
                         "no se pudo preparar la recuperación del reemplazo: {error}"
                     )),
-                    src: Some(source_root.clone()),
-                });
+                    Some(source_root.clone()),
+                ));
                 return Err(());
             }
         };
         if let Err(error) = std::fs::create_dir(&staging) {
             let _ = remove_file_if_present(&journal);
             let _ = remove_empty_tree_recovery_dir(parent);
-            summary.items.push(OpItem {
-                dest: target.clone(),
-                outcome: OpOutcome::Failed(format!(
+            summary.items.push(OpItem::new(
+                target.clone(),
+                OpOutcome::Failed(format!(
                     "no se pudo preparar el árbol temporal de reemplazo: {error}"
                 )),
-                src: Some(source_root.clone()),
-            });
+                Some(source_root.clone()),
+            ));
             return Err(());
         }
         let marker = tree_marker_path(&staging, &transaction_id);
@@ -965,13 +1121,13 @@ fn prepare_tree_replacements(
             let _ = remove_tree_entry_cancelable(&staging, &CancellationToken::new());
             let _ = remove_file_if_present(&journal);
             let _ = remove_empty_tree_recovery_dir(parent);
-            summary.items.push(OpItem {
-                dest: target.clone(),
-                outcome: OpOutcome::Failed(format!(
+            summary.items.push(OpItem::new(
+                target.clone(),
+                OpOutcome::Failed(format!(
                     "no se pudo marcar el staging para recuperación: {error}"
                 )),
-                src: Some(source_root.clone()),
-            });
+                Some(source_root.clone()),
+            ));
             return Err(());
         }
         replacements.push(TreeReplacementStage {
@@ -1803,7 +1959,8 @@ struct ProgressCtx {
 }
 
 /// Ejecuta un paso individual. Devuelve `(ruta_registrada, resultado, bytes_sumados,
-/// cuenta_como_archivo)`.
+/// cuenta_como_archivo)`. En `dest_state` (que llega como `Created`) deja qué se hizo con el
+/// destino: `Reused` si la carpeta ya existía, `Replaced` si el archivo sobrescribió a otro.
 ///
 /// `durable_copy` pide que una copia (`Copy`/`Duplicate`) llegue a disco antes de publicarse:
 /// lo usa el staging de un Move con reemplazo de árbol, cuyos orígenes se borran después. Un
@@ -1812,6 +1969,8 @@ struct ProgressCtx {
 fn exec_step(
     step: &OpStep,
     kind: &OpKind,
+    record: &mut StepRecord,
+    created_dirs: &mut CreatedDirs,
     durable_copy: bool,
     conflict: ConflictPolicy,
     token: &CancellationToken,
@@ -1824,6 +1983,8 @@ fn exec_step(
     match kind {
         OpKind::Copy | OpKind::Duplicate => exec_copy_step(
             step,
+            record,
+            created_dirs,
             conflict,
             token,
             false,
@@ -1834,8 +1995,10 @@ fn exec_step(
             progress,
             no_replace_rename,
         ),
-        OpKind::Move => exec_copy_step(
+        OpKind::Move | OpKind::MoveAs { .. } => exec_copy_step(
             step,
+            record,
+            created_dirs,
             conflict,
             token,
             true,
@@ -1845,6 +2008,13 @@ fn exec_step(
             applied_all,
             progress,
             no_replace_rename,
+        ),
+        // La Papelera de Deshacer también la maneja platform (worker de Papelera de la UI).
+        OpKind::TrashIfUnchanged { .. } => (
+            step.to.clone(),
+            OpOutcome::Failed("papelera se maneja en platform".into()),
+            0,
+            !step.is_dir,
         ),
         OpKind::Delete { to_trash } => {
             if *to_trash {
@@ -1874,12 +2044,17 @@ fn exec_step(
             (step.to.clone(), outcome, 0, true)
         }
         OpKind::CreateDir { name } => {
-            let outcome = exec_create_dir(&step.to, name, token);
+            let outcome =
+                exec_create_dir(&step.to, name, token, &mut record.dest_state, created_dirs);
             (step.to.clone(), outcome, 0, false)
         }
         OpKind::CreateFile { .. } => {
-            let outcome = exec_create_file(&step.to);
+            let outcome = exec_create_file(&step.to, created_dirs);
             (step.to.clone(), outcome, 0, true)
+        }
+        OpKind::RemoveEmptyDirs => {
+            let outcome = exec_remove_empty_dir(&step.to);
+            (step.to.clone(), outcome, 0, false)
         }
         OpKind::Compress { .. } | OpKind::Extract => {
             // El worker de zip (ui-slint) maneja estas ops; nunca deberían llegar al engine de pasos.
@@ -1921,6 +2096,8 @@ fn resolve_action(
         ConflictPolicy::Skip => ConflictAction::Skip,
         ConflictPolicy::Overwrite => ConflictAction::Overwrite,
         ConflictPolicy::Rename => ConflictAction::Rename,
+        // `exec_copy_step` la resuelve antes (el ítem falla con «ocupado»); nunca pisa.
+        ConflictPolicy::FailIfOccupied => ConflictAction::Skip,
         ConflictPolicy::Ask => {
             // Acción memorizada con "aplicar a todos". `SkipIdentical` memorizado NO se devuelve
             // tal cual: se evalúa por ítem (idénticos → Skip; si difieren, cae a preguntar).
@@ -1996,6 +2173,8 @@ fn resolve_action(
 #[allow(clippy::too_many_arguments)]
 fn exec_copy_step(
     step: &OpStep,
+    record: &mut StepRecord,
+    created_dirs: &mut CreatedDirs,
     conflict: ConflictPolicy,
     token: &CancellationToken,
     is_move: bool,
@@ -2008,14 +2187,14 @@ fn exec_copy_step(
 ) -> (std::path::PathBuf, OpOutcome, u64, bool) {
     // Paso de carpeta: asegurar el directorio destino, no cuenta como archivo.
     if step.is_dir {
-        let outcome = match std::fs::create_dir_all(&step.to) {
+        let outcome = match ensure_dir(&step.to, &mut record.dest_state, created_dirs) {
             Err(error) => OpOutcome::Failed(error.to_string()),
             Ok(()) if is_move && !token.is_cancelled() => match step.from.as_deref() {
                 Some(from) => match remove_empty_move_source(from) {
                     Ok(()) => OpOutcome::Done,
-                    Err(error) => OpOutcome::Failed(format!(
-                        "destino creado pero no se retiró el directorio origen: {error}"
-                    )),
+                    Err(error) => {
+                        OpOutcome::Failed(super::dir_source_kept_failure(&error.to_string()))
+                    }
                 },
                 None => OpOutcome::Done,
             },
@@ -2049,7 +2228,7 @@ fn exec_copy_step(
         if super::plan::is_link_like(&meta) && !copia_de_enlace_a_archivo {
             let outcome = if is_move {
                 if let Some(parent) = step.to.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                    let _ = create_dir_all_tracked(parent, created_dirs);
                 }
                 match no_replace_rename.rename_noreplace(&from, &step.to) {
                     Ok(()) => OpOutcome::Done,
@@ -2086,6 +2265,17 @@ fn exec_copy_step(
                 )
             }
         }
+    }
+    // Deshacer: un destino ocupado no se pisa ni se omite en silencio; falla con el motivo. Sin
+    // seguir enlaces: un enlace colgante también ocupa la ruta.
+    let fail_if_occupied = conflict == ConflictPolicy::FailIfOccupied;
+    if fail_if_occupied && std::fs::symlink_metadata(&step.to).is_ok() {
+        return (
+            step.to.clone(),
+            OpOutcome::Failed(super::destination_occupied_failure(&step.to)),
+            0,
+            true,
+        );
     }
     let to = if step.to.exists() {
         let effective: ConflictAction = resolve_action(
@@ -2133,6 +2323,8 @@ fn exec_copy_step(
                     );
                 }
                 // El existente ya no está en `step.to`: el nuevo entra con su nombre original.
+                // Deshacer lo devuelve a su nombre después de retirar el nuevo.
+                record.displaced = Some(apartado);
                 step.to.clone()
             }
             // `SkipIdentical` ya se resolvió a Skip/Overwrite (o re-preguntó) dentro de
@@ -2145,7 +2337,7 @@ fn exec_copy_step(
 
     // Asegurar que el directorio padre del destino existe.
     if let Some(parent) = to.parent() {
-        if let Err(e) = std::fs::create_dir_all(parent) {
+        if let Err(e) = create_dir_all_tracked(parent, created_dirs) {
             return (to.clone(), OpOutcome::Failed(e.to_string()), 0, true);
         }
     }
@@ -2161,9 +2353,19 @@ fn exec_copy_step(
             no_replace_rename.rename_noreplace(&from, &to)
         };
         match moved {
-            Ok(()) => return (to, OpOutcome::Done, step.bytes, true),
+            Ok(()) => {
+                if overwrite_destination {
+                    record.dest_state = DestState::Replaced;
+                }
+                return (to, OpOutcome::Done, step.bytes, true);
+            }
             Err(error)
                 if error.kind() == std::io::ErrorKind::CrossesDevices || overwrite_destination => {}
+            // Algo ocupó el destino tras el chequeo: no se pisó; se dice así.
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let failure = super::destination_occupied_failure(&to);
+                return (to, OpOutcome::Failed(failure), 0, true);
+            }
             Err(error) => return (to, OpOutcome::Failed(error.to_string()), 0, true),
         }
     }
@@ -2193,6 +2395,9 @@ fn exec_copy_step(
         &mut on_bytes,
     ) {
         Ok(true) => {
+            if overwrite_destination {
+                record.dest_state = DestState::Replaced;
+            }
             if is_move {
                 // Borrar el origen solo tras una copia publicada (fin del move cross-volume).
                 if let Err(e) = std::fs::remove_file(&from) {
@@ -2207,14 +2412,156 @@ fn exec_copy_step(
             (to, OpOutcome::Done, step.bytes, true)
         }
         Ok(false) => {
-            // El parcial vive en un temporal junto al destino y se limpia al descartarlo.
-            // El destino anterior nunca se abre ni se trunca antes de publicar.
+            // Sólo por cancelación: el parcial vive en un temporal junto al destino y se limpia
+            // al descartarlo. El destino anterior nunca se abre ni se trunca antes de publicar.
             (to, OpOutcome::Skipped, 0, true)
+        }
+        // Publicar sin reemplazo encontró el destino ocupado (apareció durante la copia).
+        Err(e) if !overwrite_destination && e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let failure = super::destination_occupied_failure(&to);
+            (to, OpOutcome::Failed(failure), 0, true)
         }
         Err(e) => {
             // El temporal se limpia al salir; cualquier destino previo se conserva.
             (to, OpOutcome::Failed(e.to_string()), 0, true)
         }
+    }
+}
+
+/// Lo que un paso deja anotado además de su resultado (lo lee deshacer).
+#[derive(Default)]
+struct StepRecord {
+    /// Qué se hizo con el destino (`Created` salvo que el paso diga otra cosa).
+    dest_state: DestState,
+    /// «Renombrar el existente»: dónde quedó apartado el archivo que ocupaba el destino.
+    displaced: Option<PathBuf>,
+}
+
+/// Carpetas de una ejecución del motor: las que creó (en orden de creación) y las que ya se
+/// aseguraron como carpeta padre, para no volver a consultarlas en cada archivo.
+#[derive(Default)]
+struct CreatedDirs {
+    created: std::collections::HashSet<crate::path_identity::PathIdentityKey>,
+    paths: Vec<PathBuf>,
+    ensured: std::collections::HashSet<crate::path_identity::PathIdentityKey>,
+}
+
+impl CreatedDirs {
+    fn record(&mut self, dir: &Path) {
+        let key = crate::path_identity::key(dir);
+        if self.created.insert(key.clone()) {
+            self.paths.push(dir.to_path_buf());
+        }
+        self.ensured.insert(key);
+    }
+
+    fn was_created(&self, dir: &Path) -> bool {
+        self.created.contains(&crate::path_identity::key(dir))
+    }
+}
+
+/// Asegura que exista la carpeta `dir` creando, de arriba hacia abajo y con `create_dir`, cada
+/// ancestro que falte. Sólo se anotan como creadas las que esta llamada creó de verdad (`Ok`): un
+/// `AlreadyExists` es una carpeta que hizo otro y no es de esta op. Una carpeta ya asegurada en
+/// esta ejecución no se vuelve a consultar: copiar N archivos en una carpeta cuesta una sola
+/// consulta, no una por archivo (antes del lote, `create_dir_all` hacía 2 llamadas por archivo).
+fn create_dir_all_tracked(dir: &Path, dirs: &mut CreatedDirs) -> std::io::Result<()> {
+    if dir.as_os_str().is_empty() || dirs.ensured.contains(&crate::path_identity::key(dir)) {
+        return Ok(());
+    }
+    // Tramo que falta, de la más profunda a la menos profunda; corta en la primera que existe.
+    let mut missing = Vec::new();
+    for ancestor in dir.ancestors() {
+        if ancestor.as_os_str().is_empty()
+            || dirs.ensured.contains(&crate::path_identity::key(ancestor))
+        {
+            break;
+        }
+        match std::fs::symlink_metadata(ancestor) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => missing.push(ancestor),
+            Err(error) => return Err(error),
+            Ok(metadata) if ancestor == dir && metadata.is_dir() => {
+                // Caso común: la carpeta ya existe. Una sola consulta por carpeta y ejecución.
+                dirs.ensured.insert(crate::path_identity::key(dir));
+                return Ok(());
+            }
+            Ok(_) => {
+                // Existe: si no es carpeta (o es un enlace que no lleva a una), el `create_dir`
+                // del hijo fallará con su error, igual que antes con `create_dir_all`.
+                break;
+            }
+        }
+    }
+    for ancestor in missing.into_iter().rev() {
+        match std::fs::create_dir(ancestor) {
+            Ok(()) => dirs.record(ancestor),
+            // La creó otro entre la consulta y ahora: existe, pero no es nuestra.
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists && ancestor.is_dir() => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if !dir.is_dir() {
+        return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory));
+    }
+    dirs.ensured.insert(crate::path_identity::key(dir));
+    Ok(())
+}
+
+/// Asegura que `dir` exista como carpeta (creando las carpetas padre que falten) y deja en
+/// `dest_state` si es de esta ejecución (`Created`: la creó ahora o antes, como carpeta padre de
+/// otro paso) o ya estaba (`Reused`). La última carpeta se crea con `create_dir`, así un
+/// `AlreadyExists` fuera de `created` dice con certeza que no es nuestra.
+fn ensure_dir(
+    dir: &Path,
+    dest_state: &mut DestState,
+    created: &mut CreatedDirs,
+) -> std::io::Result<()> {
+    if let Some(parent) = dir.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        create_dir_all_tracked(parent, created)?;
+    }
+    match std::fs::create_dir(dir) {
+        Ok(()) => {
+            created.record(dir);
+            *dest_state = DestState::Created;
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => {
+            *dest_state = if created.was_created(dir) {
+                DestState::Created
+            } else {
+                DestState::Reused
+            };
+            created.ensured.insert(crate::path_identity::key(dir));
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Paso de [`OpKind::RemoveEmptyDirs`]: quita `dir` sólo si es una carpeta real y está vacía.
+/// Una carpeta con contenido, un enlace, un archivo o una ruta ausente quedan como están
+/// (`Skipped`): ese contenido pudo ser del usuario. No recorre ni borra nada más.
+fn exec_remove_empty_dir(dir: &Path) -> OpOutcome {
+    let metadata = match std::fs::symlink_metadata(dir) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return OpOutcome::Skipped,
+        Err(error) => return OpOutcome::Failed(error.to_string()),
+    };
+    if !metadata.is_dir() || super::plan::is_link_like(&metadata) {
+        return OpOutcome::Skipped;
+    }
+    match std::fs::remove_dir(dir) {
+        Ok(()) => OpOutcome::Done,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotFound
+            ) =>
+        {
+            OpOutcome::Skipped
+        }
+        Err(error) => OpOutcome::Failed(error.to_string()),
     }
 }
 
@@ -2664,6 +3011,15 @@ fn exec_rename(step: &OpStep, no_replace_rename: &dyn NoReplaceRename) -> OpOutc
 
     match result {
         Ok(()) => OpOutcome::Done,
+        // El rename nunca reemplaza: si el nombre ya estaba tomado, se dice así.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::AlreadyExists
+                || (e.kind() != std::io::ErrorKind::NotFound
+                    && crate::path_identity::key(from) != crate::path_identity::key(&step.to)
+                    && std::fs::symlink_metadata(&step.to).is_ok()) =>
+        {
+            OpOutcome::Failed(super::destination_occupied_failure(&step.to))
+        }
         Err(e) => OpOutcome::Failed(e.to_string()),
     }
 }
@@ -2685,8 +3041,14 @@ fn creation_base<'a>(to: &'a Path, name: &str) -> Option<&'a Path> {
 
 /// Crea la jerarquía relativa en el worker, sin recrear deliberadamente el destino base si ya
 /// falta. La comprobación y la creación no son atómicas ante cambios concurrentes del filesystem.
-fn exec_create_dir(to: &Path, name: &str, token: &CancellationToken) -> OpOutcome {
-    exec_create_dir_with_probe(to, name, token, |base| {
+fn exec_create_dir(
+    to: &Path,
+    name: &str,
+    token: &CancellationToken,
+    dest_state: &mut DestState,
+    created: &mut CreatedDirs,
+) -> OpOutcome {
+    exec_create_dir_with_probe(to, name, token, dest_state, created, |base| {
         let metadata = std::fs::metadata(base)?;
         if metadata.is_dir() {
             Ok(())
@@ -2702,6 +3064,8 @@ fn exec_create_dir_with_probe(
     to: &Path,
     name: &str,
     token: &CancellationToken,
+    dest_state: &mut DestState,
+    created: &mut CreatedDirs,
     probe: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> OpOutcome {
     let Some(base) = creation_base(to, name) else {
@@ -2719,16 +3083,18 @@ fn exec_create_dir_with_probe(
     if let Err(error) = result {
         return OpOutcome::Failed(error.to_string());
     }
-    match std::fs::create_dir_all(to) {
+    // «Nueva carpeta» sobre una existente termina bien, pero la carpeta no es de esta op.
+    // Las intermedias que faltaban («a/b/c») quedan anotadas como creadas por esta op.
+    match ensure_dir(to, dest_state, created) {
         Ok(()) => OpOutcome::Done,
         Err(e) => OpOutcome::Failed(e.to_string()),
     }
 }
 
 /// Crea un archivo vacío (falla si ya existe, para no pisar contenido).
-fn exec_create_file(to: &Path) -> OpOutcome {
+fn exec_create_file(to: &Path, created: &mut CreatedDirs) -> OpOutcome {
     if let Some(parent) = to.parent() {
-        if let Err(e) = std::fs::create_dir_all(parent) {
+        if let Err(e) = create_dir_all_tracked(parent, created) {
             return OpOutcome::Failed(e.to_string());
         }
     }
@@ -2767,6 +3133,7 @@ mod tests {
             total_files: 0,
             allow_directory_rename: true,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         }
     }
 
@@ -2883,6 +3250,7 @@ mod tests {
             sources: vec![src],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let p = plan(&req).unwrap();
         let token = CancellationToken::new();
@@ -2924,6 +3292,7 @@ mod tests {
             sources: vec![],
             dest_dir: Some(dir.path().to_path_buf()),
             conflict: ConflictPolicy::Ask,
+            guards: Vec::new(),
         };
         let (_msgs, summary) = run(req);
         assert!(
@@ -2948,6 +3317,7 @@ mod tests {
             sources: vec![],
             dest_dir: Some(missing.clone()),
             conflict: ConflictPolicy::Ask,
+            guards: Vec::new(),
         };
         let (_, summary) = run(req);
         assert!(summary
@@ -2970,10 +3340,17 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let child = root.path().join("child");
         let token = CancellationToken::new();
-        let outcome = super::exec_create_dir_with_probe(&child, "child", &token, |_| {
-            token.cancel();
-            Ok(())
-        });
+        let outcome = super::exec_create_dir_with_probe(
+            &child,
+            "child",
+            &token,
+            &mut DestState::Created,
+            &mut CreatedDirs::default(),
+            |_| {
+                token.cancel();
+                Ok(())
+            },
+        );
         assert_eq!(outcome, OpOutcome::Skipped);
         assert!(!child.exists());
     }
@@ -2982,10 +3359,14 @@ mod tests {
     fn create_dir_cancelled_before_base_probe_does_not_probe() {
         let token = CancellationToken::new();
         token.cancel();
-        let outcome =
-            super::exec_create_dir_with_probe(Path::new("child"), "child", &token, |_| {
-                panic!("no debe consultar el filesystem con la operación cancelada")
-            });
+        let outcome = super::exec_create_dir_with_probe(
+            Path::new("child"),
+            "child",
+            &token,
+            &mut DestState::Created,
+            &mut CreatedDirs::default(),
+            |_| panic!("no debe consultar el filesystem con la operación cancelada"),
+        );
         assert_eq!(outcome, OpOutcome::Skipped);
     }
 
@@ -3001,6 +3382,7 @@ mod tests {
             sources: vec![],
             dest_dir: Some(file.clone()),
             conflict: ConflictPolicy::Ask,
+            guards: Vec::new(),
         };
         let (_, summary) = run(req);
         assert!(summary
@@ -3024,6 +3406,7 @@ mod tests {
             sources: vec![],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Ask,
+            guards: Vec::new(),
         };
         // El plan rechaza el nombre: no hay ejecución posible.
         assert!(matches!(
@@ -3048,6 +3431,7 @@ mod tests {
             sources: vec![src],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let (_msgs, summary) = run(req);
         assert!(dest.join("a.txt").exists());
@@ -3068,6 +3452,7 @@ mod tests {
             sources: vec![src],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         };
         let (_m, summary) = run(req);
         assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"viejo");
@@ -3087,6 +3472,7 @@ mod tests {
             sources: vec![src],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let (_m, _s) = run(req);
         assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"nuevo");
@@ -3311,7 +3697,7 @@ mod tests {
         }
         let actions = super::super::undo::build_undo(req, summary).unwrap_or_default();
         for action in &actions {
-            if let super::super::undo::UndoAction::MoveBack { now, back_to } = action {
+            if let super::super::undo::UndoAction::MoveBack { now, back_to, .. } = action {
                 assert!(
                     now.exists(),
                     "el deshacer apunta a algo que no está: {now:?}"
@@ -4369,6 +4755,7 @@ mod tests {
             // El origen entero, marcado (erróneamente) para borrar antes de copiar.
             allow_directory_rename: false,
             pre_delete: vec![origen.clone()],
+            guards: Vec::new(),
         };
 
         let token = CancellationToken::new();
@@ -4414,6 +4801,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             pre_delete: vec![],
+            guards: Vec::new(),
         };
         let token = CancellationToken::new();
         let (tx, _rx) = mpsc::channel::<OpMsg>();
@@ -4500,6 +4888,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             pre_delete: vec![ancestro.clone()],
+            guards: Vec::new(),
         };
 
         let token = CancellationToken::new();
@@ -4561,6 +4950,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             pre_delete: vec![origen_otra_grafia],
+            guards: Vec::new(),
         };
 
         let token = CancellationToken::new();
@@ -4698,6 +5088,7 @@ mod tests {
             sources: vec![src.clone()],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let (_m, _s) = run(req);
         assert!(!src.exists());
@@ -4744,6 +5135,7 @@ mod tests {
             sources: vec![root.to_path_buf()],
             dest_dir: Some(dest.to_path_buf()),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let mut plan = super::super::plan::plan_transfer_with_reader(
             &request,
@@ -4818,7 +5210,7 @@ mod tests {
                 fs::read(mid.join("secreta").join("s.txt")).unwrap(),
                 b"dato unico"
             );
-            if matches!(kind, OpKind::Move) {
+            if kind.is_move() {
                 assert!(!mid.join("b.txt").exists(), "lo enumerado se movió");
                 assert!(mid.is_dir() && root.is_dir());
             }
@@ -4996,6 +5388,7 @@ mod tests {
             sources: vec![root.clone()],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let plan = plan(&request).expect("la subcarpeta sin permiso no aborta el plan");
         let token = CancellationToken::new();
@@ -5157,6 +5550,7 @@ mod tests {
             sources: vec![src.clone()],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
         };
 
         let (_messages, summary) = run(req);
@@ -5187,6 +5581,7 @@ mod tests {
             sources: vec![src],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         })
         .unwrap();
         let token = CancellationToken::new();
@@ -5219,6 +5614,7 @@ mod tests {
             sources: vec![dir.path().join("a"), dir.path().join("b")],
             dest_dir: Some(dest.clone()),
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let p = plan(&req).unwrap();
         let cfg = dir.path();
@@ -5270,6 +5666,7 @@ mod tests {
             total_files: 3,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         };
         let cfg = dir.path();
         let journal = OpJournal::new(
@@ -5311,6 +5708,7 @@ mod tests {
             sources: vec![src.clone()],
             dest_dir: None,
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let (_m, summary) = run(req);
         assert!(!src.exists());
@@ -5582,6 +5980,7 @@ mod tests {
             sources: vec![source.clone()],
             dest_dir: None,
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
         let plan = plan(&req).unwrap();
         let token = CancellationToken::new();
@@ -5622,6 +6021,7 @@ mod tests {
             sources: vec![source.clone()],
             dest_dir: None,
             conflict: ConflictPolicy::Overwrite,
+            guards: Vec::new(),
         };
 
         let (_messages, summary) = run(req);
@@ -6454,5 +6854,453 @@ mod tests {
         // El item quedó Skipped (no se copió) y el existente intacto.
         assert_eq!(summary.count_done(), 0);
         assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "VIEJO");
+    }
+
+    // ── Lote B: qué hizo el motor con cada destino ──────────────────────────────────────────
+
+    fn run_req(req: &OpRequest, plan: &OpPlan) -> OpSummary {
+        let (tx, _rx) = mpsc::channel::<OpMsg>();
+        let (_ctx, crx) = mpsc::channel::<ConflictDecision>();
+        run_plan(
+            plan,
+            &req.kind,
+            req.conflict,
+            &CancellationToken::new(),
+            &tx,
+            &crx,
+            None,
+        )
+    }
+
+    fn item<'a>(summary: &'a OpSummary, dest: &Path) -> &'a OpItem {
+        summary
+            .items
+            .iter()
+            .find(|item| item.dest == dest)
+            .unwrap_or_else(|| panic!("sin ítem para {}: {summary:?}", dest.display()))
+    }
+
+    #[test]
+    fn copia_fusionada_marca_reutilizada_la_carpeta_que_ya_existia() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src").join("carpeta");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("a.txt"), b"nuevo").unwrap();
+        let dest = dir.path().join("dest");
+        fs::create_dir_all(dest.join("carpeta")).unwrap();
+        let req = OpRequest {
+            kind: OpKind::Copy,
+            sources: vec![src],
+            dest_dir: Some(dest.clone()),
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        };
+        let summary = run_req(&req, &plan(&req).unwrap());
+        let root = item(&summary, &dest.join("carpeta"));
+        assert_eq!((root.dest_state, root.is_dir), (DestState::Reused, true));
+        let sub = item(&summary, &dest.join("carpeta").join("sub"));
+        assert_eq!((sub.dest_state, sub.is_dir), (DestState::Created, true));
+        assert_eq!(sub.dest_fingerprint, None, "las carpetas no llevan huella");
+        let file = item(&summary, &dest.join("carpeta").join("a.txt"));
+        assert_eq!((file.dest_state, file.is_dir), (DestState::Created, false));
+        assert_eq!(
+            file.dest_fingerprint,
+            super::super::DestFingerprint::read(&dest.join("carpeta").join("a.txt")).unwrap()
+        );
+        assert!(file.dest_fingerprint.is_some());
+    }
+
+    #[test]
+    fn move_por_pasos_distingue_carpetas_creadas_de_las_reutilizadas() {
+        // En Move la carpeta va después de su contenido: sus hijos ya la crearon como carpeta
+        // padre, y aun así es de esta op.
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        fs::create_dir_all(src.join("nueva").join("hondo")).unwrap();
+        fs::create_dir_all(src.join("previa")).unwrap();
+        fs::write(src.join("nueva").join("hondo").join("a.txt"), b"a").unwrap();
+        fs::write(src.join("previa").join("b.txt"), b"b").unwrap();
+        let dest = dir.path().join("dest");
+        fs::create_dir_all(dest.join("previa")).unwrap();
+        let req = OpRequest {
+            kind: OpKind::Move,
+            sources: vec![src.join("nueva"), src.join("previa")],
+            dest_dir: Some(dest.clone()),
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        };
+        let mut steps = plan(&req).unwrap();
+        steps.allow_directory_rename = false;
+        let summary = run_req(&req, &steps);
+        assert_eq!(summary.count_failed(), 0, "{summary:?}");
+        for created in [dest.join("nueva"), dest.join("nueva").join("hondo")] {
+            assert_eq!(item(&summary, &created).dest_state, DestState::Created);
+        }
+        assert_eq!(
+            item(&summary, &dest.join("previa")).dest_state,
+            DestState::Reused
+        );
+        let moved = item(&summary, &dest.join("previa").join("b.txt"));
+        assert!(moved.dest_fingerprint.is_some());
+    }
+
+    #[test]
+    fn sobrescribir_marca_reemplazado_y_renombrar_el_nuevo_marca_creado() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"nuevo").unwrap();
+        let dest = dir.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("a.txt"), b"viejo").unwrap();
+        for (conflict, state, target) in [
+            (
+                ConflictPolicy::Rename,
+                DestState::Created,
+                dest.join("a (2).txt"),
+            ),
+            (
+                ConflictPolicy::Overwrite,
+                DestState::Replaced,
+                dest.join("a.txt"),
+            ),
+        ] {
+            let req = OpRequest {
+                kind: OpKind::Copy,
+                sources: vec![src.clone()],
+                dest_dir: Some(dest.clone()),
+                conflict,
+                guards: Vec::new(),
+            };
+            let summary = run_req(&req, &plan(&req).unwrap());
+            let done = item(&summary, &target);
+            assert_eq!(done.outcome, OpOutcome::Done);
+            assert_eq!(done.dest_state, state, "{conflict:?}");
+        }
+        assert_eq!(fs::read(dest.join("a.txt")).unwrap(), b"nuevo");
+    }
+
+    #[test]
+    fn crear_carpeta_existente_termina_bien_pero_reutilizada() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("x")).unwrap();
+        for (name, state) in [("x", DestState::Reused), ("y/z", DestState::Created)] {
+            let req = OpRequest {
+                kind: OpKind::CreateDir { name: name.into() },
+                sources: Vec::new(),
+                dest_dir: Some(dir.path().to_path_buf()),
+                conflict: ConflictPolicy::Ask,
+                guards: Vec::new(),
+            };
+            let summary = run_req(&req, &plan(&req).unwrap());
+            assert_eq!(summary.items[0].outcome, OpOutcome::Done);
+            assert_eq!(summary.items[0].dest_state, state, "{name}");
+            assert!(summary.items[0].is_dir);
+        }
+        assert!(dir.path().join("y").join("z").is_dir());
+    }
+
+    #[test]
+    fn quitar_carpetas_vacias_solo_quita_las_vacias() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("a").join("vacia")).unwrap();
+        fs::create_dir_all(root.join("b")).unwrap();
+        fs::write(root.join("b").join("mio.txt"), b"del usuario").unwrap();
+        fs::write(root.join("archivo"), b"no es carpeta").unwrap();
+        let req = OpRequest {
+            kind: OpKind::RemoveEmptyDirs,
+            sources: vec![
+                root.join("a").join("vacia"),
+                root.join("a"),
+                root.join("b"),
+                root.join("archivo"),
+                root.join("no-existe"),
+            ],
+            dest_dir: None,
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        };
+        let summary = run_req(&req, &plan(&req).unwrap());
+        let outcomes: Vec<_> = summary.items.iter().map(|i| i.outcome.clone()).collect();
+        assert_eq!(
+            outcomes,
+            vec![
+                OpOutcome::Done,
+                OpOutcome::Done,
+                OpOutcome::Skipped,
+                OpOutcome::Skipped,
+                OpOutcome::Skipped
+            ]
+        );
+        assert!(!root.join("a").exists());
+        assert_eq!(
+            fs::read(root.join("b").join("mio.txt")).unwrap(),
+            b"del usuario"
+        );
+        assert_eq!(fs::read(root.join("archivo")).unwrap(), b"no es carpeta");
+    }
+
+    #[test]
+    fn quitar_carpetas_vacias_no_entra_ni_borra_un_enlace() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("objetivo");
+        fs::create_dir(&target).unwrap();
+        let link = dir.path().join("enlace");
+        if !super::super::make_junction(&link, &target) {
+            return;
+        }
+        let req = OpRequest {
+            kind: OpKind::RemoveEmptyDirs,
+            sources: vec![link.clone()],
+            dest_dir: None,
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        };
+        let summary = run_req(&req, &plan(&req).unwrap());
+        assert_eq!(summary.items[0].outcome, OpOutcome::Skipped);
+        assert!(fs::symlink_metadata(&link).is_ok() && target.is_dir());
+        let _ = fs::remove_dir(&link);
+    }
+
+    #[test]
+    fn quitar_carpetas_vacias_no_borra_una_carpeta_con_un_archivo_oculto() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("con_oculto");
+        fs::create_dir(&folder).unwrap();
+        let hidden = folder.join(".oculto");
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .attributes(FILE_ATTRIBUTE_HIDDEN)
+                .open(&hidden)
+                .unwrap();
+        }
+        #[cfg(not(windows))]
+        fs::write(&hidden, b"").unwrap();
+        let req = OpRequest {
+            kind: OpKind::RemoveEmptyDirs,
+            sources: vec![folder.clone()],
+            dest_dir: None,
+            conflict: ConflictPolicy::Skip,
+            guards: Vec::new(),
+        };
+        let summary = run_req(&req, &plan(&req).unwrap());
+        assert_eq!(summary.items[0].outcome, OpOutcome::Skipped);
+        assert!(hidden.exists());
+    }
+
+    #[test]
+    fn carpeta_padre_asegurada_no_se_vuelve_a_consultar_en_la_misma_ejecucion() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut dirs = CreatedDirs::default();
+        let parent = dir.path().join("nueva").join("sub");
+        create_dir_all_tracked(&parent, &mut dirs).unwrap();
+        assert_eq!(dirs.paths, vec![dir.path().join("nueva"), parent.clone()]);
+        // Si se consultara de nuevo, vería que ya no existe y la recrearía.
+        fs::remove_dir(&parent).unwrap();
+        create_dir_all_tracked(&parent, &mut dirs).unwrap();
+        assert!(!parent.exists(), "segunda llamada sin E/S");
+        // Una carpeta que ya existía no se anota como creada.
+        let mut fresh = CreatedDirs::default();
+        create_dir_all_tracked(dir.path(), &mut fresh).unwrap();
+        assert!(fresh.paths.is_empty());
+    }
+
+    #[test]
+    fn fallar_si_ocupado_nunca_reemplaza_y_dice_por_que() {
+        // La política de Deshacer: un destino ocupado no se pisa ni se omite en silencio.
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"vuelve").unwrap();
+        let dst = dir.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        fs::write(dst.join("a.txt"), b"ocupante").unwrap();
+        let mut req = super::super::transfer(true, vec![src.clone()], dst.clone());
+        req.conflict = ConflictPolicy::FailIfOccupied;
+        let summary = run_req(&req, &plan(&req).unwrap());
+        let OpOutcome::Failed(detail) = &summary.items[0].outcome else {
+            panic!("{summary:?}");
+        };
+        assert!(
+            matches!(
+                super::super::parse_failure(detail),
+                Some(super::super::OpFailure::DestinationOccupied { .. })
+            ),
+            "{detail}"
+        );
+        assert_eq!(fs::read(dst.join("a.txt")).unwrap(), b"ocupante");
+        assert_eq!(fs::read(&src).unwrap(), b"vuelve");
+    }
+
+    #[test]
+    fn fallar_si_ocupado_cuenta_un_enlace_colgante_como_ocupado() {
+        // Un junction cuyo destino ya no existe: `exists()` dice que no (sigue el enlace), pero la
+        // ruta está tomada. No se pisa y el motivo es «ocupada».
+        let dir = tempfile::tempdir().unwrap();
+        let dst = dir.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        let target = dir.path().join("objetivo");
+        fs::create_dir(&target).unwrap();
+        if !super::super::make_junction(&dst.join("a.txt"), &target) {
+            return;
+        }
+        fs::remove_dir(&target).unwrap();
+        for kind_move in [true, false] {
+            let src = dir.path().join("a.txt");
+            fs::write(&src, b"vuelve").unwrap();
+            let mut req = super::super::transfer(kind_move, vec![src.clone()], dst.clone());
+            req.conflict = ConflictPolicy::FailIfOccupied;
+            let summary = run_req(&req, &plan(&req).unwrap());
+            let OpOutcome::Failed(detail) = &summary.items[0].outcome else {
+                panic!("{summary:?}");
+            };
+            assert!(
+                matches!(
+                    super::super::parse_failure(detail),
+                    Some(super::super::OpFailure::DestinationOccupied { .. })
+                ),
+                "{detail}"
+            );
+            assert_eq!(fs::read(&src).unwrap(), b"vuelve");
+            assert!(fs::symlink_metadata(dst.join("a.txt")).is_ok());
+        }
+        let _ = fs::remove_dir(dst.join("a.txt"));
+    }
+
+    #[test]
+    fn renombrar_hacia_un_nombre_ocupado_falla_con_motivo_codificado() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("a (1).txt");
+        fs::write(&from, b"apartado").unwrap();
+        fs::write(dir.path().join("a.txt"), b"ocupante").unwrap();
+        let req = OpRequest {
+            kind: OpKind::Rename {
+                new_name: "a.txt".into(),
+            },
+            sources: vec![from.clone()],
+            dest_dir: None,
+            conflict: ConflictPolicy::FailIfOccupied,
+            guards: Vec::new(),
+        };
+        let summary = run_req(&req, &plan(&req).unwrap());
+        let OpOutcome::Failed(detail) = &summary.items[0].outcome else {
+            panic!("{summary:?}");
+        };
+        assert!(
+            matches!(
+                super::super::parse_failure(detail),
+                Some(super::super::OpFailure::DestinationOccupied { .. })
+            ),
+            "{detail}"
+        );
+        assert_eq!(fs::read(&from).unwrap(), b"apartado");
+    }
+
+    #[test]
+    fn origen_protegido_que_ya_no_existe_se_omite_como_ausente() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"original").unwrap();
+        let expected = super::super::DestFingerprint::read(&src).unwrap().unwrap();
+        let dst = dir.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        let mut req = super::super::transfer(true, vec![src.clone()], dst.clone());
+        req.guards = vec![(src.clone(), expected)];
+        let plan = plan(&req).unwrap();
+        fs::remove_file(&src).unwrap();
+        let summary = run_req(&req, &plan);
+        assert_eq!(summary.items[0].outcome, OpOutcome::Skipped, "{summary:?}");
+        assert!(matches!(
+            super::super::parse_failure(summary.items[0].skip_reason.as_deref().unwrap()),
+            Some(super::super::OpFailure::GoneSinceOperation { .. })
+        ));
+    }
+
+    #[test]
+    fn publicado_sin_huella_de_archivo_queda_no_verificable() {
+        // Un ARCHIVO normal cuya huella no se puede leer (aquí desapareció justo después de
+        // publicarse) queda no verificable: deshacer no actúa sin poder comprobar (fail-closed).
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("ya-no-esta.txt");
+        assert_eq!(
+            published_state(&OpKind::Copy, &gone),
+            (None, true, false),
+            "sin huella legible: no verificable"
+        );
+        // Un enlace movido o una carpeta renombrada no llevan huella pero sí se deshacen.
+        let target = dir.path().join("objetivo");
+        fs::create_dir(&target).unwrap();
+        assert_eq!(
+            published_state(
+                &OpKind::Rename {
+                    new_name: "x".into()
+                },
+                &target
+            ),
+            (None, false, true)
+        );
+        let link = dir.path().join("enlace");
+        if !super::super::make_junction(&link, &target) {
+            return;
+        }
+        assert_eq!(published_state(&OpKind::Move, &link), (None, false, false));
+        // Fuera de Move/Rename un enlace no es algo que la op haya trasladado: fail-closed.
+        assert_eq!(published_state(&OpKind::Copy, &link), (None, true, false));
+        let _ = fs::remove_dir(&link);
+    }
+
+    #[test]
+    fn con_huellas_un_origen_protegido_que_ahora_es_carpeta_no_se_mueve() {
+        // Deshacer espera devolver un ARCHIVO; si en su lugar hay una carpeta, ni la carpeta ni
+        // nada de su contenido se mueve (tampoco por el camino rápido de carpeta como unidad).
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"original").unwrap();
+        let expected = super::super::DestFingerprint::read(&src).unwrap().unwrap();
+        fs::remove_file(&src).unwrap();
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("del_usuario.txt"), b"mio").unwrap();
+        let dst = dir.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        let mut req = super::super::transfer(true, vec![src.clone()], dst.clone());
+        req.guards = vec![(src.clone(), expected)];
+        let summary = run_req(&req, &plan(&req).unwrap());
+        assert!(
+            summary
+                .items
+                .iter()
+                .all(|item| item.outcome == OpOutcome::Skipped && item.skip_reason.is_some()),
+            "{summary:?}"
+        );
+        assert_eq!(fs::read(src.join("del_usuario.txt")).unwrap(), b"mio");
+        assert!(!dst.join("a.txt").exists());
+    }
+
+    #[test]
+    fn move_con_huella_esperada_omite_el_origen_que_cambio() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"original").unwrap();
+        let dst = dir.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        let expected = super::super::DestFingerprint::read(&src).unwrap().unwrap();
+        fs::write(&src, b"cambiado, otro tamano").unwrap();
+        let mut req = super::super::transfer(true, vec![src.clone()], dst.clone());
+        req.guards = vec![(src.clone(), expected)];
+        let summary = run_req(&req, &plan(&req).unwrap());
+        assert_eq!(summary.items[0].outcome, OpOutcome::Skipped, "{summary:?}");
+        assert!(summary.items[0].skip_reason.is_some());
+        assert!(src.exists() && !dst.join("a.txt").exists());
+
+        // Con la huella actual, se mueve normalmente.
+        let current = super::super::DestFingerprint::read(&src).unwrap().unwrap();
+        req.guards = vec![(src.clone(), current)];
+        let summary = run_req(&req, &plan(&req).unwrap());
+        assert_eq!(summary.items[0].outcome, OpOutcome::Done, "{summary:?}");
+        assert!(dst.join("a.txt").exists());
     }
 }

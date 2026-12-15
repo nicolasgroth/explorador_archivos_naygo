@@ -522,6 +522,20 @@ pub fn execute(
     tx: &Sender<OpMsg>,
     copier: &dyn crate::ops::NoReplaceRename,
 ) -> Result<PathBuf, DeliveryError> {
+    execute_tracked(plan, token, tx, copier).map(|_| plan.destination.clone())
+}
+
+/// Como [`execute`], pero devuelve lo que quedó publicado en el destino como el resumen de una
+/// copia: cada carpeta y archivo con su ruta final (rebasada del staging al destino), `is_dir`,
+/// `dest_state` y la huella de cada archivo (también el manifiesto y la lista). Así deshacer una
+/// entrega produce lo mismo que deshacer una copia: la carpeta va entera a la Papelera sólo si
+/// sigue intacta y lo que el usuario agregó después se queda.
+pub fn execute_tracked(
+    plan: &DeliveryPlan,
+    token: &CancellationToken,
+    tx: &Sender<OpMsg>,
+    copier: &dyn crate::ops::NoReplaceRename,
+) -> Result<crate::ops::OpSummary, DeliveryError> {
     checkpoint(token)?;
     ensure_absent(&plan.destination)?;
     revalidate(plan, token, true)?;
@@ -548,6 +562,7 @@ pub fn execute(
         total_files: plan.entries.iter().filter(|e| !e.is_dir()).count(),
         allow_directory_rename: false,
         pre_delete: Vec::new(),
+        guards: Vec::new(),
     };
     let (_conflict_tx, conflict_rx) = channel();
     let summary = crate::ops::engine::run_plan_with_no_replace_rename(
@@ -578,6 +593,8 @@ pub fn execute(
             }
         }
     }
+    // Lo que copió el motor, todavía en el staging (se rebasa al destino al publicar).
+    let mut published = summary;
     let manifest = Manifest {
         version: 1,
         created_utc: SystemTime::now()
@@ -611,9 +628,19 @@ pub fn execute(
         .map(|entry| format!("{}\t{}\n", entry.relative.display(), entry.size()))
         .collect::<String>();
     fs::write(content.join(LIST), listing)?;
+    for name in [MANIFEST, LIST] {
+        let path = content.join(name);
+        let (dest_fingerprint, fingerprint_unreadable) =
+            crate::ops::DestFingerprint::read_published(&path);
+        published.items.push(crate::ops::OpItem {
+            fingerprint_unreadable,
+            dest_fingerprint,
+            ..crate::ops::OpItem::new(path, crate::ops::OpOutcome::Done, None)
+        });
+    }
     checkpoint(token)?;
     let publish = match plan.output {
-        Output::Folder => content,
+        Output::Folder => content.clone(),
         Output::Zip => {
             let zip = stage.0.join("delivery.zip");
             let mut entries: Vec<_> = plan
@@ -661,8 +688,57 @@ pub fn execute(
     checkpoint(token)?;
     ensure_absent(&plan.destination)?;
     // Windows rename falla si apareció un destino entre la comprobación y el rename.
+    let publishes_folder = matches!(plan.output, Output::Folder);
     fs::rename(publish, &plan.destination)?;
-    Ok(plan.destination.clone())
+    Ok(published_summary(
+        plan,
+        &content,
+        publishes_folder.then_some(published),
+    ))
+}
+
+/// Resumen de lo publicado. Carpeta: la raíz (nueva: el destino no existía) y todo lo copiado
+/// dentro, rebasado de `content` al destino; renombrar la carpeta no cambia las huellas de sus
+/// archivos. ZIP: un solo archivo nuevo, con la huella leída ya en su ruta final.
+fn published_summary(
+    plan: &DeliveryPlan,
+    content: &Path,
+    copied: Option<crate::ops::OpSummary>,
+) -> crate::ops::OpSummary {
+    use crate::ops::{OpItem, OpOutcome, OpSummary};
+    let destination = &plan.destination;
+    let Some(copied) = copied else {
+        let (dest_fingerprint, fingerprint_unreadable) =
+            crate::ops::DestFingerprint::read_published(destination);
+        return OpSummary {
+            items: vec![OpItem {
+                fingerprint_unreadable,
+                dest_fingerprint,
+                ..OpItem::new(destination.clone(), OpOutcome::Done, None)
+            }],
+            bytes_done: plan.total_bytes,
+            ..Default::default()
+        };
+    };
+    let rebase = |path: &Path| match path.strip_prefix(content) {
+        Ok(relative) => destination.join(relative),
+        Err(_) => path.to_path_buf(),
+    };
+    let mut items = vec![OpItem {
+        is_dir: true,
+        ..OpItem::new(destination.clone(), OpOutcome::Done, None)
+    }];
+    items.extend(copied.items.into_iter().map(|item| OpItem {
+        dest: rebase(&item.dest),
+        ..item
+    }));
+    OpSummary {
+        items,
+        bytes_done: copied.bytes_done,
+        elapsed_secs: copied.elapsed_secs,
+        stepwise_dirs: Vec::new(),
+        created_dirs: copied.created_dirs.iter().map(|dir| rebase(dir)).collect(),
+    }
 }
 
 /// Primer motivo de fallo del resumen del motor, sin códigos estructurados internos: este texto
@@ -683,13 +759,13 @@ mod tests {
     #[test]
     fn el_detalle_de_fallo_de_entrega_no_expone_codigos_internos() {
         let summary = crate::ops::OpSummary {
-            items: vec![crate::ops::OpItem {
-                dest: PathBuf::from("destino"),
-                src: None,
-                outcome: crate::ops::OpOutcome::Failed(crate::ops::unreadable_folder_failure(
+            items: vec![crate::ops::OpItem::new(
+                PathBuf::from("destino"),
+                crate::ops::OpOutcome::Failed(crate::ops::unreadable_folder_failure(
                     "acceso denegado",
                 )),
-            }],
+                None,
+            )],
             ..Default::default()
         };
         let detail = first_failure_detail(&summary).unwrap();

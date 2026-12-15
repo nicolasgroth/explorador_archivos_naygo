@@ -47,6 +47,61 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - El panel de Operaciones muestra el verbo e ícono reales al renombrar, crear, comprimir y
   extraer (antes decía «Copiar»), y sus textos de estado salen en el idioma elegido.
 
+### Deshacer
+- Deshacer una copia sobre una carpeta que ya existía ya no manda esa carpeta a la Papelera con
+  tu contenido: solo se quita lo que la copia creó. Lo mismo con «Nueva carpeta» sobre una
+  existente.
+- Un archivo que la operación escribió sobre otro se deja como está (el anterior no se puede
+  devolver). La vista previa del deshacer avisa cuántos archivos se dejan así.
+- Si después de la operación modificaste un archivo u otro ocupó su lugar, deshacer no lo toca:
+  ese elemento queda en el Historial con el motivo.
+- Una carpeta copiada entera que sigue intacta va a la Papelera como un solo elemento, y las
+  carpetas que quedan vacías se quitan al final. Deshacer un movimiento por pasos ya no deja
+  carpetas vacías en el destino.
+- Ctrl+Z deshace la operación más reciente y avisa «Deshaciendo: …». Si esa no se puede deshacer,
+  avisa el motivo en vez de deshacer una anterior sin decirlo.
+- Una entrada se marca deshecha solo cuando terminó. Si un paso falla o se cancela, queda en el
+  Historial con lo que falta y un aviso dice cuántos pasos no se pudieron deshacer.
+- El Historial comprueba en segundo plano qué se puede deshacer («Comprobando…»): abrirlo con
+  muchas operaciones ya no frena la ventana. Antes de deshacer se vuelve a comprobar.
+- Lo que hace Deshacer ya no aparece como una operación nueva en el Historial: un segundo Ctrl+Z
+  ya no restaura desde la Papelera lo que el primero quitó.
+- Si cancelas una extracción de `.zip`, lo que alcanzó a extraerse queda en el Historial y se
+  puede deshacer.
+- Deshacer nunca reemplaza nada: si algo ocupó la ruta a la que un elemento debía volver, ese
+  elemento no se mueve, el panel dice «la ruta está ocupada» y queda pendiente en el Historial.
+  Un enlace colgante en esa ruta también cuenta como ocupada. «Reintentar» sobre un paso fallido
+  del deshacer tampoco reemplaza ni devuelve un archivo que editaste después del fallo, y no
+  agrega entradas al Historial: lo que vuelve sale de la entrada del deshacer, que queda deshecha
+  cuando ya no falta nada, también si el deshacer sigue corriendo. Si la entrada ya salió del
+  Historial, el reintento tampoco agrega una nueva. El panel de la carpeta adonde vuelve el
+  archivo se actualiza.
+- Al deshacer, los paneles y la vista profunda muestran enseguida lo que volvió. Las carpetas a las
+  que vuelve algo no aparecen en «Recientes» de Copiar a / Mover a.
+- Si cancelas un deshacer a mitad, lo que faltaba queda en el Historial con sus carpetas (también
+  las vacías) y se puede deshacer después. Las subcarpetas que quedaron vacías en el destino
+  también se quitan.
+- Deshacer un movimiento con «Renombrar el existente» devuelve también el archivo apartado a su
+  nombre.
+- Si en lugar de un archivo que debía volver ahora hay una carpeta, no se mueve ni ella ni su
+  contenido. Tampoco se manda a la Papelera nada a través de un enlace puesto en lugar de una
+  carpeta copiada.
+- Lo que ya no existe se informa como «ya no existe» y no como «se modificó».
+- Una carpeta que no se pudo devolver entera queda pendiente con lo que falta, en vez de marcarse
+  deshecha. Lo mismo al restaurar desde la Papelera: lo restaurado sale de la entrada y lo demás
+  queda.
+- Renombrar una carpeta (también en un renombrado por lotes) se puede deshacer.
+- Un enlace movido (junction o symlink), solo o dentro de una carpeta, se deshace devolviendo el
+  enlace mismo: no se toca lo enlazado ni se reemplaza nada. También vuelve si lo enlazado se
+  borró después.
+- Las carpetas de OneDrive o Dropbox con archivos solo en la nube ya no se tratan como enlaces al
+  deshacer una copia.
+- Si una carpeta vuelve a medias, al terminar lo que falta se quitan las carpetas que quedaron
+  vacías en el destino.
+- Si la comprobación de una entrada se interrumpe, la fila lo dice en vez de quedar en
+  «Comprobando…».
+- Deshacer muchas carpetas copiadas ya no frena la ventana al terminar la copia.
+
 ## [0.5.7] - 2026-12-12
 
 ### Operaciones de archivos
@@ -88,7 +143,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   carpeta que ya existía, ya no queda bloqueado. Cada archivo vuelve a su carpeta de origen, que se
   vuelve a crear; las carpetas del destino se quedan donde estaban, así que lo que ya tenían (por
   ejemplo, una subcarpeta tuya con el mismo nombre que una vacía del origen) no se mueve. Un archivo
-  que entró con otro nombre por un conflicto vuelve a su carpeta con su nombre original. Mover a la
+  que entró con otro nombre por un conflicto vuelve a su carpeta con su nombre original, también
+  entre discos (antes ese paso fallaba siempre). Mover a la
   misma carpeta dos carpetas con el mismo nombre desde lugares distintos (vista profunda o
   búsqueda) también se deshace bien: cada origen recupera exactamente lo suyo.
 - «Reintentar» ya no ofrece los archivos que ya quedaron en el destino con el origen conservado

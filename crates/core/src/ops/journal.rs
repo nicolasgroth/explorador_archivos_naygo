@@ -78,13 +78,15 @@ impl OpJournal {
         let verb = match self.kind {
             OpKind::Copy => "Copiar",
             OpKind::Duplicate => "Duplicar",
-            OpKind::Move => "Mover",
+            OpKind::Move | OpKind::MoveAs { .. } => "Mover",
             OpKind::Delete { .. } => "Eliminar",
             OpKind::Rename { .. } | OpKind::BatchRename { .. } => "Renombrar",
             OpKind::CreateDir { .. } | OpKind::CreateFile { .. } => "Crear",
             // El worker de zip (ui-slint) no usa este journal del motor de copia; arma defensiva.
             OpKind::Compress { .. } => "Comprimir",
             OpKind::Extract => "Extraer",
+            OpKind::RemoveEmptyDirs => "Quitar carpetas vacías",
+            OpKind::TrashIfUnchanged { .. } => "Deshacer: mandar a la Papelera",
         };
         format!("{verb} → {dest}")
     }
@@ -380,6 +382,8 @@ pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
             } else {
                 Vec::new()
             },
+            // Las huellas esperadas (Deshacer) siguen valiendo al retomar: se recomprueban igual.
+            guards: journal.plan.guards.clone(),
         },
         skipped_changed,
     }
@@ -410,6 +414,7 @@ mod tests {
                 total_files: 1,
                 allow_directory_rename: false,
                 pre_delete: Vec::new(),
+                guards: Vec::new(),
             },
             src,
         )
@@ -447,6 +452,42 @@ mod tests {
         let json = serde_json::to_string(&j).unwrap();
         let back: OpJournal = serde_json::from_str(&json).unwrap();
         assert_eq!(back, j);
+    }
+
+    #[test]
+    fn journal_previo_sin_huellas_se_lee_y_se_retoma() {
+        // Journal escrito por 0.5.7, tal cual: sin `guards` ni ningún campo posterior.
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.txt");
+        fs::write(&src, b"hola").unwrap();
+        let dst = dir.path().join("dst").join("a.txt");
+        let quoted = |path: &Path| serde_json::to_string(path).unwrap();
+        let mtime = FileFingerprint::of(&src).unwrap().mtime_secs;
+        let old = r#"{
+            "id": "op-7",
+            "kind": "Copy",
+            "conflict": "Skip",
+            "plan": {
+                "steps": [{"from": SRC, "to": DST, "bytes": 4, "is_dir": false}],
+                "total_bytes": 4,
+                "total_files": 1,
+                "pre_delete": [],
+                "allow_directory_rename": false
+            },
+            "done_through": 0,
+            "source_fingerprints": [{"len": 4, "mtime_secs": MTIME}]
+        }"#
+        .replace("SRC", &quoted(&src))
+        .replace("DST", &quoted(&dst))
+        .replace("MTIME", &mtime.to_string());
+        let back: OpJournal = serde_json::from_str(&old).expect("journal 0.5.7 válido");
+        assert!(back.plan.guards.is_empty());
+        assert_eq!(back.conflict, ConflictPolicy::Skip);
+        let resumed = resume_plan(&back);
+        assert!(resumed.plan.guards.is_empty());
+        assert_eq!(resumed.plan.steps.len(), 1);
+        assert_eq!(resumed.plan.steps[0].from.as_deref(), Some(src.as_path()));
+        assert_eq!(resumed.plan.steps[0].to, dst);
     }
 
     use std::time::{Duration, Instant};
@@ -541,6 +582,7 @@ mod tests {
             total_files: 3,
             allow_directory_rename: false,
             pre_delete: vec![tree_t.clone(), tree_u.clone()],
+            guards: Vec::new(),
         };
         let mut j = OpJournal::new("rt1".into(), OpKind::Move, ConflictPolicy::Skip, plan);
         j.done_through = 2;
@@ -646,6 +688,7 @@ mod tests {
             total_files: 3,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         };
         let mut j = OpJournal::new("p1".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
         j.done_through = 1;
@@ -687,6 +730,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             pre_delete: vec![destination_root.clone()],
+            guards: Vec::new(),
         };
         let mut journal = OpJournal::new(
             "replace-tree".into(),
@@ -730,6 +774,7 @@ mod tests {
             total_files: 2,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         };
         let j = OpJournal::new("p2".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
         fs::write(&src_b, b"bbbbbbbb").unwrap(); // cambia tamaño
@@ -756,6 +801,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         };
         let j = OpJournal::new("p3".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
         fs::remove_file(&src).unwrap();
@@ -789,6 +835,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards: Vec::new(),
         };
         let j = OpJournal::new("p4".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
         let r = resume_plan(&j);
@@ -828,6 +875,7 @@ mod tests {
             total_files: 4,
             allow_directory_rename: false,
             pre_delete: vec![tree_t.clone(), tree_u.clone()],
+            guards: Vec::new(),
         };
         let mut j = OpJournal::new("rr".into(), kind, ConflictPolicy::Overwrite, plan);
         j.done_through = 2; // interrumpido mientras preparaba T

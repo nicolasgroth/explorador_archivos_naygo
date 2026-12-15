@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 
-use super::{OpPlan, OpStep};
+use super::{DestFingerprint, OpPlan, OpStep};
 use crate::CancellationToken;
 use std::{io, path::PathBuf, time::SystemTime};
 
@@ -74,7 +74,21 @@ fn destination_parent(path: &std::path::Path) -> io::Result<PathBuf> {
 }
 
 impl RetryReview {
-    pub fn plan(&self) -> OpPlan {
+    /// Plan de los archivos revisados. `inherited` son las huellas del pedido original
+    /// ([`super::OpRequest::guards`], p. ej. un Move del deshacer): se conservan las de los
+    /// orígenes que se reintentan, para que el motor vuelva a comprobar que lo que mueve sigue
+    /// siendo lo que dejó la operación.
+    pub fn plan(&self, inherited: &[(PathBuf, DestFingerprint)]) -> OpPlan {
+        let retried: std::collections::HashSet<_> = self
+            .files
+            .iter()
+            .map(|f| crate::path_identity::key(&f.source))
+            .collect();
+        let guards = inherited
+            .iter()
+            .filter(|(path, _)| retried.contains(&crate::path_identity::key(path)))
+            .cloned()
+            .collect();
         OpPlan {
             steps: self
                 .files
@@ -92,6 +106,7 @@ impl RetryReview {
             total_files: self.files.len(),
             allow_directory_rename: false,
             pre_delete: Vec::new(),
+            guards,
         }
     }
 }
@@ -166,8 +181,8 @@ mod tests {
             destination: destination.clone(),
         }];
         let first = review(files.clone(), &CancellationToken::new()).unwrap();
-        assert_eq!(first.plan().steps[0].to, destination);
-        assert!(first.plan().pre_delete.is_empty());
+        assert_eq!(first.plan(&[]).steps[0].to, destination);
+        assert!(first.plan(&[]).pre_delete.is_empty());
         assert!(!destination.exists());
         std::fs::write(&source, b"changed").unwrap();
         assert_ne!(
@@ -180,6 +195,28 @@ mod tests {
         std::fs::remove_file(source).unwrap();
         assert!(review(files, &CancellationToken::new()).is_err());
     }
+    #[test]
+    fn el_plan_hereda_las_huellas_de_los_origenes_reintentados() {
+        // Reintentar un Move del deshacer: lo que vuelve debe seguir siendo el archivo que dejó la
+        // operación. Las huellas de otros orígenes (ya movidos) no viajan.
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.txt");
+        std::fs::write(&source, b"abc").unwrap();
+        let review = review(
+            vec![RetryFile {
+                source: source.clone(),
+                destination: dir.path().join("vuelta").join("a.txt"),
+            }],
+            &CancellationToken::new(),
+        )
+        .unwrap();
+        let fingerprint = crate::ops::DestFingerprint::read(&source).unwrap().unwrap();
+        let other = (dir.path().join("otro.txt"), fingerprint);
+        let plan = review.plan(&[other, (source.clone(), fingerprint)]);
+        assert_eq!(plan.guards, vec![(source, fingerprint)]);
+        assert!(review.plan(&[]).guards.is_empty());
+    }
+
     #[test]
     fn rejects_same_path_directories_and_duplicate_targets() {
         let dir = tempfile::tempdir().unwrap();

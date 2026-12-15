@@ -194,6 +194,14 @@ pub enum TrashError {
     },
 }
 
+/// Una restauración que no terminó entera: qué recibos sí volvieron (por índice, en el orden
+/// recibido) y el error.
+#[derive(Debug)]
+pub struct RestoreFailure {
+    pub restored: Vec<bool>,
+    pub error: TrashError,
+}
+
 impl std::fmt::Display for TrashError {
     /// Texto de diagnóstico sin el formato de depuración. Los casos que el usuario ve llevan un
     /// código estable (`TRASH_NOT_SUPPORTED`, `TRASH_RESTORED_ELSEWHERE`) que la UI traduce.
@@ -1078,8 +1086,29 @@ pub fn restore_from_trash(receipts: &[TrashReceipt]) -> Result<(), TrashError> {
 #[cfg(windows)]
 fn restore_from_trash_with_enumerator(
     receipts: &[TrashReceipt],
-    mut enumerate: impl FnMut() -> Result<Vec<windows::Win32::UI::Shell::IShellItem>, String>,
+    enumerate: impl FnMut() -> Result<Vec<windows::Win32::UI::Shell::IShellItem>, String>,
 ) -> Result<(), TrashError> {
+    restore_counted(receipts, enumerate).map_err(|(_, error)| error)
+}
+
+/// Como [`restore_from_trash`], pero si falla informa qué recibos sí volvieron (por índice).
+#[cfg(windows)]
+pub fn restore_from_trash_reporting(receipts: &[TrashReceipt]) -> Result<(), RestoreFailure> {
+    restore_counted(receipts, enumerate_recycle_bin_items).map_err(|(count, error)| {
+        RestoreFailure {
+            // Los recibos se restauran en orden y el primero que falla corta el lote.
+            restored: (0..receipts.len()).map(|index| index < count).collect(),
+            error,
+        }
+    })
+}
+
+/// Restaura en orden; si falla, devuelve cuántos recibos (los primeros) ya volvieron.
+#[cfg(windows)]
+fn restore_counted(
+    receipts: &[TrashReceipt],
+    mut enumerate: impl FnMut() -> Result<Vec<windows::Win32::UI::Shell::IShellItem>, String>,
+) -> Result<(), (usize, TrashError)> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{Interface, GUID, PCSTR, PCWSTR};
     use windows::Win32::Foundation::PROPERTYKEY;
@@ -1108,6 +1137,7 @@ fn restore_from_trash_with_enumerator(
         })
         .collect();
     let receipts = &normalized[..];
+    let mut restored_count = 0usize;
     unsafe {
         let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let needs_uninit = hr.is_ok();
@@ -1375,13 +1405,14 @@ fn restore_from_trash_with_enumerator(
                 if let Ok(mut cache) = recycle_item_names().lock() {
                     cache.remove(&recycle_cache_key(receipt));
                 }
+                restored_count += 1;
             }
             Ok(())
         })();
         if needs_uninit {
             CoUninitialize();
         }
-        result
+        result.map_err(|error| (restored_count, error))
     }
 }
 
@@ -1565,6 +1596,20 @@ mod linux_trash;
 
 #[cfg(target_os = "linux")]
 pub use linux_trash::{move_to_trash, move_to_trash_with_progress, restore_from_trash};
+
+/// Como [`restore_from_trash`], pero si falla informa qué recibos sí volvieron (por índice).
+#[cfg(not(windows))]
+pub fn restore_from_trash_reporting(receipts: &[TrashReceipt]) -> Result<(), RestoreFailure> {
+    restore_from_trash(receipts).map_err(|error| {
+        let restored = match &error {
+            TrashError::Partial { failures, .. } => (0..receipts.len())
+                .map(|index| !failures.iter().any(|f| f.source_index == index))
+                .collect(),
+            _ => vec![false; receipts.len()],
+        };
+        RestoreFailure { restored, error }
+    })
+}
 
 /// Stub para plataformas sin backend de papelera.
 #[cfg(all(not(windows), not(target_os = "linux")))]
@@ -1882,6 +1927,74 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn restaurar_con_fallo_informa_que_recibos_volvieron() {
+        let dir = tempfile::tempdir().unwrap();
+        // Como en el runner de CI (`RUNNER~1`): se trabaja bajo un alias 8.3 si el volumen lo
+        // genera, y el Shell informa los recibos en forma larga.
+        let folder = dir.path().join("Carpeta larga de restauracion");
+        std::fs::create_dir(&folder).unwrap();
+        let folder = short_alias_of(&folder).unwrap_or(folder);
+        let first = folder.join("vuelve.txt");
+        let second = folder.join("ocupado.txt");
+        std::fs::write(&first, b"uno").unwrap();
+        std::fs::write(&second, b"dos").unwrap();
+        let receipts = match move_to_trash(&[first.clone(), second.clone()]) {
+            Ok(receipts) => receipts,
+            Err(error) => {
+                eprintln!("OMITIDO: el volumen del temporal no tiene Papelera utilizable: {error}");
+                return;
+            }
+        };
+        // Pase lo que pase (también si una aserción falla), nada queda en la Papelera real.
+        let mut cleanup = TrashFixtureCleanup(receipts.clone());
+        assert_eq!(receipts.len(), 2);
+        let second_index = receipts
+            .iter()
+            // El recibo viene en forma larga; `second` puede tener componentes 8.3.
+            .position(|r| same_path_normalizing(&r.original, &second))
+            .expect("recibo del segundo");
+        let first_index = 1 - second_index;
+        // El segundo tiene ahora otro archivo en su ruta: ése no vuelve. Se restaura primero el
+        // que sí puede volver.
+        let ordered = vec![
+            receipts[first_index].clone(),
+            receipts[second_index].clone(),
+        ];
+        std::fs::write(&second, b"ocupante").unwrap();
+        let failure = restore_from_trash_reporting(&ordered).expect_err("el segundo falla");
+        cleanup.0 = ordered
+            .iter()
+            .zip(&failure.restored)
+            .filter(|(_, restored)| !**restored)
+            .map(|(receipt, _)| receipt.clone())
+            .collect();
+        assert_eq!(failure.restored, vec![true, false]);
+        assert_eq!(std::fs::read(&first).unwrap(), b"uno");
+        assert_eq!(std::fs::read(&second).unwrap(), b"ocupante");
+    }
+
+    /// Recibos de un fixture que siguen en la Papelera real: al soltarse los devuelve a su ruta
+    /// (dentro del temporal del test; lo que la ocupe es del propio test y se quita antes).
+    #[cfg(windows)]
+    struct TrashFixtureCleanup(Vec<TrashReceipt>);
+
+    #[cfg(windows)]
+    impl Drop for TrashFixtureCleanup {
+        fn drop(&mut self) {
+            for receipt in std::mem::take(&mut self.0) {
+                let _ = std::fs::remove_file(&receipt.original);
+                if let Err(error) = restore_from_trash(std::slice::from_ref(&receipt)) {
+                    eprintln!(
+                        "limpieza: no se pudo sacar {} de la Papelera: {error}",
+                        receipt.original.display()
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn restore_no_pisa_un_destino_que_aparece_durante_la_operacion() {
         let dir = tempfile::tempdir().unwrap();
         let original = dir.path().join("carrera.txt");
@@ -1932,6 +2045,27 @@ mod tests {
         );
         assert_eq!(std::fs::read(&copies[0]).unwrap(), b"contenido original");
         std::fs::remove_file(&copies[0]).unwrap();
+    }
+
+    /// Alias 8.3 de una ruta existente, si el volumen lo genera y es distinto de la ruta dada.
+    #[cfg(windows)]
+    fn short_alias_of(path: &std::path::Path) -> Option<PathBuf> {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let required = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), None) };
+        if required == 0 {
+            return None;
+        }
+        let mut output = vec![0u16; required as usize];
+        let written = unsafe { GetShortPathNameW(PCWSTR(wide.as_ptr()), Some(&mut output)) };
+        if written == 0 || written as usize >= output.len() {
+            return None;
+        }
+        let short = PathBuf::from(std::ffi::OsString::from_wide(&output[..written as usize]));
+        (!windows_paths_equal(&short, path)).then_some(short)
     }
 
     /// Equivalencia de rutas para tests: normaliza cada lado UNA vez (forma larga) y compara

@@ -678,6 +678,11 @@ pub(crate) struct OpDetailTexts {
     pub source_kept_journal: String,
     /// Texto fijo: el hilo de trabajo de la op se detuvo sin informar resultado.
     pub worker_stopped: String,
+    pub changed_since_operation: String,
+    /// Plantilla con `{path}`: lo que había que tocar ya no existe.
+    pub gone_since_operation: String,
+    /// Plantilla con `{path}`: la ruta de llegada está ocupada y no se reemplazó.
+    pub destination_occupied: String,
 }
 
 impl OpDetailTexts {
@@ -696,6 +701,9 @@ impl OpDetailTexts {
             source_kept_incomplete: config.t("ops.failed.source_kept_incomplete"),
             source_kept_journal: config.t("ops.failed.source_kept_journal"),
             worker_stopped: config.t("ops.failed.worker_stopped"),
+            changed_since_operation: config.t("ops.skipped.changed"),
+            gone_since_operation: config.t("ops.skipped.gone"),
+            destination_occupied: config.t("ops.failed.occupied"),
         }
     }
 
@@ -750,6 +758,15 @@ impl OpDetailTexts {
                 .source_kept_journal
                 .replace("{path}", path)
                 .replace("{reason}", reason),
+            Some(OpFailure::ChangedSinceOperation { path }) => {
+                self.changed_since_operation.replace("{path}", path)
+            }
+            Some(OpFailure::GoneSinceOperation { path }) => {
+                self.gone_since_operation.replace("{path}", path)
+            }
+            Some(OpFailure::DestinationOccupied { path }) => {
+                self.destination_occupied.replace("{path}", path)
+            }
             None => detail.to_string(),
         }
     }
@@ -868,6 +885,7 @@ pub(crate) fn to_hist_row(r: bridge::HistRow) -> HistRow {
         undoable: r.undoable,
         undone: r.undone,
         reason: SharedString::from(r.reason.as_str()),
+        status: SharedString::from(r.status.as_str()),
     }
 }
 
@@ -1008,6 +1026,9 @@ mod tests {
             source_kept_incomplete: "T-KEPT-INCOMPLETE {path}".into(),
             source_kept_journal: "T-KEPT-JOURNAL {path} {reason}".into(),
             worker_stopped: "T-WORKER-STOPPED".into(),
+            changed_since_operation: "T-CHANGED {path}".into(),
+            gone_since_operation: "T-GONE {path}".into(),
+            destination_occupied: "T-OCCUPIED {path}".into(),
         }
     }
 
@@ -1096,6 +1117,14 @@ mod tests {
             )),
             "T-KEPT-JOURNAL C:\\o\\a.txt disco lleno"
         );
+        assert_eq!(
+            detail_of(&naygo_core::ops::gone_since_operation_failure(kept)),
+            "T-GONE C:\\o\\a.txt"
+        );
+        assert_eq!(
+            detail_of(&naygo_core::ops::destination_occupied_failure(kept)),
+            "T-OCCUPIED C:\\o\\a.txt"
+        );
         // Un texto previo sin código (journal viejo) se muestra sin cambios.
         assert_eq!(
             detail_of("enlace no copiado: C:\\l"),
@@ -1137,6 +1166,9 @@ mod tests {
             ),
             ("ops.failed.source_kept_journal", &texts.source_kept_journal),
             ("ops.failed.worker_stopped", &texts.worker_stopped),
+            ("ops.skipped.changed", &texts.changed_since_operation),
+            ("ops.skipped.gone", &texts.gone_since_operation),
+            ("ops.failed.occupied", &texts.destination_occupied),
         ] {
             assert_ne!(text, key, "falta la clave {key}");
         }

@@ -587,6 +587,42 @@ Antes de reciclar, Naygo consulta el nombre largo para poder restaurarlo; si Win
 obtenerlo, la operación se detiene y muestra el error.
 Al deshacer, la ruta original debe estar libre; cualquier entrada existente, incluso un junction
 colgante, se considera ocupada para evitar reemplazarla.
+
+**Qué se puede deshacer.** Deshacer nunca borra archivos de forma permanente: los archivos y las
+carpetas con contenido que se quitan van a la Papelera. Las carpetas que quedaron vacías se
+eliminan directamente, sin pasar por la Papelera (no hay nada que recuperar en ellas).
+
+| Operación | Al deshacer |
+|---|---|
+| Copiar, duplicar, Preparar entrega | Lo que la operación creó va a la Papelera. Una carpeta creada entera que sigue intacta va como un solo elemento. Una carpeta que ya existía (fusión) no se toca, ni su contenido. |
+| Mover | Cada elemento vuelve a su origen. Las carpetas que el movimiento creó en el destino se quitan solo si quedan vacías. Si elegiste «Renombrar el existente», el archivo apartado vuelve a su nombre. Un enlace movido (junction o symlink) vuelve como enlace, sin tocar lo enlazado. |
+| Renombrar (también por lotes) | Cada elemento, archivo o carpeta, vuelve a su nombre anterior. |
+| Nueva carpeta, nuevo archivo | El archivo creado va a la Papelera. La carpeta creada se quita solo si sigue vacía, sin pasar por la Papelera; si le metiste algo, se queda. Si la carpeta ya existía, no hay nada que deshacer. |
+| Enviar a la Papelera | Se restaura desde la Papelera a su ruta original, si está libre. Eliminar de forma permanente no se puede deshacer. |
+| Comprimir | El `.zip` creado va a la Papelera; los originales no se tocan. |
+| Extraer | Igual que copiar. Si cancelaste la extracción, lo que alcanzó a extraerse también se puede deshacer. |
+| Sincronizar | La copia no se puede deshacer (pudo reemplazar archivos). Los sobrantes enviados a la Papelera se pueden restaurar. |
+| Transformar texto | No se puede deshacer. |
+
+- **Lo sobrescrito se queda.** Un archivo que reemplazó a otro no vuelve atrás: el anterior ya no
+  existe. La vista previa del deshacer avisa cuántos archivos se dejan así.
+- **Lo que cambió después no se toca.** Si modificaste un archivo después de la operación, o otro
+  archivo ocupó su lugar, ese elemento no se manda a la Papelera ni se devuelve. Lo demás sí se
+  deshace y el elemento queda en el Historial con el motivo.
+- **Nunca reemplaza.** Si algo ocupó la ruta a la que un elemento debía volver, ese elemento no se
+  mueve: el panel dice que la ruta está ocupada y la entrada queda en el Historial. Lo mismo si en
+  lugar del archivo ahora hay una carpeta, o si una carpeta copiada fue reemplazada por un enlace:
+  no se toca nada a través de él. «Reintentar» sobre un paso fallido del deshacer sigue estas
+  mismas reglas.
+- **Por pasos.** Deshacer corre en orden: primero devuelve y manda a la Papelera, y al final quita
+  las carpetas que quedaron vacías. Si un paso falla o lo cancelas, la entrada queda en el
+  Historial con lo que falta y un aviso dice cuántos pasos no se pudieron deshacer. La entrada
+  aparece como deshecha solo cuando todo terminó.
+- **Ctrl+Z** deshace la operación más reciente y avisa qué deshace. Si esa no se puede deshacer,
+  avisa el motivo y no toca ninguna anterior: para una anterior, usa el panel Historial.
+- **Comprobando…** El Historial comprueba en segundo plano qué se puede deshacer. Mientras tanto,
+  la fila dice «Comprobando…» y su botón queda inactivo. Antes de deshacer se vuelve a comprobar.
+  Si la comprobación se interrumpe, la fila lo dice y no se deshace; vuelve a intentarlo.
 El historial de `Ctrl+Shift+V` vive solo durante la sesión y guarda rutas de archivos;
 no incorpora textos ni imágenes del portapapeles de Windows.
 
