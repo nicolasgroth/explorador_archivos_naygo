@@ -76,8 +76,6 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   cuando ya no falta nada, también si el deshacer sigue corriendo. Si la entrada ya salió del
   Historial, el reintento tampoco agrega una nueva. El panel de la carpeta adonde vuelve el
   archivo se actualiza.
-- Si un movimiento no pudo retirar la carpeta de origen (en uso, acceso denegado), «Reintentar»
-  sigue ofreciendo los archivos de adentro que fallaron.
 - Al deshacer, los paneles y la vista profunda muestran enseguida lo que volvió. Las carpetas a las
   que vuelve algo no aparecen en «Recientes» de Copiar a / Mover a.
 - Si cancelas un deshacer a mitad, lo que faltaba queda en el Historial con sus carpetas (también

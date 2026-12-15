@@ -229,6 +229,10 @@ Seguridad de datos y operaciones:
   de un pedido con `FailIfOccupied`, comprobar con `symlink_metadata` el `to` de cada raíz del
   pedido y dar «ocupada» si ya existe. No aplicarlo a `RestoreDir`, que sí debe entrar en la
   carpeta que crea.
+- Reintentar: `is_dir_source_kept_failure` reconoce «carpeta creada pero el origen no se pudo
+  retirar» por un prefijo de texto, no por un código estructurado (`OpFailure`). Si cambia el
+  mensaje, la oferta de reintento vuelve a excluir esos hijos en silencio (solo lo detecta el
+  test). Pasarlo a un código.
 - Arrastrar a Naygo: `drop_target/hdrop_tree.rs` rechaza cualquier reparse point (`& 0x400`).
   Comprobar si eso rechaza archivos o carpetas de OneDrive/Dropbox arrastrados a Naygo.
 - Papelera (Windows): `restore_counted` no cuenta como restaurado un recibo que sí volvió si la
