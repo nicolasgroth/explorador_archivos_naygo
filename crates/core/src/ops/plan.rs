@@ -39,7 +39,7 @@ pub fn with_guards(mut plan: OpPlan, req: &OpRequest) -> OpPlan {
 
 fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
     match &req.kind {
-        OpKind::Copy | OpKind::Move => plan_transfer(req),
+        OpKind::Copy | OpKind::Move | OpKind::MoveAs { .. } => plan_transfer(req),
         OpKind::Duplicate => plan_duplicate(req),
         OpKind::Delete { .. } => {
             let mut sink = |_files: usize, _bytes: u64| {};
@@ -50,9 +50,8 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 return Err(PlanError::InvalidName(new_name.clone()));
             }
             let from = req.sources.first().cloned();
-            // Sin `dest_dir`, renombra en su carpeta. Con `dest_dir` (deshacer un Move cuyo
-            // conflicto se resolvió renombrando), lo devuelve a esa carpeta con ese nombre en un
-            // solo rename sin reemplazo.
+            // Sin `dest_dir`, renombra en su carpeta. Con `dest_dir`, un solo rename sin reemplazo
+            // hacia esa carpeta (no cruza volúmenes; Deshacer usa `MoveAs` para eso).
             let to = match &req.dest_dir {
                 Some(dir) => from.as_ref().map(|_| dir.join(new_name)),
                 None => from
@@ -340,10 +339,16 @@ pub(super) fn plan_transfer_with_reader(
     reader: &dyn PlanDirReader,
 ) -> Result<OpPlan, PlanError> {
     let dest = req.dest_dir.clone().ok_or(PlanError::MissingDest)?;
+    if let OpKind::MoveAs { new_name } = &req.kind {
+        // Un único origen con un nombre válido: varios orígenes irían al mismo nombre.
+        if !is_valid_name(new_name) || req.sources.len() != 1 {
+            return Err(PlanError::InvalidName(new_name.clone()));
+        }
+    }
     for src in &req.sources {
         // Igual que `follow_root_link`: en Copy un origen enlace se sigue una vez (cuenta como
         // carpeta); en Move se evalúa el enlace en sí (moverlo dentro de su destino es inocuo).
-        let src_is_dir = if matches!(&req.kind, OpKind::Move) {
+        let src_is_dir = if req.kind.is_move() {
             std::fs::symlink_metadata(src)
                 .map(|m| m.is_dir() && !is_link_like(&m))
                 .unwrap_or(false)
@@ -354,13 +359,16 @@ pub(super) fn plan_transfer_with_reader(
             return Err(PlanError::DestInsideSource);
         }
     }
-    let is_move = matches!(&req.kind, OpKind::Move);
+    let is_move = req.kind.is_move();
     let mut expansion = Expansion::new(sink, cancelled, is_move, reader);
     for src in &req.sources {
         if cancelled() {
             break;
         }
-        let base_to = dest.join(src.file_name().unwrap_or_default());
+        let base_to = match &req.kind {
+            OpKind::MoveAs { new_name } => dest.join(new_name),
+            _ => dest.join(src.file_name().unwrap_or_default()),
+        };
         // Copiar/mover un origen a SU PROPIO lugar (`dest.join(name) == src`) es un no-op: no
         // generamos pasos `from == to` (que serían ruidosos y, en el caso de carpeta, podrían
         // alimentar un `pre_delete` peligroso aguas arriba). Saltamos ese origen. Comparamos

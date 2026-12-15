@@ -78,7 +78,7 @@ impl OpJournal {
         let verb = match self.kind {
             OpKind::Copy => "Copiar",
             OpKind::Duplicate => "Duplicar",
-            OpKind::Move => "Mover",
+            OpKind::Move | OpKind::MoveAs { .. } => "Mover",
             OpKind::Delete { .. } => "Eliminar",
             OpKind::Rename { .. } | OpKind::BatchRename { .. } => "Renombrar",
             OpKind::CreateDir { .. } | OpKind::CreateFile { .. } => "Crear",

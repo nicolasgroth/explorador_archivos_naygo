@@ -174,7 +174,7 @@ pub fn run_plan_with_no_replace_rename(
     // Con huellas (Deshacer) cada origen se recomprueba paso a paso: nada se mueve como unidad
     // sin revisar lo que lleva dentro.
     let mut local_trees = if plan.allow_directory_rename
-        && matches!(kind, OpKind::Move)
+        && kind.is_move()
         && plan.pre_delete.is_empty()
         && plan.guards.is_empty()
     {
@@ -298,7 +298,7 @@ pub fn run_plan_with_no_replace_rename(
         };
         // Los pasos dentro de un árbol de reemplazo siempre copian al staging. Un Move retira
         // sus fuentes sólo tras publicar el árbol completo.
-        let staged_move = staged && matches!(kind, OpKind::Move);
+        let staged_move = staged && kind.is_move();
         let step_kind = if staged_move {
             OpKind::Copy
         } else {
@@ -366,7 +366,7 @@ pub fn run_plan_with_no_replace_rename(
             record.dest_state = DestState::Replaced;
         }
         // Carpeta de un Move recorrida por pasos: deshacer la recrea, no la mueve como unidad.
-        if original_step.is_dir && matches!(kind, OpKind::Move) && outcome == OpOutcome::Done {
+        if original_step.is_dir && kind.is_move() && outcome == OpOutcome::Done {
             if let Some(from) = &original_step.from {
                 summary
                     .stepwise_dirs
@@ -441,8 +441,7 @@ pub fn run_plan_with_no_replace_rename(
             continue;
         }
 
-        match publish_tree_replacement(replacement, no_replace_rename, matches!(kind, OpKind::Move))
-        {
+        match publish_tree_replacement(replacement, no_replace_rename, kind.is_move()) {
             Ok(backup) => {
                 replacement.published = true;
                 let backup_removed = match &backup.backup {
@@ -524,7 +523,7 @@ pub fn run_plan_with_no_replace_rename(
             }
             None => Ok(()),
         };
-        if matches!(kind, OpKind::Move) {
+        if kind.is_move() {
             for replacement in &replacements {
                 let step_indices = replacement_step_indices(&plan.steps, &replacement.destination);
                 if let Err(error) = &journal_written {
@@ -547,7 +546,7 @@ pub fn run_plan_with_no_replace_rename(
                 );
             }
         }
-    } else if matches!(kind, OpKind::Move) {
+    } else if kind.is_move() {
         // Otro ítem de la op falló, se omitió o se canceló. Cada árbol YA publicado se finaliza
         // por su cuenta: sus propios pasos estaban todos Done antes de publicarlo (staged_ok), y
         // su destino ya reemplazó al anterior. Si no se puede finalizar, sus orígenes se
@@ -664,7 +663,7 @@ fn guard_failure(
 fn published_state(kind: &OpKind, path: &Path) -> (Option<super::DestFingerprint>, bool, bool) {
     let moves_in_place = matches!(
         kind,
-        OpKind::Move | OpKind::Rename { .. } | OpKind::BatchRename { .. }
+        OpKind::Move | OpKind::MoveAs { .. } | OpKind::Rename { .. } | OpKind::BatchRename { .. }
     );
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if super::plan::is_link_like(&metadata) && moves_in_place => {
@@ -686,6 +685,7 @@ fn kind_publishes_files(kind: &OpKind) -> bool {
         OpKind::Copy
             | OpKind::Duplicate
             | OpKind::Move
+            | OpKind::MoveAs { .. }
             | OpKind::Rename { .. }
             | OpKind::BatchRename { .. }
             | OpKind::CreateFile { .. }
@@ -1995,7 +1995,7 @@ fn exec_step(
             progress,
             no_replace_rename,
         ),
-        OpKind::Move => exec_copy_step(
+        OpKind::Move | OpKind::MoveAs { .. } => exec_copy_step(
             step,
             record,
             created_dirs,
@@ -5210,7 +5210,7 @@ mod tests {
                 fs::read(mid.join("secreta").join("s.txt")).unwrap(),
                 b"dato unico"
             );
-            if matches!(kind, OpKind::Move) {
+            if kind.is_move() {
                 assert!(!mid.join("b.txt").exists(), "lo enumerado se movió");
                 assert!(mid.is_dir() && root.is_dir());
             }

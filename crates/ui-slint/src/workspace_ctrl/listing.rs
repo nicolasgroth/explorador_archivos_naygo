@@ -1785,15 +1785,16 @@ impl WorkspaceCtrl {
                     req.kind,
                     OpKind::Copy
                         | OpKind::Move
+                        | OpKind::MoveAs { .. }
                         | OpKind::Compress { .. }
                         | OpKind::Extract
                         | OpKind::CreateDir { .. }
                         | OpKind::CreateFile { .. }
                 ) && dest_under_root)
-                    || (matches!(req.kind, OpKind::Move | OpKind::Duplicate) && source_under_root)
+                    || ((req.kind.is_move() || req.kind == OpKind::Duplicate) && source_under_root)
                 {
                     deep_refresh = true;
-                    if success && matches!(req.kind, OpKind::Move) {
+                    if success && req.kind.is_move() {
                         if deep_focus.as_ref().is_some_and(|focus| {
                             req.sources.iter().any(|source| focus.starts_with(source))
                         }) {

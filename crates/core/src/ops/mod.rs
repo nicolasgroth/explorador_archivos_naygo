@@ -44,6 +44,12 @@ pub enum OpKind {
     /// Nunca pisa el original ni pregunta por conflicto: el nombre se desambigua antes de ejecutar.
     Duplicate,
     Move,
+    /// Interno de Deshacer: mover el ÚNICO origen a `dest_dir` con el nombre `new_name` (deshacer
+    /// un Move cuyo conflicto se resolvió renombrando). Se ejecuta exactamente como un Move
+    /// (rename atómico o, entre volúmenes, copiar y borrar), con el nombre de destino explícito.
+    MoveAs {
+        new_name: String,
+    },
     Delete {
         to_trash: bool,
     },
@@ -80,6 +86,13 @@ pub enum OpKind {
     TrashIfUnchanged {
         targets: Vec<undo::TrashTarget>,
     },
+}
+
+impl OpKind {
+    /// `true` si la op mueve sus orígenes (Move o su variante con nombre explícito).
+    pub fn is_move(&self) -> bool {
+        matches!(self, OpKind::Move | OpKind::MoveAs { .. })
+    }
 }
 
 /// Qué hacer ante un nombre que ya existe en el destino.

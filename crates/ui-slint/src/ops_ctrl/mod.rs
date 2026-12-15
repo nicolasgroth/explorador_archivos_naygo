@@ -732,13 +732,14 @@ impl OpsCtrl {
             return;
         }
 
-        // Copy/Move/Delete: planificar en segundo plano (puede recorrer un árbol enorme). La
+        // Copy/Move(As)/Delete: planificar en segundo plano (puede recorrer un árbol enorme). La
         // Papelera de Deshacer (`TrashIfUnchanged`) sigue el mismo camino que la Papelera normal.
         if matches!(
             req.kind,
             OpKind::Copy
                 | OpKind::Duplicate
                 | OpKind::Move
+                | OpKind::MoveAs { .. }
                 | OpKind::Delete { .. }
                 | OpKind::TrashIfUnchanged { .. }
         ) {
@@ -2535,7 +2536,7 @@ impl OpsCtrl {
         // Tipo: 0=Copiar 1=Mover 2=otra. Se toma del request (si lo hay).
         let kind = match op.request.as_ref().map(|r| &r.kind) {
             Some(OpKind::Copy) | Some(OpKind::Duplicate) => 0,
-            Some(OpKind::Move) => 1,
+            Some(OpKind::Move) | Some(OpKind::MoveAs { .. }) => 1,
             _ => 2,
         };
         // Origen = carpeta que CONTIENE la primera fuente (de dónde salen los archivos).
@@ -2936,7 +2937,7 @@ pub struct OpDialogVmData {
 pub fn op_kind_code(kind: &OpKind) -> i32 {
     match kind {
         OpKind::Copy | OpKind::Duplicate => 0,
-        OpKind::Move => 1,
+        OpKind::Move | OpKind::MoveAs { .. } => 1,
         OpKind::Delete { .. } | OpKind::TrashIfUnchanged { .. } => 2,
         OpKind::Compress { .. } => 3,
         OpKind::Extract => 4,

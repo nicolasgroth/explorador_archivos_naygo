@@ -50,10 +50,14 @@ pub enum PlanMsg {
 pub fn spawn_plan(req: OpRequest, token: CancellationToken) -> (Receiver<PlanMsg>, JoinHandle<()>) {
     let (tx, rx) = channel();
     let handle = thread::spawn(move || {
-        // Copy/Move y Delete recorren árbol; el resto planifica en O(1).
+        // Copy/Move (también MoveAs) y Delete recorren árbol; el resto planifica en O(1).
         let scans_tree = matches!(
             req.kind,
-            OpKind::Copy | OpKind::Duplicate | OpKind::Move | OpKind::Delete { .. }
+            OpKind::Copy
+                | OpKind::Duplicate
+                | OpKind::Move
+                | OpKind::MoveAs { .. }
+                | OpKind::Delete { .. }
         );
         if !scans_tree {
             let msg = match plan(&req) {

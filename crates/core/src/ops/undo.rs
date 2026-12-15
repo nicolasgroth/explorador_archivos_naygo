@@ -319,7 +319,8 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
                 }]
             }
         }
-        OpKind::Move => {
+        // MoveAs (interno de Deshacer) deja la misma procedencia explícita que un Move.
+        OpKind::Move | OpKind::MoveAs { .. } => {
             // Provenance EXPLÍCITA: cada `OpItem` Done trae su destino REAL (`dest`) y su origen
             // REAL (`src`). Deshacer = devolver cada archivo movido de su `dest` a su `src`. No se
             // re-deriva el origen por nombre+orden (heurística que fallaba con carpetas: una
@@ -1232,10 +1233,11 @@ fn move_back_requests(actions: &[&UndoAction]) -> Vec<OpRequest> {
                 rename_pairs.push(((now, back_to, expected), name));
             } else {
                 // Cambia de carpeta Y de nombre (deshacer un Move cuyo conflicto se resolvió
-                // renombrando): un Rename hacia la carpeta original, que llega exactamente a
-                // `back_to` (lo que `validate` comprobó).
+                // renombrando): un Move con nombre explícito hacia la carpeta original, que llega
+                // exactamente a `back_to` (lo que `validate` comprobó). Como Move, cruza volúmenes
+                // copiando y borrando; nunca reemplaza (`FailIfOccupied`).
                 cross_renames.push(OpRequest {
-                    kind: OpKind::Rename { new_name: name },
+                    kind: OpKind::MoveAs { new_name: name },
                     sources: vec![now.clone()],
                     dest_dir: Some(parent.to_path_buf()),
                     conflict: ConflictPolicy::FailIfOccupied,
@@ -1703,13 +1705,11 @@ mod tests {
         assert_eq!(reqs.len(), 1);
         assert_eq!(
             reqs[0].kind,
-            OpKind::Rename {
+            OpKind::MoveAs {
                 new_name: "a.txt".into()
             }
         );
         assert_eq!(reqs[0].dest_dir, Some(p("D:/fotos")));
-        let plan = super::super::plan::plan(&reqs[0]).unwrap();
-        assert_eq!(plan.steps[0].to, p("D:/fotos/a.txt"));
     }
 
     #[test]
@@ -2732,6 +2732,127 @@ mod tests {
             validate(&freed_only[1..]),
             Err(UndoBlock::Occupied { path: nuevo })
         );
+    }
+
+    /// Un Move entre volúmenes cuyo conflicto se resolvió renombrando («Mantener ambos») vuelve a
+    /// su carpeta y a su nombre exactos aunque el rename atómico no cruce volúmenes: el deshacer
+    /// copia y borra como cualquier Move, sin pisar lo que haya. Se simula el otro volumen con un
+    /// rename que siempre falla con `CrossesDevices`.
+    #[test]
+    fn deshacer_un_move_renombrado_entre_volumenes_vuelve_con_su_nombre() {
+        struct SiempreOtroVolumen;
+        impl super::super::engine::NoReplaceRename for SiempreOtroVolumen {
+            fn rename_noreplace(&self, _from: &Path, _to: &Path) -> std::io::Result<()> {
+                Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
+            }
+        }
+        let run_other_volume = |req: &OpRequest| {
+            let plan = super::super::plan::plan(req).expect("plan válido");
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let (_decisions, conflicts) = std::sync::mpsc::channel();
+            super::super::engine::run_plan_with_no_replace_rename(
+                &plan,
+                &req.kind,
+                req.conflict,
+                &crate::cancel::CancellationToken::new(),
+                &tx,
+                &conflicts,
+                None,
+                &SiempreOtroVolumen,
+            )
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        std::fs::write(src.join("a.txt"), b"original").unwrap();
+        std::fs::write(dst.join("a.txt"), b"del usuario").unwrap();
+        let mut req = super::super::transfer(true, vec![src.join("a.txt")], dst.clone());
+        req.conflict = ConflictPolicy::Rename;
+        let summary = run_other_volume(&req);
+        assert_eq!(summary.count_done(), 1, "{summary:?}");
+        assert_eq!(std::fs::read(dst.join("a (2).txt")).unwrap(), b"original");
+        let mut actions = build_undo(&req, &summary).expect("deshacible");
+        // Una carpeta que quedó con otro nombre vuelve igual, con todo su contenido.
+        std::fs::create_dir_all(dst.join("carpeta (2)").join("sub")).unwrap();
+        std::fs::write(dst.join("carpeta (2)").join("sub").join("b.txt"), b"b").unwrap();
+        actions.push(UndoAction::MoveBack {
+            now: dst.join("carpeta (2)"),
+            back_to: src.join("carpeta"),
+            expected: None,
+        });
+        assert_eq!(validate(&actions), Ok(()), "{actions:?}");
+        for phase in to_requests(&actions) {
+            for undo_req in phase {
+                let result = run_other_volume(&undo_req);
+                assert!(
+                    result
+                        .items
+                        .iter()
+                        .all(|item| !matches!(item.outcome, OpOutcome::Failed(_))),
+                    "{undo_req:?} → {result:?}"
+                );
+            }
+        }
+        assert_eq!(std::fs::read(src.join("a.txt")).unwrap(), b"original");
+        assert!(!dst.join("a (2).txt").exists());
+        assert_eq!(std::fs::read(dst.join("a.txt")).unwrap(), b"del usuario");
+        assert_eq!(
+            std::fs::read(src.join("carpeta").join("sub").join("b.txt")).unwrap(),
+            b"b"
+        );
+        assert!(!dst.join("carpeta (2)").exists());
+    }
+
+    /// `MoveAs` conserva las defensas del deshacer: no pisa un destino ocupado ni devuelve un
+    /// archivo que cambió desde la operación.
+    #[test]
+    fn move_as_no_pisa_lo_ocupado_ni_devuelve_lo_que_cambio() {
+        let failure_of = |summary: &OpSummary| match &summary.items[0].outcome {
+            OpOutcome::Failed(detail) => detail.clone(),
+            other => panic!("debía fallar: {other:?}"),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        let dst = dir.path().join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let now = dst.join("a (2).txt");
+        std::fs::write(&now, b"original").unwrap();
+        let actions = vec![UndoAction::MoveBack {
+            now: now.clone(),
+            back_to: src.join("a.txt"),
+            expected: DestFingerprint::read(&now).unwrap(),
+        }];
+        let reqs = flat(&actions);
+        assert_eq!(reqs.len(), 1);
+        assert!(matches!(reqs[0].kind, OpKind::MoveAs { .. }));
+        // Alguien ocupó el nombre original después de validar.
+        std::fs::write(src.join("a.txt"), b"nuevo del usuario").unwrap();
+        let occupied = run(&reqs[0]);
+        assert!(matches!(
+            super::super::parse_failure(&failure_of(&occupied)),
+            Some(super::super::OpFailure::DestinationOccupied { .. })
+        ));
+        assert_eq!(
+            std::fs::read(src.join("a.txt")).unwrap(),
+            b"nuevo del usuario"
+        );
+        std::fs::remove_file(src.join("a.txt")).unwrap();
+        // El archivo cambió desde la operación: no vuelve.
+        std::fs::write(&now, b"editado despues").unwrap();
+        let changed = run(&reqs[0]);
+        assert!(matches!(changed.items[0].outcome, OpOutcome::Skipped));
+        assert!(matches!(
+            changed.items[0]
+                .skip_reason
+                .as_deref()
+                .and_then(super::super::parse_failure),
+            Some(super::super::OpFailure::ChangedSinceOperation { .. })
+        ));
+        assert!(now.exists());
+        assert!(!src.join("a.txt").exists());
     }
 
     #[test]
