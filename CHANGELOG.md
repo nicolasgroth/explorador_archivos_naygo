@@ -7,6 +7,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.5.8] - 2026-12-15
+
 ### Pestañas, sincronización y copias
 - **Reabrir pestaña cerrada** (Ctrl+Shift+W, paleta y menú de la pestaña): vuelve a abrir, de más
   nueva a más antigua, las últimas 10 pestañas cerradas de la sesión, con su carpeta, vista,

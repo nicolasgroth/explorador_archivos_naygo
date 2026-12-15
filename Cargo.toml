@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/core", "crates/platform", "crates/ui-gen", "crates/ui-slint"]
 
 [workspace.package]
-version = "0.5.7"
+version = "0.5.8"
 edition = "2021"
 authors = ["Nicolás Groth <ngroth@gmail.com>"]
 license = "MIT"
