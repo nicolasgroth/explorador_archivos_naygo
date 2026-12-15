@@ -222,6 +222,10 @@ Seguridad de datos y operaciones:
   aislado (no se puede construir sin el proveedor); symlinks y junctions sí. Otros usos del
   atributo REPARSE_POINT a secas siguen en `platform` (`comparison_point_store::recycle`,
   `drop_target/hdrop_tree`): revisar si deben aceptar marcadores de nube.
+- Deshacer: si después de validar aparece una CARPETA en la ruta a la que vuelve una carpeta
+  movida, la vuelta por pasos entra en ella: lo que no choca se mueve adentro y lo que choca falla
+  con «ocupada». No se pisa nada, pero se mezcla con una carpeta ajena. Evaluar tratar la raíz
+  ocupada por una carpeta como ocupada (sin entrar).
 - Arrastrar a Naygo: `drop_target/hdrop_tree.rs` rechaza cualquier reparse point (`& 0x400`).
   Comprobar si eso rechaza archivos o carpetas de OneDrive/Dropbox arrastrados a Naygo.
 - Papelera (Windows): `restore_counted` no cuenta como restaurado un recibo que sí volvió si la
