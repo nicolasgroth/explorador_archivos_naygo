@@ -72,7 +72,12 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   elemento no se mueve, el panel dice «la ruta está ocupada» y queda pendiente en el Historial.
   Un enlace colgante en esa ruta también cuenta como ocupada. «Reintentar» sobre un paso fallido
   del deshacer tampoco reemplaza ni devuelve un archivo que editaste después del fallo, y no
-  agrega entradas al Historial.
+  agrega entradas al Historial: lo que vuelve sale de la entrada del deshacer, que queda deshecha
+  cuando ya no falta nada.
+- Al deshacer, los paneles y la vista profunda muestran enseguida lo que volvió. Las carpetas a las
+  que vuelve algo no aparecen en «Recientes» de Copiar a / Mover a.
+- Si cancelas un deshacer a mitad, lo que faltaba queda en el Historial con sus carpetas (también
+  las vacías) y se puede deshacer después.
 - Deshacer un movimiento con «Renombrar el existente» devuelve también el archivo apartado a su
   nombre.
 - Si en lugar de un archivo que debía volver ahora hay una carpeta, no se mueve ni ella ni su
