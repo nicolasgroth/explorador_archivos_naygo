@@ -2479,11 +2479,17 @@ impl OpsCtrl {
             .map(|i| &i.dest)
             .collect();
         // Carpetas del destino que no se pudieron crear (p. ej. un archivo ocupa su nombre): lo de
-        // adentro no se ofrece, la revisión del reintento fallaría entera por su carpeta.
+        // adentro no se ofrece, la revisión del reintento fallaría entera por su carpeta. Una carpeta
+        // que sí se creó y sólo no pudo retirar la de origen (en uso, acceso denegado) no cuenta:
+        // sus hijos fallidos se pueden reintentar.
         let failed_dirs: std::collections::HashSet<_> = summary
             .items
             .iter()
-            .filter(|i| i.is_dir && matches!(i.outcome, OpOutcome::Failed(_)))
+            .filter(|i| {
+                i.is_dir
+                    && matches!(&i.outcome, OpOutcome::Failed(detail)
+                        if !naygo_core::ops::is_dir_source_kept_failure(detail))
+            })
             .map(|i| naygo_core::path_identity::key(&i.dest))
             .collect();
         let mut seen = std::collections::HashSet::new();

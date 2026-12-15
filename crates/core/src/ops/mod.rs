@@ -389,6 +389,22 @@ pub(crate) const PUBLISHED_TREE_SOURCE_KEPT: &str = "árbol publicado; ";
 /// origen no se pudo borrar (se conserva).
 pub(crate) const COPIED_SOURCE_KEPT: &str = "copiado pero no se borró el origen: ";
 
+/// Prefijo del fallo de un paso de CARPETA de un Move que sí dejó la carpeta en el destino pero no
+/// pudo retirar la de origen (en uso, acceso denegado). Lo de adentro se puede reintentar.
+const DIR_SOURCE_KEPT: &str = "destino creado pero no se retiró el directorio origen: ";
+
+/// Fallo de un paso de carpeta de un Move que creó la carpeta del destino pero conservó la de
+/// origen (ver [`is_dir_source_kept_failure`]).
+pub fn dir_source_kept_failure(reason: &str) -> String {
+    format!("{DIR_SOURCE_KEPT}{reason}")
+}
+
+/// ¿El fallo de un paso de carpeta dejó igual la carpeta en el destino? (sólo no pudo retirar la
+/// de origen). Si no, la carpeta del destino no se pudo crear y nada de adentro puede llegar.
+pub fn is_dir_source_kept_failure(detail: &str) -> bool {
+    detail.starts_with(DIR_SOURCE_KEPT)
+}
+
 /// ¿Tiene sentido ofrecer «Reintentar» (volver a copiar/mover el archivo) para este fallo?
 ///
 /// No se ofrecen:

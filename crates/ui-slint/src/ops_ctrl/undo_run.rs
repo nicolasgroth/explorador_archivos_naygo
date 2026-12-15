@@ -2018,6 +2018,47 @@ mod tests {
         }
     }
 
+    /// «Reintentar» no ofrece lo de una carpeta del destino que no se pudo crear, pero sí lo de una
+    /// que se creó y sólo no pudo retirar la de origen.
+    #[test]
+    fn reintentar_distingue_carpeta_no_creada_de_origen_conservado() {
+        let offer_with = |dir_failure: String| {
+            let mut c = OpsCtrl::new(std::env::temp_dir());
+            let mut op = crate::ops_ctrl::test_active_op(50);
+            op.rx = None;
+            op.request = Some(naygo_core::ops::transfer(
+                true,
+                vec![p("D:/dst/carpeta")],
+                p("D:/src"),
+            ));
+            op.size_map.insert(p("D:/dst/carpeta/a.txt"), 1);
+            let mut dir = OpItem::new(
+                p("D:/src/carpeta"),
+                OpOutcome::Failed(dir_failure),
+                Some(p("D:/dst/carpeta")),
+            );
+            dir.is_dir = true;
+            op.summary = Some(summary(vec![
+                OpItem::new(
+                    p("D:/src/carpeta/a.txt"),
+                    OpOutcome::Failed("en uso".into()),
+                    Some(p("D:/dst/carpeta/a.txt")),
+                ),
+                dir,
+            ]));
+            c.active_ops.push(op);
+            c.retry_files(50).map(|offer| offer.files.len())
+        };
+        assert_eq!(
+            offer_with("Cannot create a file when that file already exists.".into()),
+            None
+        );
+        assert_eq!(
+            offer_with(naygo_core::ops::dir_source_kept_failure("Acceso denegado")),
+            Some(1)
+        );
+    }
+
     #[test]
     fn una_carpeta_restaurada_no_cuenta_como_paso_aparte() {
         let actions = vec![

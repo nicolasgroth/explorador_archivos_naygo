@@ -2192,9 +2192,9 @@ fn exec_copy_step(
             Ok(()) if is_move && !token.is_cancelled() => match step.from.as_deref() {
                 Some(from) => match remove_empty_move_source(from) {
                     Ok(()) => OpOutcome::Done,
-                    Err(error) => OpOutcome::Failed(format!(
-                        "destino creado pero no se retiró el directorio origen: {error}"
-                    )),
+                    Err(error) => {
+                        OpOutcome::Failed(super::dir_source_kept_failure(&error.to_string()))
+                    }
                 },
                 None => OpOutcome::Done,
             },
