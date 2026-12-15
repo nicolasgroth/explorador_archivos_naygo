@@ -2323,10 +2323,19 @@ mod tests {
         let actions = build_undo(&req, &summary).expect("deshacible");
         assert_eq!(validate(&actions), Ok(()));
 
-        // Otro archivo ocupa la ruta (mismo tamaño): ya no es el que creó la operación.
+        // Otro archivo ocupa la ruta (mismo tamaño): ya no es el que creó la operación. La copia
+        // conserva la fecha del origen, escrito hace milisegundos: sin fijar otra fecha, el reloj
+        // de Windows (~15 ms) puede darle la misma y la huella (tamaño + fecha) no lo distingue.
         let target = dest.join("a.txt");
         std::fs::rename(&target, dir.path().join("guardado.txt")).unwrap();
         std::fs::write(&target, b"otro-otr").unwrap();
+        let other_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&target)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(other_time))
+            .unwrap();
         assert_eq!(
             validate(&actions),
             Err(UndoBlock::Changed {
