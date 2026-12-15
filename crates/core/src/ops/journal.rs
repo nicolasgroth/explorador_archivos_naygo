@@ -371,6 +371,7 @@ pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
             total_bytes,
             total_files,
             allow_directory_rename: false,
+            verify_after_copy: journal.plan.verify_after_copy,
             pre_delete: if restart_replacement {
                 journal
                     .plan
@@ -413,6 +414,7 @@ mod tests {
                 total_bytes: 4,
                 total_files: 1,
                 allow_directory_rename: false,
+                verify_after_copy: false,
                 pre_delete: Vec::new(),
                 guards: Vec::new(),
             },
@@ -581,6 +583,7 @@ mod tests {
             total_bytes: 0,
             total_files: 3,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: vec![tree_t.clone(), tree_u.clone()],
             guards: Vec::new(),
         };
@@ -687,12 +690,20 @@ mod tests {
             total_bytes: 9,
             total_files: 3,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
         let mut j = OpJournal::new("p1".into(), OpKind::Copy, ConflictPolicy::Overwrite, plan);
         j.done_through = 1;
         let r = resume_plan(&j);
+        assert!(!r.plan.verify_after_copy);
+        let mut j2 = j.clone();
+        j2.plan.verify_after_copy = true;
+        assert!(
+            resume_plan(&j2).plan.verify_after_copy,
+            "retomar conserva «verificar después de copiar»"
+        );
         assert_eq!(r.plan.steps.len(), 2);
         assert_eq!(r.plan.total_bytes, 7);
         assert_eq!(r.plan.total_files, 2);
@@ -729,6 +740,7 @@ mod tests {
             total_bytes: 7,
             total_files: 1,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: vec![destination_root.clone()],
             guards: Vec::new(),
         };
@@ -773,6 +785,7 @@ mod tests {
             total_bytes: 5,
             total_files: 2,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
@@ -800,6 +813,7 @@ mod tests {
             total_bytes: 2,
             total_files: 1,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
@@ -834,6 +848,7 @@ mod tests {
             total_bytes: 2,
             total_files: 1,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
@@ -874,6 +889,7 @@ mod tests {
             total_bytes: 0,
             total_files: 4,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: vec![tree_t.clone(), tree_u.clone()],
             guards: Vec::new(),
         };

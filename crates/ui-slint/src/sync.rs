@@ -1159,6 +1159,7 @@ pub(crate) fn build_sync(
             // mouse, doble-clic, breadcrumbs— no solo al pulsar los botones.
             ui.set_can_go_back(c.can_go_back());
             ui.set_can_go_forward(c.can_go_forward());
+            ui.set_can_reopen_tab(c.can_reopen_closed_tab());
             // Casillas del menú del "ojo" (visibilidad): reflejan los settings. Refresco central
             // para que queden al día tras alternar, factory-reset o recarga de config.
             ui.set_show_hidden(c.config.settings.show_hidden);

@@ -32,6 +32,9 @@ export component TabBar inherits Rectangle {
     callback close-clicked(int);
     // Separar la pestaña (PaneId) de su grupo a un panel propio junto al grupo.
     callback detach(int);
+    // «Reabrir pestaña cerrada»: solo habilitada si la pila de cerradas no está vacía.
+    in property <bool> can-reopen: false;
+    callback reopen();
     // Arrastre de una pestaña: (PaneId, x, y) en coordenadas de ESTA barra.
     callback drag-move(int, length, length);
     callback drag-drop(int, length, length);
@@ -271,7 +274,7 @@ export component TabBar inherits Rectangle {
                 init => { self.focus(); }
                 key-pressed(event) => {
                     if (event.text == Key.DownArrow) {
-                        self.selected = Math.min(self.selected + 1, 1);
+                        self.selected = Math.min(self.selected + 1, 2);
                         return accept;
                     }
                     if (event.text == Key.UpArrow) {
@@ -283,8 +286,10 @@ export component TabBar inherits Rectangle {
                         root.refocus();
                         if (self.selected == 0) {
                             root.close(root.menu-tab);
-                        } else {
+                        } else if (self.selected == 1) {
                             root.detach(root.menu-tab);
+                        } else if (root.can-reopen) {
+                            root.reopen();
                         }
                         return accept;
                     }
@@ -310,6 +315,13 @@ export component TabBar inherits Rectangle {
                         highlighted: menu-keys.selected == 1;
                         hover-changed(hovered) => { if (hovered) { menu-keys.selected = 1; } }
                         clicked => { tab-menu.close(); root.detach(root.menu-tab); }
+                    }
+                    MenuRow {
+                        label: Tr.tab-menu-reopen;
+                        disabled: !root.can-reopen;
+                        highlighted: menu-keys.selected == 2;
+                        hover-changed(hovered) => { if (hovered) { menu-keys.selected = 2; } }
+                        clicked => { tab-menu.close(); root.reopen(); }
                     }
                 }
             }

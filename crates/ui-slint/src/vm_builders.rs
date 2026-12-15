@@ -302,6 +302,7 @@ pub(crate) fn build_settings_vm(c: &config_ctrl::ConfigCtrl) -> SettingsVm {
         confirm_trash: s.confirm_trash,
         confirm_drop_between_panes: s.confirm_drop_between_panes,
         confirm_external_drops: s.confirm_external_drops,
+        verify_after_copy: s.verify_after_copy,
         skip_external_drop_confirmation_session: c.skip_external_drop_confirmation_session,
         show_op_summary: s.show_op_summary,
         auto_hide_operations: s.auto_hide_operations,
@@ -683,6 +684,14 @@ pub(crate) struct OpDetailTexts {
     pub gone_since_operation: String,
     /// Plantilla con `{path}`: la ruta de llegada está ocupada y no se reemplazó.
     pub destination_occupied: String,
+    /// Plantilla con `{path}`: la copia verificada no coincide con el original.
+    pub verify_mismatch: String,
+    /// Plantilla con `{path}`: la copia dudosa reemplazó al destino.
+    pub verify_mismatch_replaced: String,
+    /// Plantilla con `{reason}`: no se pudo releer para verificar.
+    pub verify_unreadable: String,
+    /// Plantilla con `{path}` y `{reason}`: la copia dudosa no se pudo borrar.
+    pub verify_discard_failed: String,
 }
 
 impl OpDetailTexts {
@@ -704,6 +713,10 @@ impl OpDetailTexts {
             changed_since_operation: config.t("ops.skipped.changed"),
             gone_since_operation: config.t("ops.skipped.gone"),
             destination_occupied: config.t("ops.failed.occupied"),
+            verify_mismatch: config.t("ops.failed.verify_mismatch"),
+            verify_mismatch_replaced: config.t("ops.failed.verify_mismatch_replaced"),
+            verify_unreadable: config.t("ops.failed.verify_unreadable"),
+            verify_discard_failed: config.t("ops.failed.verify_discard_failed"),
         }
     }
 
@@ -763,6 +776,21 @@ impl OpDetailTexts {
             }
             Some(OpFailure::GoneSinceOperation { path }) => {
                 self.gone_since_operation.replace("{path}", path)
+            }
+            Some(OpFailure::VerifyMismatch { path }) => {
+                self.verify_mismatch.replace("{path}", path)
+            }
+            Some(OpFailure::VerifyMismatchReplaced { path }) => {
+                self.verify_mismatch_replaced.replace("{path}", path)
+            }
+            Some(OpFailure::VerifyUnreadable { reason }) => {
+                self.verify_unreadable.replace("{reason}", reason)
+            }
+            Some(OpFailure::VerifyDiscardFailed { path, reason }) => {
+                naygo_core::i18n::fill_placeholders(
+                    &self.verify_discard_failed,
+                    &[("path", path), ("reason", reason)],
+                )
             }
             Some(OpFailure::DestinationOccupied { path }) => {
                 self.destination_occupied.replace("{path}", path)
@@ -1029,6 +1057,10 @@ mod tests {
             changed_since_operation: "T-CHANGED {path}".into(),
             gone_since_operation: "T-GONE {path}".into(),
             destination_occupied: "T-OCCUPIED {path}".into(),
+            verify_mismatch: "T-VERIFY {path}".into(),
+            verify_mismatch_replaced: "T-VERIFY-REPL {path}".into(),
+            verify_unreadable: "T-VERIFY-IO {reason}".into(),
+            verify_discard_failed: "T-VERIFY-LEFT {path} {reason}".into(),
         }
     }
 
@@ -1125,6 +1157,24 @@ mod tests {
             detail_of(&naygo_core::ops::destination_occupied_failure(kept)),
             "T-OCCUPIED C:\\o\\a.txt"
         );
+        assert_eq!(
+            detail_of(&naygo_core::ops::verify_mismatch_failure(kept)),
+            "T-VERIFY C:\\o\\a.txt"
+        );
+        assert_eq!(
+            detail_of(&naygo_core::ops::verify_mismatch_replaced_failure(kept)),
+            "T-VERIFY-REPL C:\\o\\a.txt"
+        );
+        assert_eq!(
+            detail_of(&naygo_core::ops::verify_unreadable_failure("io")),
+            "T-VERIFY-IO io"
+        );
+        assert_eq!(
+            detail_of(&naygo_core::ops::verify_discard_failed_failure(
+                kept, "en uso"
+            )),
+            "T-VERIFY-LEFT C:\\o\\a.txt en uso"
+        );
         // Un texto previo sin código (journal viejo) se muestra sin cambios.
         assert_eq!(
             detail_of("enlace no copiado: C:\\l"),
@@ -1169,6 +1219,16 @@ mod tests {
             ("ops.skipped.changed", &texts.changed_since_operation),
             ("ops.skipped.gone", &texts.gone_since_operation),
             ("ops.failed.occupied", &texts.destination_occupied),
+            ("ops.failed.verify_mismatch", &texts.verify_mismatch),
+            (
+                "ops.failed.verify_mismatch_replaced",
+                &texts.verify_mismatch_replaced,
+            ),
+            ("ops.failed.verify_unreadable", &texts.verify_unreadable),
+            (
+                "ops.failed.verify_discard_failed",
+                &texts.verify_discard_failed,
+            ),
         ] {
             assert_ne!(text, key, "falta la clave {key}");
         }

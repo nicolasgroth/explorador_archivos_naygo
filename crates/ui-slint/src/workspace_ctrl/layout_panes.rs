@@ -754,6 +754,8 @@ impl WorkspaceCtrl {
                 .collect::<Vec<_>>()
                 .join(" + ")
         ));
+        // Recordar las pestañas de archivos que se van (antes de sacarlas del layout).
+        self.remember_closed_tabs(&targets);
         // Primero soltar/cancelar todos los recursos; después mutar layout/workspace. Mantener
         // la pareja completa hasta este punto permite calcular los dos objetivos aun cuando el
         // primer `remove_pane` elimina el enlace Tree→Files.

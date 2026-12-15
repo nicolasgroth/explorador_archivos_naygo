@@ -14,6 +14,7 @@ impl WorkspaceCtrl {
             CfgMode::Queue => crate::ops_ctrl::OpsMode::Queue,
             CfgMode::Parallel => crate::ops_ctrl::OpsMode::Parallel,
         };
+        self.ops.verify_after_copy = self.config.settings.verify_after_copy;
     }
 
     /// Registra una visita en el historial respetando el límite configurado

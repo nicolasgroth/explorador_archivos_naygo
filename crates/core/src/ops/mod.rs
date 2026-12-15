@@ -175,6 +175,23 @@ pub const GONE_SINCE_OPERATION_FAILURE: &str = "naygo:gone-since-operation";
 /// (Deshacer, renombrar). No se tocó nada. Campo: ruta ocupada.
 pub const DESTINATION_OCCUPIED_FAILURE: &str = "naygo:destination-occupied";
 
+/// «Verificar después de copiar»: la copia publicada no coincide byte a byte con el origen (o no
+/// se pudo releer). El origen NO se tocó. Campo: ruta del destino.
+pub const VERIFY_MISMATCH_FAILURE: &str = "naygo:verify-mismatch";
+
+/// Como [`VERIFY_MISMATCH_FAILURE`], pero la copia había REEMPLAZADO un archivo existente: la
+/// copia dudosa quedó publicada y el original reemplazado ya no está. Campo: ruta del destino.
+pub const VERIFY_MISMATCH_REPLACED_FAILURE: &str = "naygo:verify-mismatch-replaced";
+
+/// «Verificar después de copiar»: no se pudo releer origen o destino para compararlos. Campo:
+/// error del sistema.
+pub const VERIFY_UNREADABLE_FAILURE: &str = "naygo:verify-unreadable";
+
+/// «Verificar después de copiar»: la copia no se pudo verificar o se canceló y la copia dudosa
+/// que creó la op NO se pudo borrar (p. ej. bloqueada por otro programa). Campos: ruta del
+/// destino y error del sistema.
+pub const VERIFY_DISCARD_FAILED_FAILURE: &str = "naygo:verify-discard-failed";
+
 /// El hilo de trabajo de una operación terminó sin informar su resultado (p. ej. un panic). La
 /// UI lo muestra como fallo: el estado del destino es incierto. Sin campos.
 pub const WORKER_STOPPED_FAILURE: &str = "naygo:worker-stopped";
@@ -199,6 +216,10 @@ pub enum OpFailure<'a> {
     ChangedSinceOperation { path: &'a str },
     GoneSinceOperation { path: &'a str },
     DestinationOccupied { path: &'a str },
+    VerifyMismatch { path: &'a str },
+    VerifyMismatchReplaced { path: &'a str },
+    VerifyUnreadable { reason: &'a str },
+    VerifyDiscardFailed { path: &'a str, reason: &'a str },
 }
 
 impl OpFailure<'_> {
@@ -265,6 +286,33 @@ pub fn gone_since_operation_failure(path: &Path) -> String {
 /// Fallo estructurado: la ruta de llegada está ocupada y no se reemplazó.
 pub fn destination_occupied_failure(path: &Path) -> String {
     coded_failure(DESTINATION_OCCUPIED_FAILURE, &[&path.display().to_string()])
+}
+
+/// Fallo estructurado: la verificación posterior a la copia no coincide con el origen.
+pub fn verify_mismatch_failure(path: &Path) -> String {
+    coded_failure(VERIFY_MISMATCH_FAILURE, &[&path.display().to_string()])
+}
+
+/// Fallo estructurado: la verificación falló sobre un destino que la copia había reemplazado.
+pub fn verify_mismatch_replaced_failure(path: &Path) -> String {
+    coded_failure(
+        VERIFY_MISMATCH_REPLACED_FAILURE,
+        &[&path.display().to_string()],
+    )
+}
+
+/// Fallo estructurado: no se pudo releer origen o destino para verificar.
+pub fn verify_unreadable_failure(reason: &str) -> String {
+    coded_failure(VERIFY_UNREADABLE_FAILURE, &[reason])
+}
+
+/// Fallo estructurado: la copia dudosa que creó la op no se pudo borrar tras una verificación
+/// fallida o cancelada; sigue en el destino.
+pub fn verify_discard_failed_failure(path: &Path, reason: &str) -> String {
+    coded_failure(
+        VERIFY_DISCARD_FAILED_FAILURE,
+        &[&path.display().to_string(), reason],
+    )
 }
 
 /// Fallo estructurado: árbol publicado, origen conservado porque no se pudo retirar.
@@ -370,6 +418,13 @@ pub fn parse_failure(detail: &str) -> Option<OpFailure<'_>> {
         CHANGED_SINCE_OPERATION_FAILURE => Some(OpFailure::ChangedSinceOperation { path: rest }),
         GONE_SINCE_OPERATION_FAILURE => Some(OpFailure::GoneSinceOperation { path: rest }),
         DESTINATION_OCCUPIED_FAILURE => Some(OpFailure::DestinationOccupied { path: rest }),
+        VERIFY_MISMATCH_FAILURE => Some(OpFailure::VerifyMismatch { path: rest }),
+        VERIFY_MISMATCH_REPLACED_FAILURE => Some(OpFailure::VerifyMismatchReplaced { path: rest }),
+        VERIFY_UNREADABLE_FAILURE => Some(OpFailure::VerifyUnreadable { reason: rest }),
+        VERIFY_DISCARD_FAILED_FAILURE => {
+            let (path, reason) = rest.split_once(PLANNED_FAILURE_SEPARATOR)?;
+            Some(OpFailure::VerifyDiscardFailed { path, reason })
+        }
         _ => None,
     }
 }
@@ -473,6 +528,18 @@ pub fn plain_failure_text(detail: &str) -> std::borrow::Cow<'_, str> {
         Some(OpFailure::DestinationOccupied { path }) => Cow::Owned(format!(
             "no se reemplazó nada: la ruta está ocupada: {path}"
         )),
+        Some(OpFailure::VerifyMismatch { path }) => {
+            Cow::Owned(format!("la copia no coincide con el original: {path}"))
+        }
+        Some(OpFailure::VerifyMismatchReplaced { path }) => Cow::Owned(format!(
+            "la copia no coincide con el original y quedó publicada sobre el destino: {path}"
+        )),
+        Some(OpFailure::VerifyUnreadable { reason }) => {
+            Cow::Owned(format!("no se pudo verificar la copia: {reason}"))
+        }
+        Some(OpFailure::VerifyDiscardFailed { path, reason }) => Cow::Owned(format!(
+            "la copia no se verificó y no se pudo borrar; sigue en el destino: {path} ({reason})"
+        )),
         None => Cow::Borrowed(detail),
     }
 }
@@ -522,6 +589,11 @@ pub struct OpPlan {
     /// el plan también en el journal, para un retomar).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guards: Vec<(PathBuf, DestFingerprint)>,
+    /// «Verificar después de copiar»: tras publicar cada archivo (Copy, y Move entre volúmenes
+    /// ANTES de borrar el origen) el motor relee origen y destino y los compara byte a byte.
+    /// Lo fija la UI según el ajuste; viaja con el plan para que un retomar lo respete.
+    #[serde(default)]
+    pub verify_after_copy: bool,
 }
 
 /// Progreso emitido por el motor mientras trabaja.
@@ -532,6 +604,10 @@ pub struct OpProgress {
     pub files_done: usize,
     pub files_total: usize,
     pub current: PathBuf,
+    /// `true` mientras el motor relee origen y destino para verificar la copia de `current`
+    /// (los bytes de esta fase no suman a `bytes_done`: la UI muestra «Verificando…»).
+    #[serde(default)]
+    pub verifying: bool,
 }
 
 /// Petición de decisión de conflicto que el motor manda a la UI.

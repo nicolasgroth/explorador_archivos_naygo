@@ -13,6 +13,10 @@ use slint::{ModelRc, SharedString};
 pub const SYNC_REVIEW_LIMIT: usize = 5000;
 
 pub struct SyncAssistantState {
+    /// Paneles de origen (izquierda) y destino (derecha) elegidos; el destino se cambia con el
+    /// desplegable y ⇄ los intercambia.
+    pub left_pane: PaneId,
+    pub right_pane: PaneId,
     pub left: PathBuf,
     pub right: PathBuf,
     pub options: SyncOptions,
@@ -50,11 +54,78 @@ impl WorkspaceCtrl {
         else {
             return false;
         };
-        self.start_sync_worker(left, right, SyncOptions::default());
+        self.start_sync_worker((left_id, right_id), left, right, SyncOptions::default());
         true
     }
 
-    fn start_sync_worker(&mut self, left: PathBuf, right: PathBuf, options: SyncOptions) {
+    /// Paneles de archivos que se pueden elegir como destino: todos menos el de origen, en el
+    /// orden del workspace (el primero es el destino por defecto de siempre).
+    fn sync_dest_candidates(&self, left_pane: PaneId) -> Vec<PaneId> {
+        self.ws.other_files_panes(left_pane)
+    }
+
+    fn pane_dir(&self, id: PaneId) -> Option<PathBuf> {
+        self.ws
+            .pane(id)
+            .and_then(|pane| pane.files.as_ref())
+            .map(|files| files.current_dir.clone())
+    }
+
+    /// Elige como destino el panel en la posición `index` del desplegable y recalcula la
+    /// comparación (cancelando la anterior). No-op si el índice no existe.
+    pub fn sync_set_dest(&mut self, index: i32) {
+        let Some(state) = self.sync_assistant.as_ref() else {
+            return;
+        };
+        let (left_pane, left, options, current_right) = (
+            state.left_pane,
+            state.left.clone(),
+            state.options,
+            state.right_pane,
+        );
+        // El panel de origen se cerró: los índices del desplegable ya no significan lo mismo.
+        if self.ws.pane(left_pane).is_none() {
+            self.sync_close();
+            return;
+        }
+        let Some(right_pane) = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.sync_dest_candidates(left_pane).get(i).copied())
+        else {
+            return;
+        };
+        // Elegir el destino que ya está elegido no recalcula nada.
+        if current_right == right_pane {
+            return;
+        }
+        let Some(right) = self.pane_dir(right_pane) else {
+            return;
+        };
+        self.start_sync_worker((left_pane, right_pane), left, right, options);
+    }
+
+    /// Invierte el sentido: el destino pasa a ser el origen y viceversa (modo y opciones se
+    /// conservan), y recalcula la comparación.
+    pub fn sync_swap(&mut self) {
+        let Some(state) = self.sync_assistant.as_ref() else {
+            return;
+        };
+        let (panes, left, right, options) = (
+            (state.right_pane, state.left_pane),
+            state.right.clone(),
+            state.left.clone(),
+            state.options,
+        );
+        self.start_sync_worker(panes, left, right, options);
+    }
+
+    fn start_sync_worker(
+        &mut self,
+        (left_pane, right_pane): (PaneId, PaneId),
+        left: PathBuf,
+        right: PathBuf,
+        options: SyncOptions,
+    ) {
         if let Some(old) = self.sync_assistant.take() {
             old.token.cancel();
         }
@@ -74,6 +145,8 @@ impl WorkspaceCtrl {
             let _ = tx.send(result);
         });
         self.sync_assistant = Some(SyncAssistantState {
+            left_pane,
+            right_pane,
             left,
             right,
             options,
@@ -95,10 +168,12 @@ impl WorkspaceCtrl {
             2 => SyncMode::Bidirectional,
             _ => SyncMode::LeftToRight,
         };
+        let panes = (state.left_pane, state.right_pane);
         let left = state.left.clone();
         let right = state.right.clone();
         let delete_extras = state.options.delete_extras;
         self.start_sync_worker(
+            panes,
             left,
             right,
             SyncOptions {
@@ -112,10 +187,12 @@ impl WorkspaceCtrl {
         let Some(state) = self.sync_assistant.as_ref() else {
             return;
         };
+        let panes = (state.left_pane, state.right_pane);
         let left = state.left.clone();
         let right = state.right.clone();
         let mode = state.options.mode;
         self.start_sync_worker(
+            panes,
             left,
             right,
             SyncOptions {
@@ -318,8 +395,22 @@ impl WorkspaceCtrl {
             SyncMode::RightToLeft => 1,
             SyncMode::Bidirectional => 2,
         };
+        let candidates = self.sync_dest_candidates(state.left_pane);
+        let dest_options: Vec<SharedString> = candidates
+            .iter()
+            .map(|id| {
+                let dir = self.pane_dir(*id).unwrap_or_default();
+                SharedString::from(dir.to_string_lossy().as_ref())
+            })
+            .collect();
+        let dest_index = candidates
+            .iter()
+            .position(|id| *id == state.right_pane)
+            .map_or(-1, |i| i as i32);
         SyncVm {
             active: true,
+            dest_options: ModelRc::from(std::rc::Rc::new(slint::VecModel::from(dest_options))),
+            dest_index,
             left: SharedString::from(state.left.to_string_lossy().as_ref()),
             right: SharedString::from(state.right.to_string_lossy().as_ref()),
             mode,

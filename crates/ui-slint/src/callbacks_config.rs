@@ -313,6 +313,19 @@ pub(crate) fn wire_config(
         set_skip_external_drop_confirmation_session
     );
     cfg_setter!(on_set_show_op_summary, bool, set_show_op_summary);
+    // Verificar después de copiar: persiste y lo aplica en caliente al motor de operaciones.
+    {
+        let ctrl = ctrl.clone();
+        let refresh = refresh_config_vm.clone();
+        cfg_win.on_set_verify_after_copy(move |v| {
+            {
+                let mut c = ctrl.borrow_mut();
+                c.config.set_verify_after_copy(v);
+                c.sync_ops_mode();
+            }
+            refresh();
+        });
+    }
     cfg_setter!(on_set_auto_hide_operations, bool, set_auto_hide_operations);
     cfg_setter!(on_set_show_parent, bool, set_show_parent);
     cfg_setter!(on_set_icon_only, bool, set_icon_only);

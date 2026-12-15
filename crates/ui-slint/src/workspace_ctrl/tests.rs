@@ -1418,6 +1418,8 @@ fn inject_sync_plan(c: &mut WorkspaceCtrl, total: usize) {
     let (tx, rx) = std::sync::mpsc::channel();
     tx.send(Ok(plan)).unwrap();
     c.sync_assistant = Some(SyncAssistantState {
+        left_pane: PaneId(0),
+        right_pane: PaneId(1),
         left: PathBuf::from("Z:/no-existe/izq"),
         right: PathBuf::from("Z:/no-existe/der"),
         options: SyncOptions::default(),
@@ -7525,4 +7527,245 @@ fn clave_del_tooltip_de_nuevo_sigue_al_conjunto_fresco() {
     assert_ne!(two, one);
     // Vence a.txt (re-marcado en t0+10 → t0+310): la clave cambia otra vez.
     assert_ne!(c.new_tip_key(id, secs, t0 + Duration::from_secs(311)), two);
+}
+
+// --- Reabrir pestaña cerrada ---
+
+/// Agrega un panel Files apilado como pestaña sobre `onto`, parado en `dir`.
+fn pestana_en(c: &mut WorkspaceCtrl, onto: PaneId, dir: &std::path::Path) -> PaneId {
+    c.add_pane_split(area());
+    assert!(drain(c));
+    let id = c.active_id().unwrap();
+    c.stack_into(id, onto);
+    c.ws.pane_mut(id)
+        .and_then(|p| p.files.as_mut())
+        .unwrap()
+        .navigate_to(dir.to_path_buf());
+    id
+}
+
+fn dir_de(c: &WorkspaceCtrl, id: PaneId) -> std::path::PathBuf {
+    c.ws.pane(id)
+        .and_then(|p| p.files.as_ref())
+        .unwrap()
+        .current_dir
+        .clone()
+}
+
+#[test]
+fn reabrir_pestana_sin_nada_cerrado_no_hace_nada() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = WorkspaceCtrl::new(tmp.path().to_path_buf());
+    assert!(drain(&mut c));
+    assert!(!c.can_reopen_closed_tab());
+    assert!(!c.reopen_closed_tab());
+    assert!(!c.run_action(naygo_core::keymap::Action::ReopenClosedTab));
+}
+
+#[test]
+fn reabrir_pestana_es_lifo_y_vuelve_al_grupo_con_su_ruta_y_orden() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (d1, d2) = (tmp.path().join("uno"), tmp.path().join("dos"));
+    std::fs::create_dir_all(&d1).unwrap();
+    std::fs::create_dir_all(&d2).unwrap();
+    let mut c = WorkspaceCtrl::new(tmp.path().to_path_buf());
+    assert!(drain(&mut c));
+    let a = c.active_id().unwrap();
+    let b = pestana_en(&mut c, a, &d1);
+    let t = pestana_en(&mut c, a, &d2);
+    // Una vista/orden propios de la pestaña `t` deben sobrevivir al cierre.
+    let sort_t = {
+        let f = c.ws.pane_mut(t).and_then(|p| p.files.as_mut()).unwrap();
+        f.sort.ascending = !f.sort.ascending;
+        f.sort
+    };
+    c.close_tab(t);
+    c.close_tab(b);
+    assert!(c.can_reopen_closed_tab());
+    // LIFO: primero la última cerrada (b → uno), luego t (dos).
+    assert!(c.reopen_closed_tab());
+    let nb = c.active_id().unwrap();
+    assert_eq!(dir_de(&c, nb), d1);
+    assert!(c.ws.layout.tab_group_of(nb).unwrap().0.contains(&a));
+    assert!(c.reopen_closed_tab());
+    let nt = c.active_id().unwrap();
+    assert_eq!(dir_de(&c, nt), d2);
+    assert!(c.ws.layout.tab_group_of(nt).unwrap().0.contains(&a));
+    let sort_nt = c.ws.pane(nt).and_then(|p| p.files.as_ref()).unwrap().sort;
+    assert_eq!(sort_nt, sort_t);
+    assert!(!c.can_reopen_closed_tab());
+    assert!(!c.reopen_closed_tab());
+}
+
+#[test]
+fn reabrir_pestana_conserva_solo_las_ultimas_diez() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut c = WorkspaceCtrl::new(tmp.path().to_path_buf());
+    assert!(drain(&mut c));
+    let a = c.active_id().unwrap();
+    for i in 0..12 {
+        let d = tmp.path().join(format!("d{i}"));
+        std::fs::create_dir_all(&d).unwrap();
+        let id = pestana_en(&mut c, a, &d);
+        c.close_tab(id);
+    }
+    let mut dirs = Vec::new();
+    while c.reopen_closed_tab() {
+        dirs.push(dir_de(&c, c.active_id().unwrap()));
+    }
+    assert_eq!(dirs.len(), 10);
+    // La más reciente (d11) primero; d0 y d1 se descartaron.
+    assert_eq!(dirs[0], tmp.path().join("d11"));
+    assert_eq!(dirs[9], tmp.path().join("d2"));
+}
+
+#[test]
+fn reabrir_pestana_cuyo_grupo_ya_no_existe_va_al_panel_activo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path().join("cerrada");
+    std::fs::create_dir_all(&d).unwrap();
+    let mut c = WorkspaceCtrl::new(tmp.path().to_path_buf());
+    assert!(drain(&mut c));
+    let a = c.active_id().unwrap();
+    let b = pestana_en(&mut c, a, tmp.path());
+    let t = pestana_en(&mut c, a, &d);
+    // Otro panel fuera del grupo, que será el único que quede.
+    c.add_pane_split(area());
+    assert!(drain(&mut c));
+    let e = c.active_id().unwrap();
+    // Cerrar `t` (compañero: a) y luego todo el grupo original.
+    c.close_tab(t);
+    c.close_tab(a);
+    c.close_tab(b);
+    assert!(c.ws.pane(a).is_none() && c.ws.pane(b).is_none());
+    // Y la ruta desaparece del disco: igual se reabre (sin I/O de verificación en la UI).
+    std::fs::remove_dir_all(&d).unwrap();
+    // `b` quedó suelta al colapsar el grupo (no es pestaña): en la pila solo están `a` y `t`,
+    // ambas sin compañero vivo, y se reapilan sobre el panel activo.
+    assert!(c.reopen_closed_tab());
+    assert!(c.reopen_closed_tab());
+    assert!(!c.reopen_closed_tab());
+    let nt = c.active_id().unwrap();
+    assert_eq!(dir_de(&c, nt), d);
+    assert!(c.ws.pane(e).is_some());
+}
+
+// --- Sincronizar con destino explícito ---
+
+/// Tres paneles Files: `a` (activo, origen), `b` y `c3`, cada uno en su carpeta con un archivo
+/// propio para distinguir el plan que se calcula contra cada destino.
+fn sync_con_tres_paneles(
+    tmp: &std::path::Path,
+    cfg: &std::path::Path,
+) -> (WorkspaceCtrl, PaneId, PaneId, PaneId) {
+    let dirs = ["a", "b", "c"].map(|n| {
+        let d = tmp.join(n);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(format!("solo_{n}.txt")), b"x").unwrap();
+        d
+    });
+    let mut c = WorkspaceCtrl::new_in(dirs[0].clone(), cfg.to_path_buf());
+    assert!(drain(&mut c));
+    let a = c.ws.active_id().unwrap();
+    let b = c.ws.add_pane(PanePurpose::Files, dirs[1].clone());
+    c.ws.layout.split_leaf(a, SplitDir::Horizontal, b);
+    let c3 = c.ws.add_pane(PanePurpose::Files, dirs[2].clone());
+    c.ws.layout.split_leaf(b, SplitDir::Horizontal, c3);
+    c.ws.set_active(a);
+    c.last_active_files = Some(a);
+    (c, a, b, c3)
+}
+
+#[test]
+fn sync_elegir_otro_destino_recalcula_con_esas_rutas() {
+    let cfg = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, _a, _b, _c3) = sync_con_tres_paneles(tmp.path(), cfg.path());
+    assert!(c.sync_open());
+    assert!(drain_sync(&mut c));
+    // Por defecto: el primer otro panel (b); el desplegable ofrece b y c.
+    let vm = c.sync_vm();
+    assert_eq!(vm.dest_options.row_count(), 2);
+    assert_eq!(vm.dest_index, 0);
+    assert_eq!(vm.right.as_str(), tmp.path().join("b").to_string_lossy());
+    // Elegir el segundo: recalcula contra la carpeta c.
+    c.sync_set_dest(1);
+    assert!(c.sync_vm().planning, "debe replanificar");
+    assert!(drain_sync(&mut c));
+    let vm = c.sync_vm();
+    assert_eq!(vm.dest_index, 1);
+    assert_eq!(vm.left.as_str(), tmp.path().join("a").to_string_lossy());
+    assert_eq!(vm.right.as_str(), tmp.path().join("c").to_string_lossy());
+    let plan = c.sync_assistant.as_ref().unwrap().plan.as_ref().unwrap();
+    assert!(plan
+        .items
+        .iter()
+        .any(|i| i.relative.to_string_lossy() == "solo_a.txt"));
+    // Un índice inexistente no cambia nada.
+    c.sync_set_dest(9);
+    assert!(!c.sync_vm().planning);
+    // Elegir el destino ya elegido no replanifica.
+    let generation = c.sync_assistant.as_ref().unwrap().generation;
+    c.sync_set_dest(1);
+    assert!(!c.sync_vm().planning);
+    assert_eq!(c.sync_assistant.as_ref().unwrap().generation, generation);
+    c.sync_close();
+}
+
+#[test]
+fn sync_invertir_intercambia_origen_y_destino_y_recalcula() {
+    let cfg = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b, _c3) = sync_con_tres_paneles(tmp.path(), cfg.path());
+    assert!(c.sync_open());
+    assert!(drain_sync(&mut c));
+    let gen_before = c.sync_assistant.as_ref().unwrap().generation;
+    c.sync_swap();
+    assert!(drain_sync(&mut c));
+    let st = c.sync_assistant.as_ref().unwrap();
+    assert_ne!(st.generation, gen_before, "recalcula");
+    assert_eq!((st.left_pane, st.right_pane), (b, a));
+    assert_eq!(st.left, tmp.path().join("b"));
+    assert_eq!(st.right, tmp.path().join("a"));
+    // El desplegable sigue ofreciendo los otros paneles del nuevo origen.
+    assert_eq!(c.sync_vm().dest_options.row_count(), 2);
+    c.sync_swap();
+    assert!(drain_sync(&mut c));
+    assert_eq!(
+        c.sync_assistant.as_ref().unwrap().left,
+        tmp.path().join("a")
+    );
+    c.sync_close();
+}
+
+#[test]
+fn sync_con_destino_anidado_sigue_rechazando_y_con_un_panel_avisa() {
+    let cfg = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut c, a, b, _c3) = sync_con_tres_paneles(tmp.path(), cfg.path());
+    // Hacer que el panel b apunte DENTRO del origen a.
+    let inner = tmp.path().join("a").join("dentro");
+    std::fs::create_dir_all(&inner).unwrap();
+    c.ws.pane_mut(b)
+        .and_then(|p| p.files.as_mut())
+        .unwrap()
+        .navigate_to(inner);
+    assert!(c.sync_open());
+    assert!(drain_sync(&mut c));
+    assert_eq!(
+        c.sync_vm().error.as_str(),
+        c.config.t("sync.nested_folders")
+    );
+    c.sync_close();
+    // Con un solo panel de archivos: aviso need_two y no abre.
+    c.close_pane(b);
+    let others: Vec<_> = c.ws.other_files_panes(a);
+    for id in others {
+        c.close_pane(id);
+    }
+    assert!(!c.sync_open());
+    assert_eq!(
+        c.pending_shell_error.as_deref(),
+        Some(c.config.t("sync.need_two").as_str())
+    );
 }

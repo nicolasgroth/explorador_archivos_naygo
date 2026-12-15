@@ -14,21 +14,25 @@ import { Theme } from "theme.slint";
 export component MenuRow inherits Rectangle {
     in property <string> label;
     in property <bool> highlighted;
+    // Fila no disponible: se ve atenuada y no responde a clics ni a hover.
+    in property <bool> disabled: false;
     callback clicked();
     callback hover-changed(bool);
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
     height: 26px;
-    background: t.has-hover || root.highlighted ? Theme.hover-bg : transparent;
+    background: !root.disabled && (t.has-hover || root.highlighted) ? Theme.hover-bg : transparent;
     border-radius: Theme.radius-sm;
     Text {
+        opacity: root.disabled ? 0.4 : 1.0;
         text: root.label;
         color: Theme.text;
         vertical-alignment: center;
         x: 10px;
     }
     t := TouchArea {
+        enabled: !root.disabled;
         changed has-hover => { root.hover-changed(self.has-hover); }
         clicked => { root.clicked(); }
     }

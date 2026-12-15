@@ -71,6 +71,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 total_bytes: 0,
                 total_files: 1,
                 allow_directory_rename: false,
+                verify_after_copy: false,
                 pre_delete: Vec::new(),
                 guards: Vec::new(),
             })
@@ -105,6 +106,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 total_bytes: 0,
                 total_files: if is_dir { 0 } else { 1 },
                 allow_directory_rename: false,
+                verify_after_copy: false,
                 pre_delete: Vec::new(),
                 guards: Vec::new(),
             })
@@ -128,6 +130,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
             total_bytes: 0,
             total_files: req.sources.len(),
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: Vec::new(),
             guards: Vec::new(),
         }),
@@ -146,6 +149,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
             total_bytes: 0,
             total_files: 0,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: Vec::new(),
             guards: Vec::new(),
         }),
@@ -157,6 +161,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
             total_bytes: 0,
             total_files: 0,
             allow_directory_rename: false,
+            verify_after_copy: false,
             pre_delete: Vec::new(),
             guards: Vec::new(),
         }),
@@ -238,6 +243,7 @@ fn plan_batch_rename(req: &OpRequest, new_names: &[String]) -> Result<OpPlan, Pl
         total_bytes: 0,
         total_files: n,
         allow_directory_rename: false,
+        verify_after_copy: false,
         pre_delete: Vec::new(),
         guards: Vec::new(),
     })
@@ -279,6 +285,7 @@ pub(super) fn plan_duplicate_with(
         total_bytes: expansion.total_bytes,
         total_files: expansion.total_files,
         allow_directory_rename: false,
+        verify_after_copy: false,
         pre_delete: Vec::new(),
         guards: Vec::new(),
     })
@@ -397,6 +404,7 @@ pub(super) fn plan_transfer_with_reader(
         total_bytes: expansion.total_bytes,
         total_files: expansion.total_files,
         allow_directory_rename: is_move && !cancelled(),
+        verify_after_copy: false,
         pre_delete: Vec::new(),
         guards: Vec::new(),
     })
@@ -429,6 +437,7 @@ pub fn plan_delete_with(
         // Para borrado la unidad útil es "elementos": archivos + carpetas.
         total_files: total_items,
         allow_directory_rename: false,
+        verify_after_copy: false,
         pre_delete: Vec::new(),
         guards: Vec::new(),
     })

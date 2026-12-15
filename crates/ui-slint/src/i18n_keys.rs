@@ -247,6 +247,7 @@ where
     tr.set_sync_title(c.t("sync.title").into());
     tr.set_sync_left(c.t("sync.left").into());
     tr.set_sync_right(c.t("sync.right").into());
+    tr.set_sync_swap(c.t("sync.swap").into());
     tr.set_sync_left_to_right(c.t("sync.left_to_right").into());
     tr.set_sync_right_to_left(c.t("sync.right_to_left").into());
     tr.set_sync_bidirectional(c.t("sync.bidirectional").into());
@@ -545,6 +546,7 @@ where
     tr.set_pane_close_tip(c.t("slint.pane.close_tip").into());
     tr.set_tab_menu_close(c.t("slint.tab.close").into());
     tr.set_tab_menu_detach(c.t("slint.tab.detach").into());
+    tr.set_tab_menu_reopen(c.t("action.reopen_closed_tab").into());
     tr.set_tab_drag_tip(c.t("slint.tab.drag_tip").into());
     tr.set_drop_as_tab(c.t("slint.drop.as_tab").into());
     // Ventana de configuración.
@@ -686,6 +688,7 @@ where
     tr.set_cfg_title_folder_app(c.t("slint.cfg.title_folder_app").into());
     tr.set_cfg_confirm_trash(c.t("slint.cfg.confirm_trash").into());
     tr.set_cfg_confirm_drop(c.t("slint.cfg.confirm_drop").into());
+    tr.set_cfg_verify_after_copy(c.t("slint.cfg.verify_after_copy").into());
     tr.set_cfg_confirm_external_drop(c.t("slint.cfg.confirm_external_drop").into());
     tr.set_cfg_skip_external_drop_session(c.t("slint.cfg.skip_external_drop_session").into());
     tr.set_cfg_show_op_summary(c.t("slint.cfg.show_op_summary").into());
@@ -790,6 +793,7 @@ where
     tr.set_cfg_tip_ops_mode(c.t("slint.cfg.tip.ops_mode").into());
     tr.set_cfg_tip_confirm_trash(c.t("slint.cfg.tip.confirm_trash").into());
     tr.set_cfg_tip_confirm_drop(c.t("slint.cfg.tip.confirm_drop").into());
+    tr.set_cfg_tip_verify_after_copy(c.t("slint.cfg.tip.verify_after_copy").into());
     tr.set_cfg_tip_confirm_external_drop(c.t("slint.cfg.tip.confirm_external_drop").into());
     tr.set_cfg_tip_skip_external_drop_session(
         c.t("slint.cfg.tip.skip_external_drop_session").into(),

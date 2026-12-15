@@ -212,6 +212,7 @@ export global Tr {
     in property <string> sync-title: "Sincronizar paneles";
     in property <string> sync-left: "Panel izquierdo";
     in property <string> sync-right: "Panel derecho";
+    in property <string> sync-swap: "Invertir origen y destino";
     in property <string> sync-left-to-right: "Izquierda → derecha";
     in property <string> sync-right-to-left: "Derecha → izquierda";
     in property <string> sync-bidirectional: "Bidireccional";
@@ -565,6 +566,7 @@ export global Tr {
     // Pestañas de un grupo: menú contextual (clic derecho) y asa de arrastre.
     in property <string> tab-menu-close: "Cerrar pestaña";
     in property <string> tab-menu-detach: "Separar pestaña";
+    in property <string> tab-menu-reopen: "Reabrir pestaña cerrada";
     in property <string> tab-drag-tip: "Arrastra para mover o separar la pestaña";
     in property <string> drop-as-tab: "pestaña";
 
@@ -697,6 +699,7 @@ export global Tr {
     in property <string> cfg-title-folder-app: "Carpeta del panel + Naygo";
     in property <string> cfg-confirm-trash: "Confirmar envío a papelera";
     in property <string> cfg-confirm-drop: "Preguntar al arrastrar entre paneles";
+    in property <string> cfg-verify-after-copy: "Verificar después de copiar";
     in property <string> cfg-confirm-external-drop: "Preguntar al arrastrar desde otras aplicaciones";
     in property <string> cfg-skip-external-drop-session: "Omitir durante esta sesión";
     in property <string> cfg-show-op-summary: "Mostrar resumen al terminar";
@@ -823,6 +826,7 @@ export global Tr {
     in property <string> cfg-tip-window-title: "Qué muestra la barra de título: solo la app, la app con la ruta del panel activo, solo la ruta, o la carpeta del panel activo con la app. Con operaciones en curso, delante va el porcentaje total";
     in property <string> cfg-tip-confirm-trash: "Pide confirmación antes de enviar archivos a la papelera.";
     in property <string> cfg-tip-confirm-drop: "Pregunta qué hacer (copiar/mover) al arrastrar archivos entre paneles.";
+    in property <string> cfg-tip-verify-after-copy: "Relee y compara byte a byte cada archivo copiado antes de darlo por bueno (y antes de borrar el origen al mover entre discos). Es más lento. Windows puede servir el destino desde su caché: no garantiza lo que hay en el disco físico.";
     in property <string> cfg-tip-confirm-external-drop: "Pregunta antes de aceptar archivos o carpetas arrastrados desde Explorer, 7-Zip u otra aplicación. Los conflictos siguen mostrando su propio diálogo.";
     in property <string> cfg-tip-skip-external-drop-session: "Omite esa pregunta hasta cerrar Naygo. No se guarda y se puede volver a activar aquí en cualquier momento.";
     in property <string> cfg-tip-show-op-summary: "Muestra un resumen al terminar una operación de archivos (cuántos, errores).";
