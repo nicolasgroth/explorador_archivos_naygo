@@ -1007,6 +1007,8 @@ impl OpsCtrl {
         request: Option<OpRequest>,
         staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
     ) {
+        // Deshacer: qué pasos tenía, por si se cancela antes de intentarlos todos.
+        self.undo.note_plan(id, &plan);
         let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
         // Tamaños por origen para el popup "archivos de la operación" (se calcula ANTES de
         // mover el plan al motor).
@@ -1090,6 +1092,8 @@ impl OpsCtrl {
             return;
         }
         let token = self.active_ops[idx].token.clone();
+        // Deshacer: qué pasos tenía, por si se cancela antes de intentarlos todos.
+        self.undo.note_plan(self.active_ops[idx].id, &plan);
         let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
         let (journal, journal_id) = if self.wants_journal(self.active_ops[idx].id, &kind) {
             let jid = format!("op-{}", self.next_journal_seq);

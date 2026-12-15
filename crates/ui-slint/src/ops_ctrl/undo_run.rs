@@ -72,6 +72,9 @@ impl UndoStep {
     }
 }
 
+/// Paso de un plan del deshacer: (origen, destino, es carpeta).
+type PlanStep = (PathBuf, PathBuf, bool);
+
 /// Resultado de validez de una entrada: (sello de la entrada al validar, resultado).
 type Validity = (u64, Result<(), UndoBlock>);
 /// Respuesta del worker de comprobación: (id de entrada, sello, resultado).
@@ -129,6 +132,9 @@ pub struct UndoCoordinator {
     /// Terminales de las operaciones de un deshacer (id → terminó bien), los anota
     /// `settle_chained`.
     terminals: HashMap<u64, bool>,
+    /// Pasos del plan de cada operación de un deshacer en curso (origen, destino, es carpeta),
+    /// los anota [`UndoCoordinator::note_plan`] al arrancar el motor.
+    plans: HashMap<u64, Vec<PlanStep>>,
     notices: VecDeque<UndoNotice>,
     validator: UndoValidator,
 }
@@ -146,6 +152,7 @@ impl Default for UndoCoordinator {
             starts: Vec::new(),
             runs: Vec::new(),
             terminals: HashMap::new(),
+            plans: HashMap::new(),
             notices: VecDeque::new(),
             validator: Arc::new(|actions: &[UndoAction]| undo::validate(actions)),
         }
@@ -180,6 +187,21 @@ impl UndoCoordinator {
         if self.is_tracked(op_id) {
             self.terminals.insert(op_id, clean);
         }
+    }
+
+    /// Anota los pasos de archivo (origen → destino) del plan de una operación de un deshacer en
+    /// curso. Si la operación no termina limpia (p. ej. se cancela), lo que no alcanzó a intentar
+    /// no aparece en su resumen; con esto se sabe qué faltó (ver [`with_unattempted_steps`]).
+    pub(crate) fn note_plan(&mut self, op_id: u64, plan: &naygo_core::ops::OpPlan) {
+        if !self.is_tracked(op_id) {
+            return;
+        }
+        let steps = plan
+            .steps
+            .iter()
+            .filter_map(|step| Some((step.from.clone()?, step.to.clone(), step.is_dir)))
+            .collect();
+        self.plans.insert(op_id, steps);
     }
 
     /// La entrada cambió: lo validado antes ya no vale.
@@ -243,6 +265,60 @@ pub(crate) fn trash_restore_receipts(
             _ => None,
         })
         .collect()
+}
+
+/// Completa el resumen de una operación del deshacer que no terminó limpia con los pasos de
+/// archivo de su plan que no alcanzó a intentar (al cancelar, el motor corta sin informarlos),
+/// como `Skipped`. Así [`remaining_after`] no da por devuelta una carpeta a la que le falta
+/// contenido.
+///
+/// Sólo dentro de una carpeta en la que la operación llegó a hacer algo: si no tocó nada de esa
+/// raíz, su `MoveBack` sigue entero, como unidad. Un paso cubierto por una carpeta que volvió
+/// entera con un solo rename (su ancestro quedó `Done`) tampoco cuenta como pendiente. Las
+/// carpetas no se agregan: las rehace la vuelta de cada archivo y las del destino se quitan si
+/// quedan vacías. Sin I/O.
+pub(crate) fn with_unattempted_steps(mut summary: OpSummary, steps: &[PlanStep]) -> OpSummary {
+    let step_keys: HashSet<PathIdentityKey> = steps.iter().map(|(from, _, _)| key(from)).collect();
+    // Raíz de un paso: su ancestro (o él mismo) más alto que también es un paso del plan.
+    let root_of = |path: &Path| {
+        path.ancestors()
+            .filter(|ancestor| step_keys.contains(&key(ancestor)))
+            .last()
+            .map(key)
+    };
+    let mut reported = HashSet::new();
+    let mut done = HashSet::new();
+    let mut entered = HashSet::new();
+    for item in &summary.items {
+        let Some(src) = &item.src else { continue };
+        reported.insert(key(src));
+        if item.outcome == OpOutcome::Done {
+            done.insert(key(src));
+        }
+        if let Some(root) = root_of(src) {
+            entered.insert(root);
+        }
+    }
+    for (from, to, is_dir) in steps {
+        if *is_dir || reported.contains(&key(from)) {
+            continue;
+        }
+        if from
+            .ancestors()
+            .any(|ancestor| done.contains(&key(ancestor)))
+        {
+            continue;
+        }
+        if !root_of(from).is_some_and(|root| entered.contains(&root)) {
+            continue;
+        }
+        summary.items.push(OpItem::new(
+            to.clone(),
+            OpOutcome::Skipped,
+            Some(from.clone()),
+        ));
+    }
+    summary
 }
 
 /// Lo que queda por deshacer de `actions` tras ejecutar sus fases con los resúmenes `results`,
@@ -799,15 +875,22 @@ impl OpsCtrl {
             let mut all_ended = true;
             for (op_id, step) in &self.undo.runs[idx].current {
                 let op = self.active_ops.iter().find(|o| o.id == *op_id);
+                // Una op que no terminó limpia (cancelada) puede no informar lo que no intentó.
+                let completed = |summary: OpSummary, clean: bool| match self.undo.plans.get(op_id) {
+                    Some(steps) if !clean => with_unattempted_steps(summary, steps),
+                    _ => summary,
+                };
                 match (self.undo.terminals.get(op_id), op) {
                     (Some(clean), Some(op)) if op.summary.is_some() => {
                         all_clean &= *clean;
-                        collected.push((*step, op.summary.clone().unwrap_or_default()));
+                        let summary = op.summary.clone().unwrap_or_default();
+                        collected.push((*step, completed(summary, *clean)));
                     }
                     // Cerrada sin terminal anotado (p. ej. un diálogo cancelado): no terminó bien.
                     (None, Some(op)) if op.summary.is_some() => {
                         all_clean = false;
-                        collected.push((*step, op.summary.clone().unwrap_or_default()));
+                        let summary = op.summary.clone().unwrap_or_default();
+                        collected.push((*step, completed(summary, false)));
                     }
                     // Ya no existe: nunca se sabrá qué hizo.
                     (_, None) => all_clean = false,
@@ -820,6 +903,7 @@ impl OpsCtrl {
             let run = &mut self.undo.runs[idx];
             for (op_id, _) in std::mem::take(&mut run.current) {
                 self.undo.terminals.remove(&op_id);
+                self.undo.plans.remove(&op_id);
             }
             run.results.extend(collected);
             finished_phases.push((idx, all_clean));
@@ -839,6 +923,7 @@ impl OpsCtrl {
         let run = self.undo.runs.remove(idx);
         for (op_id, _) in &run.current {
             self.undo.terminals.remove(op_id);
+            self.undo.plans.remove(op_id);
         }
         // Lo que hizo el deshacer pudo cambiar la validez de otras entradas.
         self.request_undo_check();
@@ -1485,6 +1570,110 @@ mod tests {
             }]
         );
         assert_eq!(count, 1);
+    }
+
+    /// Una carpeta devuelta por pasos y CANCELADA a mitad: el motor no informa los pasos que no
+    /// alcanzó a intentar. Lo que no volvió sigue en la entrada (no se da por devuelto).
+    #[test]
+    fn carpeta_cancelada_a_mitad_conserva_lo_que_no_se_intento() {
+        let mut c = OpsCtrl::new(std::env::temp_dir());
+        push_entry(
+            &mut c,
+            5,
+            "Mover",
+            vec![UndoAction::MoveBack {
+                now: p("D:/dst/fotos"),
+                back_to: p("D:/src/fotos"),
+                expected: None,
+            }],
+        );
+        let step = |from: &str, to: &str, is_dir: bool| naygo_core::ops::OpStep {
+            from: Some(p(from)),
+            to: p(to),
+            bytes: 0,
+            is_dir,
+            planned_failure: None,
+        };
+        // Postorden, como lo planifica un Move: el contenido antes que su carpeta.
+        let plan = naygo_core::ops::OpPlan {
+            steps: vec![
+                step("D:/dst/fotos/a.jpg", "D:/src/fotos/a.jpg", false),
+                step(
+                    "D:/dst/fotos/viaje/b.jpg",
+                    "D:/src/fotos/viaje/b.jpg",
+                    false,
+                ),
+                step("D:/dst/fotos/viaje", "D:/src/fotos/viaje", true),
+                step("D:/dst/fotos/c.jpg", "D:/src/fotos/c.jpg", false),
+                step("D:/dst/fotos", "D:/src/fotos", true),
+            ],
+            total_bytes: 0,
+            total_files: 3,
+            allow_directory_rename: true,
+            pre_delete: Vec::new(),
+            guards: Vec::new(),
+        };
+        let mut op = crate::ops_ctrl::test_active_op(77);
+        let (tx, rx) = std::sync::mpsc::channel::<OpMsg>();
+        op.rx = Some(rx);
+        c.active_ops.push(op);
+        c.undo.runs.push(UndoRun {
+            entry_id: 5,
+            op_label: "Deshacer".into(),
+            phases: VecDeque::new(),
+            current: vec![(77, UndoStep::Move)],
+            results: Vec::new(),
+        });
+        c.undo.note_plan(77, &plan);
+        // Sólo alcanzó a devolver a.jpg antes de cancelar.
+        tx.send(OpMsg::Cancelled(summary(vec![done(
+            "D:/src/fotos/a.jpg",
+            Some("D:/dst/fotos/a.jpg"),
+        )])))
+        .unwrap();
+        drop(tx);
+        pump_all(&mut c);
+        let entry = &c.undo_history[0];
+        assert!(!entry.undone);
+        for (now, back_to) in [
+            ("D:/dst/fotos/viaje/b.jpg", "D:/src/fotos/viaje/b.jpg"),
+            ("D:/dst/fotos/c.jpg", "D:/src/fotos/c.jpg"),
+        ] {
+            assert!(
+                entry.actions.contains(&UndoAction::MoveBack {
+                    now: p(now),
+                    back_to: p(back_to),
+                    expected: None,
+                }),
+                "{now}: {:?}",
+                entry.actions
+            );
+        }
+        assert!(!entry.actions.iter().any(|action| matches!(
+            action,
+            UndoAction::MoveBack { now, .. } if *now == p("D:/dst/fotos/a.jpg")
+        )));
+    }
+
+    /// Sin nada intentado en una raíz, su `MoveBack` queda entero; lo que vino con una carpeta
+    /// movida con un solo rename no queda pendiente.
+    #[test]
+    fn lo_no_intentado_solo_cuenta_dentro_de_una_raiz_tocada() {
+        let steps: Vec<PlanStep> = vec![
+            (p("D:/dst/a/x.txt"), p("D:/src/a/x.txt"), false),
+            (p("D:/dst/a"), p("D:/src/a"), true),
+            (p("D:/dst/b/y.txt"), p("D:/src/b/y.txt"), false),
+            (p("D:/dst/b"), p("D:/src/b"), true),
+        ];
+        // Cancelada antes de empezar: nada que agregar.
+        assert!(with_unattempted_steps(summary(Vec::new()), &steps)
+            .items
+            .is_empty());
+        // `a` volvió entera con un rename (sus hijos no se informan) y `b` no se tocó.
+        let mut root = done("D:/src/a", Some("D:/dst/a"));
+        root.is_dir = true;
+        let completed = with_unattempted_steps(summary(vec![root]), &steps);
+        assert_eq!(completed.items.len(), 1, "{:?}", completed.items);
     }
 
     #[test]
