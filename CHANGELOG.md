@@ -7,6 +7,17 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Pestañas, sincronización y copias
+- **Reabrir pestaña cerrada** (Ctrl+Shift+W, paleta y menú de la pestaña): vuelve a abrir, de más
+  nueva a más antigua, las últimas 10 pestañas cerradas de la sesión, con su carpeta, vista,
+  orden, columnas y filtros, en el grupo donde estaban (o en el panel activo si ya no existe).
+- **Sincronizar con destino explícito**: el diálogo muestra origen y destino, permite elegir el
+  panel destino en un desplegable e invertirlos con ⇄; cada cambio recalcula la comparación.
+- **Verificar después de copiar** (Configuración → Operaciones, apagado por defecto): relee y
+  compara byte a byte cada archivo copiado; en un Mover entre discos lo hace antes de borrar el
+  origen. Una copia que no coincide falla con un motivo claro, se puede reintentar y no se borra
+  el origen. No garantiza el disco físico (Windows puede servir el destino desde caché).
+
 ### Barra de ruta
 - Nuevo botón **Menú de Windows** (cuatro cuadros), a la derecha de la vista profunda: abre el
   menú contextual de Windows («Más opciones de Windows…») para la selección del panel, uno o

@@ -205,8 +205,16 @@ cortado con «…». Tienes tres formas de verlo completo:
   del grupo y acoplarlo en otro lugar (igual que un encabezado; sobre la barra de pestañas de
   otro grupo se suma a ese grupo). La **x** cierra solo esa
   pestaña. **Clic derecho** en la pestaña (o **Menú** / **Shift+F10** con el foco en la barra)
-  ofrece **Cerrar pestaña** y **Separar pestaña** (se elige con **↑/↓** y **Enter**); separar la deja como panel propio junto al
+  ofrece **Cerrar pestaña**, **Separar pestaña** y **Reabrir pestaña cerrada** (se elige con
+  **↑/↓** y **Enter**); separar la deja como panel propio junto al
   grupo, a la derecha o debajo según el lado más largo.
+- **Reabrir pestaña cerrada** (**Ctrl+Shift+W**, también en la paleta **Ctrl+P**) recupera, de más
+  nueva a más antigua, las últimas **10** pestañas que cerraste en esta sesión (no se guardan al
+  salir). Vuelve con su carpeta, vista, orden, columnas y filtros, al grupo de pestañas donde
+  estaba; si ese grupo ya no existe, se apila sobre el panel activo. Si la carpeta ya no existe
+  se abre igual y el panel muestra el aviso normal de carpeta no disponible. La opción del menú
+  aparece atenuada cuando no hay nada que reabrir. (**Ctrl+Shift+T** sigue siendo «agregar un
+  panel».)
 
 **Pie de panel (footer):** cada panel de archivos muestra al pie una barra con
 información de **ese** panel: archivos seleccionados sobre el total, bytes marcados, y
@@ -791,9 +799,25 @@ archivo que ya tenías queda intacto. Si el archivo aparece en el destino mientr
 Naygo vuelve a preguntar antes de reemplazarlo. Las dos operaciones se pueden **deshacer** de
 forma segura: a la papelera va solo lo que la operación creó, nunca algo que ya existía antes.
 
+**Verificar después de copiar:** en *Configuración → Operaciones*, apagado por defecto. Con él
+encendido, al terminar de copiar cada archivo (Copiar, y Mover entre discos, que copia y luego
+borra) Naygo vuelve a leer origen y destino y los compara **byte a byte**, con la misma
+cancelación de la operación; la fila de la operación muestra «verificando…». En un Mover entre
+discos la verificación ocurre **antes** de borrar el origen: si la copia no coincide, el origen
+no se toca. Un archivo que no coincide queda como fallo («La copia no coincide con el original»),
+se puede **reintentar**, y el destino se borra solo si lo creó esa operación; si la copia había
+reemplazado un archivo existente, ese reemplazo ya se hizo al publicar y el destino queda como
+está (con el fallo avisado). Es más lento, porque lee todo dos veces. **Limitación:** Windows puede
+servir el destino desde su caché de archivos, así que la comparación no garantiza lo que hay
+grabado en el disco físico (detecta copias truncadas o corruptas en el camino, no fallos del
+medio que aún no se escribió).
+
 **Sincronizar carpetas:** abre el menú contextual sobre el fondo de un panel y elige
-**Sincronizar con otro panel**. Naygo usa el panel activo y otro panel de archivos abierto,
-compara ambos árboles en segundo plano y muestra el plan antes de tocar datos. Puedes elegir
+**Sincronizar con otro panel**. El diálogo muestra el **origen** (el panel activo) y el
+**destino** con sus rutas. Por defecto el destino es el primer otro panel de archivos, pero un
+**desplegable** lista los demás paneles abiertos para que elijas cuál; el botón **⇄** invierte
+origen y destino. Cada cambio cancela la comparación en curso y la recalcula con las nuevas rutas.
+Naygo compara ambos árboles en segundo plano y muestra el plan antes de tocar datos. Puedes elegir
 izquierda → derecha, derecha → izquierda o bidireccional y desmarcar acciones individuales.
 **Eliminar sobrantes** parte apagado; al activarlo, esas entradas se envían a la papelera, pero
 solo después de que la copia del mismo plan termina bien: si la copia falla o la cancelas, no se
@@ -1019,6 +1043,7 @@ contienen. La comprobación con Narrador de la distribución actual sigue pendie
 | Espacio / Ctrl+Espacio | Marcar / marcar dejando el resto |
 | Ctrl+L, F4 | Editar la ruta |
 | Ctrl+Z | Deshacer |
+| Ctrl+Shift+W | Reabrir la última pestaña cerrada |
 | Ctrl+1..9 | Ir al favorito N |
 | Ctrl+Alt+Z (global) | Mostrar Naygo y traerlo al frente desde cualquier aplicación (se configura en Avanzado, no en Atajos) |
 
