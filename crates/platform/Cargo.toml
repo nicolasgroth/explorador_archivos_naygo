@@ -5,6 +5,16 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+# Sistema de extensiones, en construcción: apagado en las versiones que se distribuyen.
+extensions = ["naygo-core/extensions", "windows/Win32_Security_Isolation"]
+
+# Se ejecuta a sí mismo como el hijo aislado, así que necesita su propio `main`.
+[[test]]
+name = "extension_containment"
+harness = false
+required-features = ["extensions"]
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_System_Registry",
@@ -54,3 +64,7 @@ notify-debouncer-full = "0.5"
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+# AddVectoredExceptionHandler, para la prueba de handles del proceso aislado.
+windows = { workspace = true, features = ["Win32_System_Kernel"] }

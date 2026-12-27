@@ -19,6 +19,8 @@ harness = false
 
 [features]
 gen-icons = ["dep:resvg", "dep:usvg", "dep:tiny-skia"]
+# Sistema de extensiones, en construcción: apagado en las versiones que se distribuyen.
+extensions = []
 
 [dependencies]
 serde = { workspace = true }
