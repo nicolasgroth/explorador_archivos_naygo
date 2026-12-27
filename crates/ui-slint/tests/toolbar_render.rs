@@ -30,7 +30,7 @@ impl Platform for Headless {
     }
 }
 
-const H: usize = 120;
+const H: usize = 200;
 /// Unidades de muestra: las 4 primeras son un equipo típico (una extraíble, con su ▾); las 6
 /// simulan dos memorias USB más conectadas.
 const DRIVES: [(&str, bool); 6] = [
@@ -118,6 +118,7 @@ fn set_drives(ui: &AppWindow, cache: &mut icons::IconCache, count: usize) {
             })),
             removable: *removable,
             tip: Default::default(),
+            warning: Default::default(),
             usage: -1.0,
             low: false,
         })
@@ -216,9 +217,25 @@ fn drive_fill_and_eject(
     assert_eq!(hovered.get(), 1);
     assert!(ui.get_hovered_tip().starts_with("Datos (D:)"));
     let mut row = model.row_data(1).unwrap();
-    row.tip = "Datos (D:)\nDisco local · NTFS\nCapacidad: 932 GB\nUsado: 885 GB (95%)\nLibre: 47 GB (5%)\nQueda poco espacio libre".into();
+    row.tip =
+        "Datos (D:)\nDisco local · NTFS\nCapacidad: 932 GB\nUsado: 885 GB (95%)\nLibre: 47 GB (5%)"
+            .into();
+    model.set_row_data(1, row.clone());
+    let calm = render(ui, window, 1500);
+    row.warning = "Queda poco espacio libre".into();
     model.set_row_data(1, row);
     let pixels = render(ui, window, 1500);
+    // El aviso es una franja roja con letra blanca bajo los datos, y solo si corresponde.
+    let strip = |pixels: &[slint::Rgb8Pixel], rgb: [u8; 3]| {
+        pixels[34 * 1500..]
+            .iter()
+            .filter(|p| [p.r, p.g, p.b] == rgb)
+            .count()
+    };
+    assert_eq!(ui.get_hovered_warning(), "Queda poco espacio libre");
+    assert_eq!(strip(&calm, [0xb3, 0x26, 0x1e]), 0);
+    assert!(strip(&pixels, [0xb3, 0x26, 0x1e]) > 1500);
+    assert!(strip(&pixels, [255, 255, 255]) > strip(&calm, [255, 255, 255]) + 60);
     assert!(
         ui.get_hovered_tip().contains("Libre: 47 GB"),
         "el tooltip abierto se actualiza: {}",

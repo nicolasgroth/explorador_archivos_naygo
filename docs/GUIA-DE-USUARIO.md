@@ -303,20 +303,24 @@ espacio libre/total del disco de su unidad. Se muestra u oculta y se da formato 
   aviso para reintentar/abrir externamente.
   SVG admite imágenes incrustadas, pero no carga imágenes de archivos externos referenciados.
 - **Modelos de impresión 3D:** los archivos **STL** (binario o ASCII) y **3MF** muestran
-  una vista estática sin requerir GPU. En 3MF se intenta primero rasterizar la geometría por CPU;
-  si no se puede interpretar, se utiliza la miniatura incrustada cuando existe. Los modelos con
-  referencias a componentes externos requieren esa miniatura hasta que se admita dicho formato.
+  una vista estática sin requerir GPU. Se aceptan archivos de hasta 300 MB; sobre un millón de
+  triángulos la malla se simplifica solo para la vista, sin tocar el archivo, y pueden perderse
+  detalles muy finos. En 3MF se intenta
+  primero dibujar la geometría, incluidos los proyectos de Bambu Studio y OrcaSlicer con varias
+  piezas; si no se puede leer o es demasiado grande (más de 192 MB de geometría sin comprimir o 2
+  millones de triángulos), se utiliza la miniatura incrustada cuando existe.
   El panel de propiedades informa dimensiones X/Y/Z, triángulos y, para 3MF, la unidad declarada.
   Cuando la geometría está disponible, arrastrar hacia los lados hace girar el modelo sobre
   su eje vertical y arrastrar hacia arriba o abajo inclina la vista, desde justo arriba hasta
   justo abajo; el modelo siempre queda derecho. La rueda cambia el zoom y restaurar reinicia la cámara. En
   un 3MF que utiliza la miniatura de respaldo, el primer arrastre intenta cargar la geometría
-  interactiva. Los botones del encabezado alternan el tono
+  interactiva; si el archivo no lo permite, la miniatura queda fija. Los botones del encabezado alternan el tono
   uniforme (azul, blanco, cálido), el color del archivo y la presentación (sólido, bordes o malla);
-  el color del archivo admite materiales básicos 3MF por objeto y triángulo, usando azul cuando
-  no se encuentra un color compatible. La transparencia se aproxima sobre el fondo del preview y
-  no muestra capas transparentes. Texturas, extensiones de materiales y colores propietarios aún
-  no se interpretan; la miniatura puede representar información visual adicional. Los botones cargan la
+  un 3MF parte con el color del archivo: materiales básicos y grupos de colores del estándar, el
+  filamento de cada pieza y los triángulos pintados de Bambu Studio y OrcaSlicer. Lo que no tiene
+  un color conocido se ve azul. De un STL no se leen colores, así que esa opción no aparece. La transparencia se aproxima sobre el fondo del preview y
+  no muestra capas transparentes. Las texturas y los colores propios de PrusaSlicer aún no se
+  interpretan; la miniatura puede representar información visual adicional. Los botones cargan la
   geometría si se estaba mostrando una miniatura. Al seleccionar otro modelo vuelven al valor
   inicial. La ayuda aparece al pasar el mouse por el
   modelo. No es un editor ni un laminador.
@@ -412,7 +416,7 @@ de red no se actualiza o se reconecta, usa refresco manual; no hay sondeo global
 **Unidades de disco:** la tira C:/D:/… de la toolbar navega el panel activo a esa unidad.
 Al pasar el mouse por una unidad se ven su etiqueta, tipo, sistema de archivos, capacidad, espacio
 usado y espacio libre. El fondo del botón se rellena según el espacio ocupado y pasa a rojo cuando
-queda libre menos del 10 %. En **Configuración → General** puedes apagar el relleno y elegir el
+queda libre menos del 10 %; en ese caso los datos incluyen una franja roja de advertencia. En **Configuración → General** puedes apagar el relleno y elegir el
 porcentaje del aviso, o que nunca avise. Los discos ópticos no se rellenan: siempre están llenos.
 En una ventana angosta, abre **Más** para ver las unidades, refrescarlas o expulsar con seguridad
 las extraíbles.

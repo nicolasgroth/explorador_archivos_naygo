@@ -1267,6 +1267,7 @@
   "preview.err.not_previewable": "पूर्वावलोकन योग्य नहीं",
   "preview.err.archive_bad": "अमान्य या क्षतिग्रस्त अभिलेख",
   "preview.err.read": "पढ़ा नहीं जा सका",
+  "preview.err.mesh_big": "पूर्वावलोकन के लिए 3D मॉडल बहुत बड़ा है",
   "preview.err.image_big": "छवि बहुत बड़ी",
   "preview.err.cancelled": "रद्द किया गया",
   "preview.err.decode": "डिकोड नहीं किया जा सका",

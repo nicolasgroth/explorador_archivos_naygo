@@ -6,24 +6,23 @@
 //! worker cancelable de preview.
 
 use crate::CancellationToken;
-use quick_xml::events::Event;
-use quick_xml::Reader;
-use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{Read, Seek};
+use std::io::Read;
 use std::path::Path;
 
-pub const MESH_MAX_BYTES: u64 = 200 * 1024 * 1024;
+pub const MESH_MAX_BYTES: u64 = 300 * 1024 * 1024;
+/// Triángulos que puede declarar un 3MF. Un STL no tiene este tope: se lee por tramos y la malla
+/// que se retiene está acotada (ver `mesh_weld.rs`).
 pub const MESH_MAX_TRIANGLES: usize = 2_000_000;
-// El límite anterior (60.000) tomaba uno de cada N triángulos de los modelos densos. Eso es
-// rápido, pero deja agujeros regulares — el objeto se ve como una nube de puntos en vez de una
-// superficie. 500k cubre ampliamente los STL típicos de impresión 3D; sobre ese umbral se sigue
-// degradando de forma controlada para que el preview nunca se vuelva un trabajo ilimitado. La UI
-// además puede cancelar el worker mientras rasteriza.
-const RENDER_MAX_TRIANGLES: usize = 500_000;
 
+#[path = "mesh_3mf.rs"]
+mod package_3mf;
 #[path = "mesh_scene_wire.rs"]
 mod scene_wire;
+#[path = "mesh_stl.rs"]
+mod stl;
+#[path = "mesh_weld.rs"]
+mod weld;
 pub use scene_wire::SCENE_MAX_BYTES;
 /// Scratch del rasterizador local; no incluye la escena retenida ni el frame entregado.
 pub const RENDER_WORK_MAX_BYTES: usize = 64 * 1024 * 1024;
@@ -40,6 +39,7 @@ struct Triangle([u32; 3]);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshInfo {
+    /// Triángulos del archivo; la malla retenida puede tener menos.
     pub triangle_count: usize,
     pub dimensions: [f32; 3],
     pub unit: String,
@@ -256,57 +256,42 @@ fn quaternion_normalize(q: [f32; 4]) -> [f32; 4] {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Transform([[f32; 4]; 4]);
+/// Formatos que se previsualizan.
+enum Format {
+    Stl,
+    Package3mf,
+}
 
-impl Transform {
-    const IDENTITY: Self = Self([
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ]);
-
-    fn apply(self, point: Vec3) -> Vec3 {
-        Vec3 {
-            x: self.0[0][0] * point.x
-                + self.0[0][1] * point.y
-                + self.0[0][2] * point.z
-                + self.0[0][3],
-            y: self.0[1][0] * point.x
-                + self.0[1][1] * point.y
-                + self.0[1][2] * point.z
-                + self.0[1][3],
-            z: self.0[2][0] * point.x
-                + self.0[2][1] * point.y
-                + self.0[2][2] * point.z
-                + self.0[2][3],
-        }
+/// Comprueba tamaño y extensión antes de abrir el archivo.
+fn admitted(path: &Path) -> Result<Format, MeshError> {
+    let metadata = std::fs::metadata(path).map_err(|_| MeshError::Unreadable)?;
+    if metadata.len() > MESH_MAX_BYTES {
+        return Err(MeshError::TooLarge);
     }
-
-    fn then(self, child: Self) -> Self {
-        let mut out = [[0.0; 4]; 4];
-        for (row, values) in out.iter_mut().enumerate() {
-            for (column, value) in values.iter_mut().enumerate() {
-                *value = (0..4)
-                    .map(|inner| self.0[row][inner] * child.0[inner][column])
-                    .sum();
-            }
-        }
-        Self(out)
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    if extension.eq_ignore_ascii_case("stl") {
+        Ok(Format::Stl)
+    } else if extension.eq_ignore_ascii_case("3mf") {
+        Ok(Format::Package3mf)
+    } else {
+        Err(MeshError::Unsupported)
     }
 }
 
-#[derive(Clone, Debug, Default)]
-struct Object3mf {
-    vertices: Vec<Vec3>,
-    triangles: Vec<Triangle>,
-    properties: Vec<Option<(u32, u32)>>,
-    default_property: Option<(u32, u32)>,
-    components: Vec<(u32, Transform)>,
+/// Lee el archivo hacia `welder` y devuelve su unidad.
+fn read_into(
+    path: &Path,
+    welder: &mut weld::Welder,
+    token: &CancellationToken,
+) -> Result<String, MeshError> {
+    match admitted(path)? {
+        Format::Stl => stl::read(path, welder, token).map(|()| "sin unidad".to_string()),
+        Format::Package3mf => package_3mf::read(path, welder, token),
+    }
 }
-
-type FlattenedMesh = (Vec<Vec3>, Vec<Triangle>, Vec<Option<[u8; 4]>>);
 
 pub fn render_file(
     path: &Path,
@@ -314,68 +299,47 @@ pub fn render_file(
     height: u32,
     token: &CancellationToken,
 ) -> Result<MeshPreview, MeshError> {
-    let metadata = std::fs::metadata(path).map_err(|_| MeshError::Unreadable)?;
-    if metadata.len() > MESH_MAX_BYTES {
-        return Err(MeshError::TooLarge);
-    }
-    let ext = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let mesh = match ext.as_str() {
-        "stl" => parse_stl(path, token)?,
-        "3mf" => {
-            // Priorizar geometría para que la vista inicial corresponda al modelo manipulable.
-            // El parser conserva sus límites; si no soporta el modelo, la miniatura permite
-            // visualizar paquetes de producción. Nunca convertir una cancelación en éxito.
-            match parse_3mf(path, token) {
-                Ok(mesh) => mesh,
-                Err(MeshError::Cancelled) => return Err(MeshError::Cancelled),
-                Err(error) => match render_3mf_thumbnail(path, width, height, token) {
-                    Ok(Some(preview)) => return Ok(preview),
-                    Err(MeshError::Cancelled) => return Err(MeshError::Cancelled),
-                    _ => return Err(error),
+    // Priorizar geometría para que la vista inicial corresponda al modelo manipulable. Si no se
+    // puede leer, la miniatura del 3MF permite verlo igual. Nunca convertir una cancelación en
+    // éxito.
+    let scene = match load_scene(path, token) {
+        Ok(scene) => scene,
+        Err(MeshError::Cancelled) => return Err(MeshError::Cancelled),
+        Err(error) => {
+            return match admitted(path) {
+                Ok(Format::Package3mf) => match render_3mf_thumbnail(path, width, height, token) {
+                    Ok(Some(preview)) => Ok(preview),
+                    Err(MeshError::Cancelled) => Err(MeshError::Cancelled),
+                    _ => Err(error),
                 },
+                _ => Err(error),
             }
         }
-        _ => return Err(MeshError::Unsupported),
     };
-    rasterize(
-        &mesh,
-        width.clamp(64, 1024),
-        height.clamp(64, 1024),
+    let appearance = MeshAppearance {
+        // Sin colores propios equivale al azul de siempre.
+        color: MeshColor::Source,
+        ..MeshAppearance::default()
+    };
+    let mut preview = render_scene_with_appearance(
+        &scene,
+        width,
+        height,
         MeshCamera::default(),
-        MeshAppearance::default(),
+        appearance,
         token,
-    )
+    )?;
+    preview.info = scene.info;
+    Ok(preview)
 }
 
 /// Carga la geometría real de un STL/3MF sin recurrir a su miniatura embebida: al interactuar
 /// el usuario necesita los triángulos reales para
 /// poder rotar el objeto. Debe ejecutarse en un worker cancelable.
 pub fn load_scene(path: &Path, token: &CancellationToken) -> Result<MeshScene, MeshError> {
-    let metadata = std::fs::metadata(path).map_err(|_| MeshError::Unreadable)?;
-    if metadata.len() > MESH_MAX_BYTES {
-        return Err(MeshError::TooLarge);
-    }
-    let ext = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let mesh = match ext.as_str() {
-        "stl" => parse_stl(path, token)?,
-        "3mf" => parse_3mf(path, token)?,
-        _ => return Err(MeshError::Unsupported),
-    };
-    let (min, max) = bounds(&mesh.vertices);
-    let info = MeshInfo {
-        triangle_count: mesh.triangles.len(),
-        dimensions: [max.x - min.x, max.y - min.y, max.z - min.z],
-        unit: mesh.unit.clone(),
-    };
-    Ok(MeshScene { mesh, info })
+    let mut welder = weld::Welder::new();
+    let unit = read_into(path, &mut welder, token)?;
+    welder.finish(&unit)
 }
 
 /// Rasteriza una escena ya cargada con la cámara indicada. No realiza I/O.
@@ -413,6 +377,22 @@ pub fn render_scene_with_appearance(
         appearance,
         token,
     )
+}
+
+/// Solo la miniatura incrustada de un 3MF, sin leer su geometría: para cuando el modelo agotó el
+/// tiempo o la memoria del lector.
+pub fn render_thumbnail(
+    path: &Path,
+    width: u32,
+    height: u32,
+    token: &CancellationToken,
+) -> Result<MeshPreview, MeshError> {
+    match admitted(path)? {
+        Format::Package3mf => {
+            render_3mf_thumbnail(path, width, height, token)?.ok_or(MeshError::Unsupported)
+        }
+        Format::Stl => Err(MeshError::Unsupported),
+    }
 }
 
 fn render_3mf_thumbnail(
@@ -481,490 +461,11 @@ fn render_3mf_thumbnail(
     }))
 }
 
-/// Lee solo geometría/metadatos, sin rasterizar. Lo usa el Inspector en su worker.
+/// Mide el modelo sin retener su geometría. Lo usa el Inspector en su worker.
 pub fn inspect_file(path: &Path, token: &CancellationToken) -> Result<MeshInfo, MeshError> {
-    let metadata = std::fs::metadata(path).map_err(|_| MeshError::Unreadable)?;
-    if metadata.len() > MESH_MAX_BYTES {
-        return Err(MeshError::TooLarge);
-    }
-    let ext = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let mesh = match ext.as_str() {
-        "stl" => parse_stl(path, token)?,
-        "3mf" => parse_3mf(path, token)?,
-        _ => return Err(MeshError::Unsupported),
-    };
-    let (min, max) = bounds(&mesh.vertices);
-    Ok(MeshInfo {
-        triangle_count: mesh.triangles.len(),
-        dimensions: [max.x - min.x, max.y - min.y, max.z - min.z],
-        unit: mesh.unit,
-    })
-}
-
-fn parse_stl(path: &Path, token: &CancellationToken) -> Result<Mesh, MeshError> {
-    let mut bytes = Vec::new();
-    File::open(path)
-        .map_err(|_| MeshError::Unreadable)?
-        .read_to_end(&mut bytes)
-        .map_err(|_| MeshError::Unreadable)?;
-    if token.is_cancelled() {
-        return Err(MeshError::Cancelled);
-    }
-    if bytes.len() >= 84 {
-        let count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
-        let expected = 84usize.saturating_add(count.saturating_mul(50));
-        if count > 0 && expected <= bytes.len() {
-            return parse_binary_stl(&bytes, count, token);
-        }
-    }
-    parse_ascii_stl(&bytes, token)
-}
-
-fn parse_binary_stl(
-    bytes: &[u8],
-    count: usize,
-    token: &CancellationToken,
-) -> Result<Mesh, MeshError> {
-    if count > MESH_MAX_TRIANGLES {
-        return Err(MeshError::TooManyTriangles);
-    }
-    let mut vertices = Vec::with_capacity(count.saturating_mul(3));
-    let mut triangles = Vec::with_capacity(count);
-    for index in 0..count {
-        if index % 2048 == 0 && token.is_cancelled() {
-            return Err(MeshError::Cancelled);
-        }
-        let start = 84 + index * 50 + 12;
-        let mut ids = [0_u32; 3];
-        for (vertex, id) in ids.iter_mut().enumerate() {
-            let offset = start + vertex * 12;
-            let point = Vec3 {
-                x: f32_at(bytes, offset)?,
-                y: f32_at(bytes, offset + 4)?,
-                z: f32_at(bytes, offset + 8)?,
-            };
-            *id = vertices.len() as u32;
-            vertices.push(point);
-        }
-        triangles.push(Triangle(ids));
-    }
-    mesh_or_empty(vertices, triangles, "sin unidad")
-}
-
-fn parse_ascii_stl(bytes: &[u8], token: &CancellationToken) -> Result<Mesh, MeshError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| MeshError::Invalid)?;
-    let mut vertices = Vec::new();
-    let mut triangles = Vec::new();
-    let mut current = Vec::with_capacity(3);
-    for (index, line) in text.lines().enumerate() {
-        if index % 4096 == 0 && token.is_cancelled() {
-            return Err(MeshError::Cancelled);
-        }
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("vertex") else {
-            continue;
-        };
-        let values: Vec<f32> = rest
-            .split_whitespace()
-            .filter_map(|value| value.parse::<f32>().ok())
-            .collect();
-        if values.len() != 3 || !values.iter().all(|value| value.is_finite()) {
-            return Err(MeshError::Invalid);
-        }
-        current.push(Vec3 {
-            x: values[0],
-            y: values[1],
-            z: values[2],
-        });
-        if current.len() == 3 {
-            if triangles.len() >= MESH_MAX_TRIANGLES {
-                return Err(MeshError::TooManyTriangles);
-            }
-            let base = vertices.len() as u32;
-            vertices.append(&mut current);
-            triangles.push(Triangle([base, base + 1, base + 2]));
-        }
-    }
-    mesh_or_empty(vertices, triangles, "sin unidad")
-}
-
-fn parse_3mf(path: &Path, token: &CancellationToken) -> Result<Mesh, MeshError> {
-    let file = File::open(path).map_err(|_| MeshError::Unreadable)?;
-    parse_3mf_reader(file, token)
-}
-
-fn parse_3mf_reader<R: Read + Seek>(
-    reader: R,
-    token: &CancellationToken,
-) -> Result<Mesh, MeshError> {
-    let mut zip = zip::ZipArchive::new(reader).map_err(|_| MeshError::Invalid)?;
-    let index = (0..zip.len())
-        .find(|index| {
-            zip.by_index(*index)
-                .map(|file| file.name().eq_ignore_ascii_case("3D/3dmodel.model"))
-                .unwrap_or(false)
-        })
-        .ok_or(MeshError::Invalid)?;
-    let mut model = zip.by_index(index).map_err(|_| MeshError::Invalid)?;
-    if model.size() > 64 * 1024 * 1024 {
-        return Err(MeshError::TooLarge);
-    }
-    let mut xml = Vec::with_capacity(model.size() as usize);
-    model
-        .read_to_end(&mut xml)
-        .map_err(|_| MeshError::Invalid)?;
-    if token.is_cancelled() {
-        return Err(MeshError::Cancelled);
-    }
-    parse_3mf_xml(&xml, token)
-}
-
-fn parse_3mf_xml(xml: &[u8], token: &CancellationToken) -> Result<Mesh, MeshError> {
-    let mut reader = Reader::from_reader(xml);
-    reader.config_mut().trim_text(true);
-    let mut objects: HashMap<u32, Object3mf> = HashMap::new();
-    let mut materials: HashMap<u32, Vec<Option<[u8; 4]>>> = HashMap::new();
-    let mut current_materials = None;
-    let mut build = Vec::new();
-    let mut current_object = None;
-    let mut unit = "millimeter".to_string();
-    let mut events = 0usize;
-    loop {
-        if events.is_multiple_of(4096) && token.is_cancelled() {
-            return Err(MeshError::Cancelled);
-        }
-        events += 1;
-        match reader.read_event() {
-            Ok(Event::Start(event)) => match event.local_name().as_ref() {
-                b"model" => {
-                    if let Some(value) = attr(&event, b"unit") {
-                        unit = value;
-                    }
-                }
-                b"object" => {
-                    let id = attr_u32(&event, b"id")?;
-                    let default_property =
-                        optional_u32(&event, b"pid").zip(optional_u32(&event, b"pindex"));
-                    if objects
-                        .insert(
-                            id,
-                            Object3mf {
-                                default_property,
-                                ..Default::default()
-                            },
-                        )
-                        .is_some()
-                    {
-                        return Err(MeshError::Invalid);
-                    }
-                    current_object = Some(id);
-                }
-                b"basematerials" => {
-                    let id = attr_u32(&event, b"id")?;
-                    if materials.insert(id, Vec::new()).is_some() {
-                        return Err(MeshError::Invalid);
-                    }
-                    current_materials = Some(id);
-                }
-                b"base" if current_materials.is_some() => {
-                    let group = materials
-                        .get_mut(&current_materials.unwrap())
-                        .ok_or(MeshError::Invalid)?;
-                    group.push(
-                        attr_plain(&event, b"displaycolor")
-                            .and_then(|value| parse_3mf_color(&value)),
-                    );
-                }
-                _ => {}
-            },
-            Ok(Event::Empty(event)) => match event.local_name().as_ref() {
-                b"base" if current_materials.is_some() => {
-                    let group = materials
-                        .get_mut(&current_materials.unwrap())
-                        .ok_or(MeshError::Invalid)?;
-                    group.push(
-                        attr_plain(&event, b"displaycolor")
-                            .and_then(|value| parse_3mf_color(&value)),
-                    );
-                }
-                b"vertex" => {
-                    let object = current_object
-                        .and_then(|id| objects.get_mut(&id))
-                        .ok_or(MeshError::Invalid)?;
-                    let x = attr_f32(&event, b"x")?;
-                    let y = attr_f32(&event, b"y")?;
-                    let z = attr_f32(&event, b"z")?;
-                    object.vertices.push(Vec3 { x, y, z });
-                }
-                b"triangle" => {
-                    let object = current_object
-                        .and_then(|id| objects.get_mut(&id))
-                        .ok_or(MeshError::Invalid)?;
-                    if object.triangles.len() >= MESH_MAX_TRIANGLES {
-                        return Err(MeshError::TooManyTriangles);
-                    }
-                    object.triangles.push(Triangle([
-                        attr_u32(&event, b"v1")?,
-                        attr_u32(&event, b"v2")?,
-                        attr_u32(&event, b"v3")?,
-                    ]));
-                    let property = optional_u32(&event, b"pid")
-                        .or(object.default_property.map(|p| p.0))
-                        .zip(optional_u32(&event, b"p1"))
-                        .or(object.default_property);
-                    if property.is_some() || !object.properties.is_empty() {
-                        if object.properties.is_empty() {
-                            object.properties.resize(object.triangles.len() - 1, None);
-                        }
-                        object.properties.push(property);
-                    }
-                }
-                b"component" => {
-                    // Production Extension puede referir otro archivo con el mismo objectid;
-                    // resolverlo como local produciría geometría incorrecta o incompleta.
-                    if attr(&event, b"path").is_some() {
-                        return Err(MeshError::Unsupported);
-                    }
-                    let object = current_object
-                        .and_then(|id| objects.get_mut(&id))
-                        .ok_or(MeshError::Invalid)?;
-                    object
-                        .components
-                        .push((attr_u32(&event, b"objectid")?, transform_attr(&event)?));
-                }
-                b"item" => {
-                    if attr(&event, b"path").is_some() {
-                        return Err(MeshError::Unsupported);
-                    }
-                    build.push((attr_u32(&event, b"objectid")?, transform_attr(&event)?));
-                }
-                _ => {}
-            },
-            Ok(Event::End(event)) if event.local_name().as_ref() == b"object" => {
-                current_object = None;
-            }
-            Ok(Event::End(event)) if event.local_name().as_ref() == b"basematerials" => {
-                current_materials = None;
-            }
-            Ok(Event::Eof) => break,
-            Err(_) => return Err(MeshError::Invalid),
-            _ => {}
-        }
-    }
-
-    for object in objects.values() {
-        if object.triangles.iter().any(|triangle| {
-            triangle
-                .0
-                .iter()
-                .any(|index| *index as usize >= object.vertices.len())
-        }) {
-            return Err(MeshError::Invalid);
-        }
-    }
-    let roots: Vec<(u32, Transform)> = if build.is_empty() {
-        let referenced: HashSet<u32> = objects
-            .values()
-            .flat_map(|object| object.components.iter().map(|(id, _)| *id))
-            .collect();
-        objects
-            .keys()
-            .filter(|id| !referenced.contains(id))
-            .map(|id| (*id, Transform::IDENTITY))
-            .collect()
-    } else {
-        build
-    };
-    let mut output = (Vec::new(), Vec::new(), Vec::new());
-    let mut visiting = HashSet::new();
-    for (id, transform) in roots {
-        append_3mf_object(
-            id,
-            transform,
-            &objects,
-            &materials,
-            &mut visiting,
-            &mut output,
-            token,
-        )?;
-    }
-    let (vertices, triangles, mut colors) = output;
-    if colors.iter().all(Option::is_none) {
-        colors.clear();
-        colors.shrink_to_fit();
-    }
-    let mut mesh = mesh_or_empty(vertices, triangles, &unit)?;
-    mesh.colors = colors;
-    Ok(mesh)
-}
-
-fn append_3mf_object(
-    id: u32,
-    transform: Transform,
-    objects: &HashMap<u32, Object3mf>,
-    materials: &HashMap<u32, Vec<Option<[u8; 4]>>>,
-    visiting: &mut HashSet<u32>,
-    output: &mut FlattenedMesh,
-    token: &CancellationToken,
-) -> Result<(), MeshError> {
-    if token.is_cancelled() {
-        return Err(MeshError::Cancelled);
-    }
-    if !visiting.insert(id) {
-        return Err(MeshError::Invalid);
-    }
-    let object = objects.get(&id).ok_or(MeshError::Invalid)?;
-    if output.1.len().saturating_add(object.triangles.len()) > MESH_MAX_TRIANGLES {
-        visiting.remove(&id);
-        return Err(MeshError::TooManyTriangles);
-    }
-    let base = u32::try_from(output.0.len()).map_err(|_| MeshError::TooManyTriangles)?;
-    output.0.extend(
-        object
-            .vertices
-            .iter()
-            .copied()
-            .map(|point| transform.apply(point)),
-    );
-    output.1.extend(object.triangles.iter().map(|triangle| {
-        Triangle([
-            base + triangle.0[0],
-            base + triangle.0[1],
-            base + triangle.0[2],
-        ])
-    }));
-    if !materials.is_empty() {
-        if object.properties.is_empty() {
-            output
-                .2
-                .extend(std::iter::repeat_n(None, object.triangles.len()));
-        } else {
-            for (ordinal, property) in object.properties.iter().enumerate() {
-                if ordinal.is_multiple_of(4096) && token.is_cancelled() {
-                    return Err(MeshError::Cancelled);
-                }
-                output.2.push(property.and_then(|(id, index)| {
-                    materials.get(&id)?.get(index as usize).copied().flatten()
-                }));
-            }
-        }
-    }
-    for (child_id, child_transform) in &object.components {
-        append_3mf_object(
-            *child_id,
-            transform.then(*child_transform),
-            objects,
-            materials,
-            visiting,
-            output,
-            token,
-        )?;
-    }
-    visiting.remove(&id);
-    Ok(())
-}
-
-fn transform_attr(event: &quick_xml::events::BytesStart<'_>) -> Result<Transform, MeshError> {
-    let Some(raw) = attr(event, b"transform") else {
-        return Ok(Transform::IDENTITY);
-    };
-    let values = raw
-        .split_whitespace()
-        .map(str::parse::<f32>)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| MeshError::Invalid)?;
-    if values.len() != 12 || values.iter().any(|value| !value.is_finite()) {
-        return Err(MeshError::Invalid);
-    }
-    // 3MF serializa una matriz afín de 3x4 por filas de vectores; se transpone a la
-    // convención columna usada internamente para que parent * child componga naturalmente.
-    Ok(Transform([
-        [values[0], values[3], values[6], values[9]],
-        [values[1], values[4], values[7], values[10]],
-        [values[2], values[5], values[8], values[11]],
-        [0.0, 0.0, 0.0, 1.0],
-    ]))
-}
-
-fn attr(event: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> {
-    event
-        .attributes()
-        .flatten()
-        .find(|attribute| attribute.key.local_name().as_ref() == key)
-        .map(|attribute| String::from_utf8_lossy(attribute.value.as_ref()).into_owned())
-}
-
-// Core material attributes are unqualified. Do not interpret vendor-prefixed attributes as them.
-fn attr_plain(event: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> {
-    event
-        .attributes()
-        .flatten()
-        .find(|a| a.key.as_ref() == key)
-        .map(|a| String::from_utf8_lossy(a.value.as_ref()).into_owned())
-}
-
-fn optional_u32(event: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<u32> {
-    attr_plain(event, key).and_then(|value| value.parse().ok())
-}
-
-fn parse_3mf_color(value: &str) -> Option<[u8; 4]> {
-    let bytes = value.as_bytes();
-    if bytes.first() != Some(&b'#') || !matches!(bytes.len(), 7 | 9) {
-        return None;
-    }
-    let hex = |i: usize| {
-        Some(
-            (bytes.get(i)?.to_ascii_lowercase() as char).to_digit(16)? as u8 * 16
-                + (bytes.get(i + 1)?.to_ascii_lowercase() as char).to_digit(16)? as u8,
-        )
-    };
-    Some([
-        hex(1)?,
-        hex(3)?,
-        hex(5)?,
-        if bytes.len() == 9 { hex(7)? } else { 255 },
-    ])
-}
-
-fn attr_f32(event: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Result<f32, MeshError> {
-    let value = attr(event, key)
-        .and_then(|value| value.parse::<f32>().ok())
-        .filter(|value| value.is_finite())
-        .ok_or(MeshError::Invalid)?;
-    Ok(value)
-}
-
-fn attr_u32(event: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Result<u32, MeshError> {
-    attr(event, key)
-        .and_then(|value| value.parse::<u32>().ok())
-        .ok_or(MeshError::Invalid)
-}
-
-fn mesh_or_empty(
-    vertices: Vec<Vec3>,
-    triangles: Vec<Triangle>,
-    unit: &str,
-) -> Result<Mesh, MeshError> {
-    if vertices.is_empty() || triangles.is_empty() {
-        Err(MeshError::Empty)
-    } else {
-        Ok(Mesh {
-            vertices,
-            triangles,
-            colors: Vec::new(),
-            unit: unit.to_string(),
-        })
-    }
-}
-
-fn f32_at(bytes: &[u8], offset: usize) -> Result<f32, MeshError> {
-    let slice = bytes.get(offset..offset + 4).ok_or(MeshError::Invalid)?;
-    let value = f32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]);
-    value.is_finite().then_some(value).ok_or(MeshError::Invalid)
+    let mut welder = weld::Welder::measuring();
+    let unit = read_into(path, &mut welder, token)?;
+    welder.info(&unit)
 }
 
 fn rasterize(
@@ -1018,11 +519,9 @@ fn rasterize(
         pixel.copy_from_slice(&[28, 31, 36, 255]);
     }
     let mut depth = vec![f32::NEG_INFINITY; width as usize * height as usize];
-    // Renderizar todos los triángulos de los modelos habituales conserva una superficie sólida.
-    // Solo los modelos excepcionalmente densos usan muestreo; el token se consulta aun durante
-    // ese trabajo para que cancelar desde la UI responda en pocos milisegundos.
-    let stride = mesh.triangles.len().div_ceil(RENDER_MAX_TRIANGLES).max(1);
-    for (ordinal, triangle) in mesh.triangles.iter().step_by(stride).enumerate() {
+    // La malla retenida ya está acotada: se dibuja completa. El token se consulta durante el
+    // trabajo para que cancelar desde la UI responda en pocos milisegundos.
+    for (ordinal, triangle) in mesh.triangles.iter().enumerate() {
         if ordinal % 256 == 0 && token.is_cancelled() {
             return Err(MeshError::Cancelled);
         }
@@ -1052,20 +551,18 @@ fn rasterize(
             0.2
         };
         let color = match appearance.color {
-            MeshColor::Source
-                if mesh
-                    .colors
-                    .get(ordinal * stride)
-                    .copied()
-                    .flatten()
-                    .is_some() =>
-            {
-                let [r, g, b, alpha] = mesh.colors[ordinal * stride].unwrap();
+            MeshColor::Source if mesh.colors.get(ordinal).copied().flatten().is_some() => {
+                let [r, g, b, alpha] = mesh.colors[ordinal].unwrap();
                 // Approximate translucency against the preview background; depth remains opaque.
-                let opacity = alpha as f32 / 255.0;
+                // Con un mínimo: un filamento transparente (alfa 0) debe verse igual.
+                let opacity = (alpha as f32 / 255.0).max(0.35);
                 let shade = 0.45 + 0.5 * light;
+                // Un filamento negro se perdería contra el fondo oscuro: los colores apagados
+                // reciben un brillo propio que sigue la luz y deja ver las caras.
+                let glow = (1.0 - r.max(g).max(b) as f32 / 255.0) * 70.0 * light;
                 let blend = |c: u8, background: u8| {
-                    (c as f32 * shade * opacity + background as f32 * (1.0 - opacity)) as u8
+                    ((c as f32 * shade + glow) * opacity + background as f32 * (1.0 - opacity))
+                        as u8
                 };
                 [blend(r, 28), blend(g, 31), blend(b, 36), 255]
             }
@@ -1367,7 +864,9 @@ mod tests {
     #[test]
     fn xml_3mf_base_se_parsea() {
         let xml = br#"<model unit="millimeter"><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>"#;
-        let mesh = parse_3mf_xml(xml, &CancellationToken::new()).unwrap();
+        let mesh = package_3mf::read_xml(xml, &CancellationToken::new())
+            .unwrap()
+            .mesh;
         assert_eq!(mesh.triangles.len(), 1);
         assert!(mesh.colors.is_empty());
         assert_eq!(mesh.unit, "millimeter");
@@ -1377,25 +876,28 @@ mod tests {
     fn materiales_base_respetan_default_por_objeto_y_override_por_triangulo() {
         let xml = br##"<model><resources>
           <basematerials id="4"><base name="red" displaycolor="#FF0000"/><base name="green" displaycolor="#00FF0080"></base></basematerials>
-          <basematerials id="5"><base name="blue" displaycolor="#0000FFFF"/></basematerials>
+          <basematerials id="5"><base name="blue" displaycolor="#0000FFFF"/><base name="bad" displaycolor="#ff00GG"/><base name="short" displaycolor="#123"/></basematerials>
           <object id="1" pid="4" pindex="0"><mesh><vertices>
             <vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>
           </vertices><triangles><triangle v1="0" v2="1" v3="2"/>
             <triangle v1="0" v2="1" v3="2" p1="1"/>
             <triangle v1="0" v2="1" v3="2" pid="5" p1="0"/>
             <triangle v1="0" v2="1" v3="2" pid="99" p1="0"/>
+            <triangle v1="0" v2="1" v3="2" pid="5" p1="1"/><triangle v1="0" v2="1" v3="2" pid="5" p1="2"/>
           </triangles></mesh></object></resources><build><item objectid="1"/><item objectid="1"/></build></model>"##;
-        let mesh = parse_3mf_xml(xml, &CancellationToken::new()).unwrap();
+        let mesh = package_3mf::read_xml(xml, &CancellationToken::new())
+            .unwrap()
+            .mesh;
         let expected = [
             Some([255, 0, 0, 255]),
             Some([0, 255, 0, 128]),
             Some([0, 0, 255, 255]),
             None,
+            None,
+            None,
         ];
         assert_eq!(mesh.colors, expected.repeat(2));
         assert_eq!(mesh.colors.len(), mesh.triangles.len());
-        assert_eq!(parse_3mf_color("#ff00GG"), None);
-        assert_eq!(parse_3mf_color("#123"), None);
     }
 
     #[test]
@@ -1404,7 +906,9 @@ mod tests {
           <object id="1" pid="4" pindex="0"><mesh><vertices>
             <vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/>
           </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>"##;
-        let mut mesh = parse_3mf_xml(xml, &CancellationToken::new()).unwrap();
+        let mut mesh = package_3mf::read_xml(xml, &CancellationToken::new())
+            .unwrap()
+            .mesh;
         let token = CancellationToken::new();
         let appearance = MeshAppearance {
             color: MeshColor::Source,
@@ -1433,6 +937,9 @@ mod tests {
             .chunks_exact(4)
             .any(|p| p[0] > 60 && p[1] > 0 && p[2] > 0));
         assert_ne!(translucent.rgba, source.rgba);
+        mesh.colors[0] = Some([255, 0, 0, 0]);
+        let clear = rasterize(&mesh, 80, 80, MeshCamera::default(), appearance, &token).unwrap();
+        assert!(clear.rgba.chunks_exact(4).any(|p| p != [28, 31, 36, 255]));
         mesh.colors.clear();
         let fallback = rasterize(&mesh, 80, 80, MeshCamera::default(), appearance, &token).unwrap();
         assert_eq!(fallback.rgba, blue.rgba);
@@ -1448,7 +955,9 @@ mod tests {
               <vertex x="0" y="0" z="0"/><vertex x="100" y="0" z="0"/><vertex x="0" y="100" z="0"/>
             </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>
           </resources><build><item objectid="1" transform="2 0 0 0 3 0 0 0 1 10 20 30"/></build></model>"#;
-        let mesh = parse_3mf_xml(xml, &CancellationToken::new()).unwrap();
+        let mesh = package_3mf::read_xml(xml, &CancellationToken::new())
+            .unwrap()
+            .mesh;
         let (min, max) = bounds(&mesh.vertices);
         assert_eq!(mesh.unit, "inch");
         assert_eq!(
@@ -1482,7 +991,9 @@ mod tests {
             </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>
             <object id="2"><components><component objectid="1" transform="1 0 0 0 1 0 0 0 1 5 0 0"/></components></object>
           </resources><build><item objectid="2" transform="1 0 0 0 1 0 0 0 1 10 0 0"/></build></model>"#;
-        let mesh = parse_3mf_xml(xml, &CancellationToken::new()).unwrap();
+        let mesh = package_3mf::read_xml(xml, &CancellationToken::new())
+            .unwrap()
+            .mesh;
         let (min, max) = bounds(&mesh.vertices);
         assert_eq!(mesh.triangles.len(), 1);
         assert_eq!(min.x, 15.0);
@@ -1496,7 +1007,7 @@ mod tests {
             <object id="2"><components><component objectid="1"/></components></object>
           </resources><build><item objectid="1"/></build></model>"#;
         assert_eq!(
-            parse_3mf_xml(xml, &CancellationToken::new()).unwrap_err(),
+            package_3mf::read_xml(xml, &CancellationToken::new()).unwrap_err(),
             MeshError::Invalid
         );
     }
@@ -1508,7 +1019,7 @@ mod tests {
           </vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles>
           </mesh></object></resources><build><item objectid="1"/></build></model>"#;
         assert_eq!(
-            parse_3mf_xml(xml, &CancellationToken::new()).unwrap_err(),
+            package_3mf::read_xml(xml, &CancellationToken::new()).unwrap_err(),
             MeshError::Invalid
         );
     }
@@ -1518,7 +1029,7 @@ mod tests {
         let token = CancellationToken::new();
         token.cancel();
         assert_eq!(
-            parse_3mf_xml(b"<model/>", &token).unwrap_err(),
+            package_3mf::read_xml(b"<model/>", &token).unwrap_err(),
             MeshError::Cancelled
         );
     }
@@ -1588,8 +1099,8 @@ mod tests {
         <object id="2"><components><component p:path="/3D/Objects/otro.model" objectid="1"/></components></object>
         </resources><build><item objectid="2"/></build></model>"#;
         assert_eq!(
-            parse_3mf_xml(xml, &CancellationToken::new()).unwrap_err(),
-            MeshError::Unsupported
+            package_3mf::read_xml(xml, &CancellationToken::new()).unwrap_err(),
+            MeshError::Invalid
         );
     }
 

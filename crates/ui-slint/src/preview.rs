@@ -85,6 +85,7 @@ pub struct PreviewMessages {
     pub archive_bad: String,
     pub read: String,
     pub image_big: String,
+    pub mesh_big: String,
     pub cancelled: String,
     pub decode: String,
     pub svg_big: String,
@@ -107,6 +108,7 @@ impl Default for PreviewMessages {
             archive_bad: "Archivo comprimido inválido o dañado".into(),
             read: "No se pudo leer".into(),
             image_big: "Imagen muy grande".into(),
+            mesh_big: "Modelo 3D muy grande para la vista previa".into(),
             cancelled: "Cancelado".into(),
             decode: "No se pudo decodificar".into(),
             svg_big: "SVG muy grande".into(),
@@ -181,6 +183,8 @@ pub struct PreviewState {
     workers: workers::Workers,
     /// Sólo una cámara pendiente; los gestos sustituyen el último pedido, no crean hilos.
     mesh_dirty: bool,
+    /// Se muestra la miniatura del 3MF y su geometría no se pudo leer: no acepta gestos.
+    mesh_static: bool,
     /// Cancelar/error son terminales hasta Reintentar o elegir otro archivo.
     terminal: bool,
     visible: bool,
@@ -231,6 +235,7 @@ impl Default for PreviewState {
             mesh_appearance: naygo_core::mesh_preview::MeshAppearance::default(),
             workers: workers::Workers::default(),
             mesh_dirty: false,
+            mesh_static: false,
             terminal: false,
             visible: true,
             animation: None,
@@ -388,8 +393,17 @@ impl PreviewState {
         self.mesh_render_rx = None;
         self.mesh_scene = None;
         self.mesh_camera = naygo_core::mesh_preview::MeshCamera::default();
-        self.mesh_appearance = naygo_core::mesh_preview::MeshAppearance::default();
+        self.mesh_appearance = naygo_core::mesh_preview::MeshAppearance {
+            // Un 3MF puede traer colores: se muestran de entrada. De un STL no se leen.
+            color: if self.is_3mf() {
+                naygo_core::mesh_preview::MeshColor::Source
+            } else {
+                Default::default()
+            },
+            ..Default::default()
+        };
         self.mesh_dirty = false;
+        self.mesh_static = false;
         self.terminal = false;
         self.image_forced = false;
         self.image_block = None;
@@ -633,7 +647,7 @@ impl PreviewState {
     /// Indica si el archivo actual es una malla que acepta interacción. La miniatura inicial de
     /// un 3MF sigue siendo válida; la geometría real se carga recién al primer gesto.
     pub fn mesh_interactive(&self) -> bool {
-        if self.terminal || !self.visible {
+        if self.terminal || !self.visible || self.mesh_static {
             return false;
         }
         self.loaded
@@ -642,6 +656,13 @@ impl PreviewState {
             .and_then(|path| path.extension())
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| ext.eq_ignore_ascii_case("stl") || ext.eq_ignore_ascii_case("3mf"))
+    }
+
+    fn is_3mf(&self) -> bool {
+        self.wanted
+            .as_ref()
+            .and_then(|path| path.extension())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("3mf"))
     }
 
     /// Ajusta la cámara desde la UI. Nunca lee disco en el hilo de UI: si la escena aún no está en
@@ -700,7 +721,8 @@ impl PreviewState {
         self.mesh_appearance.color = match self.mesh_appearance.color {
             MeshColor::Blue => MeshColor::White,
             MeshColor::White => MeshColor::Warm,
-            MeshColor::Warm => MeshColor::Source,
+            MeshColor::Warm if self.is_3mf() => MeshColor::Source,
+            MeshColor::Warm => MeshColor::Blue,
             MeshColor::Source => MeshColor::Blue,
         };
         self.request_mesh_render()
@@ -796,7 +818,7 @@ impl PreviewState {
                     if bytes > naygo_core::mesh_preview::SCENE_MAX_BYTES {
                         return Err(MeshError::TooLarge);
                     }
-                    let reservation = budget.reserve(bytes).ok_or(MeshError::TooLarge)?;
+                    let reservation = budget.reserve(bytes).ok_or(MeshError::ReaderStopped)?;
                     Ok(Arc::new(RetainedScene {
                         scene,
                         _reservation: reservation,
@@ -868,6 +890,17 @@ impl PreviewState {
                 Ok((_path, Err(error))) => {
                     self.mesh_load_rx = None;
                     self.mesh_token = None;
+                    // Un lector detenido puede ser pasajero (disco lento, memoria ocupada): se
+                    // avisa y se ofrece reintentar. Los demás errores son del archivo.
+                    if self.is_3mf()
+                        && error != naygo_core::mesh_preview::MeshError::ReaderStopped
+                        && matches!(self.last, Some(ViewCache::Image { .. }))
+                    {
+                        // Ya se ve la miniatura del paquete: es mejor que un aviso de error.
+                        self.mesh_dirty = false;
+                        self.mesh_static = true;
+                        return None;
+                    }
                     return Some(self.fail_mesh(error));
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -1086,7 +1119,7 @@ fn mesh_error_payload(
         naygo_core::mesh_preview::MeshError::Cancelled => Payload::Message(msgs.cancelled.clone()),
         naygo_core::mesh_preview::MeshError::TooLarge
         | naygo_core::mesh_preview::MeshError::TooManyTriangles => {
-            Payload::Message(msgs.image_big.clone())
+            Payload::Message(msgs.mesh_big.clone())
         }
         _ => Payload::Message(msgs.decode.clone()),
     }
@@ -1149,7 +1182,7 @@ fn read_mesh_with_quality(
         }
         Err(naygo_core::mesh_preview::MeshError::TooLarge)
         | Err(naygo_core::mesh_preview::MeshError::TooManyTriangles) => {
-            Payload::Message(msgs.image_big.clone())
+            Payload::Message(msgs.mesh_big.clone())
         }
         Err(_) => Payload::Message(msgs.decode.clone()),
     }

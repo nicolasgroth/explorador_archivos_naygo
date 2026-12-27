@@ -26,6 +26,7 @@ fn request_with_text_limit(path: &Path, kind: &str, text_max_bytes: usize) -> Ve
         "archive_bad",
         "read",
         "image_big",
+        "mesh_big",
         "cancelled",
         "decode",
         "svg_big",
@@ -198,6 +199,9 @@ fn isolated_text_highlighting_and_cached_mesh_rotation() {
         matches!(decode(&model, "Scene"), Response::Scene(scene) if scene.info.triangle_count == 1)
     );
     assert!(matches!(decode(&model, "Mesh"), Response::Image { .. }));
+    // Sin miniatura incrustada no hay respaldo, y un STL nunca la tiene.
+    assert!(matches!(decode(&model, "Thumbnail"), Response::Message(_)));
+    assert!(matches!(decode(&stl, "Thumbnail"), Response::Message(_)));
 }
 
 #[test]
@@ -701,5 +705,36 @@ fn image_limits_hold_at_their_real_maximum() {
             matches!(response, Response::Image { width: 2048, .. }),
             "{limit:?}"
         );
+    }
+}
+
+/// Mide modelos reales en el lector aislado: `NAYGO_MESH_SAMPLES` lleva sus rutas separadas por
+/// `;`. Con `NAYGO_PREVIEW_EXE` se mide el ejecutable de distribución.
+#[test]
+#[ignore = "medición manual: requiere NAYGO_MESH_SAMPLES"]
+fn real_models_fit_in_the_isolated_reader() {
+    let samples = std::env::var("NAYGO_MESH_SAMPLES").unwrap();
+    for path in samples.split(';').map(Path::new) {
+        for kind in ["Mesh", "Scene"] {
+            let started = Instant::now();
+            let output = preview_process::run(
+                &executable(),
+                request(path, kind),
+                &CancellationToken::new(),
+            )
+            .unwrap();
+            let result = match output.response {
+                Response::Image { .. } => "imagen".into(),
+                Response::Scene(scene) => format!("{} triángulos", scene.info.triangle_count),
+                Response::Message(text) => text,
+                _ => unreachable!(),
+            };
+            println!(
+                "{} {kind}: {result}, {} ms, pico {} MiB",
+                path.file_name().unwrap().to_string_lossy(),
+                started.elapsed().as_millis(),
+                output.peak_committed_bytes / 1024 / 1024
+            );
+        }
     }
 }

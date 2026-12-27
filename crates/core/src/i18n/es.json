@@ -1267,6 +1267,7 @@
   "preview.err.not_previewable": "No previsualizable",
   "preview.err.archive_bad": "Archivo comprimido inválido o dañado",
   "preview.err.read": "No se pudo leer",
+  "preview.err.mesh_big": "Modelo 3D muy grande para la vista previa",
   "preview.err.image_big": "Imagen muy grande",
   "preview.err.cancelled": "Cancelado",
   "preview.err.decode": "No se pudo decodificar",

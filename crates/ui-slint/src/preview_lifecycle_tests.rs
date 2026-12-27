@@ -70,12 +70,42 @@ fn mesh_presentation_coalesces_during_load_and_resets_on_new_file() {
     assert!(state.mesh_render_rx.is_none());
     assert!(state.cycle_mesh_color());
     assert_eq!(state.mesh_appearance_indices(), (2, 1));
-    assert!(state.cycle_mesh_color());
-    assert_eq!(state.mesh_appearance_indices(), (3, 1));
+    // De un STL no se leen colores: el botón no ofrece «Color del archivo».
     assert!(state.cycle_mesh_color());
     assert_eq!(state.mesh_appearance_indices(), (0, 1));
-    state.set_wanted(Some("second.stl".into()), Instant::now());
+    // Un 3MF parte con los suyos.
+    state.set_wanted(Some("second.3MF".into()), Instant::now());
+    assert_eq!(state.mesh_appearance_indices(), (3, 0));
+    assert!(state.cycle_mesh_color());
     assert_eq!(state.mesh_appearance_indices(), (0, 0));
+    for color in 1..=3 {
+        assert!(state.cycle_mesh_color());
+        assert_eq!(state.mesh_appearance_indices(), (color, 0));
+    }
+    state.set_wanted(Some("third.stl".into()), Instant::now());
+    assert_eq!(state.mesh_appearance_indices(), (0, 0));
+}
+
+#[test]
+fn unreadable_3mf_geometry_keeps_its_thumbnail_and_stops_offering_gestures() {
+    use naygo_core::mesh_preview::MeshError;
+    let path = PathBuf::from("plate.3mf");
+    let mut state = PreviewState::new();
+    state.set_wanted(Some(path.clone()), Instant::now());
+    state.visible = true;
+    state.loaded = Some(path.clone());
+    let thumbnail = state.cache_image(&[9; 16], 2, 2);
+    state.set_last(thumbnail);
+    assert!(state.mesh_interactive());
+    let (tx, rx) = mpsc::channel();
+    tx.send((path, Err(MeshError::TooLarge))).unwrap();
+    state.mesh_load_rx = Some(rx);
+    state.mesh_dirty = true;
+    assert!(state.poll().is_none());
+    assert!(matches!(state.last, Some(ViewCache::Image { .. })));
+    assert!(!state.mesh_interactive() && !state.busy());
+    state.set_wanted(Some("other.3mf".into()), Instant::now());
+    assert!(state.mesh_interactive());
 }
 
 #[test]

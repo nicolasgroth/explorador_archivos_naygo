@@ -6,6 +6,8 @@ import { Theme } from "theme.slint";
 export component DriveBtn inherits Rectangle {
     in property <string> label;
     in property <string> tip;
+    // Advertencia que el tooltip destaca (poco espacio); vacía = ninguna.
+    in property <string> warning;
     in property <image> icon;
     in property <bool> removable: false;
     in property <string> eject-tip;
@@ -32,7 +34,8 @@ export component DriveBtn inherits Rectangle {
         border-radius: Theme.radius-md - 1px;
         background: root.low ? Theme.error.with-alpha(0.38) : Theme.accent.with-alpha(0.22);
     }
-    callback hover-tip(string, length, length);
+    // Texto, advertencia, X del centro e Y del borde inferior.
+    callback hover-tip(string, string, length, length);
     // Qué hay bajo el mouse: 0 nada, 1 el botón, 2 el ▾ de expulsión. Una sola propiedad, para que
     // el tooltip no dependa del orden en que se avisen las dos zonas al pasar de una a otra.
     property <bool> over-chevron: false;
@@ -43,8 +46,10 @@ export component DriveBtn inherits Rectangle {
     }
     // Los datos pueden llegar con el tooltip ya abierto.
     changed tip => { if (root.zone == 1) { root.show-tip(); } }
+    changed warning => { if (root.zone == 1) { root.show-tip(); } }
     function show-tip() {
         root.hover-tip(root.zone == 2 ? root.eject-tip : (root.zone == 1 ? root.tip : ""),
+            root.zone == 1 ? root.warning : "",
             root.absolute-position.x + root.width / 2,
             root.absolute-position.y + root.height);
     }
@@ -109,7 +114,8 @@ export component DriveBtn inherits Rectangle {
             // La acción principal es un nodo hermano del chevron accesible, no el contenedor padre:
             // así los lectores de pantalla pueden descubrir navegación y expulsión por separado.
             accessible-role: button;
-            accessible-label: root.label + ": " + root.tip;
+            accessible-label: root.label + ": " + root.tip
+                + (root.warning == "" ? "" : "\n" + root.warning);
             accessible-action-default => { root.clicked(); }
         }
         // Triángulo ▾ (estilo combobox): solo en unidades extraíbles. Abre un menú

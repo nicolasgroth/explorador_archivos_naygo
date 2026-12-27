@@ -35,6 +35,7 @@ enum Kind {
     Text,
     Mesh,
     Scene,
+    Thumbnail,
 }
 
 /// Limits and rendering policy captured when a preview worker is dispatched.
@@ -82,7 +83,7 @@ pub(super) fn build(
     if token.is_cancelled() {
         return Payload::Message(messages.cancelled.clone());
     }
-    let request = Request {
+    let mut request = Request {
         economical: options.quality.economical,
         // Los lectores de esta vía siempre corren con el límite normal del proceso.
         image_limit: Default::default(),
@@ -103,7 +104,25 @@ pub(super) fn build(
             labels.and_more.clone(),
         ],
     };
-    match run(&request, token) {
+    let mut result = run(&request, token);
+    // Un 3MF demasiado pesado mata a su lector: otro, que no toca la geometría, muestra al menos
+    // la miniatura del paquete.
+    if matches!(request.kind, Kind::Mesh)
+        && matches!(
+            result,
+            Some(Err(
+                preview_process::Error::Timeout | preview_process::Error::Failed
+            ))
+        )
+    {
+        request.kind = Kind::Thumbnail;
+        if let Some(Ok(output)) = run(&request, token) {
+            if matches!(output.response, Response::Image { .. }) {
+                result = Some(Ok(output));
+            }
+        }
+    }
+    match result {
         Some(Ok(output)) => from_wire(output.response)
             .unwrap_or_else(|_| Payload::Message(messages.reader_stopped.clone())),
         Some(Err(preview_process::Error::Cancelled)) => {
@@ -143,7 +162,7 @@ pub(super) fn load_scene(
     match run(&request, token) {
         Some(Ok(output)) => match output.response {
             Response::Scene(scene) => Ok(scene),
-            Response::Message(text) if text == request.messages.image_big => {
+            Response::Message(text) if text == request.messages.mesh_big => {
                 Err(MeshError::TooLarge)
             }
             Response::Message(text) if text == request.messages.decode => Err(MeshError::Invalid),
@@ -203,7 +222,7 @@ fn serve() -> std::io::Result<()> {
     if matches!(request.kind, Kind::Scene) {
         let response = match naygo_core::mesh_preview::load_scene(&request.path, &token) {
             Ok(scene) if scene.wire_len().is_ok() => Response::Scene(scene),
-            Ok(_) => Response::Message(request.messages.image_big.clone()),
+            Ok(_) => Response::Message(request.messages.mesh_big.clone()),
             Err(error) => to_wire(mesh_error_payload(error, &request.messages)),
         };
         return preview_wire::write_response(&mut output, &response);
@@ -243,6 +262,21 @@ fn serve() -> std::io::Result<()> {
                 image_limit: request.image_limit,
             },
         ),
+        Kind::Thumbnail => {
+            let quality = Quality {
+                economical: request.economical,
+                image_limit: request.image_limit,
+            };
+            let (width, height) = quality.mesh_size();
+            match naygo_core::mesh_preview::render_thumbnail(&request.path, width, height, &token) {
+                Ok(preview) => Payload::Image {
+                    rgba: preview.rgba,
+                    width: preview.width,
+                    height: preview.height,
+                },
+                Err(error) => mesh_error_payload(error, &request.messages),
+            }
+        }
         Kind::Scene => unreachable!(),
         Kind::Archive => {
             let [files, folders, uncompressed, more_entries, and_more] = request.labels;

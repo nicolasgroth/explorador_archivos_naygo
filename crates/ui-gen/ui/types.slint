@@ -139,6 +139,7 @@ export struct DriveRow {
     icon: image,
     removable: bool,       // extraíble (USB): muestra el menú de expulsión segura
     tip: string,           // datos de la unidad, una línea por dato (ya traducidos)
+    warning: string,       // aviso de poco espacio que el tooltip destaca; vacío = ninguno
     usage: float,          // fracción ocupada 0..1 a pintar de fondo; -1 = sin relleno
     low: bool,             // queda poco espacio: el relleno va en rojo
 }

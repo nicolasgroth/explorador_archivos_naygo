@@ -1267,6 +1267,7 @@
   "preview.err.not_previewable": "Not previewable",
   "preview.err.archive_bad": "Invalid or damaged archive",
   "preview.err.read": "Could not read",
+  "preview.err.mesh_big": "3D model too large to preview",
   "preview.err.image_big": "Image too large",
   "preview.err.cancelled": "Cancelled",
   "preview.err.decode": "Could not decode",

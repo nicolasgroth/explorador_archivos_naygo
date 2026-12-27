@@ -1267,6 +1267,7 @@
   "preview.err.not_previewable": "Non visualisable",
   "preview.err.archive_bad": "Archive invalide ou endommagée",
   "preview.err.read": "Lecture impossible",
+  "preview.err.mesh_big": "Modèle 3D trop volumineux pour l'aperçu",
   "preview.err.image_big": "Image trop grande",
   "preview.err.cancelled": "Annulé",
   "preview.err.decode": "Décodage impossible",

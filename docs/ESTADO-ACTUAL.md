@@ -9,14 +9,13 @@ Solo lo vigente. El historial de entregas, gates y hashes anteriores está en el
 
 ## Versión
 
-- **Publicada:** 0.5.7 (tag `v0.5.7`, 2026-12-12), en GitHub Releases. Es la primera publicación
-  en GitHub desde la 0.3.0: las versiones 0.4.0 a 0.5.6 fueron builds locales y sus novedades están
-  en el [CHANGELOG](../CHANGELOG.md).
+- **Publicada:** 0.5.8 (tag `v0.5.8`, 2026-12-15), en GitHub Releases. Las versiones 0.4.0 a 0.5.6
+  fueron builds locales; sus novedades están en el [CHANGELOG](../CHANGELOG.md).
 - **En desarrollo:** lo nuevo va a `## [Sin publicar]` del CHANGELOG. La versión siguiente se crea
   con `scripts\bump.ps1 -Level patch` (sin `-Level`, el script infiere el nivel desde el último
   tag). Después se suben solo `main` y el tag nuevo (`git push origin main v<versión>`): `-Push`
   también subiría los tags locales `archive/*`.
-- Rama única: `main`. Los PR #2 a #8 están fusionados.
+- Rama única: `main`. Los PR #2 a #16 están fusionados.
 
 ## Resumen del lote 0.5.7
 

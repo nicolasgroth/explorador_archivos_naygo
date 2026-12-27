@@ -964,6 +964,11 @@ export component AppWindow inherits Window {
     // Tooltip de la toolbar (texto + X del centro del botón). Lo publican los ToolBtn/DriveBtn
     // al pasar el mouse; se pinta como overlay al FINAL de la AppWindow (encima del contenido).
     out property <string> hovered-tip: "";
+    // Advertencia de un disco y el tooltip con que se publicó. Solo se dibuja mientras ese
+    // tooltip siga visible: los demás controles publican el suyo sin tener que limpiarla.
+    property <string> drive-warning: "";
+    property <string> drive-warning-tip: "";
+    out property <string> hovered-warning: root.hovered-tip == root.drive-warning-tip ? root.drive-warning : "";
     property <length> hovered-tip-x: 0;
     // Y del borde inferior del elemento que disparó el tooltip (coords de ventana): el overlay se
     // dibuja justo debajo de ahí, de modo que el tooltip salga JUNTO al ícono y no en una Y fija.
@@ -1306,6 +1311,7 @@ export component AppWindow inherits Window {
                     for d in root.drives: DriveBtn {
                     label: d.label;
                     tip: d.tip;
+                    warning: d.warning;
                     icon: d.icon;
                     removable: d.removable;
                     usage: d.usage;
@@ -1322,7 +1328,7 @@ export component AppWindow inherits Window {
                         root.drive-menu-path = d.path;
                         root.drive-menu-x = x;
                     }
-                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                    hover-tip(t, w, x, y) => { root.drive-warning-tip = t; root.drive-warning = w; root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
                     }
                     ToolBtn {
                     label: Tr.cfg-title;
@@ -2032,6 +2038,7 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         text: root.hovered-tip;
+        warning: root.hovered-warning;
         anchor-x: root.hovered-tip-x;
         anchor-y: root.hovered-tip-y;
         src-h: root.hovered-tip-src-h;
