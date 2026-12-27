@@ -7,6 +7,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.5.9] - 2026-12-27
+
 ### Discos
 - **Datos de cada unidad al pasar el mouse** por su botón de la barra: etiqueta, tipo, sistema de
   archivos, capacidad, espacio usado y espacio libre. Se leen en segundo plano, una lectura por
