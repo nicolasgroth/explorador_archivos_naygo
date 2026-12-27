@@ -9,7 +9,10 @@ use std::{
     io,
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
-    sync::mpsc::{sync_channel, RecvTimeoutError},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{sync_channel, RecvTimeoutError},
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -26,23 +29,51 @@ const POLL: Duration = Duration::from_millis(25);
 /// Lo que se espera a que el sistema suelte una apertura cancelada.
 const CANCEL_WAIT: Duration = Duration::from_millis(250);
 
+/// Hilos auxiliares a la vez. Solo se juntan si el sistema no suelta aperturas ya abandonadas.
+const MAX_WORKERS: usize = 4;
+pub(super) static WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Un lugar entre los hilos auxiliares; al soltarlo queda libre.
+struct Slot(&'static AtomicUsize);
+
+impl Slot {
+    fn reserve(workers: &'static AtomicUsize) -> Option<Self> {
+        workers
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < MAX_WORKERS).then_some(count + 1)
+            })
+            .ok()
+            .map(|_| Self(workers))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// `workers` cuenta los hilos auxiliares. Con todos ocupados responde `Timeout` sin esperar.
 pub(super) fn open_within(
     path: &Path,
     token: &CancellationToken,
     limit: Duration,
+    workers: &'static AtomicUsize,
 ) -> Result<File, OpenError> {
     if token.is_cancelled() {
         return Err(OpenError::Cancelled);
     }
+    let slot = Slot::reserve(workers).ok_or(OpenError::Timeout)?;
     let started = Instant::now();
     let path = crate::long_path::to_verbatim(path);
     // Sin capacidad: si ya nadie recibe, el archivo vuelve al hilo auxiliar y se cierra ahí,
-    // porque cerrar también puede esperar a la red.
+    // porque cerrar también puede esperar a la red. El lugar viaja detrás del archivo: se libera
+    // después de cerrarlo, o apenas llega a quien lo pidió.
     let (tx, rx) = sync_channel(0);
     let worker = std::thread::Builder::new()
         .name("naygo-extension-open".into())
         .spawn(move || {
-            let _ = tx.send(open_regular(path));
+            let _ = tx.send((open_regular(path), slot));
         })
         .map_err(OpenError::Io)?;
     let reason = loop {
@@ -53,7 +84,7 @@ pub(super) fn open_within(
             break OpenError::Timeout;
         }
         match rx.recv_timeout(POLL) {
-            Ok(result) => return result,
+            Ok((result, _slot)) => return result,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 return Err(OpenError::Io(io::Error::other("file open stopped")))
@@ -111,6 +142,8 @@ mod tests {
     };
 
     const LIMIT: Duration = Duration::from_secs(5);
+    /// Aparte del contador real: una prueba lo llena mientras corren las demás.
+    static IDLE: AtomicUsize = AtomicUsize::new(0);
 
     /// Retiene a cualquiera que abra el archivo, como lo haría un servidor que no contesta.
     struct HeldFile {
@@ -184,7 +217,7 @@ mod tests {
             };
             let worker = std::thread::spawn({
                 let (path, token) = (path.clone(), token.clone());
-                move || (open_within(&path, &token, limit), Instant::now())
+                move || (open_within(&path, &token, limit, &IDLE), Instant::now())
             });
             held.wait_blocked();
             let blocked = Instant::now();
@@ -206,10 +239,51 @@ mod tests {
     }
 
     #[test]
+    fn blocked_opens_do_not_pile_up() {
+        static WORKERS: AtomicUsize = AtomicUsize::new(0);
+        let dir = tempfile::tempdir().unwrap();
+        let (held_path, free_path) = (dir.path().join("held.txt"), dir.path().join("free.txt"));
+        std::fs::write(&held_path, "x").unwrap();
+        std::fs::write(&free_path, "x").unwrap();
+        let held = HeldFile::new(&held_path);
+        let token = CancellationToken::new();
+        let open_free = || open_within(&free_path, &CancellationToken::new(), LIMIT, &WORKERS);
+        std::thread::scope(|scope| {
+            let blocked: Vec<_> = (0..MAX_WORKERS)
+                .map(|_| scope.spawn(|| open_within(&held_path, &token, LIMIT, &WORKERS)))
+                .collect();
+            held.wait_blocked();
+            while WORKERS.load(Ordering::Acquire) < MAX_WORKERS {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+
+            let started = Instant::now();
+            let rejected = open_free();
+            let elapsed = started.elapsed();
+            token.cancel();
+            assert!(matches!(rejected, Err(OpenError::Timeout)), "{rejected:?}");
+            assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+            for worker in blocked {
+                let result = worker.join().unwrap();
+                assert!(matches!(result, Err(OpenError::Cancelled)), "{result:?}");
+            }
+        });
+        let started = Instant::now();
+        while WORKERS.load(Ordering::Acquire) > 0 {
+            assert!(started.elapsed() < LIMIT, "quedaron lugares tomados");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Más veces que lugares: cada apertura devuelve el suyo.
+        for _ in 0..MAX_WORKERS * 5 {
+            open_free().unwrap();
+        }
+    }
+
+    #[test]
     fn already_cancelled_does_not_open() {
         let token = CancellationToken::new();
         token.cancel();
-        let result = open_within(&std::env::current_exe().unwrap(), &token, LIMIT);
+        let result = open_within(&std::env::current_exe().unwrap(), &token, LIMIT, &IDLE);
         assert!(matches!(result, Err(OpenError::Cancelled)), "{result:?}");
     }
 
@@ -225,7 +299,7 @@ mod tests {
         let verbatim = crate::long_path::to_verbatim(&path);
         std::fs::write(&verbatim, "antes").unwrap();
 
-        let mut file = open_within(&path, &CancellationToken::new(), LIMIT).unwrap();
+        let mut file = open_within(&path, &CancellationToken::new(), LIMIT, &IDLE).unwrap();
         std::fs::write(&verbatim, "ahora").unwrap();
         let moved = verbatim.with_file_name("otro.txt");
         std::fs::rename(&verbatim, &moved).unwrap();
@@ -239,13 +313,14 @@ mod tests {
     fn rejects_what_is_not_a_regular_file() {
         let dir = tempfile::tempdir().unwrap();
         for path in [dir.path(), Path::new(r"\\.\NUL")] {
-            let result = open_within(path, &CancellationToken::new(), LIMIT);
+            let result = open_within(path, &CancellationToken::new(), LIMIT, &IDLE);
             assert!(matches!(result, Err(OpenError::NotAFile)), "{result:?}");
         }
         let missing = open_within(
             &dir.path().join("no-existe"),
             &CancellationToken::new(),
             LIMIT,
+            &IDLE,
         );
         assert!(
             matches!(&missing, Err(OpenError::Io(e)) if e.kind() == io::ErrorKind::NotFound),

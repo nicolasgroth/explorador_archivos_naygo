@@ -10,7 +10,7 @@ use naygo_platform::{
 };
 use std::{
     fs::File,
-    io::Read,
+    io::{ErrorKind, Read},
     net::{TcpListener, TcpStream},
     os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
@@ -42,6 +42,7 @@ pub fn run_all(arguments: &[String]) -> ExitCode {
         infinite_loop_is_a_timeout,
         cpu_limit_is_a_timeout,
         cancel_kills_the_child,
+        cancel_kills_a_child_that_does_not_read,
         death_of_the_parent_kills_the_child,
         without_container_it_refuses,
         a_job_alone_is_not_enough,
@@ -102,7 +103,11 @@ impl Scratch {
 
     /// Copia con nombre único, para encontrar al hijo en la lista de procesos.
     fn executable(&self) -> PathBuf {
-        let name = format!("naygo-ext-{}-{}.exe", std::process::id(), nanos());
+        self.executable_named("ext")
+    }
+
+    fn executable_named(&self, kind: &str) -> PathBuf {
+        let name = format!("naygo-{kind}-{}-{}.exe", std::process::id(), nanos());
         let path = self.dir.path().join(name);
         std::fs::copy(executable(), &path).unwrap();
         path
@@ -219,10 +224,17 @@ fn child_cannot_connect_to_loopback() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     TcpStream::connect_timeout(&address, Duration::from_secs(5)).expect("control desde afuera");
+    listener.accept().expect("la conexión del control");
+    listener.set_nonblocking(true).unwrap();
     let request = format!("connect\n{}", address.port());
     let result = answer(&request, Scratch::new("x").open());
     println!("  conexión: {result}");
     assert!(result.starts_with("error"), "{result}");
+    let received = listener.accept();
+    assert!(
+        matches!(&received, Err(e) if e.kind() == ErrorKind::WouldBlock),
+        "{received:?}"
+    );
 }
 
 fn child_cannot_spawn() {
@@ -294,6 +306,36 @@ fn cancel_kills_the_child() {
         assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
         let elapsed = ended.duration_since(cancelled);
         println!("  cancelar: {} ms", elapsed.as_millis());
+        assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
+    });
+    assert!(!is_running(&executable));
+}
+
+/// El módulo no cabe en la tubería, así que el envío queda a medias.
+fn cancel_kills_a_child_that_does_not_read() {
+    let scratch = Scratch::new("x");
+    let executable = scratch.executable_named(child::DEAF);
+    let token = CancellationToken::new();
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            let launch = Launch {
+                executable: &executable,
+                request: b"read".to_vec(),
+                module: vec![1; naygo_core::extension_wire::MODULE_MAX],
+                file: scratch.open(),
+            };
+            (extension_process::run(launch, &token), Instant::now())
+        });
+        wait_until("que el hijo arranque", Duration::from_secs(4), || {
+            is_running(&executable)
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!worker.is_finished(), "el envío no quedó retenido");
+        let cancelled = Instant::now();
+        token.cancel();
+        let (result, ended) = worker.join().unwrap();
+        assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+        let elapsed = ended.duration_since(cancelled);
         assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
     });
     assert!(!is_running(&executable));

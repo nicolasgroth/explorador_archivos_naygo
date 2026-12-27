@@ -456,6 +456,52 @@ mod tests {
         assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
         assert!(started.elapsed() < Duration::from_secs(4));
     }
+    /// Un hijo que Windows no logra terminar retiene su salida: el supervisor no lo espera.
+    #[test]
+    fn unconfirmed_exit_does_not_wait_for_the_pipe() {
+        struct Immortal;
+        impl Supervised for Immortal {
+            fn exited(&mut self) -> io::Result<Option<bool>> {
+                Ok(None)
+            }
+            fn stop(self) -> bool {
+                false
+            }
+        }
+        struct Blocked(std::sync::mpsc::Receiver<()>);
+        impl io::Read for Blocked {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                // Con tope, para que un error se vea como falla y no como una prueba colgada.
+                let _ = self.0.recv_timeout(Duration::from_secs(10));
+                Ok(0)
+            }
+        }
+        for cancel in [true, false] {
+            let token = CancellationToken::new();
+            let (release, blocked) = std::sync::mpsc::channel();
+            let canceller = token.clone();
+            let send = move || {
+                if cancel {
+                    canceller.cancel();
+                }
+                Ok(())
+            };
+            let job = Job::create(false, MEMORY_LIMIT).unwrap();
+            let started = Instant::now();
+            let limit = Duration::from_millis(if cancel { 5000 } else { 200 });
+            let output = Blocked(blocked);
+            let result = supervise(Immortal, &job, send, output, &token, started, limit);
+            let elapsed = started.elapsed();
+            // El hilo suelto sigue leyendo, y termina cuando la salida se cierra.
+            assert!(release.send(()).is_ok());
+            if cancel {
+                assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+            } else {
+                assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+            }
+            assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        }
+    }
     #[test]
     fn crash_and_truncated_response_fail_without_retry_loop() {
         for script in [

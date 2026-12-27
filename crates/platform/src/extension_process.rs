@@ -6,8 +6,10 @@
 //! AppContainer sin capacidades le quita los archivos del usuario y la red, y el Job le limita
 //! memoria, CPU y subprocesos. Si alguna no se puede aplicar no se ejecuta nada.
 //!
-//! El hijo no conoce la ruta del archivo: recibe un handle de solo lectura. Todo lo de este
-//! módulo espera al disco o a otro proceso, así que se llama desde workers.
+//! Al hijo no se le entrega la ruta del archivo, sino un handle de solo lectura. Su código nativo
+//! podría pedirle a Windows el nombre de ese handle; el módulo de la extensión no tiene cómo.
+//!
+//! Todo lo de este módulo espera al disco o a otro proceso, así que se llama desde workers.
 
 #[cfg(windows)]
 use crate::preview_process;
@@ -65,7 +67,7 @@ pub struct Received {
 pub fn open_file(path: &Path, token: &CancellationToken) -> Result<File, OpenError> {
     #[cfg(windows)]
     {
-        open::open_within(path, token, preview_process::WALL_LIMIT)
+        open::open_within(path, token, preview_process::WALL_LIMIT, &open::WORKERS)
     }
     #[cfg(not(windows))]
     {
