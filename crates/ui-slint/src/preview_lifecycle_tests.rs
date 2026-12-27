@@ -343,7 +343,7 @@ fn changing_image_limit_reloads_only_an_image() {
     let mut state = PreviewState::new();
     let big = state.preview_msgs.image_big.clone();
     image_message(&mut state, "a.png", big, now);
-    state.set_image_limit(ImageLimit::High, now);
+    state.set_image_limit(ImageLimit::Maximum, now);
     assert!(state.last_view().is_none(), "la imagen se vuelve a pedir");
     assert!(state.should_start(now + PREVIEW_DEBOUNCE));
 
@@ -351,6 +351,23 @@ fn changing_image_limit_reloads_only_an_image() {
     state.set_last(Some(ViewCache::Message("texto".into())));
     state.set_image_limit(ImageLimit::Standard, now);
     assert!(state.last_view().is_some(), "el texto no se toca");
+}
+
+#[test]
+fn a_stuck_reader_leaves_the_image_waiting_and_marks_it_starved() {
+    let mut state = PreviewState::new();
+    let (release, wait) = mpsc::channel::<()>();
+    let stuck = state.workers.spawn(move || wait.recv()).unwrap().unwrap();
+    let now = Instant::now();
+    state.set_wanted(Some("foto.png".into()), now);
+    let ready = now + PREVIEW_DEBOUNCE;
+    assert!(state.should_start(ready));
+    state.start();
+    assert!(state.animation.is_none(), "el lector ampliado espera cupo");
+    assert!(!state.starved(ready), "al principio reintenta en cada tick");
+    assert!(state.starved(now + std::time::Duration::from_secs(1)));
+    release.send(()).unwrap();
+    stuck.recv().unwrap().unwrap();
 }
 
 #[test]

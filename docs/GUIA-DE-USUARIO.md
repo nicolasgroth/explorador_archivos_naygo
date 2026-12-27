@@ -267,8 +267,8 @@ espacio libre/total del disco de su unidad. Se muestra u oculta y se da formato 
 
   | Opción | Archivo | Resolución | Memoria del lector | Tiempo |
   |---|---|---|---|---|
-  | Normal (por defecto) | 20 MB | 16 megapíxeles | 192 MB | 5 s |
-  | Alto | 100 MB | 64 megapíxeles | 768 MB | 15 s |
+  | Normal | 20 MB | 16 megapíxeles | 192 MB | 5 s |
+  | Alto (por defecto) | 100 MB | 64 megapíxeles | 768 MB | 15 s |
   | Máximo | 300 MB | 256 megapíxeles | 1,5 GB | 30 s |
 
   Si una imagen supera el límite, el botón **Cargar igual** la abre con el límite máximo, solo ese
@@ -283,7 +283,8 @@ espacio libre/total del disco de su unidad. Se muestra u oculta y se da formato 
 - **Preview oculto:** cambiar su pestaña, maximizar otro panel o minimizar/ocultar Naygo
   cancela el trabajo y libera la vista/escena. Al volver sólo carga la selección vigente.
   Hay hasta dos workers, contando los cancelados que aún no terminan; mientras ambos
-  siguen ocupados, la nueva selección espera y también se puede cancelar.
+  siguen ocupados, la nueva selección espera y también se puede cancelar. Con el límite de imagen
+  en Alto o Máximo, una imagen carga sola: espera a que termine el lector anterior.
   En imágenes/SVG/PDF/comprimidos y también texto/código/STL/3MF, Cancelar termina el lector
   auxiliar incluso si una lectura queda bloqueada.
   Cada lector tiene un tope de 192 MiB de memoria comprometida y cinco segundos de ejecución
@@ -306,8 +307,9 @@ espacio libre/total del disco de su unidad. Se muestra u oculta y se da formato 
   si no se puede interpretar, se utiliza la miniatura incrustada cuando existe. Los modelos con
   referencias a componentes externos requieren esa miniatura hasta que se admita dicho formato.
   El panel de propiedades informa dimensiones X/Y/Z, triángulos y, para 3MF, la unidad declarada.
-  Cuando la geometría está disponible, arrastrar hace girar el modelo siguiendo los ejes de la
-  cámara, incluso si ya está inclinado; la rueda cambia el zoom y restaurar reinicia la cámara. En
+  Cuando la geometría está disponible, arrastrar hacia los lados hace girar el modelo sobre
+  su eje vertical y arrastrar hacia arriba o abajo inclina la vista, desde justo arriba hasta
+  justo abajo; el modelo siempre queda derecho. La rueda cambia el zoom y restaurar reinicia la cámara. En
   un 3MF que utiliza la miniatura de respaldo, el primer arrastre intenta cargar la geometría
   interactiva. Los botones del encabezado alternan el tono
   uniforme (azul, blanco, cálido), el color del archivo y la presentación (sólido, bordes o malla);

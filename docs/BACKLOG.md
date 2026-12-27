@@ -195,11 +195,9 @@ La propuesta visual quedó implementada (ver el CHANGELOG y
 punto se hizo). Quedan estos pendientes, de mayor a menor importancia.
 
 Vista previa y discos:
-- Con el límite de imágenes en Alto o Máximo, el lector ocupa todo el cupo de trabajo. Si otro
-  lector queda atascado en una unidad de red, la imagen espera y la ventana sigue despertando cada
-  30 ms hasta que se libere. Espaciar los reintentos cuando no hay cupo.
-- El giro 3D es libre (sigue los ejes de la pantalla): el modelo puede quedar ladeado. Evaluar un
-  giro «de mesa» con la vertical fija.
+- Con el límite de imágenes en Alto (predeterminado) o Máximo, el lector ocupa todo el cupo de
+  trabajo: si otro lector queda atascado en una unidad de red, la imagen espera hasta que termine
+  su plazo (los reintentos ya se espacian a 250 ms).
 
 Seguridad de datos y operaciones:
 - «Verificar después de copiar» no cubre las entregas (Preparar entrega, `delivery.rs`): sus copias

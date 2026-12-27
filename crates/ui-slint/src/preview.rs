@@ -498,6 +498,16 @@ impl PreviewState {
             .unwrap_or(true)
     }
 
+    /// ¿El archivo enfocado lleva más de un segundo sin poder cargar porque lectores anteriores
+    /// siguen ocupando el cupo (p. ej. uno atascado en una unidad de red)? Basta reintentar de
+    /// vez en cuando en vez de en cada tick.
+    pub fn starved(&self, now: Instant) -> bool {
+        self.should_start(now)
+            && self
+                .since
+                .is_some_and(|t| now.duration_since(t) >= std::time::Duration::from_secs(1))
+    }
+
     /// Lanza el worker para el `wanted` actual (asume `should_start` == true).
     pub fn start(&mut self) {
         if !self.visible
@@ -640,8 +650,7 @@ impl PreviewState {
         if !self.mesh_interactive() {
             return false;
         }
-        // La cámara compone la órbita en sus ejes de pantalla. La orientación completa permite
-        // que los siguientes gestos sigan sintiéndose directos aunque el modelo esté inclinado.
+        // Giro de mesa: horizontal gira el modelo sobre su eje vertical y vertical inclina la vista.
         self.mesh_camera.orbit(delta_x * 0.45, delta_y * 0.35);
         self.request_mesh_render()
     }
@@ -2288,7 +2297,7 @@ mod tests {
 
     #[test]
     fn imagen_con_ancho_mayor_al_limite_se_rechaza_antes_de_escalar() {
-        let width = 16_385;
+        let width = Quality::default().image_limit.caps().side + 1;
         let image = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(
             width,
             1,

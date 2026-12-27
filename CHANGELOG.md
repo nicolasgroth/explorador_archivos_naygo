@@ -23,14 +23,16 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ### Vista previa
 - **Tamaño máximo de imagen configurable** (Configuración → Previsualización): Normal (20 MB y 16
-  megapíxeles, como hasta ahora), Alto (100 MB y 64) o Máximo (300 MB y 256).
+  megapíxeles, el tope anterior), Alto (100 MB y 64, ahora el predeterminado) o Máximo (300 MB y
+  256).
 - **Cargar igual**: una imagen que supera el límite ofrece este botón, que la carga con el límite
   máximo solo para ese archivo. Reemplaza a «Reintentar», que en ese caso daba siempre el mismo
   resultado.
 - Una imagen de más de 20 MB ya no dice «El lector se detuvo por un error o límite de recursos»:
   informa que es muy grande.
 - **Modelos STL y 3MF**: al girarlos ya no se aplastan ni se ven en espejo, y mantienen su tamaño en
-  pantalla.
+  pantalla. El giro es «de mesa»: el modelo da la vuelta sobre su eje vertical y siempre queda
+  derecho; se puede mirar desde justo arriba hasta justo abajo.
 
 ## [0.5.8] - 2026-12-15
 

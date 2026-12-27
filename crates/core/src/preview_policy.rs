@@ -20,8 +20,8 @@ const MIB: usize = 1024 * 1024;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ImageLimit {
     /// Prioriza el bajo consumo (equipos modestos y VMs).
-    #[default]
     Standard,
+    #[default]
     High,
     Maximum,
 }
@@ -197,7 +197,7 @@ mod tests {
             }
             previous = Some(caps);
         }
-        assert_eq!(ImageLimit::default(), ImageLimit::Standard);
+        assert_eq!(ImageLimit::default(), ImageLimit::High);
     }
     #[test]
     fn shared_reservations_survive_owner_and_release_once() {

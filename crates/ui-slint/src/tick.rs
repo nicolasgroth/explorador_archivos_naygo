@@ -115,6 +115,8 @@ fn format_destination_for_confirmation(path: &std::path::Path) -> String {
 
 /// Período del tick mientras hay trabajo.
 const TICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
+/// Cada cuánto se reintenta un preview que espera cupo de lectores hace rato.
+const PREVIEW_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 /// Cuánto duerme el tick cuando solo queda apagar íconos de «nuevo»: hasta el próximo
 /// vencimiento (más un margen), nunca menos que un tick.
 fn expiry_wait(next: Option<std::time::Duration>) -> std::time::Duration {
@@ -835,6 +837,9 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             let preview_busy = ctrl
                 .borrow_mut()
                 .drive_preview_visible(now, main_window_visible);
+            // Sin cupo para cargar (un lector atascado): el tick reintenta espaciado.
+            let preview_wait = (preview_busy && ctrl.borrow().preview.starved(now))
+                .then_some(PREVIEW_RETRY_INTERVAL);
             let preview_ready = ctrl.borrow_mut().preview.poll().is_some();
             start_animation_timer();
             let _ = preview_ready;
@@ -1078,7 +1083,7 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 && !ctrl.borrow().has_file_listing_work()
                 && ctrl.borrow().tree_listings.is_empty()
                 && ctrl.borrow().pending_tree_listings.is_empty()
-                && !preview_busy
+                && (!preview_busy || preview_wait.is_some())
                 && !ac_busy
                 && !search_ac_busy
                 && missing_done
@@ -1108,17 +1113,18 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 .try_borrow()
                 .ok()
                 .and_then(|taskbar| taskbar.wake_after(std::time::Instant::now()));
-            if idle && !fresh_pending && taskbar_wait.is_none() {
+            let timed_wait = earliest(taskbar_wait, preview_wait);
+            if idle && !fresh_pending && timed_wait.is_none() {
                 timer2.stop();
             } else if idle {
-                // Solo queda apagar resaltados o la barra roja: en vez de seguir a 30 ms los
+                // Solo queda apagar resaltados o la barra roja, o esperar cupo del preview: en vez de seguir a 30 ms los
                 // segundos que duran, el tick duerme hasta el próximo vencimiento (la firma de
                 // filas ya no cambia entre medio). Cualquier `start_timer` (entrada, watcher,
                 // worker) vuelve a 30 ms porque re-arranca el timer.
                 let highlight = ctrl
                     .borrow()
                     .next_new_expiry(hl_secs, std::time::Instant::now());
-                timer2.set_interval(expiry_wait(earliest(highlight, taskbar_wait)));
+                timer2.set_interval(expiry_wait(earliest(highlight, timed_wait)));
             } else if timer2.interval() != TICK_INTERVAL {
                 timer2.set_interval(TICK_INTERVAL);
             }

@@ -109,39 +109,62 @@ impl MeshScene {
     }
 }
 
-/// Cámara ortográfica del preview 3D. La orientación es un cuaternión para que cada arrastre se
-/// aplique en los ejes visibles de la cámara incluso después de inclinar o rotar el modelo.
+/// Cámara ortográfica del preview 3D, «de mesa»: el modelo gira sobre su eje vertical (Z) y la
+/// vista se inclina entre justo desde arriba y justo desde abajo. El eje vertical del modelo
+/// queda siempre derecho en pantalla, así una pieza nunca termina ladeada.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshCamera {
-    orientation: [f32; 4],
+    /// Giro sobre el eje vertical del modelo, en grados, en `[0, 360)`.
+    turn: f32,
+    /// Altura desde la que se mira, en grados: 90 = desde arriba, -90 = desde abajo.
+    elevation: f32,
     pub zoom: f32,
 }
+
+/// Altura de la vista isométrica que entrega `project`: atan(1 / √2).
+const ISOMETRIC_ELEVATION: f32 = 35.264_39;
 
 impl Default for MeshCamera {
     fn default() -> Self {
         Self {
-            orientation: [1.0, 0.0, 0.0, 0.0],
+            turn: 0.0,
+            elevation: ISOMETRIC_ELEVATION,
             zoom: 1.0,
         }
     }
 }
 
 impl MeshCamera {
-    /// Orbita alrededor de los ejes de pantalla, en grados. El delta horizontal gira sobre el
-    /// eje vertical de la cámara y el vertical sobre su eje derecho. Ignora entradas no finitas.
+    /// Gira el modelo con el arrastre, en grados: el delta horizontal sobre su eje vertical y el
+    /// vertical inclinando la vista. Ignora entradas no finitas.
     pub fn orbit(&mut self, horizontal_degrees: f32, vertical_degrees: f32) {
         if !horizontal_degrees.is_finite() || !vertical_degrees.is_finite() {
             return;
         }
-        let half_horizontal = horizontal_degrees.to_radians() * 0.5;
-        let half_vertical = vertical_degrees.to_radians() * 0.5;
-        let horizontal = [half_horizontal.cos(), 0.0, half_horizontal.sin(), 0.0];
-        let vertical = [half_vertical.cos(), half_vertical.sin(), 0.0, 0.0];
-        // La orientación se compone después de la proyección fija del modelo. Sus ejes X/Y son
-        // literalmente los ejes horizontal/vertical de pantalla, así el arrastre sigue el eje
-        // visible aunque la proyección inicial sea isométrica y el modelo ya esté inclinado.
-        let delta_view = quaternion_multiply(vertical, horizontal);
-        self.orientation = quaternion_normalize(quaternion_multiply(delta_view, self.orientation));
+        self.turn = (self.turn + horizontal_degrees).rem_euclid(360.0);
+        self.elevation = (self.elevation + vertical_degrees).clamp(-90.0, 90.0);
+    }
+
+    /// Orientación que se aplica después de `project`: primero el giro sobre el eje vertical del
+    /// modelo tal como quedó en la vista isométrica, luego la inclinación sobre el eje X de
+    /// pantalla.
+    fn orientation(self) -> [f32; 4] {
+        let (turn_sin, turn_cos) = (self.turn.to_radians() * 0.5).sin_cos();
+        let (tilt_sin, tilt_cos) =
+            ((self.elevation - ISOMETRIC_ELEVATION).to_radians() * 0.5).sin_cos();
+        let up = project(Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 1.0,
+        });
+        let turn = [
+            turn_cos,
+            turn_sin * up[0],
+            turn_sin * up[1],
+            turn_sin * up[2],
+        ];
+        let tilt = [tilt_cos, tilt_sin, 0.0, 0.0];
+        quaternion_normalize(quaternion_multiply(tilt, turn))
     }
 }
 
@@ -176,7 +199,7 @@ struct Rotation {
 
 impl Rotation {
     fn new(camera: MeshCamera) -> Self {
-        let [w, x, y, z] = quaternion_normalize(camera.orientation);
+        let [w, x, y, z] = camera.orientation();
         Self {
             matrix: [
                 [
@@ -1791,7 +1814,7 @@ mod tests {
             let mut right = start;
             right.orbit(13.0, 0.0);
             let after = view_of(front, right);
-            assert!(after[0] > 0.2 && after[1].abs() < 0.0001, "{after:?}");
+            assert!(after[0] > 0.1 && after[1].abs() < 0.03, "{after:?}");
 
             // El eje Y de la vista crece hacia arriba: arrastrar hacia abajo lo baja.
             let mut down = start;
@@ -1799,6 +1822,37 @@ mod tests {
             let after = view_of(front, down);
             assert!(after[1] < -0.2 && after[0].abs() < 0.0001, "{after:?}");
         }
+    }
+
+    #[test]
+    fn el_giro_de_mesa_mantiene_el_modelo_derecho_y_no_lo_da_vuelta() {
+        let up = Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 1.0,
+        };
+        let mut camera = MeshCamera::default();
+        for step in 0..200 {
+            camera.orbit(37.0, if step % 40 < 20 { 13.0 } else { -13.0 });
+            let view = view_of(up, camera);
+            assert!(
+                view[0].abs() < 0.0001,
+                "ladeado en el paso {step}: {view:?}"
+            );
+            assert!(view[1] > -0.0001, "de cabeza en el paso {step}: {view:?}");
+        }
+        // Los topes son justo arriba y justo abajo: también se puede revisar la base.
+        camera.orbit(0.0, 500.0);
+        assert!((view_of(up, camera)[2] - 1.0).abs() < 0.0001);
+        camera.orbit(0.0, -500.0);
+        assert!((view_of(up, camera)[2] + 1.0).abs() < 0.0001);
+
+        // Una vuelta completa vuelve al mismo lugar.
+        let mut around = MeshCamera::default();
+        for _ in 0..8 {
+            around.orbit(45.0, 0.0);
+        }
+        assert_eq!(around, MeshCamera::default());
     }
 
     #[test]

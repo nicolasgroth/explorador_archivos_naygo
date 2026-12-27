@@ -360,7 +360,7 @@ pub struct Settings {
     /// Máximo de bytes leídos para el texto del preview; se restringe a opciones acotadas.
     #[serde(default = "default_preview_text_max_bytes")]
     pub preview_text_max_bytes: u32,
-    /// Tamaño máximo de imagen que se decodifica en la vista previa. Ausente = `Standard`.
+    /// Tamaño máximo de imagen que se decodifica en la vista previa. Ausente = `High`.
     #[serde(default)]
     pub preview_image_limit: crate::preview_policy::ImageLimit,
     /// Rellena el fondo de los botones de disco según el espacio ocupado.
@@ -1225,7 +1225,7 @@ mod tests {
             auto_highlight_code: false,
             preview_economical: true,
             preview_text_max_bytes: 512 * 1024,
-            preview_image_limit: crate::preview_policy::ImageLimit::High,
+            preview_image_limit: crate::preview_policy::ImageLimit::Maximum,
             show_drive_usage: false,
             drive_low_percent: 20,
             animations_enabled: true,
@@ -1799,7 +1799,7 @@ mod tests {
         assert_eq!(viejo.drive_low_percent, 10);
         assert_eq!(
             viejo.preview_image_limit,
-            crate::preview_policy::ImageLimit::Standard
+            crate::preview_policy::ImageLimit::High
         );
     }
 
