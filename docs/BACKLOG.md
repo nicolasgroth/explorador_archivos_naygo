@@ -195,6 +195,9 @@ La propuesta visual quedó implementada (ver el CHANGELOG y
 punto se hizo). Quedan estos pendientes, de mayor a menor importancia.
 
 Vista previa y discos:
+- 3MF: faltan los colores propios de PrusaSlicer (`slic3rpe:mmu_segmentation` y los rangos de
+  `Slic3r_PE_model.config`) y las texturas. La pintura de Bambu/Orca (`paint_color`) se probó solo
+  con archivos sintéticos: falta un proyecto pintado real.
 - Con el límite de imágenes en Alto (predeterminado) o Máximo, el lector ocupa todo el cupo de
   trabajo: si otro lector queda atascado en una unidad de red, la imagen espera hasta que termine
   su plazo (los reintentos ya se espacian a 250 ms).

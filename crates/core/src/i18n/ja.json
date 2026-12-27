@@ -1267,6 +1267,7 @@
   "preview.err.not_previewable": "プレビューできません",
   "preview.err.archive_bad": "圧縮ファイルが無効または破損しています",
   "preview.err.read": "読み込めませんでした",
+  "preview.err.mesh_big": "3D モデルが大きすぎてプレビューできません",
   "preview.err.image_big": "画像が大きすぎます",
   "preview.err.cancelled": "キャンセルしました",
   "preview.err.decode": "デコードできませんでした",

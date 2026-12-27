@@ -83,6 +83,7 @@ pub(crate) fn preview_msgs_from_config(
         archive_bad: cfg.t("preview.err.archive_bad"),
         read: cfg.t("preview.err.read"),
         image_big: cfg.t("preview.err.image_big"),
+        mesh_big: cfg.t("preview.err.mesh_big"),
         cancelled: cfg.t("preview.err.cancelled"),
         decode: cfg.t("preview.err.decode"),
         svg_big: cfg.t("preview.err.svg_big"),

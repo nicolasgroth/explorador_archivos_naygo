@@ -50,12 +50,12 @@ pub(crate) fn fill(
     }
 }
 
-/// Texto del tooltip: una línea por dato, sin líneas vacías.
+/// Texto del tooltip: una línea por dato, sin líneas vacías. El aviso de poco espacio va aparte
+/// (`DriveRow::warning`) para que el tooltip lo destaque.
 pub(crate) fn text(
     root: &str,
     kind: DriveKind,
     details: Option<&DriveDetails>,
-    low: bool,
     size: SizeFormat,
     t: &dyn Fn(&str) -> String,
 ) -> String {
@@ -90,9 +90,6 @@ pub(crate) fn text(
             lines.push(line("drive.tip.total", usage.total, 100));
             lines.push(line("drive.tip.used", usage.used(), used_percent));
             lines.push(line("drive.tip.free", usage.free, 100 - used_percent));
-            if low {
-                lines.push(t("drive.tip.low"));
-            }
         }
         None => lines.push(t("drive.tip.no_data")),
     }
@@ -128,14 +125,7 @@ mod tests {
     #[test]
     fn texto_con_etiqueta_muestra_todos_los_datos() {
         let drive = details(100 * GIB, 25 * GIB, "Datos");
-        let text = text(
-            "D:",
-            DriveKind::Fixed,
-            Some(&drive),
-            false,
-            SizeFormat::Auto,
-            &t,
-        );
+        let text = text("D:", DriveKind::Fixed, Some(&drive), SizeFormat::Auto, &t);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[0], "Datos (D:)");
         assert_eq!(lines[1], "drive.kind.fixed · NTFS");
@@ -147,17 +137,10 @@ mod tests {
 
     #[test]
     fn texto_sin_datos_no_inventa_cifras() {
-        let loading = text("Z:", DriveKind::Network, None, false, SizeFormat::Auto, &t);
+        let loading = text("Z:", DriveKind::Network, None, SizeFormat::Auto, &t);
         assert_eq!(loading, "Z:\ndrive.kind.network\ndrive.tip.loading");
         let empty = DriveDetails::default();
-        let text = text(
-            "E:",
-            DriveKind::Optical,
-            Some(&empty),
-            false,
-            SizeFormat::Auto,
-            &t,
-        );
+        let text = text("E:", DriveKind::Optical, Some(&empty), SizeFormat::Auto, &t);
         assert_eq!(text, "E:\ndrive.kind.optical\ndrive.tip.no_data");
     }
 

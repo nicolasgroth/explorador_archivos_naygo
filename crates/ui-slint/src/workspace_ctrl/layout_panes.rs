@@ -1415,10 +1415,13 @@ impl WorkspaceCtrl {
                     label: label.into(),
                     path: d.path.display().to_string().into(),
                     icon,
-                    tip: drive_tip::text(label, d.kind, details, low, size, &|key| {
-                        self.config.t(key)
-                    })
-                    .into(),
+                    tip: drive_tip::text(label, d.kind, details, size, &|key| self.config.t(key))
+                        .into(),
+                    warning: if low {
+                        self.config.t("drive.tip.low").into()
+                    } else {
+                        Default::default()
+                    },
                     usage: drive_tip::fill(d.kind, details, show_usage, low),
                     low,
                     // Marca las extraíbles (USB) para ofrecer la expulsión segura.

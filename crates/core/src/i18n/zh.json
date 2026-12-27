@@ -1267,6 +1267,7 @@
   "preview.err.not_previewable": "无法预览",
   "preview.err.archive_bad": "压缩包无效或已损坏",
   "preview.err.read": "无法读取",
+  "preview.err.mesh_big": "3D 模型过大，无法预览",
   "preview.err.image_big": "图像过大",
   "preview.err.cancelled": "已取消",
   "preview.err.decode": "无法解码",

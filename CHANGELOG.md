@@ -14,6 +14,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - **Uso del disco como relleno del botón**, en un tono suave del tema. Pasa a rojo cuando queda
   libre menos del 10 %. En Configuración → General se apaga el relleno y se elige el porcentaje del
   aviso (nunca, 5, 10, 15 o 20 %).
+- Cuando queda poco espacio, el tooltip de la unidad lo destaca en una franja roja con letra blanca
+  y un signo de advertencia.
 - El espacio libre se actualiza al terminar una operación, al navegar y al pasar el mouse por un
   disco.
 - El **▾** de una unidad extraíble abre su menú de expulsión: el clic navegaba a la unidad y solo
@@ -33,6 +35,17 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - **Modelos STL y 3MF**: al girarlos ya no se aplastan ni se ven en espejo, y mantienen su tamaño en
   pantalla. El giro es «de mesa»: el modelo da la vuelta sobre su eje vertical y siempre queda
   derecho; se puede mirar desde justo arriba hasta justo abajo.
+- **3MF en colores**: los que trae el archivo se muestran de entrada. Se leen el filamento asignado
+  a cada pieza y los triángulos pintados de Bambu Studio y OrcaSlicer, además de los materiales y
+  grupos de colores del estándar.
+- **3MF de Bambu Studio y OrcaSlicer**: se lee su geometría real, que se puede girar. Antes solo se
+  veía la miniatura y al girarla aparecía un error. Si el proyecto es demasiado grande, se muestra
+  la miniatura.
+- Un 3MF malicioso, con miles de objetos anidados o repetidos, ya no puede colgar ni cerrar Naygo
+  desde el panel de Propiedades.
+- **STL grandes**: se previsualizan hasta 300 MB (antes, cerca de 50 MB). Los más densos se
+  simplifican solo para la vista: la superficie queda completa, aunque pueden perderse detalles muy
+  finos. Si aun así no se puede, el aviso habla del modelo y no de una imagen.
 
 ### Seguridad de datos
 - **Deshacer con una unidad que no responde**: la comprobación ya no deja la fila en «Comprobando…»

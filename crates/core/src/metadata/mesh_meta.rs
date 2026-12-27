@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::{MetadataField, MetadataProvider};
+use crate::CancellationToken;
 use std::path::Path;
 
 pub struct MeshMeta;
@@ -13,8 +14,11 @@ impl MetadataProvider for MeshMeta {
     }
 
     fn read(&self, path: &Path) -> Vec<MetadataField> {
-        let token = crate::CancellationToken::new();
-        let Ok(info) = crate::mesh_preview::inspect_file(path, &token) else {
+        self.read_cancellable(path, &CancellationToken::new())
+    }
+
+    fn read_cancellable(&self, path: &Path, token: &CancellationToken) -> Vec<MetadataField> {
+        let Ok(info) = crate::mesh_preview::inspect_file(path, token) else {
             return Vec::new();
         };
         vec![

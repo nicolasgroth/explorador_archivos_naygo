@@ -7,6 +7,7 @@
 //! los proveedores que toquen el SO (esos se inyectan desde `platform`). Tolerante: un
 //! proveedor que falla devuelve vacío; nunca panic (el filesystem es hostil).
 
+use crate::CancellationToken;
 use std::path::Path;
 
 pub mod audio_meta;
@@ -28,6 +29,10 @@ pub trait MetadataProvider: Send + Sync {
     fn extensions(&self) -> &'static [&'static str];
     /// Lee los campos del archivo. Vacío si no aplica o falla.
     fn read(&self, path: &Path) -> Vec<MetadataField>;
+    /// Igual que `read`, para los que pueden demorar: abandona la lectura si se cancela.
+    fn read_cancellable(&self, path: &Path, _token: &CancellationToken) -> Vec<MetadataField> {
+        self.read(path)
+    }
 }
 
 /// Proveedores registrados. Los de `core` se listan aquí; los de `platform` (p. ej. versión de
@@ -56,8 +61,8 @@ fn ensure_core_providers() {
 }
 
 /// Devuelve los campos de metadata del archivo `path` buscando un proveedor por su extensión.
-/// Vacío si no hay proveedor o si falla. Es la entrada única que consume la UI.
-pub fn metadata_for(path: &Path) -> Vec<MetadataField> {
+/// Vacío si no hay proveedor, si falla o si se cancela. Es la entrada única que consume la UI.
+pub fn metadata_for(path: &Path, token: &CancellationToken) -> Vec<MetadataField> {
     ensure_core_providers();
     let ext = match path.extension().and_then(|e| e.to_str()) {
         Some(e) => e.to_ascii_lowercase(),
@@ -69,7 +74,7 @@ pub fn metadata_for(path: &Path) -> Vec<MetadataField> {
     };
     for p in reg.iter() {
         if p.extensions().iter().any(|e| *e == ext) {
-            let fields = p.read(path);
+            let fields = p.read_cancellable(path, token);
             if !fields.is_empty() {
                 return fields;
             }
@@ -89,7 +94,7 @@ mod tests {
         // PNG 4x2 mínimo con la crate image.
         let img = image::RgbaImage::new(4, 2);
         img.save(&p).unwrap();
-        let fields = metadata_for(&p);
+        let fields = metadata_for(&p, &CancellationToken::new());
         assert!(
             fields
                 .iter()
@@ -99,11 +104,26 @@ mod tests {
     }
 
     #[test]
+    fn cancelar_detiene_la_medicion_de_un_modelo() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("x.stl");
+        std::fs::write(
+            &p,
+            "solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid x\n",
+        )
+        .unwrap();
+        let token = CancellationToken::new();
+        assert!(!metadata_for(&p, &token).is_empty());
+        token.cancel();
+        assert!(metadata_for(&p, &token).is_empty());
+    }
+
+    #[test]
     fn sin_proveedor_devuelve_vacio() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("x.xyz");
         std::fs::write(&p, b"nada").unwrap();
-        assert!(metadata_for(&p).is_empty());
+        assert!(metadata_for(&p, &CancellationToken::new()).is_empty());
     }
 
     #[test]
@@ -111,7 +131,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("sin_extension");
         std::fs::write(&p, b"nada").unwrap();
-        assert!(metadata_for(&p).is_empty());
+        assert!(metadata_for(&p, &CancellationToken::new()).is_empty());
     }
 
     #[test]
@@ -121,7 +141,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("roto.png");
         std::fs::write(&p, b"no soy un png").unwrap();
-        assert!(metadata_for(&p).is_empty());
+        assert!(metadata_for(&p, &CancellationToken::new()).is_empty());
     }
 
     #[test]
@@ -130,7 +150,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("x.PNG");
         image::RgbaImage::new(3, 5).save(&p).unwrap();
-        let fields = metadata_for(&p);
+        let fields = metadata_for(&p, &CancellationToken::new());
         assert!(
             fields
                 .iter()
@@ -170,7 +190,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("x.zzfake");
         std::fs::write(&p, b"nada").unwrap();
-        let fields = metadata_for(&p);
+        let fields = metadata_for(&p, &CancellationToken::new());
         assert!(
             fields
                 .iter()

@@ -1267,6 +1267,7 @@
   "preview.err.not_previewable": "미리 볼 수 없음",
   "preview.err.archive_bad": "잘못되거나 손상된 압축 파일",
   "preview.err.read": "읽을 수 없음",
+  "preview.err.mesh_big": "3D 모델이 너무 커서 미리 볼 수 없음",
   "preview.err.image_big": "이미지가 너무 큼",
   "preview.err.cancelled": "취소됨",
   "preview.err.decode": "디코딩할 수 없음",
