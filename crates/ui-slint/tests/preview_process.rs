@@ -670,13 +670,18 @@ fn image_limits_hold_at_their_real_maximum() {
     let dir = tempfile::tempdir().unwrap();
     for (limit, side) in [(ImageLimit::High, 8192u32), (ImageLimit::Maximum, 16_384)] {
         let path = dir.path().join(format!("{side}.png"));
-        // Ruido suave: se comprime poco, como una foto o un render.
+        // Ruido en los bits bajos: casi no se comprime, como una foto.
+        let mut seed = 0x9E37_79B9_u32;
         let image = image::RgbImage::from_fn(side, side, |x, y| {
-            let n = x
-                .wrapping_mul(2_654_435_761)
-                .wrapping_add(y.wrapping_mul(40_503))
-                >> 29;
-            image::Rgb([(x / 64) as u8 ^ n as u8, (y / 64) as u8, n as u8])
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let noise = |shift: u32| (seed >> shift) as u8 & 7;
+            image::Rgb([
+                (x / 64) as u8 ^ noise(8),
+                (y / 64) as u8 ^ noise(16),
+                noise(24),
+            ])
         });
         image.save(&path).unwrap();
         drop(image);

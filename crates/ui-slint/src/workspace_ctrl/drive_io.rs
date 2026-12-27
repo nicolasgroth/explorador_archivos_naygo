@@ -132,7 +132,7 @@ impl WorkspaceCtrl {
     /// el próximo tick lanza los workers.
     pub fn refresh_drive_details(&mut self, max_age: Duration) {
         let details = &mut self.drive_details;
-        details.due |= details.read_at.map_or(true, |at| at.elapsed() >= max_age);
+        details.due |= details.read_at.is_none_or(|at| at.elapsed() >= max_age);
     }
 
     /// Recoge los datos leídos y lanza las lecturas pedidas. `true` si algún dato cambió.
