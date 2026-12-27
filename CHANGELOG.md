@@ -7,6 +7,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.5.10] - 2026-12-27
+
 ### Ventana
 - **Naygo vuelve dibujado de inmediato**: al traerlo de la bandeja, la ventana podía quedar en blanco
   y los paneles aparecían de a uno, a medida que cada uno cambiaba. Ahora se repinta entera cuando
