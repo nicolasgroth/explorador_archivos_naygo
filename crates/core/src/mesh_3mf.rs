@@ -16,13 +16,26 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek};
+use std::io::{self, BufRead, BufReader, Read, Seek};
 use std::path::Path;
 
 /// XML sin comprimir que se acepta leer, sumando todas las piezas del paquete.
 const MODEL_MAX_BYTES: u64 = 192 * 1024 * 1024;
 /// Archivos de configuración del laminador.
-const SETTINGS_MAX_BYTES: u64 = 16 * 1024 * 1024;
+const SETTINGS_MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// Una sola etiqueta, comentario o texto del XML: el lector lo retiene completo.
+const EVENT_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// Un atributo que se copia (ruta, color, número); los del estándar son mucho más cortos.
+const ATTRIBUTE_MAX_BYTES: usize = 1024;
+/// Unidades que define el estándar.
+const UNITS: [&str; 6] = [
+    "micron",
+    "millimeter",
+    "centimeter",
+    "inch",
+    "foot",
+    "meter",
+];
 /// Texto de pintura retenido; lo que lo exceda se dibuja con el color de la pieza.
 const PAINT_MAX_BYTES: usize = 24 * 1024 * 1024;
 /// Triángulos que se recorren al armar el modelo: una pieza puede repetirse muchas veces.
@@ -150,6 +163,36 @@ impl Usage {
     }
 }
 
+/// Entrega como máximo `left` bytes antes de fallar. Se repone con cada evento del XML.
+struct EventLimit<R> {
+    inner: R,
+    left: usize,
+}
+
+impl<R: BufRead> Read for EventLimit<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let mut available = self.fill_buf()?;
+        let count = available.read(out)?;
+        self.consume(count);
+        Ok(count)
+    }
+}
+
+impl<R: BufRead> BufRead for EventLimit<R> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.left == 0 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let available = self.inner.fill_buf()?;
+        Ok(&available[..available.len().min(self.left)])
+    }
+
+    fn consume(&mut self, count: usize) {
+        self.left -= count;
+        self.inner.consume(count);
+    }
+}
+
 struct Package {
     documents: HashMap<String, Document>,
     settings: Settings,
@@ -232,8 +275,12 @@ fn read_package<R: Read + Seek>(
             .ok()?;
         Some(bytes)
     };
+    // Al medir no hacen falta los colores, pero sí saber qué piezas no se imprimen.
+    let project = (!welder.is_measuring())
+        .then(|| text("metadata/project_settings.config"))
+        .flatten();
     let settings = parse_settings(
-        text("metadata/project_settings.config").as_deref(),
+        project.as_deref(),
         text("metadata/model_settings.config").as_deref(),
     );
     Package {
@@ -255,7 +302,10 @@ fn parse_document(
     usage: &mut Usage,
     token: &CancellationToken,
 ) -> Result<Document, MeshError> {
-    let mut reader = Reader::from_reader(input);
+    let mut reader = Reader::from_reader(EventLimit {
+        inner: input,
+        left: EVENT_MAX_BYTES,
+    });
     let mut buffer = Vec::new();
     let mut document = Document::default();
     // El estándar exige definir cada recurso antes de usarlo: los colores ya están resueltos
@@ -268,6 +318,7 @@ fn parse_document(
             return Err(MeshError::Cancelled);
         }
         buffer.clear();
+        reader.get_mut().left = EVENT_MAX_BYTES;
         let event = reader
             .read_event_into(&mut buffer)
             .map_err(|_| MeshError::Invalid)?;
@@ -286,7 +337,10 @@ fn parse_document(
             _ => continue,
         };
         match event.local_name().as_ref() {
-            b"model" => document.unit = attribute(event, b"unit"),
+            b"model" => {
+                document.unit =
+                    attribute(event, b"unit").filter(|unit| UNITS.contains(&unit.as_str()));
+            }
             b"basematerials" | b"colorgroup" => {
                 usage.node()?;
                 let id = required(event, b"id")?;
@@ -464,6 +518,9 @@ fn parse_reference(event: &BytesStart<'_>) -> Result<Reference, MeshError> {
         .flatten()
         .find(|attribute| attribute.key.local_name().as_ref() == b"path")
         .map(|attribute| {
+            if attribute.value.len() > ATTRIBUTE_MAX_BYTES {
+                return Err(MeshError::Invalid);
+            }
             let raw = String::from_utf8_lossy(&attribute.value);
             quick_xml::escape::unescape(&raw)
                 .map(|name| normalized(&name))
@@ -478,15 +535,25 @@ fn parse_reference(event: &BytesStart<'_>) -> Result<Reference, MeshError> {
 }
 
 fn parse_transform(event: &BytesStart<'_>) -> Result<Transform, MeshError> {
-    let Some(raw) = attribute(event, b"transform") else {
+    let Some(raw) = event
+        .attributes()
+        .with_checks(false)
+        .flatten()
+        .find(|attribute| attribute.key.as_ref() == b"transform")
+    else {
         return Ok(Transform::IDENTITY);
     };
-    let values = raw
-        .split_whitespace()
-        .map(str::parse::<f32>)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| MeshError::Invalid)?;
-    if values.len() != 12 || values.iter().any(|value| !value.is_finite()) {
+    let raw = std::str::from_utf8(&raw.value).map_err(|_| MeshError::Invalid)?;
+    let mut numbers = raw.split_whitespace();
+    let mut values = [0.0_f32; 12];
+    for value in &mut values {
+        *value = numbers
+            .next()
+            .and_then(|number| number.parse().ok())
+            .filter(|number: &f32| number.is_finite())
+            .ok_or(MeshError::Invalid)?;
+    }
+    if numbers.next().is_some() {
         return Err(MeshError::Invalid);
     }
     // 3MF serializa una matriz afín de 3x4 por filas de vectores; se transpone a la
@@ -506,6 +573,7 @@ fn attribute(event: &BytesStart<'_>, key: &[u8]) -> Option<String> {
         .with_checks(false)
         .flatten()
         .find(|attribute| attribute.key.as_ref() == key)
+        .filter(|attribute| attribute.value.len() <= ATTRIBUTE_MAX_BYTES)
         .map(|attribute| String::from_utf8_lossy(&attribute.value).into_owned())
 }
 
@@ -536,18 +604,24 @@ fn parse_color(value: &str) -> Color {
     ])
 }
 
+/// Lo único que interesa del proyecto; el resto del JSON se descarta sin guardarlo.
+#[derive(serde::Deserialize)]
+struct ProjectSettings {
+    #[serde(default)]
+    filament_colour: Vec<Option<String>>,
+}
+
 /// Filamentos y piezas del proyecto. Son opcionales: si faltan o no se entienden, el modelo se
 /// muestra sin esos colores.
 fn parse_settings(project: Option<&[u8]>, model: Option<&[u8]>) -> Settings {
     let mut settings = Settings::default();
     if let Some(project) =
-        project.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+        project.and_then(|bytes| serde_json::from_slice::<ProjectSettings>(bytes).ok())
     {
-        settings.filaments = project["filament_colour"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|value| value.as_str().and_then(parse_color))
+        settings.filaments = project
+            .filament_colour
+            .iter()
+            .map(|value| value.as_deref().and_then(parse_color))
             .collect();
     }
     let Some(model) = model else {
@@ -557,6 +631,9 @@ fn parse_settings(project: Option<&[u8]>, model: Option<&[u8]>) -> Settings {
     let mut object = None;
     let mut part = None;
     loop {
+        if settings.parts.len() + settings.objects.len() >= MAX_NODES {
+            return settings;
+        }
         match reader.read_event() {
             Ok(Event::Start(event) | Event::Empty(event)) => match event.local_name().as_ref() {
                 b"object" => {
@@ -680,9 +757,10 @@ impl Package {
             .and_then(|document| document.objects.get(&id))
             .ok_or(MeshError::Invalid)?;
         // Visitar también cuesta: objetos vacíos que se incluyen dos veces unos a otros
-        // multiplican las visitas sin sumar un solo triángulo.
+        // multiplican las visitas sin sumar un solo triángulo. Los componentes se cobran aquí
+        // porque uno oculto se recorre pero no se visita.
         *budget = budget
-            .checked_sub(object.triangles.len() + VISIT_COST)
+            .checked_sub(object.triangles.len() + object.components.len() + VISIT_COST)
             .ok_or(MeshError::TooManyTriangles)?;
         self.push_triangles(object, placement, welder, token)?;
         for component in &object.components {
@@ -1036,6 +1114,58 @@ mod tests {
             .unwrap_err(),
             MeshError::TooLarge
         );
+    }
+
+    #[test]
+    fn las_piezas_ocultas_tambien_gastan_el_presupuesto() {
+        // 1000 colocaciones de un objeto con 10 000 piezas ocultas: 10 millones de vueltas.
+        let root = format!(
+            r#"<model><resources><object id="2"/><object id="1"><components>{}</components></object></resources><build>{}</build></model>"#,
+            r#"<component objectid="2"/>"#.repeat(10_000),
+            r#"<item objectid="1"/>"#.repeat(1_000)
+        );
+        let settings =
+            r#"<config><object id="1"><part id="2" subtype="modifier_part"/></object></config>"#;
+        assert_eq!(
+            package(&[
+                ("3D/3dmodel.model", &root),
+                ("Metadata/model_settings.config", settings),
+            ])
+            .unwrap_err(),
+            MeshError::TooManyTriangles
+        );
+    }
+
+    #[test]
+    fn los_textos_enormes_no_se_copian_ni_se_retienen() {
+        let token = CancellationToken::new();
+        let unit = |unit: &str| {
+            read_xml(triangle_with_unit(unit).as_bytes(), &token)
+                .unwrap()
+                .info
+                .unit
+        };
+        assert_eq!(unit("inch"), "inch");
+        assert_eq!(unit(&"x".repeat(100_000)), "millimeter");
+        let item = format!(
+            r#"<model><build><item objectid="1" p:path="{}"/></build></model>"#,
+            "x".repeat(ATTRIBUTE_MAX_BYTES + 1)
+        );
+        assert_eq!(
+            read_xml(item.as_bytes(), &token).unwrap_err(),
+            MeshError::Invalid
+        );
+        let comment = format!("<model><!--{}--></model>", "x".repeat(EVENT_MAX_BYTES));
+        assert_eq!(
+            read_xml(comment.as_bytes(), &token).unwrap_err(),
+            MeshError::Invalid
+        );
+    }
+
+    fn triangle_with_unit(unit: &str) -> String {
+        format!(
+            r#"<model unit="{unit}"><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources><build><item objectid="1"/></build></model>"#
+        )
     }
 
     #[test]

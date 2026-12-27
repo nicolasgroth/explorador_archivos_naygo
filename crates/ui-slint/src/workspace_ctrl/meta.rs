@@ -130,7 +130,7 @@ impl WorkspaceCtrl {
             if worker_token.is_cancelled() {
                 return;
             }
-            let mut fields = naygo_core::metadata::metadata_for(&worker_path);
+            let mut fields = naygo_core::metadata::metadata_for(&worker_path, &worker_token);
             let mut has_zone_identifier = false;
             match naygo_platform::zone_identifier::read(&worker_path) {
                 Ok(Some(zone)) => {

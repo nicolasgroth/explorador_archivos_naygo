@@ -11,7 +11,7 @@
 //! que una celda. Nunca retiene más que el tope, sea cual sea el tamaño del archivo.
 
 use super::{Mesh, MeshError, MeshInfo, MeshScene, Triangle, Vec3};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// Tope de triángulos y de vértices retenidos.
@@ -166,10 +166,41 @@ impl Welder {
         id
     }
 
-    /// Engruesa la grilla hasta dejar holgura bajo el tope.
+    /// Deja una sola de las caras que ocupan los mismos vértices con la misma orientación.
+    fn drop_repeated(&mut self) {
+        let mut seen: HashSet<[u32; 3], BuildHasherDefault<CellHasher>> = HashSet::default();
+        let mut kept = 0;
+        for position in 0..self.triangles.len() {
+            let triangle = self.triangles[position];
+            let [a, b, c] = triangle.0;
+            // Empezar por el menor iguala las tres formas de escribir la misma cara.
+            let face = match a.min(b).min(c) {
+                least if least == a => [a, b, c],
+                least if least == b => [b, c, a],
+                _ => [c, a, b],
+            };
+            if !seen.insert(face) {
+                continue;
+            }
+            self.triangles[kept] = triangle;
+            if !self.colors.is_empty() {
+                self.colors[kept] = self.colors[position];
+            }
+            kept += 1;
+        }
+        self.triangles.truncate(kept);
+        self.colors.truncate(kept);
+    }
+
+    /// Quita las caras repetidas y, si no basta, engruesa la grilla hasta dejar holgura bajo el
+    /// tope. En ese orden: agrandar las celdas por caras repetidas borraría la figura entera.
     fn coarsen(&mut self) {
         let target = self.limit / 4 * 3;
-        while self.triangles.len() > target || self.vertices.len() > target {
+        loop {
+            self.drop_repeated();
+            if self.triangles.len() <= target && self.vertices.len() <= target {
+                return;
+            }
             let extent = (self.max.x - self.min.x)
                 .max(self.max.y - self.min.y)
                 .max(self.max.z - self.min.z)
@@ -309,6 +340,26 @@ mod tests {
             welder.push([a, b, point(x, y + 1.0, 0.0)], None);
         }
         assert!(welder.finish("mm").unwrap().mesh.triangles.len() > 200);
+    }
+
+    #[test]
+    fn miles_de_caras_repetidas_no_borran_la_figura() {
+        let red = Some([255, 0, 0, 255]);
+        let corners = [
+            point(0.0, 0.0, 0.0),
+            point(1.0, 0.0, 0.0),
+            point(0.0, 1.0, 0.0),
+        ];
+        let mut welder = Welder::with_limit(100);
+        for turn in 0..10_000 {
+            let [a, b, c] = [0, 1, 2].map(|corner| corners[(corner + turn) % 3]);
+            welder.push([a, b, c], red);
+        }
+        let scene = welder.finish("mm").unwrap();
+        assert!((1..=100).contains(&scene.mesh.triangles.len()));
+        assert_eq!(scene.mesh.colors.len(), scene.mesh.triangles.len());
+        assert_eq!(scene.mesh.vertices.len(), 3);
+        assert_eq!(scene.info.triangle_count, 10_000);
     }
 
     #[test]
