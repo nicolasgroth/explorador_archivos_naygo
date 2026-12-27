@@ -579,6 +579,8 @@
   "undo.block.already_existed": "Nada a desfazer: a pasta {path} já existia antes da operação.",
   "undo.block.unverifiable": "Não foi possível verificar {path} após a operação: por segurança, não será desfeito.",
   "undo.block.check_stopped": "A verificação de {path} parou antes de terminar: por segurança, não será desfeito. Tente novamente.",
+  "undo.block.check_timed_out": "Não foi possível concluir a verificação de {path}: uma unidade não responde. Por segurança, não será desfeito. Verifique a unidade ou a conexão e tente novamente.",
+  "undo.block.invalid_name": "Não é possível recriar {path}: o sistema não permite esse nome.",
   "undo.toast.started": "Desfazendo: {label}",
   "undo.toast.running": "Já está sendo desfeito: {label}",
   "undo.toast.checking": "Ainda verificando se “{label}” pode ser desfeito. Tente novamente em instantes.",

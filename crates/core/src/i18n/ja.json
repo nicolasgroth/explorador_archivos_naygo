@@ -579,6 +579,8 @@
   "undo.block.already_existed": "元に戻すものはありません: フォルダー {path} は操作の前から存在していました。",
   "undo.block.unverifiable": "操作の後に {path} を確認できませんでした。安全のため、元に戻しません。",
   "undo.block.check_stopped": "{path} の確認が途中で止まりました。安全のため、元に戻しません。もう一度お試しください。",
+  "undo.block.check_timed_out": "{path} の確認が完了しませんでした: ドライブが応答していません。安全のため、元に戻しません。ドライブまたは接続を確認して、もう一度お試しください。",
+  "undo.block.invalid_name": "{path} を再作成できません: この名前はシステムで使用できません。",
   "undo.toast.started": "元に戻しています: {label}",
   "undo.toast.running": "すでに元に戻しています: {label}",
   "undo.toast.checking": "「{label}」を元に戻せるか確認しています。少し待ってからもう一度お試しください。",

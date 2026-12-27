@@ -182,6 +182,13 @@ pub fn run_plan_with_no_replace_rename(
     } else {
         Vec::new()
     };
+    // Deshacer una carpeta exige su ruta libre: se comprueba justo antes de su primer paso, para
+    // no mezclar su contenido con una carpeta ajena que apareció después de validar.
+    let mut roots_to_check = if conflict == ConflictPolicy::FailIfOccupied && kind.is_move() {
+        moved_dir_trees(plan)
+    } else {
+        Vec::new()
+    };
     let mut moved_through = 0;
     // Carpetas que creó esta ejecución. En Move la carpeta va DESPUÉS de su contenido (postorden)
     // y la crean antes sus hijos como carpeta padre: sin este registro su paso la vería «ya
@@ -222,6 +229,7 @@ pub fn run_plan_with_no_replace_rename(
                 // El rename sin reemplazo exige un destino libre: la carpeta es nueva.
                 summary.items.push(OpItem {
                     is_dir: true,
+                    dest_fingerprint: super::DestFingerprint::read_moved_node(&root.to),
                     ..OpItem::new(root.to.clone(), OpOutcome::Done, root.from.clone())
                 });
                 step_item_indices.resize(tree.end, Some(receipt));
@@ -240,6 +248,27 @@ pub fn run_plan_with_no_replace_rename(
                     current: root.to.clone(),
                     verifying: false,
                 }));
+                continue;
+            }
+        }
+        while roots_to_check.last().is_some_and(|tree| tree.start < idx) {
+            roots_to_check.pop();
+        }
+        if let Some(tree) = roots_to_check.pop_if(|tree| tree.start == idx) {
+            let root = &plan.steps[tree.end - 1];
+            if std::fs::symlink_metadata(&root.to).is_ok() {
+                // Un solo ítem por la carpeta entera: nada de su contenido se tocó.
+                moved_through = tree.end;
+                step_item_indices.resize(tree.end, Some(summary.items.len()));
+                summary.items.push(OpItem {
+                    is_dir: true,
+                    ..OpItem::new(
+                        root.to.clone(),
+                        OpOutcome::Failed(super::destination_occupied_failure(&root.to)),
+                        root.from.clone(),
+                    )
+                });
+                barrier_hit = true;
                 continue;
             }
         }
@@ -331,8 +360,8 @@ pub fn run_plan_with_no_replace_rename(
         let resolved = matches!(outcome, OpOutcome::Done | OpOutcome::Skipped);
         // Huella de lo recién publicado, en su ruta real de este momento (dentro del staging si es
         // un reemplazo de árbol: publicarlo después renombra la carpeta, no el archivo). Ver
-        // `published_state`: una carpeta renombrada o un enlace movido no llevan huella pero se
-        // deshacen; un archivo sin huella legible queda no verificable.
+        // `published_state`: una carpeta renombrada o un enlace movido llevan la huella del
+        // elemento mismo; un archivo sin huella legible queda no verificable.
         let (dest_fingerprint, fingerprint_unreadable, published_dir) =
             if outcome == OpOutcome::Done && kind_publishes_files(kind) && !original_step.is_dir {
                 published_state(kind, &record_path)
@@ -656,10 +685,9 @@ fn guard_failure(
 /// ¿Los pasos `Done` de este tipo de operación dejan un archivo publicado en su destino? Sólo para
 /// ellos se toma la huella (un borrado no deja nada que leer).
 /// Qué dejó en `path` un paso que no es de carpeta: `(huella, no_verificable, es_carpeta)`.
-/// - Una carpeta de verdad (renombrar una carpeta): sin huella pero verificable; deshacer la
-///   devuelve con un rename que nunca reemplaza, igual que una carpeta movida como unidad.
-/// - Un enlace (symlink o junction) trasladado por Move/Rename: sin huella pero verificable; el
-///   deshacer renombra el enlace mismo, sin tocar lo enlazado ni sobrescribir nada.
+/// - Una carpeta de verdad (renombrar una carpeta) o un enlace (symlink o junction) trasladado por
+///   Move/Rename: la huella del elemento mismo ([`super::DestFingerprint::read_moved_node`]).
+///   Deshacer los devuelve con un rename que nunca reemplaza, sin tocar lo enlazado.
 /// - Lo demás: la huella del archivo; si no se puede leer, queda no verificable (fail-closed).
 ///
 /// Hace E/S: corre en el worker del motor.
@@ -670,10 +698,11 @@ fn published_state(kind: &OpKind, path: &Path) -> (Option<super::DestFingerprint
     );
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if super::plan::is_link_like(&metadata) && moves_in_place => {
-            (None, false, false)
+            (super::DestFingerprint::read_moved_node(path), false, false)
         }
         Ok(metadata) if metadata.is_dir() && !super::plan::is_link_like(&metadata) => {
-            (None, false, true)
+            let moved = moves_in_place.then(|| super::DestFingerprint::read_moved_node(path));
+            (moved.flatten(), false, true)
         }
         _ => {
             let (fingerprint, unreadable) = super::DestFingerprint::read_published(path);
@@ -880,18 +909,31 @@ fn local_move_trees_counting(plan: &OpPlan) -> (Vec<std::ops::Range<usize>>, usi
 }
 
 fn local_move_tree_candidates(plan: &OpPlan) -> Vec<std::ops::Range<usize>> {
+    dir_trees(plan, |from, to| {
+        from.file_name() == to.file_name()
+            && from
+                .parent()
+                .is_some_and(|parent| to.parent().and_then(Path::parent) == Some(parent))
+    })
+}
+
+/// Bloques en postorden de cada carpeta que un Move traslada, cualquiera sea su destino. Mismo
+/// orden que [`local_move_tree_candidates`]: el primero en ejecutarse queda al final.
+fn moved_dir_trees(plan: &OpPlan) -> Vec<std::ops::Range<usize>> {
+    dir_trees(plan, |from, to| {
+        crate::path_identity::key(from) != crate::path_identity::key(to)
+    })
+}
+
+/// Bloques en postorden (contenido y al final su carpeta) de las raíces que acepta `is_root`.
+fn dir_trees(plan: &OpPlan, is_root: impl Fn(&Path, &Path) -> bool) -> Vec<std::ops::Range<usize>> {
     let mut trees = Vec::new();
     let mut end = plan.steps.len();
     while end > 0 {
         let root = &plan.steps[end - 1];
         // Un paso fallido nunca es raíz de un rename de árbol: su carpeta no se enumeró entera.
         let Some(from) = root.from.as_deref().filter(|from| {
-            root.is_dir
-                && root.planned_failure.is_none()
-                && from.file_name() == root.to.file_name()
-                && from
-                    .parent()
-                    .is_some_and(|parent| root.to.parent().and_then(Path::parent) == Some(parent))
+            root.is_dir && root.planned_failure.is_none() && is_root(from, &root.to)
         }) else {
             end -= 1;
             continue;
@@ -7556,6 +7598,69 @@ mod tests {
     }
 
     #[test]
+    fn una_carpeta_que_vuelve_no_se_mezcla_con_otra_que_ocupo_su_ruta() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("panel").join("fotos");
+        fs::create_dir_all(from.join("viaje")).unwrap();
+        fs::write(from.join("a.jpg"), b"a").unwrap();
+        fs::write(from.join("viaje").join("b.jpg"), b"b").unwrap();
+        let loose = dir.path().join("panel").join("suelto.txt");
+        fs::write(&loose, b"s").unwrap();
+        let mut req = super::super::transfer(
+            true,
+            vec![from.clone(), loose.clone()],
+            dir.path().to_path_buf(),
+        );
+        req.conflict = ConflictPolicy::FailIfOccupied;
+        // Con una huella en el pedido (el archivo suelto) y sin ella.
+        for guarded in [true, false] {
+            let expected = super::super::DestFingerprint::read(&loose)
+                .unwrap()
+                .unwrap();
+            req.guards = if guarded {
+                vec![(loose.clone(), expected)]
+            } else {
+                Vec::new()
+            };
+            let stale = plan(&req).unwrap();
+            // Después de planificar, otra persona crea una carpeta en la ruta original.
+            let occupied = dir.path().join("fotos");
+            fs::create_dir_all(&occupied).unwrap();
+            fs::write(occupied.join("ajeno.txt"), b"ajeno").unwrap();
+            let summary = run_req(&req, &stale);
+            assert_eq!(
+                summary.items.len(),
+                2,
+                "un ítem por la carpeta: {summary:?}"
+            );
+            let folder = summary.items.iter().find(|item| item.is_dir).unwrap();
+            assert_eq!(folder.src.as_deref(), Some(from.as_path()));
+            assert!(
+                matches!(&folder.outcome, OpOutcome::Failed(detail) if matches!(
+                    super::super::parse_failure(detail),
+                    Some(super::super::OpFailure::DestinationOccupied { .. })
+                )),
+                "{summary:?}"
+            );
+            assert_eq!(fs::read_dir(&occupied).unwrap().count(), 1, "sin mezclar");
+            assert_eq!(fs::read(from.join("viaje").join("b.jpg")).unwrap(), b"b");
+            // Lo demás del pedido vuelve igual.
+            assert!(!loose.exists() && dir.path().join("suelto.txt").exists());
+            fs::rename(dir.path().join("suelto.txt"), &loose).unwrap();
+            // Con la ruta libre, vuelve entera.
+            fs::remove_dir_all(&occupied).unwrap();
+            let summary = run_req(&req, &plan(&req).unwrap());
+            assert_eq!(summary.count_failed(), 0, "{summary:?}");
+            assert_eq!(
+                fs::read(occupied.join("viaje").join("b.jpg")).unwrap(),
+                b"b"
+            );
+            fs::rename(&occupied, &from).unwrap();
+            fs::rename(dir.path().join("suelto.txt"), &loose).unwrap();
+        }
+    }
+
+    #[test]
     fn fallar_si_ocupado_cuenta_un_enlace_colgante_como_ocupado() {
         // Un junction cuyo destino ya no existe: `exists()` dice que no (sigue el enlace), pero la
         // ruta está tomada. No se pisa y el motivo es «ocupada».
@@ -7650,23 +7755,30 @@ mod tests {
             (None, true, false),
             "sin huella legible: no verificable"
         );
-        // Un enlace movido o una carpeta renombrada no llevan huella pero sí se deshacen.
+        // Un enlace movido o una carpeta renombrada llevan su propia clase de huella.
         let target = dir.path().join("objetivo");
         fs::create_dir(&target).unwrap();
-        assert_eq!(
-            published_state(
-                &OpKind::Rename {
-                    new_name: "x".into()
-                },
-                &target
-            ),
-            (None, false, true)
+        let (renamed, unreadable, is_dir) = published_state(
+            &OpKind::Rename {
+                new_name: "x".into(),
+            },
+            &target,
         );
+        assert_eq!(
+            renamed.map(|fingerprint| fingerprint.kind),
+            Some(super::super::FingerprintKind::Dir)
+        );
+        assert!(!unreadable && is_dir);
         let link = dir.path().join("enlace");
         if !super::super::make_junction(&link, &target) {
             return;
         }
-        assert_eq!(published_state(&OpKind::Move, &link), (None, false, false));
+        let (moved, unreadable, is_dir) = published_state(&OpKind::Move, &link);
+        assert_eq!(
+            moved.map(|fingerprint| fingerprint.kind),
+            Some(super::super::FingerprintKind::Link)
+        );
+        assert!(!unreadable && !is_dir);
         // Fuera de Move/Rename un enlace no es algo que la op haya trasladado: fail-closed.
         assert_eq!(published_state(&OpKind::Copy, &link), (None, true, false));
         let _ = fs::remove_dir(&link);

@@ -15,9 +15,32 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// Qué clase de elemento describe una huella.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FingerprintKind {
+    /// Archivo normal: tamaño, fecha de modificación e identidad.
+    #[default]
+    File,
+    /// Carpeta: sólo que siga siendo una carpeta de verdad. Su fecha de modificación cambia con
+    /// su contenido y algunos servidores (Samba) recalculan su fecha de creación: compararlas
+    /// bloquearía deshacer sin motivo.
+    Dir,
+    /// Enlace (symlink o junction): la identidad del enlace mismo, no de lo que enlaza.
+    Link,
+}
+
+impl FingerprintKind {
+    fn is_file(&self) -> bool {
+        *self == Self::File
+    }
+}
+
 /// Huella de identidad de un archivo publicado por una operación.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DestFingerprint {
+    /// Clase de elemento. Ausente (historiales previos) = archivo.
+    #[serde(default, skip_serializing_if = "FingerprintKind::is_file")]
+    pub kind: FingerprintKind,
     /// Tamaño en bytes.
     pub size: u64,
     /// Fecha de modificación: segundos desde el epoch Unix (negativos antes de 1970).
@@ -61,21 +84,9 @@ impl DestFingerprint {
             return None;
         }
         let (modified_secs, modified_nanos) = split_time(metadata.modified().ok()?)?;
-        #[cfg(windows)]
-        let created = {
-            use std::os::windows::fs::MetadataExt;
-            Some(metadata.creation_time())
-        };
-        #[cfg(not(windows))]
-        let created = None;
-        #[cfg(unix)]
-        let (dev, ino) = {
-            use std::os::unix::fs::MetadataExt;
-            (Some(metadata.dev()), Some(metadata.ino()))
-        };
-        #[cfg(not(unix))]
-        let (dev, ino) = (None, None);
+        let (created, dev, ino) = node_identity(metadata);
         Some(Self {
+            kind: FingerprintKind::File,
             size: metadata.len(),
             modified_secs,
             modified_nanos,
@@ -83,6 +94,59 @@ impl DestFingerprint {
             dev,
             ino,
         })
+    }
+
+    /// Huella de una carpeta o un enlace trasladados enteros por Mover o Renombrar. `None` si la
+    /// ruta no se puede leer o es un archivo normal (esos llevan la de [`Self::read_published`]).
+    pub fn read_moved_node(path: &Path) -> Option<Self> {
+        Self::node_from_metadata(&std::fs::symlink_metadata(path).ok()?)
+    }
+
+    fn node_from_metadata(metadata: &std::fs::Metadata) -> Option<Self> {
+        let (kind, (created, dev, ino)) = if super::plan::is_link_like(metadata) {
+            (FingerprintKind::Link, node_identity(metadata))
+        } else if metadata.is_dir() {
+            (FingerprintKind::Dir, (None, None, None))
+        } else {
+            return None;
+        };
+        Some(Self {
+            kind,
+            size: 0,
+            modified_secs: 0,
+            modified_nanos: 0,
+            created,
+            dev,
+            ino,
+        })
+    }
+
+    /// ¿Lo que describe `metadata` (sin seguir enlaces) sigue siendo lo de esta huella?
+    pub fn matches(&self, metadata: &std::fs::Metadata) -> bool {
+        let current = match self.kind {
+            FingerprintKind::File => Self::from_metadata(metadata),
+            FingerprintKind::Dir | FingerprintKind::Link => Self::node_from_metadata(metadata),
+        };
+        current.as_ref() == Some(self)
+    }
+}
+
+/// Identidad que da el sistema de archivos: (creación en Windows, dispositivo e inodo en Unix).
+fn node_identity(metadata: &std::fs::Metadata) -> (Option<u64>, Option<u64>, Option<u64>) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        (Some(metadata.creation_time()), None, None)
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (None, Some(metadata.dev()), Some(metadata.ino()))
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = metadata;
+        (None, None, None)
     }
 }
 
@@ -148,6 +212,29 @@ mod tests {
             .unwrap();
         drop(handle);
         assert_ne!(DestFingerprint::read(&file).unwrap().unwrap(), before);
+    }
+
+    #[test]
+    fn la_huella_de_una_carpeta_movida_solo_exige_que_siga_siendo_carpeta() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("fotos");
+        std::fs::create_dir(&folder).unwrap();
+        let expected = DestFingerprint::read_moved_node(&folder).unwrap();
+        let matches = |path: &Path| expected.matches(&std::fs::symlink_metadata(path).unwrap());
+        std::fs::write(folder.join("nuevo.txt"), b"x").unwrap();
+        assert!(matches(&folder), "agregar contenido no la cambia");
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, b"ahora es un archivo").unwrap();
+        assert!(!matches(&folder));
+        assert_eq!(DestFingerprint::read_moved_node(&folder), None);
+    }
+
+    #[test]
+    fn un_historial_previo_sin_clase_es_de_archivo() {
+        let old = r#"{"size":4,"modified_secs":1,"modified_nanos":2,"created":3}"#;
+        let fingerprint: DestFingerprint = serde_json::from_str(old).unwrap();
+        assert_eq!(fingerprint.kind, FingerprintKind::File);
+        assert_eq!(serde_json::to_string(&fingerprint).unwrap(), old);
     }
 
     #[test]

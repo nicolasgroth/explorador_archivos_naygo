@@ -3840,6 +3840,7 @@ mod tests {
 
     fn zip_fp() -> naygo_core::ops::DestFingerprint {
         naygo_core::ops::DestFingerprint {
+            kind: Default::default(),
             size: 1,
             modified_secs: 1_700_000_000,
             modified_nanos: 0,

@@ -16,7 +16,10 @@
 use super::*;
 use naygo_core::ops::undo::UndoBlock;
 use naygo_core::path_identity::{key, PathIdentityKey};
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 /// Cómo ve la UI una entrada del historial.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +52,52 @@ pub enum UndoNotice {
 }
 
 /// Función de validación inyectable (las pruebas cuentan llamadas y el hilo que las hace).
-pub(crate) type UndoValidator = Arc<dyn Fn(&[UndoAction]) -> Result<(), UndoBlock> + Send + Sync>;
+/// El segundo parámetro es el latido: se llama por cada acción comprobada.
+pub(crate) type UndoValidator =
+    Arc<dyn Fn(&[UndoAction], &dyn Fn()) -> Result<(), UndoBlock> + Send + Sync>;
+
+/// Cuánto puede pasar una comprobación sin avanzar ni una acción antes de abandonarla. Deja
+/// margen a un disco dormido que tiene que volver a girar.
+const CHECK_STALL: Duration = Duration::from_secs(20);
+
+/// Unidades (o recursos de red) que toca una entrada.
+type Volumes = BTreeSet<String>;
+
+/// Avance de un worker de comprobación. El worker conserva el contador mientras vive.
+struct Probe {
+    beats: Arc<AtomicU64>,
+    seen: u64,
+    since: Instant,
+}
+
+impl Probe {
+    fn new() -> Self {
+        Self {
+            beats: Arc::default(),
+            seen: 0,
+            since: Instant::now(),
+        }
+    }
+
+    /// ¿Lleva `stall` sin un solo avance?
+    fn stalled(&mut self, stall: Duration) -> bool {
+        let beats = self.beats.load(Ordering::Relaxed);
+        if beats != self.seen {
+            self.seen = beats;
+            self.since = Instant::now();
+        }
+        self.since.elapsed() >= stall
+    }
+}
+
+/// Una entrada enviada a comprobar que aún no responde.
+struct CheckTarget {
+    id: u64,
+    stamp: u64,
+    /// Ruta para el motivo si no llega un resultado.
+    path: PathBuf,
+    volumes: Volumes,
+}
 
 /// Tipo de operación de la que viene un resumen, para mapear resultados a acciones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,10 +130,11 @@ type CheckResult = (u64, u64, Result<(), UndoBlock>);
 
 struct CheckBatch {
     generation: u64,
-    /// (id, sello, ruta para el motivo) de cada entrada comprobada: si el worker muere sin
-    /// responder, esas filas dicen que la comprobación se detuvo.
-    targets: Vec<(u64, u64, PathBuf)>,
-    rx: Receiver<Vec<CheckResult>>,
+    /// Entradas sin respuesta todavía, en el orden en que se comprueban. Si el worker muere o se
+    /// queda pegado, sus filas lo dicen en vez de seguir en «Comprobando…».
+    pending: VecDeque<CheckTarget>,
+    rx: Receiver<CheckResult>,
+    probe: Probe,
 }
 
 /// Revalidación previa al arranque de una entrada.
@@ -94,6 +143,7 @@ struct PendingStart {
     stamp: u64,
     op_label: String,
     rx: Receiver<Result<(), UndoBlock>>,
+    probe: Probe,
 }
 
 /// Una fase pendiente: pedidos al motor y recibos de Papelera a restaurar.
@@ -146,6 +196,10 @@ pub struct UndoCoordinator {
     undo_ops: HashSet<u64>,
     notices: VecDeque<UndoNotice>,
     validator: UndoValidator,
+    /// Comprobaciones abandonadas cuyo hilo sigue pegado en el sistema, con sus unidades: mientras
+    /// viva, no se lanza otra que toque todas esas unidades (acota los hilos perdidos).
+    stuck: Vec<(Volumes, Weak<AtomicU64>)>,
+    stall: Duration,
 }
 
 impl Default for UndoCoordinator {
@@ -166,7 +220,11 @@ impl Default for UndoCoordinator {
             retries: HashSet::new(),
             undo_ops: HashSet::new(),
             notices: VecDeque::new(),
-            validator: Arc::new(|actions: &[UndoAction]| undo::validate(actions)),
+            validator: Arc::new(|actions: &[UndoAction], beat: &dyn Fn()| {
+                undo::validate_with_beat(actions, beat)
+            }),
+            stuck: Vec::new(),
+            stall: CHECK_STALL,
         }
     }
 }
@@ -214,6 +272,19 @@ impl UndoCoordinator {
             .filter_map(|step| Some((step.from.clone()?, step.to.clone(), step.is_dir)))
             .collect();
         self.plans.insert(op_id, steps);
+    }
+
+    /// Abandona una comprobación que no avanza. Su hilo termina cuando el sistema responda.
+    fn abandon(&mut self, volumes: Volumes, probe: &Probe) {
+        self.stuck.push((volumes, Arc::downgrade(&probe.beats)));
+    }
+
+    /// ¿Sigue pegada una comprobación cuyas unidades están todas en `volumes`?
+    fn is_stuck(&mut self, volumes: &Volumes) -> bool {
+        self.stuck.retain(|(_, beats)| beats.strong_count() > 0);
+        self.stuck
+            .iter()
+            .any(|(stuck, _)| stuck == volumes || (!stuck.is_empty() && stuck.is_subset(volumes)))
     }
 
     /// La entrada cambió: lo validado antes ya no vale.
@@ -285,6 +356,45 @@ impl UndoCoordinator {
     }
 }
 
+/// Unidades que toca una entrada: el prefijo de cada ruta (`D:`, `\\servidor\recurso`) o, sin
+/// prefijo (Unix), sus tres primeros componentes (`/mnt/nas`).
+fn volumes_of(actions: &[UndoAction]) -> Volumes {
+    let mut volumes = Volumes::new();
+    let mut add = |path: &Path| {
+        let mut components = path.components();
+        let volume = match components.next() {
+            Some(std::path::Component::Prefix(prefix)) => {
+                prefix.as_os_str().to_string_lossy().to_lowercase()
+            }
+            _ => path
+                .components()
+                .take(3)
+                .collect::<PathBuf>()
+                .to_string_lossy()
+                .into_owned(),
+        };
+        volumes.insert(volume);
+    };
+    for action in actions {
+        match action {
+            UndoAction::MoveBack { now, back_to, .. } => {
+                add(now);
+                add(back_to);
+            }
+            UndoAction::RestoreDir { back_to: path }
+            | UndoAction::Incomplete { path }
+            | UndoAction::TrashCreated { path, .. }
+            | UndoAction::TrashCreatedTree { root: path, .. }
+            | UndoAction::KeptReplaced { path }
+            | UndoAction::KeptExisting { path }
+            | UndoAction::Unverifiable { path }
+            | UndoAction::RemoveDirIfEmpty { path }
+            | UndoAction::RestoreTrash { original: path, .. } => add(path),
+        }
+    }
+    volumes
+}
+
 /// Ruta con la que se nombra una entrada en un motivo que no es de un paso concreto (la primera
 /// que toca el deshacer).
 fn reason_path(actions: &[UndoAction]) -> PathBuf {
@@ -353,7 +463,13 @@ pub(crate) fn with_unattempted_steps(mut summary: OpSummary, steps: &[PlanStep])
         if item.outcome == OpOutcome::Done {
             done.insert(key(src));
         }
-        if let Some(root) = root_of(src) {
+        // Una carpeta cuya ruta estaba ocupada no se tocó: su `MoveBack` sigue entero.
+        let untouched = item.is_dir
+            && matches!(&item.outcome, OpOutcome::Failed(detail) if matches!(
+                naygo_core::ops::parse_failure(detail),
+                Some(naygo_core::ops::OpFailure::DestinationOccupied { .. })
+            ));
+        if let Some(root) = root_of(src).filter(|_| !untouched) {
             entered.insert(root);
         }
     }
@@ -729,13 +845,27 @@ impl OpsCtrl {
             return false;
         }
         let actions = entry.actions.clone();
+        let label = entry.label.clone();
+        if self.undo.is_stuck(&volumes_of(&actions)) {
+            let block = UndoBlock::CheckTimedOut {
+                path: reason_path(&actions),
+            };
+            self.undo
+                .notices
+                .push_back(UndoNotice::Blocked { label, block });
+            return true;
+        }
         let stamp = self.undo.stamp(id);
         let validator = Arc::clone(&self.undo.validator);
         let (tx, rx) = std::sync::mpsc::channel();
+        let probe = Probe::new();
+        let beats = Arc::clone(&probe.beats);
         let spawned = std::thread::Builder::new()
             .name("naygo-undo-validate".into())
             .spawn(move || {
-                let _ = tx.send(validator(&actions));
+                let _ = tx.send(validator(&actions, &|| {
+                    beats.fetch_add(1, Ordering::Relaxed);
+                }));
             });
         if let Err(error) = spawned {
             crate::logging::log_line(&format!("no se pudo revalidar el deshacer: {error}"));
@@ -746,6 +876,7 @@ impl OpsCtrl {
             stamp,
             op_label,
             rx,
+            probe,
         });
         true
     }
@@ -809,34 +940,57 @@ impl OpsCtrl {
     }
 
     fn pump_undo_checks(&mut self) {
-        if let Some(batch) = self.undo.check.take() {
+        if let Some(mut batch) = self.undo.check.take() {
             let current = batch.generation == self.undo.generation;
-            match batch.rx.try_recv() {
-                Ok(results) => {
-                    if current {
-                        for (id, stamp, result) in results {
-                            if stamp == self.undo.stamp(id) {
-                                self.undo.validity.insert(id, (stamp, result));
-                            }
+            let running = loop {
+                match batch.rx.try_recv() {
+                    Ok((id, stamp, result)) => {
+                        batch.pending.retain(|target| target.id != id);
+                        if current && stamp == self.undo.stamp(id) {
+                            self.undo.validity.insert(id, (stamp, result));
                         }
                     }
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => self.undo.check = Some(batch),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    // Sin respuesta: no se deshace (fail-closed), pero la fila lo dice en vez de
-                    // quedar en «Comprobando…». No se reintenta en bucle; el próximo cambio o
-                    // Ctrl+Z lo vuelve a pedir.
-                    crate::logging::log_line("la comprobación del historial de deshacer se detuvo");
-                    if current {
-                        for (id, stamp, path) in batch.targets {
-                            if stamp == self.undo.stamp(id) {
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        if batch.pending.is_empty() {
+                            break false;
+                        }
+                        if !batch.probe.stalled(self.undo.stall) {
+                            break true;
+                        }
+                        // Se comprueban en orden: la primera sin respuesta es la pegada. Las demás
+                        // se vuelven a pedir abajo, sin las que tocan las mismas unidades.
+                        if let Some(target) = batch.pending.pop_front() {
+                            crate::logging::log_line(
+                                "la comprobación del deshacer no avanza: una unidad no responde",
+                            );
+                            self.undo.abandon(target.volumes, &batch.probe);
+                            self.undo.check_requested = true;
+                        }
+                        break false;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        // Sin respuesta: no se deshace (fail-closed), pero la fila lo dice en vez
+                        // de quedar en «Comprobando…». No se reintenta en bucle; el próximo cambio
+                        // o Ctrl+Z lo vuelve a pedir.
+                        if !batch.pending.is_empty() {
+                            crate::logging::log_line(
+                                "la comprobación del historial de deshacer se detuvo",
+                            );
+                        }
+                        for target in batch.pending.drain(..) {
+                            if current && target.stamp == self.undo.stamp(target.id) {
+                                let block = UndoBlock::CheckStopped { path: target.path };
                                 self.undo
                                     .validity
-                                    .insert(id, (stamp, Err(UndoBlock::CheckStopped { path })));
+                                    .insert(target.id, (target.stamp, Err(block)));
                             }
                         }
+                        break false;
                     }
                 }
+            };
+            if running {
+                self.undo.check = Some(batch);
             }
         }
         if !self.undo.check_requested || self.undo.check.is_some() {
@@ -849,37 +1003,58 @@ impl OpsCtrl {
             .rev()
             .find(|e| !e.undone)
             .map(|e| e.id);
-        let targets: Vec<(u64, u64, Vec<UndoAction>)> = self
+        let mut targets: Vec<(u64, u64, Vec<UndoAction>)> = self
             .undo_history
             .iter()
             .filter(|e| !e.undone && !self.undo.is_running(e.id))
             .filter(|e| self.undo.history_visible || Some(e.id) == last_open)
             .map(|e| (e.id, self.undo.stamp(e.id), e.actions.clone()))
             .collect();
+        let mut pending = VecDeque::new();
+        targets.retain(|(id, stamp, actions)| {
+            let path = reason_path(actions);
+            let volumes = volumes_of(actions);
+            if self.undo.is_stuck(&volumes) {
+                let block = UndoBlock::CheckTimedOut { path };
+                self.undo.validity.insert(*id, (*stamp, Err(block)));
+                return false;
+            }
+            pending.push_back(CheckTarget {
+                id: *id,
+                stamp: *stamp,
+                path,
+                volumes,
+            });
+            true
+        });
         if targets.is_empty() {
             return;
         }
-        let checked: Vec<(u64, u64, PathBuf)> = targets
-            .iter()
-            .map(|(id, stamp, actions)| (*id, *stamp, reason_path(actions)))
-            .collect();
         let validator = Arc::clone(&self.undo.validator);
         let (tx, rx) = std::sync::mpsc::channel();
+        let probe = Probe::new();
+        let beats = Arc::clone(&probe.beats);
         let spawned = std::thread::Builder::new()
             .name("naygo-undo-check".into())
             .spawn(move || {
-                let results: Vec<CheckResult> = targets
-                    .into_iter()
-                    .map(|(id, stamp, actions)| (id, stamp, validator(&actions)))
-                    .collect();
-                let _ = tx.send(results);
+                let beat = || {
+                    beats.fetch_add(1, Ordering::Relaxed);
+                };
+                for (id, stamp, actions) in targets {
+                    beat();
+                    // Abandonada: nadie espera el resto.
+                    if tx.send((id, stamp, validator(&actions, &beat))).is_err() {
+                        break;
+                    }
+                }
             });
         match spawned {
             Ok(_) => {
                 self.undo.check = Some(CheckBatch {
                     generation: self.undo.generation,
-                    targets: checked,
+                    pending,
                     rx,
+                    probe,
                 });
             }
             Err(error) => crate::logging::log_line(&format!(
@@ -890,24 +1065,48 @@ impl OpsCtrl {
 
     fn pump_undo_starts(&mut self) {
         let mut ready = Vec::new();
+        // (entrada, ¿por tiempo?) de las que terminaron sin resultado.
         let mut stopped = Vec::new();
-        self.undo.starts.retain(|start| match start.rx.try_recv() {
-            Ok(result) => {
-                ready.push((start.entry_id, start.stamp, start.op_label.clone(), result));
-                false
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => true,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                crate::logging::log_line("la revalidación del deshacer se detuvo sin resultado");
-                stopped.push(start.entry_id);
-                false
-            }
-        });
+        let mut abandoned = Vec::new();
+        let stall = self.undo.stall;
+        self.undo
+            .starts
+            .retain_mut(|start| match start.rx.try_recv() {
+                Ok(result) => {
+                    ready.push((start.entry_id, start.stamp, start.op_label.clone(), result));
+                    false
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    if !start.probe.stalled(stall) {
+                        return true;
+                    }
+                    // Se descarta el receptor: una respuesta tardía ya no puede arrancar el deshacer.
+                    crate::logging::log_line("la revalidación del deshacer no avanza: se abandona");
+                    stopped.push((start.entry_id, true));
+                    abandoned.push((start.entry_id, Arc::downgrade(&start.probe.beats)));
+                    false
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    crate::logging::log_line(
+                        "la revalidación del deshacer se detuvo sin resultado",
+                    );
+                    stopped.push((start.entry_id, false));
+                    false
+                }
+            });
         // Sin resultado no se deshace, pero se dice (Ctrl+Z no queda mudo).
-        for entry_id in stopped {
+        for (entry_id, beats) in abandoned {
             if let Some(entry) = self.undo_history.iter().find(|e| e.id == entry_id) {
-                let block = UndoBlock::CheckStopped {
-                    path: reason_path(&entry.actions),
+                self.undo.stuck.push((volumes_of(&entry.actions), beats));
+            }
+        }
+        for (entry_id, timed_out) in stopped {
+            if let Some(entry) = self.undo_history.iter().find(|e| e.id == entry_id) {
+                let path = reason_path(&entry.actions);
+                let block = if timed_out {
+                    UndoBlock::CheckTimedOut { path }
+                } else {
+                    UndoBlock::CheckStopped { path }
                 };
                 let label = entry.label.clone();
                 self.undo
@@ -1609,12 +1808,14 @@ mod tests {
         let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
         let seen = Arc::clone(&calls);
         let mut c = OpsCtrl::new(std::env::temp_dir());
-        c.set_undo_validator(Arc::new(move |_actions: &[UndoAction]| {
-            seen.lock().unwrap().push(std::thread::current().id());
-            Err(UndoBlock::Gone {
-                path: PathBuf::from("Z:/x"),
-            })
-        }));
+        c.set_undo_validator(Arc::new(
+            move |_actions: &[UndoAction], _beat: &dyn Fn()| {
+                seen.lock().unwrap().push(std::thread::current().id());
+                Err(UndoBlock::Gone {
+                    path: PathBuf::from("Z:/x"),
+                })
+            },
+        ));
         for id in 1..=3 {
             push_entry(
                 &mut c,
@@ -1645,10 +1846,12 @@ mod tests {
         let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let seen = Arc::clone(&count);
         let mut c = OpsCtrl::new(std::env::temp_dir());
-        c.set_undo_validator(Arc::new(move |_actions: &[UndoAction]| {
-            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
-        }));
+        c.set_undo_validator(Arc::new(
+            move |_actions: &[UndoAction], _beat: &dyn Fn()| {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        ));
         for id in 1..=3 {
             push_entry(&mut c, id, "Copiar", Vec::new());
         }
@@ -2553,17 +2756,19 @@ mod tests {
         let started = Arc::new(AtomicUsize::new(0));
         let released = Arc::new(AtomicUsize::new(0));
         let (s, r) = (Arc::clone(&started), Arc::clone(&released));
-        c.set_undo_validator(Arc::new(move |_actions: &[UndoAction]| {
-            let call = s.fetch_add(1, Ordering::SeqCst);
-            while r.load(Ordering::SeqCst) <= call {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            if call == 0 {
-                first.clone()
-            } else {
-                Ok(())
-            }
-        }));
+        c.set_undo_validator(Arc::new(
+            move |_actions: &[UndoAction], _beat: &dyn Fn()| {
+                let call = s.fetch_add(1, Ordering::SeqCst);
+                while r.load(Ordering::SeqCst) <= call {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                if call == 0 {
+                    first.clone()
+                } else {
+                    Ok(())
+                }
+            },
+        ));
         (started, released)
     }
 
@@ -2637,7 +2842,7 @@ mod tests {
     #[test]
     fn comprobacion_que_se_cae_no_deja_la_fila_comprobando() {
         let mut c = OpsCtrl::new(std::env::temp_dir());
-        c.set_undo_validator(Arc::new(|_actions: &[UndoAction]| {
+        c.set_undo_validator(Arc::new(|_actions: &[UndoAction], _beat: &dyn Fn()| {
             panic!("validador caído (prueba)")
         }));
         push_entry(
@@ -2661,19 +2866,184 @@ mod tests {
         );
     }
 
+    /// Una unidad que no responde: su entrada lo dice, las demás se comprueban igual y no se
+    /// acumulan hilos pegados. Cuando vuelve, se puede deshacer otra vez.
+    #[test]
+    fn una_unidad_que_no_responde_no_traba_el_resto_del_historial() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        let back = Arc::new(AtomicBool::new(false));
+        let hung = Arc::new(AtomicUsize::new(0));
+        let (back_worker, hung_worker) = (Arc::clone(&back), Arc::clone(&hung));
+        let mut c = OpsCtrl::new(std::env::temp_dir());
+        c.undo.stall = Duration::from_millis(600);
+        c.set_undo_validator(Arc::new(move |actions: &[UndoAction], _beat: &dyn Fn()| {
+            if reason_path(actions).starts_with("/mnt/nas") && !back_worker.load(Ordering::SeqCst) {
+                hung_worker.fetch_add(1, Ordering::SeqCst);
+                while !back_worker.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            Ok(())
+        }));
+        let entry = |path: &str| {
+            vec![UndoAction::TrashCreated {
+                path: PathBuf::from(path),
+                expected: None,
+            }]
+        };
+        push_entry(&mut c, 1, "Copiar", entry("/mnt/nas/a.txt"));
+        push_entry(&mut c, 2, "Copiar", entry("/mnt/nas/b.txt"));
+        push_entry(&mut c, 3, "Copiar", entry("/home/yo/c.txt"));
+        c.set_history_visible(true);
+        pump_all(&mut c);
+        let status = |c: &OpsCtrl, i: usize| c.undo_status(&c.undo_history[i]);
+        for i in [0, 1] {
+            assert!(
+                matches!(
+                    status(&c, i),
+                    UndoStatus::Blocked(UndoBlock::CheckTimedOut { .. })
+                ),
+                "{:?}",
+                status(&c, i)
+            );
+        }
+        assert_eq!(status(&c, 2), UndoStatus::Ready);
+        // Volver a pedirlo, o pulsar Deshacer, no lanza otro hilo sobre la misma unidad.
+        c.request_undo_check();
+        pump_all(&mut c);
+        let _ = c.take_undo_notices();
+        assert!(c.request_undo(1, "Deshacer".into()));
+        assert!(matches!(
+            c.take_undo_notices().as_slice(),
+            [UndoNotice::Blocked {
+                block: UndoBlock::CheckTimedOut { .. },
+                ..
+            }]
+        ));
+        assert_eq!(hung.load(Ordering::SeqCst), 1);
+        // La unidad vuelve: el hilo termina y la entrada se comprueba de nuevo.
+        back.store(true, Ordering::SeqCst);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while status(&c, 0) != UndoStatus::Ready {
+            assert!(Instant::now() < deadline, "{:?}", status(&c, 0));
+            c.request_undo_check();
+            pump_all(&mut c);
+        }
+    }
+
+    /// Una entrada larga que avanza no se corta, aunque el total pase el plazo.
+    #[test]
+    fn una_comprobacion_lenta_que_avanza_no_se_abandona() {
+        let mut c = OpsCtrl::new(std::env::temp_dir());
+        c.undo.stall = Duration::from_millis(400);
+        c.set_undo_validator(Arc::new(|_actions: &[UndoAction], beat: &dyn Fn()| {
+            for _ in 0..12 {
+                std::thread::sleep(Duration::from_millis(50));
+                beat();
+            }
+            Ok(())
+        }));
+        push_entry(&mut c, 1, "Copiar", Vec::new());
+        c.request_undo_check();
+        pump_all(&mut c);
+        assert_eq!(c.undo_status(&c.undo_history[0]), UndoStatus::Ready);
+    }
+
+    /// La unidad deja de responder entre la comprobación y el clic: se avisa y una respuesta
+    /// tardía no arranca el deshacer.
+    #[test]
+    fn revalidacion_pegada_avisa_y_no_deshace_mas_tarde() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(AtomicBool::new(false));
+        let (seen, gate) = (Arc::clone(&calls), Arc::clone(&release));
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("ahora.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        c.undo.stall = Duration::from_millis(600);
+        c.set_undo_validator(Arc::new(
+            move |_actions: &[UndoAction], _beat: &dyn Fn()| {
+                if seen.fetch_add(1, Ordering::SeqCst) == 1 {
+                    while !gate.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                }
+                Ok(())
+            },
+        ));
+        push_entry(
+            &mut c,
+            1,
+            "Renombrar",
+            vec![UndoAction::MoveBack {
+                now: file.clone(),
+                back_to: tmp.path().join("antes.txt"),
+                expected: None,
+            }],
+        );
+        c.request_undo_check();
+        pump_all(&mut c);
+        assert!(c.request_undo(1, "Deshacer".into()));
+        pump_all(&mut c);
+        assert!(c.take_undo_notices().iter().any(|notice| matches!(
+            notice,
+            UndoNotice::Blocked {
+                block: UndoBlock::CheckTimedOut { .. },
+                ..
+            }
+        )));
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "la revalidación se pegó");
+        release.store(true, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(50));
+        pump_all(&mut c);
+        assert!(file.exists(), "la respuesta tardía no deshizo nada");
+        assert!(c.active_ops.is_empty());
+    }
+
+    /// Una carpeta que no pudo volver porque su ruta se ocupó sigue pendiente como unidad.
+    #[test]
+    fn una_carpeta_con_la_ruta_ocupada_sigue_entera_en_la_entrada() {
+        let tmp = tempfile::tempdir().unwrap();
+        let now = tmp.path().join("panel").join("fotos");
+        let back_to = tmp.path().join("fotos");
+        std::fs::create_dir_all(&now).unwrap();
+        std::fs::write(now.join("a.jpg"), b"a").unwrap();
+        std::fs::create_dir_all(&back_to).unwrap();
+        std::fs::write(back_to.join("ajeno.txt"), b"ajeno").unwrap();
+        let action = UndoAction::MoveBack {
+            now: now.clone(),
+            back_to: back_to.clone(),
+            expected: DestFingerprint::read_moved_node(&now),
+        };
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        push_entry(&mut c, 1, "Mover", vec![action.clone()]);
+        c.begin_undo_run(1, "Deshacer".into());
+        pump_all(&mut c);
+        assert_eq!(c.undo_history[0].actions, vec![action]);
+        assert!(!c.undo_history[0].undone);
+        assert!(now.join("a.jpg").exists());
+        assert_eq!(std::fs::read_dir(&back_to).unwrap().count(), 1);
+        // «Reintentar» tampoco ofrece meter sus archivos en la carpeta ajena.
+        let op = c.active_ops.last().unwrap().id;
+        assert!(c.retry_files(op).is_none());
+    }
+
     #[test]
     fn revalidacion_que_se_cae_avisa_en_vez_de_callar() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let calls = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&calls);
         let mut c = OpsCtrl::new(std::env::temp_dir());
-        c.set_undo_validator(Arc::new(move |_actions: &[UndoAction]| {
-            if seen.fetch_add(1, Ordering::SeqCst) == 0 {
-                Ok(())
-            } else {
-                panic!("revalidación caída (prueba)")
-            }
-        }));
+        c.set_undo_validator(Arc::new(
+            move |_actions: &[UndoAction], _beat: &dyn Fn()| {
+                if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Ok(())
+                } else {
+                    panic!("revalidación caída (prueba)")
+                }
+            },
+        ));
         push_entry(
             &mut c,
             1,

@@ -579,6 +579,8 @@
   "undo.block.already_existed": "Nichts rückgängig zu machen: Der Ordner {path} war schon vor dem Vorgang vorhanden.",
   "undo.block.unverifiable": "{path} konnte nach dem Vorgang nicht überprüft werden: Sicherheitshalber wird nichts rückgängig gemacht.",
   "undo.block.check_stopped": "Die Prüfung von {path} wurde vorzeitig beendet: Sicherheitshalber wird nichts rückgängig gemacht. Versuche es erneut.",
+  "undo.block.check_timed_out": "{path} konnte nicht rechtzeitig geprüft werden: Ein Laufwerk antwortet nicht. Sicherheitshalber wird nichts rückgängig gemacht. Prüfe das Laufwerk oder die Verbindung und versuche es erneut.",
+  "undo.block.invalid_name": "{path} kann nicht neu erstellt werden: Das System lässt diesen Namen nicht zu.",
   "undo.toast.started": "Wird rückgängig gemacht: {label}",
   "undo.toast.running": "Wird bereits rückgängig gemacht: {label}",
   "undo.toast.checking": "Es wird noch geprüft, ob „{label}“ rückgängig gemacht werden kann. Versuche es gleich noch einmal.",

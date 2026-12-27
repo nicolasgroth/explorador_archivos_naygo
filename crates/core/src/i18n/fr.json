@@ -579,6 +579,8 @@
   "undo.block.already_existed": "Rien à annuler : le dossier {path} existait déjà avant l’opération.",
   "undo.block.unverifiable": "Impossible de vérifier {path} après l’opération : par sécurité, l’annulation n’est pas effectuée.",
   "undo.block.check_stopped": "La vérification de {path} s’est arrêtée avant la fin : par sécurité, l’annulation n’est pas effectuée. Réessayez.",
+  "undo.block.check_timed_out": "Impossible de terminer la vérification de {path} : un lecteur ne répond pas. Par sécurité, l’annulation n’est pas effectuée. Vérifiez le lecteur ou la connexion et réessayez.",
+  "undo.block.invalid_name": "Impossible de recréer {path} : le système n’accepte pas ce nom.",
   "undo.toast.started": "Annulation en cours : {label}",
   "undo.toast.running": "Annulation déjà en cours : {label}",
   "undo.toast.checking": "Vérification en cours : « {label} » peut-il être annulé ? Réessayez dans un instant.",

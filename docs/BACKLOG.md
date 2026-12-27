@@ -200,45 +200,35 @@ Vista previa y discos:
   su plazo (los reintentos ya se espacian a 250 ms).
 
 Seguridad de datos y operaciones:
-- «Verificar después de copiar» no cubre las entregas (Preparar entrega, `delivery.rs`): sus copias
-  corren con la verificación apagada. Falta decidir si deben respetar el ajuste.
+- Una entrega en ZIP verifica las copias, pero no relee el ZIP ya armado.
 - **`JournalWriter` hace I/O en el hilo de UI** (ver sección 2); además hay dos flushes de más.
 - «Reintentar» reconoce los fallos «ya publicado / origen conservado» por prefijos de texto en
   español (`PUBLISHED_TREE_SOURCE_KEPT`, `COPIED_SOURCE_KEPT`); migrarlos a `coded_failure`.
 - Restaurar recibos viejos (sin ruta física) lee el `$I` de cada entrada de la Papelera: con una
   Papelera muy grande puede tardar segundos (corre en un worker, pero el deshacer espera).
 - `restore_from_trash` corta en el primer recibo incierto y no intenta los siguientes del lote.
-- `undo::validate` no rechaza nombres que `is_valid_name` rechaza (p. ej. `informe.`): el pedido
-  falla al planificarse. No crea otro nombre y la entrada queda en el Historial con lo que falta,
-  pero debería bloquearse antes con el motivo.
 - Restaurar desde Papelera (`platform/src/trash.rs`) todavía manda sus motivos en español al panel
   de operaciones. La clave `undo.invalid` quedó sin uso.
-- Deshacer (lote B): la comprobación de validez y la revalidación no tienen timeout. Con un disco
-  de red colgado, la fila queda en «Comprobando…» hasta que el sistema responda (si el worker
-  muere, ya lo dice).
+- Deshacer: la comprobación ya tiene plazo (20 s sin avanzar), pero las operaciones mismas
+  (planificar y mover) no: con una unidad colgada se cancelan a mano.
 - Deshacer: una carpeta que volvió a medias queda como un `MoveBack` por archivo pendiente, sin
   huella (la carpeta original tampoco la tenía). No se pisa nada (la vuelta nunca reemplaza), pero
   no se detecta si ese archivo se editó después.
-- Deshacer: un `MoveBack` sin huella (enlace movido, carpeta movida entera) devuelve lo que haya
-  en su ruta actual aunque alguien lo haya cambiado por otro enlace, un archivo o una carpeta.
-  Nunca pisa nada en el origen, pero no se detecta el cambio.
+- Deshacer: una carpeta movida por pasos (entre discos o a otra ruta) vuelve archivo por archivo
+  dentro de la carpeta que haya en su ruta original, aunque sea ajena: no reemplaza nada, pero se
+  mezcla. Es el contrato actual, con test; bloquearlo es decisión de producto.
+- Deshacer: un nombre no recreable bloquea la entrada completa, no sólo ese elemento.
+- Deshacer: en Windows un enlace movido se reconoce por su fecha de creación; si alguien lo borra y
+  crea otro con el mismo nombre en unos segundos, NTFS puede repetir la fecha y no se detecta.
+- Deshacer: una carpeta movida entera que alguien reemplazó por OTRA carpeta con el mismo nombre se
+  devuelve igual (sólo se comprueba que siga siendo una carpeta: su fecha de creación no es fiable
+  en algunos servidores). Nunca pisa nada en el origen.
 - Deshacer: que un marcador de nube (OneDrive/Dropbox) no cuente como enlace no tiene test
-  aislado (no se puede construir sin el proveedor); symlinks y junctions sí. Otros usos del
-  atributo REPARSE_POINT a secas siguen en `platform` (`comparison_point_store::recycle`,
-  `drop_target/hdrop_tree`): revisar si deben aceptar marcadores de nube.
-- Deshacer: si después de validar aparece una CARPETA en la ruta a la que vuelve una carpeta
-  movida, la vuelta por pasos entra en ella: lo que no choca se mueve adentro y lo que choca falla
-  con «ocupada». No se pisa nada, pero se mezcla con una carpeta ajena. Evaluar tratar la raíz
-  ocupada por una carpeta como ocupada (sin entrar). Propuesta del revisor: antes del primer hijo
-  de un pedido con `FailIfOccupied`, comprobar con `symlink_metadata` el `to` de cada raíz del
-  pedido y dar «ocupada» si ya existe. No aplicarlo a `RestoreDir`, que sí debe entrar en la
-  carpeta que crea.
+  aislado (no se puede construir sin el proveedor); symlinks y junctions sí.
 - Reintentar: `is_dir_source_kept_failure` reconoce «carpeta creada pero el origen no se pudo
   retirar» por un prefijo de texto, no por un código estructurado (`OpFailure`). Si cambia el
   mensaje, la oferta de reintento vuelve a excluir esos hijos en silencio (solo lo detecta el
   test). Pasarlo a un código.
-- Arrastrar a Naygo: `drop_target/hdrop_tree.rs` rechaza cualquier reparse point (`& 0x400`).
-  Comprobar si eso rechaza archivos o carpetas de OneDrive/Dropbox arrastrados a Naygo.
 - Papelera (Windows): `restore_counted` no cuenta como restaurado un recibo que sí volvió si la
   comprobación posterior da un error de E/S. Esa entrada queda bloqueada como «ocupado» (falla
   hacia el lado seguro).
