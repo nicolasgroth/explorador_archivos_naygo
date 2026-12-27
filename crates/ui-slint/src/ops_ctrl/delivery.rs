@@ -61,6 +61,7 @@ impl OpsCtrl {
         self.prune_finished();
         let id = self.alloc_op_id();
         let token = CancellationToken::new();
+        let verify = self.verify_after_copy;
         let (tx, rx) = std::sync::mpsc::channel();
         let (conflict_tx, _) = std::sync::mpsc::channel();
         let request = OpRequest {
@@ -111,7 +112,8 @@ impl OpsCtrl {
             let copier = naygo_platform::move_rename::PlatformNoReplaceRename;
             // El resumen detalla lo publicado (cada carpeta y archivo con su huella): deshacer la
             // entrega se comporta como deshacer una copia y no se lleva lo que el usuario agregó.
-            let message = match naygo_core::delivery::execute_tracked(&plan, &token, &tx, &copier) {
+            let result = naygo_core::delivery::execute_tracked(&plan, &token, &tx, &copier, verify);
+            let message = match result {
                 Ok(summary) => OpMsg::Done(OpSummary {
                     bytes_done: plan.total_bytes,
                     elapsed_secs: start.elapsed().as_secs_f64(),

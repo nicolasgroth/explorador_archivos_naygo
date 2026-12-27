@@ -25,7 +25,7 @@ pub use engine::{
     run_plan_with_no_replace_rename, spawn, spawn_with_no_replace_rename, NativeNoReplaceRename,
     NoReplaceRename,
 };
-pub use fingerprint::DestFingerprint;
+pub use fingerprint::{DestFingerprint, FingerprintKind};
 pub use journal::{
     journal_path, remove, resume_plan, scan, FileFingerprint, JournalWriter, OpJournal, ResumePlan,
 };

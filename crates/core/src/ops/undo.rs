@@ -26,7 +26,8 @@ use std::path::{Path, PathBuf};
 pub enum UndoAction {
     /// Devolver `now` a `back_to` (inverso de mover Y de renombrar). `expected` es la huella del
     /// archivo tal como quedó en `now` tras la operación: si ya no coincide, `now` es otro archivo
-    /// y no se devuelve. `None` en carpetas y en historiales previos (sólo se exige que exista).
+    /// y no se devuelve. Una carpeta o un enlace llevan su propia clase de huella. `None` en
+    /// historiales previos (sólo se exige que exista).
     MoveBack {
         now: PathBuf,
         back_to: PathBuf,
@@ -635,6 +636,10 @@ pub enum UndoBlock {
     /// La comprobación de la entrada se detuvo sin resultado (el hilo que la hacía terminó): no
     /// se sabe si se puede deshacer. Se vuelve a comprobar al pedirlo de nuevo.
     CheckStopped { path: PathBuf },
+    /// La comprobación lleva demasiado sin avanzar (p. ej. una unidad de red que no responde).
+    CheckTimedOut { path: PathBuf },
+    /// El sistema no admite el nombre que habría que recrear (p. ej. `informe.` en Windows).
+    InvalidName { path: PathBuf },
 }
 
 impl UndoBlock {
@@ -652,6 +657,8 @@ impl UndoBlock {
             Self::AlreadyExisted { .. } => "undo.block.already_existed",
             Self::Unverifiable { .. } => "undo.block.unverifiable",
             Self::CheckStopped { .. } => "undo.block.check_stopped",
+            Self::CheckTimedOut { .. } => "undo.block.check_timed_out",
+            Self::InvalidName { .. } => "undo.block.invalid_name",
         }
     }
 
@@ -668,7 +675,9 @@ impl UndoBlock {
             | Self::NothingToUndo { path, .. }
             | Self::AlreadyExisted { path }
             | Self::Unverifiable { path }
-            | Self::CheckStopped { path } => path,
+            | Self::CheckStopped { path }
+            | Self::CheckTimedOut { path }
+            | Self::InvalidName { path } => path,
         }
     }
 
@@ -721,6 +730,10 @@ impl std::fmt::Display for UndoBlock {
             Self::CheckStopped { .. } => {
                 write!(f, "la comprobación se detuvo antes de terminar: {path}")
             }
+            Self::CheckTimedOut { .. } => write!(f, "no respondió a tiempo: {path}"),
+            Self::InvalidName { .. } => {
+                write!(f, "el sistema no admite el nombre a recrear: {path}")
+            }
         }
     }
 }
@@ -733,11 +746,11 @@ fn missing_parent(back_to: &Path) -> UndoBlock {
 }
 
 /// ¿`path` sigue siendo lo que dejó la operación? Con huella, la ruta debe existir (sin seguir
-/// enlaces) y tener exactamente esa huella; si no se puede leer, se bloquea (fail-closed). Sin
-/// huella (carpetas, historiales previos) basta con que exista, como antes.
+/// enlaces) y tener exactamente esa huella (de una carpeta, seguir siendo una carpeta); si no se
+/// puede leer, se bloquea (fail-closed). Sin huella basta con que exista.
 fn check_identity(path: &Path, expected: Option<&DestFingerprint>) -> Result<(), UndoBlock> {
-    // Sin huella (carpeta movida entera, enlace): basta con que la ruta exista, sin seguir
-    // enlaces. Un enlace cuyo destino se borró sigue ahí y se devuelve como enlace.
+    // Sin huella (historiales previos, lo pendiente de una carpeta que volvió a medias): basta con
+    // que la ruta exista, sin seguir enlaces.
     let Some(expected) = expected else {
         return match std::fs::symlink_metadata(path) {
             Ok(_) => Ok(()),
@@ -751,9 +764,7 @@ fn check_identity(path: &Path, expected: Option<&DestFingerprint>) -> Result<(),
         };
     };
     match std::fs::symlink_metadata(path) {
-        Ok(metadata) if DestFingerprint::from_metadata(&metadata).as_ref() == Some(expected) => {
-            Ok(())
-        }
+        Ok(metadata) if expected.matches(&metadata) => Ok(()),
         Ok(_) => Err(UndoBlock::Changed {
             path: path.to_path_buf(),
         }),
@@ -799,6 +810,12 @@ fn recreated_dirs(actions: &[UndoAction]) -> HashSet<crate::path_identity::PathI
 /// bloquea. Lo que va a la Papelera libera su ruta para un `MoveBack` posterior (devolver un
 /// nombre desplazado).
 pub fn validate(actions: &[UndoAction]) -> Result<(), UndoBlock> {
+    validate_with_beat(actions, &|| {})
+}
+
+/// Como [`validate`], llamando a `beat` antes de comprobar cada acción: quien espera distingue una
+/// entrada larga que avanza de una unidad que no responde.
+pub fn validate_with_beat(actions: &[UndoAction], beat: &dyn Fn()) -> Result<(), UndoBlock> {
     // Sin inverso seguro: el motivo va primero, antes que cualquier traba de rutas.
     if let Some(UndoAction::Incomplete { path }) = actions
         .iter()
@@ -836,6 +853,9 @@ pub fn validate(actions: &[UndoAction]) -> Result<(), UndoBlock> {
     if let Some(path) = unrepresentable_name(actions) {
         return Err(UndoBlock::UnrepresentableName { path });
     }
+    if let Some(path) = invalid_name(actions) {
+        return Err(UndoBlock::InvalidName { path });
+    }
     let key = |p: &Path| crate::path_identity::key(p);
     let recreated = recreated_dirs(actions);
     let parent_ready = |back_to: &Path| {
@@ -845,6 +865,7 @@ pub fn validate(actions: &[UndoAction]) -> Result<(), UndoBlock> {
     };
     let mut freed = HashSet::new();
     for a in actions {
+        beat();
         match a {
             UndoAction::RestoreDir { back_to } => {
                 match std::fs::symlink_metadata(back_to) {
@@ -991,14 +1012,30 @@ fn renamed_back_name(now: &Path, back_to: &Path) -> Option<std::ffi::OsString> {
 /// Primera ruta cuyo nombre el deshacer tendría que pasar como texto al motor y no es Unicode
 /// válido. Las rutas que viajan nativas (orígenes y carpetas de un `Move`, Papelera) no cuentan.
 fn unrepresentable_name(actions: &[UndoAction]) -> Option<PathBuf> {
+    recreated_name(actions, |name| name.to_str().is_none())
+}
+
+/// Primera ruta cuyo nombre el motor rechazaría al planificar ([`super::is_valid_name`]).
+fn invalid_name(actions: &[UndoAction]) -> Option<PathBuf> {
+    recreated_name(actions, |name| {
+        name.to_str()
+            .is_some_and(|name| !super::is_valid_name(name))
+    })
+}
+
+/// Primera ruta con un nombre que viaja como texto al motor y cumple `rejected`.
+fn recreated_name(
+    actions: &[UndoAction],
+    rejected: impl Fn(&std::ffi::OsStr) -> bool,
+) -> Option<PathBuf> {
     for (base, parts) in restore_dir_plans(actions) {
-        if parts.iter().any(|part| part.to_str().is_none()) {
+        if parts.iter().any(|part| rejected(part)) {
             return Some(parts.iter().fold(base, |path, part| path.join(part)));
         }
     }
     actions.iter().find_map(|action| match action {
         UndoAction::MoveBack { now, back_to, .. } => renamed_back_name(now, back_to)
-            .filter(|name| name.to_str().is_none())
+            .filter(|name| rejected(name))
             .map(|_| back_to.clone()),
         _ => None,
     })
@@ -1190,7 +1227,13 @@ fn guards_of(
 ) -> Vec<(PathBuf, DestFingerprint)> {
     moves
         .iter()
-        .filter_map(|(now, _, expected)| Some(((*now).clone(), (*expected).as_ref().copied()?)))
+        // El motor compara archivo por archivo: las de carpetas y enlaces las comprueba `validate`.
+        .filter_map(|(now, _, expected)| {
+            let expected = expected
+                .as_ref()
+                .filter(|expected| expected.kind == super::FingerprintKind::File)?;
+            Some(((*now).clone(), *expected))
+        })
         .collect()
 }
 
@@ -1287,6 +1330,65 @@ fn move_back_requests(actions: &[&UndoAction]) -> Vec<OpRequest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn una_carpeta_movida_que_ahora_es_un_archivo_no_se_devuelve() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = dir.path().join("panel").join("fotos");
+        std::fs::create_dir_all(&now).unwrap();
+        let actions = vec![UndoAction::MoveBack {
+            now: now.clone(),
+            back_to: dir.path().join("fotos"),
+            expected: DestFingerprint::read_moved_node(&now),
+        }];
+        assert_eq!(validate(&actions), Ok(()));
+        assert!(
+            to_requests(&actions)[0][0].guards.is_empty(),
+            "el pedido sólo lleva huellas de archivos"
+        );
+        std::fs::remove_dir(&now).unwrap();
+        std::fs::write(&now, b"otro").unwrap();
+        assert_eq!(validate(&actions), Err(UndoBlock::Changed { path: now }));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn un_nombre_que_windows_no_admite_se_bloquea_antes_de_empezar() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = dir.path().join("informe.txt");
+        std::fs::write(&now, b"x").unwrap();
+        let back_to = dir.path().join("informe.");
+        let actions = vec![UndoAction::MoveBack {
+            now,
+            back_to: back_to.clone(),
+            expected: None,
+        }];
+        assert_eq!(
+            validate(&actions),
+            Err(UndoBlock::InvalidName { path: back_to })
+        );
+    }
+
+    #[test]
+    fn la_validacion_da_un_latido_por_accion() {
+        let dir = tempfile::tempdir().unwrap();
+        let actions: Vec<UndoAction> = (0..5)
+            .map(|n| {
+                let path = dir.path().join(format!("{n}.txt"));
+                std::fs::write(&path, b"x").unwrap();
+                UndoAction::TrashCreated {
+                    path,
+                    expected: None,
+                }
+            })
+            .collect();
+        let beats = std::cell::Cell::new(0);
+        assert_eq!(
+            validate_with_beat(&actions, &|| beats.set(beats.get() + 1)),
+            Ok(())
+        );
+        assert_eq!(beats.get(), 5);
+    }
 
     /// Pedidos de todas las fases, en orden.
     fn flat(actions: &[UndoAction]) -> Vec<OpRequest> {
@@ -1998,6 +2100,8 @@ mod tests {
             UndoBlock::AlreadyExisted { path: p("D:/a") },
             UndoBlock::Unverifiable { path: p("D:/a") },
             UndoBlock::CheckStopped { path: p("D:/a") },
+            UndoBlock::CheckTimedOut { path: p("D:/a") },
+            UndoBlock::InvalidName { path: p("D:/a.") },
         ];
         let catalogs = [
             ("es", include_str!("../i18n/es.json")),
@@ -2635,6 +2739,7 @@ mod tests {
 
     fn fp(size: u64) -> DestFingerprint {
         DestFingerprint {
+            kind: Default::default(),
             size,
             modified_secs: 1_700_000_000,
             modified_nanos: 0,

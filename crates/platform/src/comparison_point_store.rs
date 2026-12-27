@@ -36,17 +36,11 @@ pub fn save(
 /// Sólo retira el documento abierto y sin cambios. Nunca borra sus archivos referenciados.
 pub fn recycle(path: &Path, expected: &str, token: &CancellationToken) -> Result<(), SpaceError> {
     validate_path(path)?;
-    // La papelera del Shell resuelve rutas físicas: no retirar el destino de un enlace.
+    // La papelera del Shell resuelve rutas físicas: no retirar el destino de un enlace. Un archivo
+    // de OneDrive o Dropbox lleva el atributo REPARSE_POINT y no es un enlace: sí se retira.
     let metadata = std::fs::symlink_metadata(path)?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err(SpaceError::Invalid);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if metadata.file_attributes() & 0x400 != 0 {
-            return Err(SpaceError::Invalid);
-        }
     }
     let (_, revision) = comparison_point::read(path, token)?;
     if revision != expected {

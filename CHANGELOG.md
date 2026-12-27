@@ -34,6 +34,21 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   pantalla. El giro es «de mesa»: el modelo da la vuelta sobre su eje vertical y siempre queda
   derecho; se puede mirar desde justo arriba hasta justo abajo.
 
+### Seguridad de datos
+- **Deshacer con una unidad que no responde**: la comprobación ya no deja la fila en «Comprobando…»
+  para siempre. Tras 20 segundos sin avanzar lo dice, el resto del Historial se comprueba igual y
+  una respuesta tardía no deshace nada por su cuenta.
+- **Deshacer una carpeta movida a una subcarpeta de su mismo panel** ya no mezcla su contenido con
+  otra carpeta que ocupó la ruta original justo después de comprobar: queda donde está y la entrada
+  sigue disponible.
+- Deshacer detecta que en lugar de una carpeta movida hay ahora un archivo o un enlace, y que un
+  enlace movido fue reemplazado por otro. Antes devolvía lo que encontrara.
+- Un nombre que Windows no admite se informa antes de empezar a deshacer.
+- **Preparar entrega** respeta «Verificar después de copiar»: si una copia no coincide con el
+  original, no se entrega nada. El manifiesto indica cómo se verificó. Con SHA-256 no cambia: cada
+  copia ya se comprobaba con su hash. En un ZIP se verifican las copias, no el ZIP ya armado.
+- Un punto de comparación guardado en OneDrive o Dropbox se puede enviar a la Papelera.
+
 ## [0.5.8] - 2026-12-15
 
 ### Pestañas, sincronización y copias

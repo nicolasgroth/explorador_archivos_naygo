@@ -639,8 +639,10 @@ eliminan directamente, sin pasar por la Papelera (no hay nada que recuperar en e
 - **Nunca reemplaza.** Si algo ocupó la ruta a la que un elemento debía volver, ese elemento no se
   mueve: el panel dice que la ruta está ocupada y la entrada queda en el Historial. Lo mismo si en
   lugar del archivo ahora hay una carpeta, o si una carpeta copiada fue reemplazada por un enlace:
-  no se toca nada a través de él. «Reintentar» sobre un paso fallido del deshacer sigue estas
-  mismas reglas.
+  no se toca nada a través de él. Una carpeta que se movió de un solo paso a una subcarpeta de su
+  mismo panel no vuelve si apareció otra en su lugar. En los demás casos, sus archivos vuelven
+  dentro de la carpeta que haya en la ruta original, sin reemplazar nada. «Reintentar»
+  sobre un paso fallido del deshacer sigue estas mismas reglas.
 - **Por pasos.** Deshacer corre en orden: primero devuelve y manda a la Papelera, y al final quita
   las carpetas que quedaron vacías. Si un paso falla o lo cancelas, la entrada queda en el
   Historial con lo que falta y un aviso dice cuántos pasos no se pudieron deshacer. La entrada
@@ -649,7 +651,9 @@ eliminan directamente, sin pasar por la Papelera (no hay nada que recuperar en e
   avisa el motivo y no toca ninguna anterior: para una anterior, usa el panel Historial.
 - **Comprobando…** El Historial comprueba en segundo plano qué se puede deshacer. Mientras tanto,
   la fila dice «Comprobando…» y su botón queda inactivo. Antes de deshacer se vuelve a comprobar.
-  Si la comprobación se interrumpe, la fila lo dice y no se deshace; vuelve a intentarlo.
+  Si la comprobación se interrumpe, la fila lo dice y no se deshace; vuelve a intentarlo. Si una
+  unidad (por ejemplo, de red) pasa 20 segundos sin responder, su fila lo dice y el resto del
+  Historial se comprueba igual; al recuperar la unidad, vuelve a abrir el Historial.
 El historial de `Ctrl+Shift+V` vive solo durante la sesión y guarda rutas de archivos;
 no incorpora textos ni imágenes del portapapeles de Windows.
 
@@ -819,8 +823,8 @@ Naygo vuelve a preguntar antes de reemplazarlo. Las dos operaciones se pueden **
 forma segura: a la papelera va solo lo que la operación creó, nunca algo que ya existía antes.
 
 **Verificar después de copiar:** en *Configuración → Operaciones*, apagado por defecto. Con él
-encendido, al terminar de copiar cada archivo (Copiar, y Mover entre discos, que copia y luego
-borra) Naygo vuelve a leer origen y destino y los compara **byte a byte**, con la misma
+encendido, al terminar de copiar cada archivo (Copiar, Preparar entrega, y Mover entre discos, que
+copia y luego borra) Naygo vuelve a leer origen y destino y los compara **byte a byte**, con la misma
 cancelación de la operación; la fila de la operación muestra «verificando…». En un Mover entre
 discos la verificación ocurre **antes** de borrar el origen: si la copia no coincide, el origen
 no se toca. Un archivo que no coincide queda como fallo («La copia no coincide con el original»),
@@ -831,9 +835,10 @@ reemplazado ya no está; con «Renombrar el existente» el anterior queda aparta
 Si cancelas durante la verificación de una copia que reemplazó un archivo, esa copia queda
 publicada. Si no se puede releer origen o destino, el fallo dice «No se pudo verificar la copia»
 con el motivo. Un origen que cambia mientras se copia, o un antivirus que bloquea la relectura,
-pueden dar un falso positivo (el origen siempre queda intacto). Las **entregas** (Preparar
-entrega) no usan este ajuste. Es más lento, porque lee todo dos veces. **Limitación:** Windows puede
-servir el destino desde su caché de archivos, así que la comparación no garantiza lo que hay
+pueden dar un falso positivo (el origen siempre queda intacto). En **Preparar entrega**,
+si una copia no coincide no se entrega nada; con SHA-256 no se repite la comparación, porque cada
+copia ya se comprueba con su hash, y en un ZIP se verifican las copias, no el ZIP ya armado.
+Verificar es más lento, porque lee todo dos veces. **Limitación:** Windows puede servir el destino desde su caché de archivos, así que la comparación no garantiza lo que hay
 grabado en el disco físico (detecta copias truncadas o corruptas en el camino, no fallos del
 medio que aún no se escribió).
 

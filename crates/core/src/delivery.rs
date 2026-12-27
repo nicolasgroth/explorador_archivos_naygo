@@ -522,7 +522,7 @@ pub fn execute(
     tx: &Sender<OpMsg>,
     copier: &dyn crate::ops::NoReplaceRename,
 ) -> Result<PathBuf, DeliveryError> {
-    execute_tracked(plan, token, tx, copier).map(|_| plan.destination.clone())
+    execute_tracked(plan, token, tx, copier, false).map(|_| plan.destination.clone())
 }
 
 /// Como [`execute`], pero devuelve lo que quedó publicado en el destino como el resumen de una
@@ -530,11 +530,15 @@ pub fn execute(
 /// `dest_state` y la huella de cada archivo (también el manifiesto y la lista). Así deshacer una
 /// entrega produce lo mismo que deshacer una copia: la carpeta va entera a la Papelera sólo si
 /// sigue intacta y lo que el usuario agregó después se queda.
+///
+/// `verify` («Verificar después de copiar») relee y compara cada copia antes de publicar. Con
+/// SHA-256 no se repite: cada copia ya se relee para comprobar su hash.
 pub fn execute_tracked(
     plan: &DeliveryPlan,
     token: &CancellationToken,
     tx: &Sender<OpMsg>,
     copier: &dyn crate::ops::NoReplaceRename,
+    verify: bool,
 ) -> Result<crate::ops::OpSummary, DeliveryError> {
     checkpoint(token)?;
     ensure_absent(&plan.destination)?;
@@ -546,6 +550,8 @@ pub fn execute_tracked(
     )?;
     let content = stage.0.join("content");
     fs::create_dir(&content)?;
+    let hashed = plan.entries.iter().any(|e| e.sha256.is_some());
+    let verify = verify && !hashed;
     let copy_plan = OpPlan {
         steps: plan
             .entries
@@ -561,7 +567,7 @@ pub fn execute_tracked(
         total_bytes: plan.total_bytes,
         total_files: plan.entries.iter().filter(|e| !e.is_dir()).count(),
         allow_directory_rename: false,
-        verify_after_copy: false,
+        verify_after_copy: verify,
         pre_delete: Vec::new(),
         guards: Vec::new(),
     };
@@ -602,8 +608,10 @@ pub fn execute_tracked(
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs(),
-        verification: if plan.entries.iter().any(|e| e.sha256.is_some()) {
+        verification: if hashed {
             "SHA-256"
+        } else if verify {
+            "byte-for-byte comparison after copying (no hash recorded)"
         } else {
             "size-and-modified-time (not a content hash)"
         },
@@ -902,6 +910,71 @@ mod tests {
         assert!(manifest.contains("not a content hash"));
         assert!(destination.join(LIST).is_file());
         assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+    }
+
+    /// Copiador que altera el contenido: simula un disco o una red que corrompe la copia.
+    struct CorruptingCopier;
+    impl crate::ops::NoReplaceRename for CorruptingCopier {
+        fn rename_noreplace(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+            crate::ops::NativeNoReplaceRename.rename_noreplace(from, to)
+        }
+        fn copy_and_publish(
+            &self,
+            from: &Path,
+            to: &Path,
+            overwrite: bool,
+            durable: bool,
+            token: &CancellationToken,
+            on_bytes: &mut dyn FnMut(u64),
+        ) -> std::io::Result<bool> {
+            let done = crate::ops::NativeNoReplaceRename
+                .copy_and_publish(from, to, overwrite, durable, token, on_bytes)?;
+            let modified = fs::metadata(to)?.modified()?;
+            fs::write(to, b"0riginal")?;
+            fs::OpenOptions::new()
+                .write(true)
+                .open(to)?
+                .set_modified(modified)?;
+            Ok(done)
+        }
+    }
+
+    #[test]
+    fn con_verificar_una_copia_corrupta_no_se_entrega() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("a.txt");
+        fs::write(&source, b"original").unwrap();
+        let token = CancellationToken::new();
+        let (tx, _rx) = channel();
+        let deliver = |name: &str, copier: &dyn crate::ops::NoReplaceRename, verify| {
+            let destination = temp.path().join(name);
+            let plan = prepare(
+                std::slice::from_ref(&source),
+                &destination,
+                &Structure::Relative(temp.path().to_path_buf()),
+                Output::Folder,
+                &token,
+            )
+            .unwrap();
+            (
+                execute_tracked(&plan, &token, &tx, copier, verify),
+                destination,
+            )
+        };
+        let (result, destination) = deliver("mala", &CorruptingCopier, true);
+        assert!(
+            matches!(&result, Err(DeliveryError::Copy(detail)) if detail.contains("no coincide con el original")),
+            "{result:?}"
+        );
+        assert!(!destination.exists(), "no queda una entrega dudosa");
+        // Control: la misma copia corrupta sí sale con el ajuste apagado.
+        let (result, destination) = deliver("sin-verificar", &CorruptingCopier, false);
+        result.unwrap();
+        assert!(destination.exists());
+        let (result, destination) = deliver("buena", &crate::ops::NativeNoReplaceRename, true);
+        result.unwrap();
+        let manifest = fs::read_to_string(destination.join(MANIFEST)).unwrap();
+        assert!(manifest.contains("byte-for-byte"), "{manifest}");
     }
 
     #[test]

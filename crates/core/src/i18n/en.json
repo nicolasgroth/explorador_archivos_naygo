@@ -579,6 +579,8 @@
   "undo.block.already_existed": "Nothing to undo: the folder {path} already existed before the operation.",
   "undo.block.unverifiable": "Couldn't verify {path} after the operation: for safety, it won't be undone.",
   "undo.block.check_stopped": "The check of {path} stopped before finishing: for safety, it won't be undone. Try again.",
+  "undo.block.check_timed_out": "Couldn't finish checking {path}: a drive isn't responding. For safety, it won't be undone. Check the drive or connection and try again.",
+  "undo.block.invalid_name": "Can't recreate {path}: the system doesn't allow that name.",
   "undo.toast.started": "Undoing: {label}",
   "undo.toast.running": "Already being undone: {label}",
   "undo.toast.checking": "Still checking whether “{label}” can be undone. Try again in a moment.",

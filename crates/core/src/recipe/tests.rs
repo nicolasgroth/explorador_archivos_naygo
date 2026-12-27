@@ -323,6 +323,7 @@ fn undo_of_a_delivery_keeps_what_the_user_added_afterwards() {
         &CancellationToken::new(),
         &tx,
         &crate::ops::NativeNoReplaceRename,
+        false,
     )
     .unwrap();
     let out = prepared.plan.destination.clone();

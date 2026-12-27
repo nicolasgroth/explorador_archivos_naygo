@@ -579,6 +579,8 @@
   "undo.block.already_existed": "Niente da annullare: la cartella {path} esisteva già prima dell’operazione.",
   "undo.block.unverifiable": "Impossibile verificare {path} dopo l’operazione: per sicurezza non viene annullato.",
   "undo.block.check_stopped": "La verifica di {path} si è interrotta prima di finire: per sicurezza non viene annullato. Riprova.",
+  "undo.block.check_timed_out": "Impossibile completare la verifica di {path}: un'unità non risponde. Per sicurezza non viene annullato. Controlla l'unità o la connessione e riprova.",
+  "undo.block.invalid_name": "Impossibile ricreare {path}: il sistema non ammette questo nome.",
   "undo.toast.started": "Annullamento in corso: {label}",
   "undo.toast.running": "Annullamento già in corso: {label}",
   "undo.toast.checking": "Si sta ancora verificando se «{label}» può essere annullato. Riprova tra un momento.",

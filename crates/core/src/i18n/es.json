@@ -579,6 +579,8 @@
   "undo.block.already_existed": "Nada que deshacer: la carpeta {path} ya existía antes de la operación.",
   "undo.block.unverifiable": "No se pudo verificar {path} después de la operación: por seguridad, no se deshace.",
   "undo.block.check_stopped": "La comprobación de {path} se detuvo antes de terminar: por seguridad, no se deshace. Intenta de nuevo.",
+  "undo.block.check_timed_out": "No se alcanzó a comprobar {path}: una unidad no responde. Por seguridad, no se deshace. Revisa la unidad o la conexión e intenta de nuevo.",
+  "undo.block.invalid_name": "No se puede recrear {path}: el sistema no admite ese nombre.",
   "undo.toast.started": "Deshaciendo: {label}",
   "undo.toast.running": "Ya se está deshaciendo: {label}",
   "undo.toast.checking": "Todavía se está comprobando si «{label}» se puede deshacer. Intenta de nuevo en un momento.",

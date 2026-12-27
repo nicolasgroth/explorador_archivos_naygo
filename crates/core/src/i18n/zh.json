@@ -579,6 +579,8 @@
   "undo.block.already_existed": "没有可撤销的内容：文件夹 {path} 在操作之前就已存在。",
   "undo.block.unverifiable": "操作之后无法验证 {path}：为安全起见，不执行撤销。",
   "undo.block.check_stopped": "对 {path} 的检查在完成前中断：为安全起见，不执行撤销。请重试。",
+  "undo.block.check_timed_out": "未能完成对 {path} 的检查：有驱动器没有响应。为安全起见，不执行撤销。请检查驱动器或连接后重试。",
+  "undo.block.invalid_name": "无法重新创建 {path}：系统不允许使用该名称。",
   "undo.toast.started": "正在撤销：{label}",
   "undo.toast.running": "已在撤销：{label}",
   "undo.toast.checking": "仍在检查能否撤销“{label}”。请稍后再试。",
