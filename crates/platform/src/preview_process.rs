@@ -17,9 +17,34 @@ pub const ARGUMENT: &str = "--naygo-preview-reader-v1";
 pub const ANIMATION_ARGUMENT: &str = "--naygo-preview-animation-v1";
 #[path = "preview_animation_process.rs"]
 mod animation;
-pub use animation::run as run_animation;
+pub use animation::{run as run_animation, run_with_limits as run_animation_with_limits};
 pub const WALL_LIMIT: Duration = Duration::from_secs(5);
 pub const MEMORY_LIMIT: usize = 192 * 1024 * 1024;
+
+/// Memoria comprometida y espera máxima de un lector de imágenes.
+#[derive(Clone, Copy, Debug)]
+pub struct ReaderLimits {
+    pub memory: usize,
+    pub wall: Duration,
+}
+
+impl Default for ReaderLimits {
+    fn default() -> Self {
+        Self {
+            memory: MEMORY_LIMIT,
+            wall: WALL_LIMIT,
+        }
+    }
+}
+
+impl From<naygo_core::preview_policy::ImageCaps> for ReaderLimits {
+    fn from(caps: naygo_core::preview_policy::ImageCaps) -> Self {
+        Self {
+            memory: caps.process_bytes,
+            wall: caps.wall,
+        }
+    }
+}
 
 /// Called by the internal dispatcher only; suppresses OS fault dialogs, not user UI.
 pub fn silent_reader_errors() {
@@ -33,14 +58,15 @@ pub fn silent_reader_errors() {
 /// Verify containment after reading the bounded request, before parsing a file. A manually
 /// launched internal mode without a supervisor must fail closed too.
 pub fn reader_is_contained() -> bool {
-    reader_contained(false)
+    reader_contained(false, MEMORY_LIMIT)
 }
 
-pub fn animation_reader_is_contained() -> bool {
-    reader_contained(true)
+/// `memory` es el tope que corresponde a este pedido: un Job más amplio no lo contiene.
+pub fn animation_reader_is_contained(memory: usize) -> bool {
+    reader_contained(true, memory)
 }
 
-fn reader_contained(animation: bool) -> bool {
+fn reader_contained(animation: bool, memory: usize) -> bool {
     #[cfg(windows)]
     {
         use windows::Win32::System::JobObjects::*;
@@ -86,7 +112,7 @@ fn reader_contained(animation: bool) -> bool {
             && cpu_valid
             && (info.BasicLimitInformation.LimitFlags & required) == required
             && info.ProcessMemoryLimit > 0
-            && info.ProcessMemoryLimit <= MEMORY_LIMIT
+            && info.ProcessMemoryLimit <= memory
             && info.BasicLimitInformation.ActiveProcessLimit == 1
     }
     #[cfg(not(windows))]
@@ -235,9 +261,9 @@ struct Job(windows::Win32::Foundation::HANDLE);
 #[cfg(windows)]
 impl Job {
     fn attach(child: &Child) -> io::Result<Self> {
-        Self::attach_mode(child, false)
+        Self::attach_mode(child, false, MEMORY_LIMIT)
     }
-    fn attach_mode(child: &Child, animation: bool) -> io::Result<Self> {
+    fn attach_mode(child: &Child, animation: bool, memory: usize) -> io::Result<Self> {
         use std::os::windows::io::AsRawHandle;
         use windows::Win32::{Foundation::HANDLE, System::JobObjects::*};
         // SAFETY: owned job handle, valid borrowed child handle, initialized limits and exact sizes.
@@ -252,7 +278,7 @@ impl Job {
             }
             info.BasicLimitInformation.ActiveProcessLimit = 1;
             info.BasicLimitInformation.PerProcessUserTimeLimit = 5 * 10_000_000; // 100-ns units.
-            info.ProcessMemoryLimit = MEMORY_LIMIT;
+            info.ProcessMemoryLimit = memory;
             SetInformationJobObject(
                 job.0,
                 JobObjectExtendedLimitInformation,
@@ -464,7 +490,7 @@ struct Job;
 #[cfg(not(windows))]
 impl Job {
     // Naygo's isolated decoder currently requires Windows resource containment.
-    fn attach_mode(child: &Child, _: bool) -> io::Result<Self> {
+    fn attach_mode(child: &Child, _: bool, _: usize) -> io::Result<Self> {
         Self::attach(child)
     }
     fn attach(_: &Child) -> io::Result<Self> {

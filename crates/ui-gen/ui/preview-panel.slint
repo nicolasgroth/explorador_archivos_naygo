@@ -117,6 +117,7 @@ export component PreviewPanel inherits Rectangle {
     callback cycle-surface();
     callback cancel-preview();          // cancelar inmediatamente, incluso con miniatura
     callback retry-preview();
+    callback force-preview();           // cargar una imagen que supera el límite
     callback toggle-animation();
     callback copy-text(string);         // copiar contenido textual ya cargado
     callback hover-tip(string, length, length);   // tooltip flotante (texto, x centrada, y borde inferior) → AppWindow
@@ -501,12 +502,56 @@ export component PreviewPanel inherits Rectangle {
             }
         }
 
-        if root.view.mode == 3: Text {
+        if root.view.mode == 3 && !root.view.can-force: Text {
             text: root.view.message;
             color: Theme.text-dim;
+            wrap: word-wrap;
             vertical-alignment: center;
             horizontal-alignment: center;
             vertical-stretch: 1;
+        }
+        // Imagen sobre el límite: la salida útil es cargarla igual, no reintentar lo mismo.
+        if root.view.mode == 3 && root.view.can-force: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 8px;
+            Text {
+                text: root.view.message;
+                color: Theme.text;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                force-button := Rectangle {
+                    width: force-label.preferred-width + 24px;
+                    height: 26px;
+                    accessible-role: button;
+                    accessible-label: Tr.preview-force;
+                    accessible-action-default => { root.force-preview(); }
+                    background: force-touch.has-hover ? Theme.hover-bg : Theme.surface-raised;
+                    border-radius: Theme.radius-md;
+                    border-width: 1px;
+                    border-color: Theme.accent;
+                    force-label := Text {
+                        text: Tr.preview-force;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    force-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.focus-pane(); root.force-preview(); }
+                    }
+                }
+            }
+            Text {
+                text: Tr.preview-force-hint;
+                color: Theme.text-dim;
+                font-size: Theme.font-xs;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
         }
     }
 }

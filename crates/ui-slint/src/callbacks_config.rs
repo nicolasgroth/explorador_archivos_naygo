@@ -329,6 +329,8 @@ pub(crate) fn wire_config(
     cfg_setter!(on_set_auto_hide_operations, bool, set_auto_hide_operations);
     cfg_setter!(on_set_show_parent, bool, set_show_parent);
     cfg_setter!(on_set_icon_only, bool, set_icon_only);
+    cfg_setter!(on_set_show_drive_usage, bool, set_show_drive_usage);
+    cfg_setter!(on_set_drive_low, i32, set_drive_low_index);
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
@@ -474,6 +476,24 @@ pub(crate) fn wire_config(
                 c.config.set_preview_text_limit_index(index);
                 let bytes = c.config.settings.preview_text_max_bytes;
                 c.preview.set_text_max_bytes(bytes);
+            }
+            refresh();
+            sync();
+            start();
+        });
+    }
+    // Límite de imágenes: se guarda y, si lo enfocado es una imagen, se vuelve a cargar.
+    {
+        let ctrl = ctrl.clone();
+        let refresh = refresh_config_vm.clone();
+        let sync = sync_layout.clone();
+        let start = ctx.start_timer.clone();
+        cfg_win.on_set_preview_image_limit(move |index| {
+            {
+                let mut c = ctrl.borrow_mut();
+                c.config.set_preview_image_limit_index(index);
+                let limit = c.config.settings.preview_image_limit;
+                c.preview.set_image_limit(limit, std::time::Instant::now());
             }
             refresh();
             sync();

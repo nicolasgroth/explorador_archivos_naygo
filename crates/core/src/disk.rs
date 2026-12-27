@@ -28,6 +28,12 @@ impl DiskUsage {
         pct.min(100) as u8
     }
 
+    /// ¿Queda libre menos del `percent` % del total? `0` apaga el aviso; una unidad sin tamaño
+    /// conocido nunca avisa.
+    pub fn free_below(self, percent: u8) -> bool {
+        self.total > 0 && u128::from(self.free) * 100 < u128::from(self.total) * u128::from(percent)
+    }
+
     /// Uso alto: > 75% usado.
     pub fn is_high(self) -> bool {
         self.percent_used() > 75
@@ -97,6 +103,21 @@ mod tests {
         }; // 75% exacto: NO high (>75)
         assert_eq!(p75.percent_used(), 75);
         assert!(!p75.is_high());
+    }
+
+    #[test]
+    fn free_below_compara_exacto_y_se_puede_apagar() {
+        let usage = |free| DiskUsage { total: 1000, free };
+        assert!(usage(99).free_below(10));
+        assert!(!usage(100).free_below(10), "10 % justo todavía no avisa");
+        assert!(!usage(0).free_below(0), "0 apaga el aviso");
+        assert!(!DiskUsage { total: 0, free: 0 }.free_below(10));
+        // Sin desbordar en volúmenes enormes.
+        let huge = DiskUsage {
+            total: u64::MAX,
+            free: u64::MAX / 2,
+        };
+        assert!(!huge.free_below(10));
     }
 
     #[test]

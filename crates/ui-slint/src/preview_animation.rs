@@ -32,7 +32,7 @@ impl Playback {
         let token = CancellationToken::new();
         let worker_token = token.clone();
         if workers
-            .spawn(move || {
+            .spawn_reserving(quality.image_limit.worker_allowance(), move || {
                 isolated::stream(path, messages, quality, worker_token, credit_rx, events_tx)
             })?
             .is_none()

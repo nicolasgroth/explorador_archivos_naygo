@@ -9,6 +9,11 @@ export component DriveBtn inherits Rectangle {
     in property <image> icon;
     in property <bool> removable: false;
     in property <string> eject-tip;
+    // Fracción ocupada (0..1); negativa = sin relleno.
+    in property <float> usage: -1;
+    in property <bool> low: false;
+    // El mouse entró al botón.
+    callback hovered();
     callback clicked();
     // El ▾ (o el clic derecho) pide abrir el menú de expulsión; pasa la x de anclaje (centro
     // del ▾, en coords de ventana) para que la AppWindow posicione el menú flotante.
@@ -18,6 +23,42 @@ export component DriveBtn inherits Rectangle {
     border-radius: Theme.radius-md;
     border-width: 1px;
     border-color: dtouch.has-hover ? Theme.active-pane-border : Theme.divider;
+    // Uso del disco como relleno de fondo, detrás del ícono y la letra.
+    if root.usage >= 0: Rectangle {
+        x: 1px;
+        y: 1px;
+        width: (root.width - 2px) * min(1, root.usage);
+        height: root.height - 2px;
+        border-radius: Theme.radius-md - 1px;
+        background: root.low ? Theme.error.with-alpha(0.38) : Theme.accent.with-alpha(0.22);
+    }
+    callback hover-tip(string, length, length);
+    // Qué hay bajo el mouse: 0 nada, 1 el botón, 2 el ▾ de expulsión. Una sola propiedad, para que
+    // el tooltip no dependa del orden en que se avisen las dos zonas al pasar de una a otra.
+    property <bool> over-chevron: false;
+    property <int> zone: root.over-chevron ? 2 : (dtouch.has-hover ? 1 : 0);
+    changed zone => {
+        root.show-tip();
+        if (root.zone == 1) { root.hovered(); }
+    }
+    // Los datos pueden llegar con el tooltip ya abierto.
+    changed tip => { if (root.zone == 1) { root.show-tip(); } }
+    function show-tip() {
+        root.hover-tip(root.zone == 2 ? root.eject-tip : (root.zone == 1 ? root.tip : ""),
+            root.absolute-position.x + root.width / 2,
+            root.absolute-position.y + root.height);
+    }
+    // Declarada ANTES del contenido: el ▾ queda encima y recibe su propio clic.
+    dtouch := TouchArea {
+        // Clic-izquierdo navega; clic-derecho abre el menú de expulsión si es extraíble.
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right
+                    && root.removable) {
+                root.eject-menu(root.absolute-position.x + root.width / 2);
+            }
+        }
+        clicked => { root.clicked(); }
+    }
     drive-row := HorizontalLayout {
         alignment: center;
         spacing: 3px;
@@ -105,28 +146,8 @@ export component DriveBtn inherits Rectangle {
                 clicked => {
                     root.eject-menu(chevron.absolute-position.x + chevron.width / 2);
                 }
-                changed has-hover => {
-                    root.hover-tip(self.has-hover ? root.eject-tip : "",
-                        root.absolute-position.x + root.width / 2,
-                        root.absolute-position.y + root.height);
-                }
+                changed has-hover => { root.over-chevron = self.has-hover; }
             }
-        }
-    }
-    callback hover-tip(string, length, length);
-    dtouch := TouchArea {
-        // Clic-izquierdo navega; clic-derecho abre el menú de expulsión si es extraíble.
-        pointer-event(ev) => {
-            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right
-                    && root.removable) {
-                root.eject-menu(root.absolute-position.x + root.width / 2);
-            }
-        }
-        clicked => { root.clicked(); }
-        changed has-hover => {
-            root.hover-tip(self.has-hover ? root.tip : "",
-                root.absolute-position.x + root.width / 2,
-                root.absolute-position.y + root.height);
         }
     }
 }

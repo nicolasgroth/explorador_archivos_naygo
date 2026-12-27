@@ -290,3 +290,79 @@ fn cancelled_request_skips_reading_even_nonexistent_file() {
     );
     assert!(matches!(payload, Payload::Message(message) if message == messages.cancelled));
 }
+
+/// Deja `path` enfocado con el mensaje terminal que produce el lector de imágenes.
+fn image_message(state: &mut PreviewState, path: &str, message: String, now: Instant) {
+    state.set_wanted(Some(path.into()), now);
+    state.finish_image_message(message);
+}
+
+#[test]
+fn forcing_an_image_applies_only_to_that_file() {
+    let now = Instant::now();
+    let mut state = PreviewState::new();
+    let big = state.preview_msgs.image_big.clone();
+    image_message(&mut state, "a.png", big.clone(), now);
+    assert!(state.can_force_image());
+    assert!(
+        !state.offers_retry(),
+        "reintentar con el mismo límite no puede funcionar"
+    );
+    assert!(state.force_image(now));
+    assert!(state.image_forced);
+    assert!(state.should_start(now + PREVIEW_DEBOUNCE));
+    // Ni siquiera el máximo alcanzó: ya no queda nada que forzar.
+    state.finish_image_message(big.clone());
+    assert!(!state.can_force_image());
+    // Otro archivo vuelve al límite configurado.
+    image_message(&mut state, "b.png", big.clone(), now);
+    assert!(!state.image_forced);
+    assert!(state.can_force_image());
+    state.set_image_limit(ImageLimit::Maximum, now);
+    state.finish_image_message(big);
+    assert!(!state.can_force_image());
+}
+
+#[test]
+fn only_limit_related_failures_offer_to_force() {
+    let now = Instant::now();
+    let mut state = PreviewState::new();
+    let stopped = state.preview_msgs.reader_stopped.clone();
+    image_message(&mut state, "a.png", stopped, now);
+    assert!(state.can_force_image());
+    assert!(state.offers_retry(), "pudo ser una falla pasajera");
+    let decode = state.preview_msgs.decode.clone();
+    image_message(&mut state, "rota.png", decode, now);
+    assert!(!state.can_force_image());
+    assert!(state.offers_retry());
+}
+
+#[test]
+fn changing_image_limit_reloads_only_an_image() {
+    let now = Instant::now();
+    let mut state = PreviewState::new();
+    let big = state.preview_msgs.image_big.clone();
+    image_message(&mut state, "a.png", big, now);
+    state.set_image_limit(ImageLimit::High, now);
+    assert!(state.last_view().is_none(), "la imagen se vuelve a pedir");
+    assert!(state.should_start(now + PREVIEW_DEBOUNCE));
+
+    state.set_wanted(Some("notas.txt".into()), now);
+    state.set_last(Some(ViewCache::Message("texto".into())));
+    state.set_image_limit(ImageLimit::Standard, now);
+    assert!(state.last_view().is_some(), "el texto no se toca");
+}
+
+#[test]
+fn enlarged_reader_runs_alone() {
+    let workers = workers::Workers::default();
+    let (release, wait) = mpsc::channel::<()>();
+    let running = workers
+        .spawn_reserving(ImageLimit::High.worker_allowance(), move || wait.recv())
+        .unwrap()
+        .expect("sin otros lectores, el ampliado arranca");
+    assert!(!workers.has_capacity());
+    assert!(workers.spawn(|| ()).unwrap().is_none());
+    release.send(()).unwrap();
+    running.recv().unwrap().unwrap();
+}

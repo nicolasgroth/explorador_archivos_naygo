@@ -1002,6 +1002,44 @@ impl ConfigCtrl {
         }
     }
 
+    /// Rellenar los botones de disco según su espacio ocupado. Persiste.
+    pub fn set_show_drive_usage(&mut self, v: bool) {
+        self.settings.show_drive_usage = v;
+        self.save();
+    }
+
+    /// Umbral del aviso de poco espacio, por índice de `DRIVE_LOW_PERCENTS`. Persiste.
+    pub fn set_drive_low_index(&mut self, index: i32) {
+        let percent = usize::try_from(index)
+            .ok()
+            .and_then(|index| naygo_core::config::DRIVE_LOW_PERCENTS.get(index));
+        if let Some(percent) = percent {
+            self.settings.drive_low_percent = *percent;
+            self.save();
+        }
+    }
+
+    /// Índice de la opción de límite de imágenes del preview, en el orden de `ImageLimit::ALL`.
+    pub fn preview_image_limit_index(&self) -> i32 {
+        naygo_core::preview_policy::ImageLimit::ALL
+            .iter()
+            .position(|limit| *limit == self.settings.preview_image_limit)
+            .unwrap_or(0) as i32
+    }
+
+    /// Cambia y persiste el límite de imágenes; ignora índices fuera de la lista.
+    pub fn set_preview_image_limit_index(&mut self, index: i32) {
+        let limit = usize::try_from(index)
+            .ok()
+            .and_then(|index| naygo_core::preview_policy::ImageLimit::ALL.get(index));
+        if let Some(limit) = limit.copied() {
+            if self.settings.preview_image_limit != limit {
+                self.settings.preview_image_limit = limit;
+                self.save();
+            }
+        }
+    }
+
     /// ¿Activar animaciones adicionales de mayor costo (p. ej. el brillo de la barra del panel de operaciones)?
     pub fn animations_enabled(&self) -> bool {
         self.settings.animations_enabled

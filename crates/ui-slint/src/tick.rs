@@ -907,6 +907,16 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 ui.invoke_show_toast(message.into());
             }
             ctrl.borrow_mut().reconcile_completed_operations();
+            // Espacio y etiqueta de cada unidad: tira de discos, árbol y pie de los paneles.
+            // Va después de conciliar las operaciones: la relectura que piden sale en este mismo
+            // tick, que puede ser el último antes de dormir.
+            let details_changed = ctrl.borrow_mut().pump_drive_details(waker.clone());
+            if details_changed {
+                if let Some(refresh) = drive_refresh.borrow().as_ref() {
+                    refresh();
+                }
+                sync_rows();
+            }
             let ops_hidden = ctrl.borrow_mut().maybe_hide_automatic_operations(ops_done);
             if ops_hidden {
                 sync_layout();

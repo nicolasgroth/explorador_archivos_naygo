@@ -391,9 +391,6 @@ pub struct NavRow {
     pub label: String,
     pub path: String,
     pub icon: slint::Image,
-    /// Solo para la tira de unidades: `true` si la unidad es extraíble (USB), para
-    /// ofrecer la expulsión segura. Favoritos/recientes siempre van en `false`.
-    pub removable: bool,
 }
 
 /// Favoritos en orden de usuario (índice 0 = Ctrl+1). `folder_icon` es el ícono de carpeta
@@ -405,7 +402,6 @@ pub fn favorite_rows(favs: &Favorites, folder_icon: &slint::Image) -> Vec<NavRow
             label: f.label.clone(),
             path: f.path.display().to_string(),
             icon: folder_icon.clone(),
-            removable: false,
         })
         .collect()
 }
@@ -565,7 +561,6 @@ pub fn recent_rows(recents: &RecentDirs, folder_icon: &slint::Image) -> Vec<NavR
                 .unwrap_or_else(|| p.display().to_string()),
             path: p.display().to_string(),
             icon: folder_icon.clone(),
-            removable: false,
         })
         .collect()
 }
@@ -590,7 +585,6 @@ pub fn frequent_dir_rows(
                 label: format!("{name} · {}", entry.visits),
                 path: entry.path.display().to_string(),
                 icon: folder_icon.clone(),
-                removable: false,
             }
         })
         .collect()
@@ -719,28 +713,28 @@ pub struct TreeRow {
 pub fn tree_rows(
     tree: &DirTree,
     disk: &dyn Fn(&std::path::Path) -> Option<naygo_core::disk::DiskUsage>,
+    disk_template: &str,
     icon_of: &mut dyn FnMut(naygo_core::icon_kind::IconKey) -> slint::Image,
 ) -> Vec<TreeRow> {
     let mut out = Vec::new();
     let active = tree.active_path.as_deref();
     for root in &tree.roots {
-        push_tree_node(root, 0, active, disk, icon_of, &mut out);
+        push_tree_node(root, 0, active, disk, disk_template, icon_of, &mut out);
     }
     out
 }
 
-/// Texto de espacio de un disco: "120 GB / 500 GB · 76%". Vacío si total es 0 (desconocido).
-fn disk_detail_text(usage: naygo_core::disk::DiskUsage) -> String {
+/// Texto de espacio de un disco según `template` (`{free}`, `{total}`, `{pct}`, ya traducido).
+/// Vacío si total es 0 (desconocido).
+fn disk_detail_text(usage: naygo_core::disk::DiskUsage, template: &str) -> String {
     use naygo_core::format::{format_size, SizeFormat};
     if usage.total == 0 {
         return String::new();
     }
-    format!(
-        "{} libre / {} · {}%",
-        format_size(usage.free, SizeFormat::Auto),
-        format_size(usage.total, SizeFormat::Auto),
-        usage.percent_used()
-    )
+    template
+        .replace("{free}", &format_size(usage.free, SizeFormat::Auto))
+        .replace("{total}", &format_size(usage.total, SizeFormat::Auto))
+        .replace("{pct}", &usage.percent_used().to_string())
 }
 
 fn push_tree_node(
@@ -748,6 +742,7 @@ fn push_tree_node(
     depth: i32,
     active: Option<&std::path::Path>,
     disk: &dyn Fn(&std::path::Path) -> Option<naygo_core::disk::DiskUsage>,
+    disk_template: &str,
     icon_of: &mut dyn FnMut(naygo_core::icon_kind::IconKey) -> slint::Image,
     out: &mut Vec<TreeRow>,
 ) {
@@ -773,7 +768,9 @@ fn push_tree_node(
             -1
         },
         disk_detail: if is_drive {
-            disk(&node.path).map(disk_detail_text).unwrap_or_default()
+            disk(&node.path)
+                .map(|usage| disk_detail_text(usage, disk_template))
+                .unwrap_or_default()
         } else {
             String::new()
         },
@@ -790,7 +787,7 @@ fn push_tree_node(
     if node.expanded {
         if let Some(children) = node.children.as_ref() {
             for child in children {
-                push_tree_node(child, depth + 1, active, disk, icon_of, out);
+                push_tree_node(child, depth + 1, active, disk, disk_template, icon_of, out);
             }
         }
     }
@@ -1243,7 +1240,7 @@ mod tests {
         let mut t = DirTree::from_drives(&drives);
         // Sin expandir: solo la raíz, depth 0, con chevron (Collapsed).
         let no_disk = |_: &std::path::Path| None::<naygo_core::disk::DiskUsage>;
-        let rows = tree_rows(&t, &no_disk, &mut |_| slint::Image::default());
+        let rows = tree_rows(&t, &no_disk, "", &mut |_| slint::Image::default());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].depth, 0);
         assert!(rows[0].is_drive);
@@ -1254,7 +1251,7 @@ mod tests {
         t.begin_loading(std::path::Path::new("C:\\"));
         t.push_child(std::path::Path::new("C:\\"), PathBuf::from("C:\\Users"));
         t.finish_loading(std::path::Path::new("C:\\"), NodeOutcome::Done);
-        let rows = tree_rows(&t, &no_disk, &mut |_| slint::Image::default());
+        let rows = tree_rows(&t, &no_disk, "", &mut |_| slint::Image::default());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].depth, 1);
         assert_eq!(rows[1].name, "Users");
@@ -1279,7 +1276,9 @@ mod tests {
                 None
             }
         };
-        let rows = tree_rows(&t, &disk, &mut |_| slint::Image::default());
+        let rows = tree_rows(&t, &disk, "{free}/{total} {pct}%", &mut |_| {
+            slint::Image::default()
+        });
         assert!(rows[0].active, "la raíz activa está marcada");
         assert_eq!(rows[0].disk_percent, 42);
         assert!(

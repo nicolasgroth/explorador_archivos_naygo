@@ -7769,3 +7769,47 @@ fn sync_con_destino_anidado_sigue_rechazando_y_con_un_panel_avisa() {
         Some(c.config.t("sync.need_two").as_str())
     );
 }
+
+#[test]
+fn datos_de_unidades_se_leen_en_worker_y_alimentan_barra_y_arbol() {
+    use naygo_core::icon_kind::DriveKind;
+    let config = tempfile::tempdir().unwrap();
+    let root = config
+        .path()
+        .ancestors()
+        .last()
+        .expect("raíz")
+        .to_path_buf();
+    let mut c = WorkspaceCtrl::new_in(config.path().to_path_buf(), config.path().to_path_buf());
+    c.drive_snapshot = vec![naygo_platform::drives::DriveInfo {
+        path: root.clone(),
+        label: root.display().to_string(),
+        kind: DriveKind::Fixed,
+    }];
+    let before = c.drive_strip().remove(0);
+    assert_eq!(before.usage, -1.0, "sin datos no se inventa un relleno");
+    let waker: naygo_platform::dir_watch::Waker = std::sync::Arc::new(|| {});
+    c.refresh_drive_details(std::time::Duration::ZERO);
+    let start = std::time::Instant::now();
+    while !c.pump_drive_details(waker.clone()) {
+        assert!(start.elapsed().as_secs() < 10, "el worker no respondió");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let after = c.drive_strip().remove(0);
+    assert!((0.0..=1.0).contains(&after.usage));
+    assert!(after.tip.lines().count() >= 5, "{}", after.tip);
+    c.config.set_show_drive_usage(false);
+    c.config.set_drive_low_index(0);
+    let off = c.drive_strip().remove(0);
+    assert_eq!((off.usage, off.low), (-1.0, false));
+
+    let tree_id = PaneId(77);
+    let drives = vec![(root.clone(), "raíz".to_string(), DriveKind::Fixed)];
+    c.trees
+        .insert(tree_id, naygo_core::tree::DirTree::from_drives(&drives));
+    assert!((0..=100).contains(&c.tree_rows(tree_id)[0].disk_percent));
+
+    // Recién leídos: no se vuelve a pedir hasta que envejecen.
+    c.refresh_drive_details(std::time::Duration::from_secs(60));
+    assert!(!c.pump_drive_details(waker));
+}

@@ -8,7 +8,7 @@
 
 use crate::workspace_ctrl::WorkspaceCtrl;
 use crate::*;
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -287,6 +287,11 @@ pub(crate) fn build_settings_vm(c: &config_ctrl::ConfigCtrl) -> SettingsVm {
             0
         },
         icon_only: s.icon_only,
+        show_drive_usage: s.show_drive_usage,
+        drive_low_index: naygo_core::config::DRIVE_LOW_PERCENTS
+            .iter()
+            .position(|percent| *percent == s.drive_low_percent)
+            .unwrap_or(0) as i32,
         show_parent: s.show_parent_entry,
         ops_mode: if s.ops_mode == OpsMode::Parallel {
             1
@@ -507,7 +512,8 @@ pub(crate) fn fill_preview_state(
     vm.mesh_surface = mesh_surface;
     vm.loading = c.preview.loading();
     vm.can_cancel = c.preview.can_cancel(std::time::Instant::now());
-    vm.can_retry = c.preview.can_retry();
+    vm.can_retry = c.preview.offers_retry();
+    vm.can_force = c.preview.can_force_image();
     vm.animation_state = c.preview.animation_state();
 }
 
@@ -900,7 +906,17 @@ pub(crate) fn to_nav_row(r: bridge::NavRow) -> NavRow {
         label: SharedString::from(r.label.as_str()),
         path: SharedString::from(r.path.as_str()),
         icon: r.icon,
-        removable: r.removable,
+    }
+}
+
+/// Vuelca la tira de unidades a la toolbar actualizando el modelo en su lugar: recrearlo
+/// destruiría el botón bajo el mouse y con él su tooltip.
+pub(crate) fn publish_drives(ui: &AppWindow, ctrl: &RefCell<WorkspaceCtrl>) {
+    let rows = ctrl.borrow_mut().drive_strip();
+    let current = ui.get_drives();
+    match current.as_any().downcast_ref::<VecModel<DriveRow>>() {
+        Some(model) => crate::persistent_models::update_rows(model, rows),
+        None => ui.set_drives(ModelRc::new(VecModel::from(rows))),
     }
 }
 

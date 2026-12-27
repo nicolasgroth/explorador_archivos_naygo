@@ -125,14 +125,22 @@ export struct HelpRowVm {
     chord: string,
 }
 
-// Fila de navegación (favorito, reciente o unidad de disco): etiqueta visible +
-// ruta completa. `removable` solo es relevante para la tira de unidades: marca las
-// unidades extraíbles (USB) para mostrar el botón/menú de expulsión segura.
+// Fila de navegación (favorito o reciente): etiqueta visible + ruta completa.
 export struct NavRow {
     label: string,
     path: string,
-    icon: image,           // ícono de carpeta/disco cacheado (6B)
-    removable: bool,       // true para unidades extraíbles (USB) en la tira de discos
+    icon: image,           // ícono de carpeta cacheado (6B)
+}
+
+// Unidad de la tira de discos de la toolbar.
+export struct DriveRow {
+    label: string,
+    path: string,
+    icon: image,
+    removable: bool,       // extraíble (USB): muestra el menú de expulsión segura
+    tip: string,           // datos de la unidad, una línea por dato (ya traducidos)
+    usage: float,          // fracción ocupada 0..1 a pintar de fondo; -1 = sin relleno
+    low: bool,             // queda poco espacio: el relleno va en rojo
 }
 
 // Fila del árbol de favoritos (panel editable + menú ▾ del toolbar). `is-group` distingue
@@ -532,6 +540,8 @@ export struct PreviewVm {
     loading: bool,
     can-cancel: bool,
     can-retry: bool,
+    // Imagen sobre el límite: se ofrece cargarla igual, solo ese archivo.
+    can-force: bool,
     // 0 static/loading/error, 1 playing, 2 paused, 3 finished (Repeat).
     animation-state: int,
 }
@@ -634,6 +644,8 @@ export struct SettingsVm {
     preview-font: string,
     bar-position: int,        // 0=arriba 1=costado
     icon-only: bool,
+    show-drive-usage: bool,   // relleno de uso en los botones de disco
+    drive-low-index: int,     // aviso de poco espacio: índice de DRIVE_LOW_PERCENTS
     show-parent: bool,
     ops-mode: int,            // 0=cola 1=paralelo
     window-title-mode: int,   // 0=solo app 1=app+ruta del panel 2=solo ruta 3=carpeta+app
