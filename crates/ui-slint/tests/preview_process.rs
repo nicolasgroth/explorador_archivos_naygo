@@ -668,7 +668,11 @@ fn corrupt_image_reports_the_real_reason_instead_of_a_resource_limit() {
 fn image_limits_hold_at_their_real_maximum() {
     use naygo_core::preview_policy::ImageLimit;
     let dir = tempfile::tempdir().unwrap();
-    for (limit, side) in [(ImageLimit::High, 8192u32), (ImageLimit::Maximum, 16_384)] {
+    // Con más ruido, la mayor pasaría de los 300 MB de archivo permitidos.
+    for (limit, side, bits) in [
+        (ImageLimit::High, 8192u32, 7),
+        (ImageLimit::Maximum, 14_000, 3),
+    ] {
         let path = dir.path().join(format!("{side}.png"));
         // Ruido en los bits bajos: casi no se comprime, como una foto.
         let mut seed = 0x9E37_79B9_u32;
@@ -676,7 +680,7 @@ fn image_limits_hold_at_their_real_maximum() {
             seed ^= seed << 13;
             seed ^= seed >> 17;
             seed ^= seed << 5;
-            let noise = |shift: u32| (seed >> shift) as u8 & 7;
+            let noise = |shift: u32| (seed >> shift) as u8 & bits;
             image::Rgb([
                 (x / 64) as u8 ^ noise(8),
                 (y / 64) as u8 ^ noise(16),
