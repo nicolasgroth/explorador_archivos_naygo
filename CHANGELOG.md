@@ -7,6 +7,22 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Ventana
+- **Naygo vuelve dibujado de inmediato**: al traerlo de la bandeja, la ventana podía quedar en blanco
+  y los paneles aparecían de a uno, a medida que cada uno cambiaba. Ahora se repinta entera cuando
+  Windows descarta lo que ya estaba dibujado.
+
+### Panel de archivos
+- **Lo pegado queda seleccionado**: al pegar un archivo, un texto o una imagen, la selección pasa a lo
+  recién llegado y aparece su punto de «nuevo». Antes podía quedar seleccionado lo anterior, según qué
+  terminaba primero: el listado o el aviso de Windows.
+
+### Deshacer
+- **Aviso si la carpeta original ya existe**: antes de devolver una carpeta movida a una ruta donde
+  hay otra con contenido, Naygo dice cuál es y pregunta. Puedes continuar (los archivos quedan junto
+  a lo que ya hay, sin reemplazar nada) o cancelar y dejar todo como está. Antes se mezclaban sin
+  avisar.
+
 ## [0.5.9] - 2026-12-27
 
 ### Discos

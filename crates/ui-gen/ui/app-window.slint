@@ -1041,6 +1041,17 @@ export component AppWindow inherits Window {
     changed content-w => { root.update-toolbar-compact(); root.content-resized(); }
     changed content-h => { root.content-resized(); }
 
+    // Al cambiar, obliga a repintar la ventana entera: el render por software solo repinta lo que
+    // cambió y no sabe que Windows descartó lo ya dibujado. Lo sube `path_window_events`.
+    in property <int> repaint-epoch;
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: root.repaint-epoch >= 0 ? transparent : black;
+    }
+
     VerticalLayout {
         padding: 0px;
         // Barra superior: path del panel activo + subir + agregar panel.

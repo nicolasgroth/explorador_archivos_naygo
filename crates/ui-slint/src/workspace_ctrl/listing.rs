@@ -779,6 +779,7 @@ impl WorkspaceCtrl {
                 snapshot.extend(batch);
                 if done {
                     let snapshot = self.automatic_listings.remove(&id).unwrap_or_default();
+                    let mut arrivals = Vec::new();
                     if let Some(f) = self.ws.pane_mut(id).and_then(|p| p.files.as_mut()) {
                         if succeeded
                             && !self.dirty_listings.contains(&id)
@@ -786,12 +787,37 @@ impl WorkspaceCtrl {
                         {
                             f.preserve_context_for_listing();
                             f.group_new_at_end = group_new_at_end;
-                            f.reconcile_entries(snapshot);
+                            // Un panel vacío pudo no haber listado aún (unidad que vuelve): sus
+                            // filas solo son llegadas si la visita anterior tampoco las tenía.
+                            let known: Option<HashSet<PathBuf>> = f.entries.is_empty().then(|| {
+                                self.listing_snapshots.get(&f.current_dir).map_or_else(
+                                    || snapshot.iter().map(|e| e.path.clone()).collect(),
+                                    |last| last.entries.iter().map(|e| e.path.clone()).collect(),
+                                )
+                            });
+                            arrivals = f.reconcile_entries(snapshot);
+                            if let Some(known) = known {
+                                arrivals.retain(|path| !known.contains(path));
+                            }
                             f.apply_pending_nav_context();
+                            // Al terminar una operación, este listado suele ganarle al aviso del
+                            // vigilante, que después ya no ve nada nuevo. Se seleccionan aquí,
+                            // salvo las carpetas recién creadas: tienen su propio foco.
+                            let creation = self
+                                .creation_selection
+                                .get(&id)
+                                .filter(|state| state.dir == f.current_dir);
+                            let (own, others): (Vec<_>, Vec<_>) = arrivals
+                                .iter()
+                                .cloned()
+                                .partition(|path| creation.is_some_and(|s| s.protects(path)));
+                            f.highlighted.extend(own);
+                            f.select_arrivals(&others);
                         } else if !self.dirty_listings.contains(&id) {
                             f.apply_pending_nav_context();
                         }
                     }
+                    self.watchers.mark_fresh(id.0, arrivals, Instant::now());
                 }
             } else if let Some(f) = self.ws.pane_mut(id).and_then(|p| p.files.as_mut()) {
                 f.set_visibility(vis);

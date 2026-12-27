@@ -30,7 +30,7 @@ mod resume;
 mod undo_run;
 
 pub use chained::ChainedOp;
-pub use undo_run::{UndoNotice, UndoStatus};
+pub use undo_run::{MergeQuestion, UndoNotice, UndoStatus};
 
 pub(crate) use clipboard_io::ClipboardNotice;
 use clipboard_io::{ClipboardIo, ClipboardIoHandle, ClipboardWriteKind, PendingClipboardWrite};

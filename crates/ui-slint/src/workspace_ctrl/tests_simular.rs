@@ -1389,6 +1389,74 @@ fn folder_creation_watcher_still_selects_unrelated_arrivals() {
     );
 }
 
+/// Al pegar, el listado que sigue a la operación agrega el archivo antes que el aviso del
+/// vigilante: igual queda seleccionado y con el ícono de «nuevo».
+#[test]
+fn lo_pegado_queda_seleccionado_y_marcado_aunque_el_vigilante_llegue_tarde() {
+    let root = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), "a").unwrap();
+    std::fs::write(other.path().join("m.jpg"), "m").unwrap();
+    let (mut c, _cfg) = ctrl_en(root.path());
+    let panel = c.active_files_id().unwrap();
+    c.watchers.unwatch(panel.0);
+    let pos = active_pos_of(&c, "a.txt").unwrap();
+    c.on_row_clicked(panel, pos, false, false, std::time::Instant::now());
+    let check = |c: &mut WorkspaceCtrl, name: &str| {
+        c.reconcile_completed_operations();
+        assert!(drain(c));
+        let path = root.path().join(name);
+        assert_eq!(c.selected_paths(), vec![path.clone()]);
+        let now = std::time::Instant::now();
+        assert!(c.watchers.is_fresh_ro(panel.0, &path, 300, now));
+        // El aviso tardío no cambia nada.
+        c.apply_watch_events(
+            panel,
+            &[naygo_core::listing::DirEvent::Created(path.clone())],
+        );
+        assert_eq!(c.selected_paths(), vec![path]);
+    };
+    // Un archivo copiado.
+    c.ops.start_op(
+        naygo_core::ops::transfer(
+            false,
+            vec![other.path().join("m.jpg")],
+            root.path().to_path_buf(),
+        ),
+        "Copiar".into(),
+        true,
+    );
+    assert!(drain_ops(&mut c));
+    check(&mut c, "m.jpg");
+    // Texto pegado: lo escribe otro camino.
+    c.ops
+        .spawn_paste_write(root.path().join("nota.txt"), b"hola".to_vec());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !c.ops.pump_ops() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    check(&mut c, "nota.txt");
+}
+
+/// Un panel que estaba vacío porque su unidad no respondía no marca toda la carpeta como nueva.
+#[test]
+fn recuperar_una_carpeta_no_marca_todo_como_nuevo() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), "a").unwrap();
+    std::fs::write(root.path().join("b.txt"), "b").unwrap();
+    let (mut c, _cfg) = ctrl_en(root.path());
+    let panel = c.active_files_id().unwrap();
+    c.watchers.unwatch(panel.0);
+    let files = c.ws.pane_mut(panel).and_then(|p| p.files.as_mut()).unwrap();
+    files.entries.clear();
+    files.entries_changed();
+    c.reconcile_listing(panel, root.path().to_path_buf());
+    assert!(drain(&mut c));
+    assert_eq!(c.ws.active_files().unwrap().entries.len(), 2);
+    let now = std::time::Instant::now();
+    assert!(c.watchers.fresh_paths(panel.0, 300, now).is_empty());
+}
+
 #[test]
 fn folder_creation_overflow_preserves_selection_conservatively() {
     let state = CreationSelection {

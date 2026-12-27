@@ -503,7 +503,8 @@ impl FilePaneState {
 
     /// Publica un snapshot automático en un paso. Retiene el orden de las llegadas conocidas
     /// y registra las que el watcher no vio. El llamador solo publica snapshots completos.
-    pub fn reconcile_entries(&mut self, entries: Vec<Entry>) {
+    /// Devuelve las rutas que el panel no tenía.
+    pub fn reconcile_entries(&mut self, entries: Vec<Entry>) -> Vec<PathBuf> {
         let positions: HashMap<_, _> = self
             .entries
             .iter()
@@ -518,9 +519,7 @@ impl FilePaneState {
             if let Some(&index) = positions.get(&entry.path) {
                 previous[index] = Some(entry);
             } else {
-                if self.group_new_at_end {
-                    arrivals.push(entry.path.clone());
-                }
+                arrivals.push(entry.path.clone());
                 incoming.push(entry);
             }
         }
@@ -534,6 +533,7 @@ impl FilePaneState {
         self.record_arrivals(&arrivals);
         self.entries = previous.into_iter().flatten().chain(incoming).collect();
         self.entries_changed();
+        arrivals
     }
 
     /// Marca un lote de rutas recién aparecidas (watcher: Created) como resaltadas Y las deja

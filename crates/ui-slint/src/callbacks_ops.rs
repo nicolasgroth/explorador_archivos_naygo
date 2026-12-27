@@ -212,7 +212,10 @@ pub(crate) fn wire_ops(ui: &AppWindow, ctx: &WireCtx) {
             }
             drop(cfg);
             // Guardar el id a deshacer y abrir el popup de confirmación (2 botones).
-            *pending_undo.borrow_mut() = Some(id);
+            *pending_undo.borrow_mut() = Some(crate::wire::PendingUndo {
+                entry_id: id,
+                into_existing: false,
+            });
             ui.set_message(MessageVm {
                 kind: 5, // 5 = confirmar deshacer (2 botones, velo/Esc = cancelar)
                 level: 0,

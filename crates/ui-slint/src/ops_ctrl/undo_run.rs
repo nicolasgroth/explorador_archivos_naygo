@@ -51,6 +51,14 @@ pub enum UndoNotice {
     Partial { label: String, remaining: usize },
 }
 
+/// Deshacer que espera una respuesta: en la ruta original ya hay una carpeta con contenido.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeQuestion {
+    pub entry_id: u64,
+    pub label: String,
+    pub path: PathBuf,
+}
+
 /// Función de validación inyectable (las pruebas cuentan llamadas y el hilo que las hace).
 /// El segundo parámetro es el latido: se llama por cada acción comprobada.
 pub(crate) type UndoValidator =
@@ -142,7 +150,8 @@ struct PendingStart {
     entry_id: u64,
     stamp: u64,
     op_label: String,
-    rx: Receiver<Result<(), UndoBlock>>,
+    /// Validez y, si se puede deshacer, la carpeta con la que se mezclaría.
+    rx: Receiver<(Result<(), UndoBlock>, Option<PathBuf>)>,
     probe: Probe,
 }
 
@@ -195,6 +204,7 @@ pub struct UndoCoordinator {
     /// podan con el panel ([`UndoCoordinator::retain_ops`]), nunca con [`UndoCoordinator::forget`].
     undo_ops: HashSet<u64>,
     notices: VecDeque<UndoNotice>,
+    question: Option<MergeQuestion>,
     validator: UndoValidator,
     /// Comprobaciones abandonadas cuyo hilo sigue pegado en el sistema, con sus unidades: mientras
     /// viva, no se lanza otra que toque todas esas unidades (acota los hilos perdidos).
@@ -220,6 +230,7 @@ impl Default for UndoCoordinator {
             retries: HashSet::new(),
             undo_ops: HashSet::new(),
             notices: VecDeque::new(),
+            question: None,
             validator: Arc::new(|actions: &[UndoAction], beat: &dyn Fn()| {
                 undo::validate_with_beat(actions, beat)
             }),
@@ -836,8 +847,24 @@ impl OpsCtrl {
 
     /// Botón «Deshacer» del Historial (tras confirmar): revalida la entrada en un worker y, con
     /// ese resultado, arranca o avisa. `op_label` es la etiqueta de sus operaciones en el panel.
-    /// Devuelve `true` si quedó algo en marcha.
+    /// Devuelve `true` si quedó algo en marcha. Si en la ruta original ya hay una carpeta con
+    /// contenido, no arranca: deja la pregunta en [`Self::take_merge_question`].
     pub fn request_undo(&mut self, id: u64, op_label: String) -> bool {
+        self.revalidate_and_start(id, op_label, false)
+    }
+
+    /// El usuario aceptó que lo que vuelve quede dentro de la carpeta que ya existe. Se revalida
+    /// igual: entre la pregunta y la respuesta pudo aparecer un archivo con el mismo nombre.
+    pub fn request_undo_into_existing(&mut self, id: u64, op_label: String) -> bool {
+        self.revalidate_and_start(id, op_label, true)
+    }
+
+    /// Pregunta pendiente (se consume una sola vez).
+    pub fn take_merge_question(&mut self) -> Option<MergeQuestion> {
+        self.undo.question.take()
+    }
+
+    fn revalidate_and_start(&mut self, id: u64, op_label: String, merge_accepted: bool) -> bool {
         let Some(entry) = self.undo_history.iter().find(|e| e.id == id) else {
             return false;
         };
@@ -863,9 +890,16 @@ impl OpsCtrl {
         let spawned = std::thread::Builder::new()
             .name("naygo-undo-validate".into())
             .spawn(move || {
-                let _ = tx.send(validator(&actions, &|| {
+                let beat = || {
                     beats.fetch_add(1, Ordering::Relaxed);
-                }));
+                };
+                let result = validator(&actions, &beat);
+                let existing = if result.is_ok() && !merge_accepted {
+                    undo::existing_folder(&actions, &beat)
+                } else {
+                    None
+                };
+                let _ = tx.send((result, existing));
             });
         if let Err(error) = spawned {
             crate::logging::log_line(&format!("no se pudo revalidar el deshacer: {error}"));
@@ -1115,7 +1149,7 @@ impl OpsCtrl {
                 self.request_undo_check();
             }
         }
-        for (entry_id, stamp, op_label, result) in ready {
+        for (entry_id, stamp, op_label, (result, existing)) in ready {
             // La entrada pudo salir del historial (tope) o cambiar mientras se revalidaba.
             let Some(entry) = self.undo_history.iter().find(|e| e.id == entry_id) else {
                 continue;
@@ -1125,9 +1159,16 @@ impl OpsCtrl {
             }
             let label = entry.label.clone();
             self.undo.validity.insert(entry_id, (stamp, result.clone()));
-            match result {
-                Ok(()) => self.begin_undo_run(entry_id, op_label),
-                Err(block) => self
+            match (result, existing) {
+                (Ok(()), None) => self.begin_undo_run(entry_id, op_label),
+                (Ok(()), Some(path)) => {
+                    self.undo.question = Some(MergeQuestion {
+                        entry_id,
+                        label,
+                        path,
+                    });
+                }
+                (Err(block), _) => self
                     .undo
                     .notices
                     .push_back(UndoNotice::Blocked { label, block }),
@@ -2999,6 +3040,61 @@ mod tests {
         pump_all(&mut c);
         assert!(file.exists(), "la respuesta tardía no deshizo nada");
         assert!(c.active_ops.is_empty());
+    }
+
+    /// En la ruta original hay otra carpeta: se pregunta antes de mezclar. Sin respuesta no se
+    /// mueve nada; al aceptar, lo que vuelve queda junto a lo que había.
+    #[test]
+    fn pregunta_antes_de_volver_a_una_carpeta_con_contenido() {
+        let tmp = tempfile::tempdir().unwrap();
+        let now = tmp.path().join("destino").join("fotos");
+        let back = tmp.path().join("origen").join("fotos");
+        std::fs::create_dir_all(&now).unwrap();
+        std::fs::create_dir_all(&back).unwrap();
+        std::fs::write(now.join("a.jpg"), b"a").unwrap();
+        std::fs::write(back.join("ajeno.txt"), b"ajeno").unwrap();
+        let mut c = OpsCtrl::new(tmp.path().to_path_buf());
+        push_entry(
+            &mut c,
+            1,
+            "Mover",
+            vec![
+                UndoAction::RestoreDir {
+                    back_to: back.clone(),
+                },
+                UndoAction::MoveBack {
+                    now: now.join("a.jpg"),
+                    back_to: back.join("a.jpg"),
+                    expected: Some(real_fp(&now.join("a.jpg"))),
+                },
+            ],
+        );
+        c.request_undo_check();
+        pump_all(&mut c);
+        assert!(c.request_undo_last(|_| "Deshacer".into()));
+        pump_all(&mut c);
+        assert_eq!(
+            c.take_merge_question(),
+            Some(MergeQuestion {
+                entry_id: 1,
+                label: "Mover".into(),
+                path: back.clone(),
+            })
+        );
+        assert_eq!(c.take_merge_question(), None);
+        assert!(c.active_ops.is_empty() && now.join("a.jpg").exists());
+        assert_eq!(
+            c.undo_status(&c.undo_history[0].clone()),
+            UndoStatus::Ready,
+            "cancelar la deja disponible"
+        );
+
+        assert!(c.request_undo_into_existing(1, "Deshacer".into()));
+        pump_all(&mut c);
+        assert!(c.take_merge_question().is_none());
+        assert_eq!(std::fs::read(back.join("a.jpg")).unwrap(), b"a");
+        assert_eq!(std::fs::read(back.join("ajeno.txt")).unwrap(), b"ajeno");
+        assert!(c.undo_history[0].undone);
     }
 
     /// Una carpeta que no pudo volver porque su ruta se ocupó sigue pendiente como unidad.

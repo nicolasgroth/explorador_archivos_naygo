@@ -1401,6 +1401,15 @@ impl WorkspaceCtrl {
         self.ops.request_undo(id, op_label)
     }
 
+    /// Como [`Self::undo_entry`], cuando el usuario ya aceptó mezclar con la carpeta existente.
+    pub fn undo_entry_into_existing(&mut self, id: u64) -> bool {
+        let Some(entry) = self.ops.undo_history.iter().find(|e| e.id == id) else {
+            return false;
+        };
+        let op_label = self.undo_op_label(entry);
+        self.ops.request_undo_into_existing(id, op_label)
+    }
+
     /// Ctrl+Z: deshace la entrada MÁS RECIENTE no deshecha. Si está bloqueada, comprobándose o
     /// deshaciéndose, sólo avisa con un toast (no deshace una anterior). Devuelve true si arrancó
     /// algo o dejó un aviso (el tick debe correr para mostrarlo).

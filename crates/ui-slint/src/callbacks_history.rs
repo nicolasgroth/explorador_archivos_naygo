@@ -442,8 +442,14 @@ pub(crate) fn wire_history(
             // kind 5 = confirmar DESHACER → ejecutar el undo de la entrada pendiente. El popup ya
             // mostró el detalle de lo que se hará; aquí recién se dispara.
             if kind == 5 {
-                if let Some(id) = pending_undo.borrow_mut().take() {
-                    if ctrl.borrow_mut().undo_entry(id) {
+                let accepted = pending_undo.borrow_mut().take();
+                if let Some(undo) = accepted {
+                    let started = if undo.into_existing {
+                        ctrl.borrow_mut().undo_entry_into_existing(undo.entry_id)
+                    } else {
+                        ctrl.borrow_mut().undo_entry(undo.entry_id)
+                    };
+                    if started {
                         start_timer();
                     }
                     sync_rows();

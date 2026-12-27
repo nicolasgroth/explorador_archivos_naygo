@@ -55,6 +55,33 @@ pub(crate) struct TickDeps {
     pub startup_refresh: crate::DeferredCallback,
     /// Repinta la tira al terminar el worker de unidades o expulsión.
     pub drive_refresh: crate::DeferredCallback,
+    /// Lo que se deshace si se acepta el popup (el mismo que usa el panel Historial).
+    pub pending_undo: Rc<RefCell<Option<crate::wire::PendingUndo>>>,
+}
+
+/// Pregunta antes de deshacer hacia una carpeta que ya tiene contenido.
+fn show_undo_merge_question(
+    ui: &AppWindow,
+    config: &crate::config_ctrl::ConfigCtrl,
+    question: &crate::ops_ctrl::MergeQuestion,
+) {
+    let tr = ui.global::<Tr>();
+    let body = naygo_core::i18n::fill_placeholders(
+        &config.t("undo.merge.body"),
+        &[
+            ("label", &question.label),
+            ("path", &question.path.display().to_string()),
+        ],
+    );
+    ui.set_message(MessageVm {
+        kind: 5, // confirmar deshacer: velo/Esc cancelan
+        level: 1,
+        title: config.t("undo.merge.title").into(),
+        body: body.into(),
+        confirm_label: config.t("undo.merge.continue").into(),
+        cancel_label: tr.get_dlg_cancel(),
+        danger: false,
+    });
 }
 
 /// Muestra la confirmación genérica sólo después de que el probe worker confirmó destino libre.
@@ -167,6 +194,7 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
         pack_result,
         startup_refresh,
         drive_refresh,
+        pending_undo,
     } = deps;
     #[cfg(not(windows))]
     let _ = (hotkey_id, geometry_restored);
@@ -228,6 +256,7 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
         let pack_result = pack_result.clone();
         let startup_refresh = startup_refresh.clone();
         let drive_refresh = drive_refresh.clone();
+        let pending_undo = pending_undo.clone();
         // One-shot de geometría guardada (se intenta en cada tick hasta aplicarla; barata:
         // un get() de Cell una vez consumida).
         #[cfg(windows)]
@@ -910,6 +939,17 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             let undo_toast = ctrl.borrow_mut().take_undo_toast();
             if let (Some(message), Some(ui)) = (undo_toast, ui_weak.upgrade()) {
                 ui.invoke_show_toast(message.into());
+            }
+            // Con otro mensaje a la vista la pregunta espera: el modal abierto mantiene el timer.
+            if let Some(ui) = ui_weak.upgrade().filter(|ui| ui.get_message().kind == 0) {
+                let question = ctrl.borrow_mut().ops.take_merge_question();
+                if let Some(question) = question {
+                    *pending_undo.borrow_mut() = Some(crate::wire::PendingUndo {
+                        entry_id: question.entry_id,
+                        into_existing: true,
+                    });
+                    show_undo_merge_question(&ui, &ctrl.borrow().config, &question);
+                }
             }
             ctrl.borrow_mut().reconcile_completed_operations();
             // Espacio y etiqueta de cada unidad: tira de discos, árbol y pie de los paneles.
