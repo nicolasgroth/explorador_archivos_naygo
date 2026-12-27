@@ -816,16 +816,22 @@ pub fn validate(actions: &[UndoAction]) -> Result<(), UndoBlock> {
 /// Carpeta con contenido que ya está en una ruta a la que vuelve otra: deshacer mezclaría lo que
 /// vuelve con lo que tiene (sin reemplazar nada, eso lo impide [`validate`]). Devuelve la más
 /// externa. Puede ser ajena o lo que ya volvió en un deshacer a medias: no se distinguen. Lee el
-/// disco: se llama desde un worker.
-pub fn existing_folder(actions: &[UndoAction]) -> Option<PathBuf> {
-    actions
+/// disco: se llama desde un worker, y `beat` avisa que avanza antes de mirar cada carpeta.
+pub fn existing_folder(actions: &[UndoAction], beat: &dyn Fn()) -> Option<PathBuf> {
+    let mut folders: Vec<&PathBuf> = actions
         .iter()
         .filter_map(|action| match action {
             UndoAction::RestoreDir { back_to } => Some(back_to),
             _ => None,
         })
-        .filter(|path| std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some()))
-        .min_by_key(|path| path.components().count())
+        .collect();
+    folders.sort_by_key(|path| path.components().count());
+    folders
+        .into_iter()
+        .find(|path| {
+            beat();
+            std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
+        })
         .cloned()
 }
 
@@ -1752,11 +1758,19 @@ mod tests {
         // algo adentro se informa cuál es, para preguntar antes.
         std::fs::remove_file(origin.join("dir/a.txt")).unwrap();
         assert_eq!(validate(&acts), Ok(()));
-        assert_eq!(existing_folder(&acts), None);
+        let beats = std::cell::Cell::new(0);
+        let beat = || beats.set(beats.get() + 1);
+        assert_eq!(existing_folder(&acts, &beat), None);
+        let folders = acts
+            .iter()
+            .filter(|a| matches!(a, UndoAction::RestoreDir { .. }))
+            .count();
+        assert!(folders > 0);
+        assert_eq!(beats.get(), folders, "avisa por cada carpeta que mira");
         std::fs::create_dir(origin.join("dir/sub")).unwrap();
         std::fs::write(origin.join("dir/sub/ajeno.txt"), b"ajeno").unwrap();
         assert_eq!(validate(&acts), Ok(()));
-        assert_eq!(existing_folder(&acts), Some(origin.join("dir")));
+        assert_eq!(existing_folder(&acts, &beat), Some(origin.join("dir")));
 
         // La carpeta del destino desapareció → bloqueado.
         std::fs::remove_dir_all(dest.join("dir")).unwrap();

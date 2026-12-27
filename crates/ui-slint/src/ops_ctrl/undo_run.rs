@@ -890,11 +890,12 @@ impl OpsCtrl {
         let spawned = std::thread::Builder::new()
             .name("naygo-undo-validate".into())
             .spawn(move || {
-                let result = validator(&actions, &|| {
+                let beat = || {
                     beats.fetch_add(1, Ordering::Relaxed);
-                });
+                };
+                let result = validator(&actions, &beat);
                 let existing = if result.is_ok() && !merge_accepted {
-                    undo::existing_folder(&actions)
+                    undo::existing_folder(&actions, &beat)
                 } else {
                     None
                 };
