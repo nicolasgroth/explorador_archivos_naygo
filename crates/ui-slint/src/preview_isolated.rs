@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 struct Request {
     #[serde(default)]
     economical: bool,
+    #[serde(default)]
+    image_limit: naygo_core::preview_policy::ImageLimit,
     #[serde(default = "default_text_max_bytes")]
     text_max_bytes: usize,
     #[serde(default)]
@@ -82,6 +84,8 @@ pub(super) fn build(
     }
     let request = Request {
         economical: options.quality.economical,
+        // Los lectores de esta vía siempre corren con el límite normal del proceso.
+        image_limit: Default::default(),
         text_max_bytes: naygo_core::preview::normalize_text_max_bytes(
             options
                 .text_max_bytes
@@ -128,6 +132,7 @@ pub(super) fn load_scene(
     use naygo_core::mesh_preview::MeshError;
     let request = Request {
         economical: false,
+        image_limit: Default::default(),
         text_max_bytes: default_text_max_bytes(),
         lang: None,
         path: path.to_owned(),
@@ -210,6 +215,7 @@ fn serve() -> std::io::Result<()> {
             &request.messages,
             Quality {
                 economical: request.economical,
+                image_limit: request.image_limit,
             },
         ),
         Kind::Svg => read_svg_with_quality(
@@ -218,6 +224,7 @@ fn serve() -> std::io::Result<()> {
             &request.messages,
             Quality {
                 economical: request.economical,
+                image_limit: request.image_limit,
             },
         ),
         Kind::Pdf => read_pdf(&request.path, &request.messages),
@@ -233,6 +240,7 @@ fn serve() -> std::io::Result<()> {
             &request.messages,
             Quality {
                 economical: request.economical,
+                image_limit: request.image_limit,
             },
         ),
         Kind::Scene => unreachable!(),
@@ -300,6 +308,7 @@ pub(super) fn stream(
     let result = (|| {
         let request = Request {
             economical: quality.economical,
+            image_limit: quality.image_limit,
             text_max_bytes: default_text_max_bytes(),
             lang: None,
             path,
@@ -309,7 +318,14 @@ pub(super) fn stream(
         };
         let bytes = serde_json::to_vec(&request).map_err(|_| preview_process::Error::Failed)?;
         let exe = std::env::current_exe().map_err(|_| preview_process::Error::Failed)?;
-        preview_process::run_animation(&exe, bytes, &token, credits, events.clone())
+        preview_process::run_animation_with_limits(
+            &exe,
+            bytes,
+            quality.image_limit.caps().into(),
+            &token,
+            credits,
+            events.clone(),
+        )
     })();
     if let Err(error) = result {
         let _ = events.try_send(Err(error));
@@ -322,12 +338,12 @@ fn serve_animation() -> std::io::Result<()> {
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
     let bytes = preview_wire::read_request(&mut input)?;
-    if !preview_process::animation_reader_is_contained() {
+    let request: Request = serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
+    if !preview_process::animation_reader_is_contained(request.image_limit.caps().process_bytes) {
         return Err(std::io::Error::other(
             "animation reader requires containment",
         ));
     }
-    let request: Request = serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
     if !matches!(request.kind, Kind::Image) {
         return Err(std::io::Error::other("invalid animation request"));
     }
@@ -341,21 +357,31 @@ fn serve_animation() -> std::io::Result<()> {
     }
     credit(&mut input)?;
     let result = (|| {
-        let bytes = read_bounded(&request.path, preview::IMAGE_MAX_BYTES)?;
         let quality = Quality {
             economical: request.economical,
+            image_limit: request.image_limit,
         };
-        let Some(mut reader) = super::animation_reader::Reader::with_quality(&bytes, quality)?
-        else {
-            return wire::write(
-                &mut output,
-                &Event::Static(to_wire(read_image_with_quality(
-                    &request.path,
-                    &CancellationToken::new(),
-                    &request.messages,
-                    quality,
-                ))),
-            );
+        let still = |payload| {
+            wire::write(
+                &mut std::io::stdout().lock(),
+                &Event::Static(to_wire(payload)),
+            )
+        };
+        let bytes = match read_image_bytes(&request.path, &request.messages, quality) {
+            Ok(bytes) => bytes,
+            Err(payload) => return still(payload),
+        };
+        let reader = super::animation_reader::Reader::with_quality(&bytes, quality);
+        // Imagen fija, o animación dañada o fuera de sus topes: se decodifica como fija, que
+        // informa el motivo real (muy grande, no se pudo decodificar) si tampoco se puede.
+        let Ok(Some(mut reader)) = reader else {
+            drop(reader);
+            return still(decode_image(
+                bytes,
+                &CancellationToken::new(),
+                &request.messages,
+                quality,
+            ));
         };
         loop {
             let event = reader.next()?;

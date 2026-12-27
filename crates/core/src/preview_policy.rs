@@ -13,11 +13,81 @@ use std::sync::{
 pub const WORKER_ALLOWANCE: usize = 256 * 1024 * 1024;
 pub const WORKING_BUDGET: usize = 2 * WORKER_ALLOWANCE;
 
+const MIB: usize = 1024 * 1024;
+
+/// Hasta qué tamaño se decodifica una imagen en la vista previa. Lo elige la persona en
+/// Configuración; «Cargar igual» usa `Maximum` solo para el archivo enfocado.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ImageLimit {
+    /// Prioriza el bajo consumo (equipos modestos y VMs).
+    Standard,
+    #[default]
+    High,
+    Maximum,
+}
+
+/// Topes concretos de un [`ImageLimit`]. `process_bytes` es el límite duro del lector aislado;
+/// `decode_bytes`, el mapa de bits sin comprimir; `wall`, el tiempo máximo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImageCaps {
+    pub file_bytes: u64,
+    pub pixels: u64,
+    pub side: u32,
+    pub decode_bytes: u64,
+    pub process_bytes: usize,
+    pub wall: std::time::Duration,
+}
+
+impl ImageLimit {
+    /// Todas las opciones, en el orden en que se muestran.
+    pub const ALL: [Self; 3] = [Self::Standard, Self::High, Self::Maximum];
+
+    pub const fn caps(self) -> ImageCaps {
+        use std::time::Duration;
+        match self {
+            Self::Standard => ImageCaps {
+                file_bytes: crate::preview::IMAGE_MAX_BYTES,
+                pixels: 16 * MIB as u64,
+                side: 16_384,
+                decode_bytes: 64 * MIB as u64,
+                process_bytes: 192 * MIB,
+                wall: Duration::from_secs(5),
+            },
+            Self::High => ImageCaps {
+                file_bytes: 100 * MIB as u64,
+                pixels: 64 * MIB as u64,
+                side: 32_768,
+                decode_bytes: 512 * MIB as u64,
+                process_bytes: 768 * MIB,
+                wall: Duration::from_secs(15),
+            },
+            Self::Maximum => ImageCaps {
+                file_bytes: 300 * MIB as u64,
+                pixels: 256 * MIB as u64,
+                side: 65_535,
+                decode_bytes: 1024 * MIB as u64,
+                process_bytes: 1536 * MIB,
+                wall: Duration::from_secs(30),
+            },
+        }
+    }
+
+    /// Reserva de trabajo. Un lector ampliado ocupa todo el presupuesto: corre solo, nunca a la
+    /// vez que otro preview.
+    pub const fn worker_allowance(self) -> usize {
+        match self {
+            Self::Standard => WORKER_ALLOWANCE,
+            Self::High | Self::Maximum => WORKING_BUDGET,
+        }
+    }
+}
+
 /// Defaults compatibles: la opción económica sólo reduce salida/presentación, no altera
 /// reglas, codificaciones ni el canvas necesario para componer una animación correctamente.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Quality {
     pub economical: bool,
+    pub image_limit: ImageLimit,
 }
 impl Quality {
     pub fn animation_side(self) -> u32 {
@@ -97,7 +167,10 @@ mod tests {
     #[test]
     fn quality_defaults_and_economy_are_bounded() {
         let normal = Quality::default();
-        let economy = Quality { economical: true };
+        let economy = Quality {
+            economical: true,
+            ..Quality::default()
+        };
         assert_eq!(
             (normal.animation_side(), normal.interval_us()),
             (768, 66_667)
@@ -108,6 +181,23 @@ mod tests {
         );
         assert!(economy.image_side() <= normal.image_side());
         assert_eq!(economy.mesh_size(), (512, 384));
+    }
+    #[test]
+    fn image_limits_grow_and_leave_room_for_file_and_bitmap() {
+        let mut previous: Option<ImageCaps> = None;
+        for limit in ImageLimit::ALL {
+            let caps = limit.caps();
+            // El lector tiene a la vez el archivo codificado y el mapa de bits.
+            assert!(caps.file_bytes + caps.decode_bytes < caps.process_bytes as u64);
+            if let Some(previous) = previous {
+                assert!(caps.file_bytes > previous.file_bytes);
+                assert!(caps.pixels > previous.pixels);
+                assert!(caps.process_bytes > previous.process_bytes);
+                assert!(caps.wall > previous.wall);
+            }
+            previous = Some(caps);
+        }
+        assert_eq!(ImageLimit::default(), ImageLimit::High);
     }
     #[test]
     fn shared_reservations_survive_owner_and_release_once() {

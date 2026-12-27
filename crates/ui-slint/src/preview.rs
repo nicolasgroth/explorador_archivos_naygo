@@ -25,7 +25,7 @@ pub use isolated::dispatch as isolated_dispatch;
 use naygo_core::cancel::CancellationToken;
 use naygo_core::highlight::HlLine;
 use naygo_core::preview::{self, CodeLang, PreviewKind, PreviewRule};
-use naygo_core::preview_policy::{Quality, Reservation, RetainedBudget};
+use naygo_core::preview_policy::{ImageLimit, Quality, Reservation, RetainedBudget};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc::Receiver, Arc};
@@ -185,6 +185,19 @@ pub struct PreviewState {
     terminal: bool,
     visible: bool,
     animation: Option<animation::Playback>,
+    /// «Cargar igual»: el archivo enfocado usa el límite máximo. Se apaga al cambiar de archivo.
+    image_forced: bool,
+    /// Por qué no se mostró la imagen enfocada, si un límite mayor podría ayudar.
+    image_block: Option<ImageBlock>,
+}
+
+/// Motivo por el que una imagen no se mostró y que un límite mayor puede resolver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImageBlock {
+    /// Supera el límite: reintentar igual da siempre el mismo resultado.
+    TooBig,
+    /// El lector aislado se quedó sin memoria o tiempo.
+    ReaderStopped,
 }
 
 impl Default for PreviewState {
@@ -221,6 +234,8 @@ impl Default for PreviewState {
             terminal: false,
             visible: true,
             animation: None,
+            image_forced: false,
+            image_block: None,
         }
     }
 }
@@ -240,6 +255,62 @@ impl PreviewState {
         let wanted = self.wanted.clone();
         self.set_wanted(None, now);
         self.set_wanted(wanted, now);
+    }
+
+    /// Cambia el límite de imágenes. Solo vuelve a cargar si lo enfocado es una imagen.
+    pub fn set_image_limit(&mut self, limit: ImageLimit, now: Instant) {
+        if self.quality.image_limit == limit {
+            return;
+        }
+        self.quality.image_limit = limit;
+        if self.wanted_is_image() {
+            let wanted = self.wanted.clone();
+            self.set_wanted(None, now);
+            self.set_wanted(wanted, now);
+        }
+    }
+
+    fn wanted_is_image(&self) -> bool {
+        self.wanted.as_ref().is_some_and(|path| {
+            !is_archive(path) && preview::classify_rules(path, &self.rules) == PreviewKind::Image
+        })
+    }
+
+    /// ¿Se puede ofrecer «Cargar igual»? Solo si la imagen no entró en el límite actual y
+    /// todavía queda uno mayor por probar.
+    pub fn can_force_image(&self) -> bool {
+        self.can_retry()
+            && self.image_block.is_some()
+            && !self.image_forced
+            && self.quality.image_limit != ImageLimit::Maximum
+    }
+
+    /// La imagen enfocada terminó en `message` en vez de mostrarse: recuerda si un límite mayor
+    /// podría resolverlo.
+    fn finish_image_message(&mut self, message: String) {
+        self.terminal = true;
+        self.image_block = if message == self.preview_msgs.image_big {
+            Some(ImageBlock::TooBig)
+        } else if message == self.preview_msgs.reader_stopped {
+            Some(ImageBlock::ReaderStopped)
+        } else {
+            None
+        };
+        self.set_last(Some(ViewCache::Message(message)));
+    }
+
+    /// Vuelve a cargar la imagen enfocada con el límite máximo, solo para ese archivo.
+    pub fn force_image(&mut self, now: Instant) -> bool {
+        if !self.can_force_image() {
+            return false;
+        }
+        self.image_forced = true;
+        self.retry(now)
+    }
+
+    /// ¿Tiene sentido ofrecer «Reintentar»? Una imagen que supera el límite daría lo mismo.
+    pub fn offers_retry(&self) -> bool {
+        self.can_retry() && self.image_block != Some(ImageBlock::TooBig)
     }
 
     /// Construye UN buffer Slint por resultado. Los VM/paneles clonan el handle compartido,
@@ -320,6 +391,8 @@ impl PreviewState {
         self.mesh_appearance = naygo_core::mesh_preview::MeshAppearance::default();
         self.mesh_dirty = false;
         self.terminal = false;
+        self.image_forced = false;
+        self.image_block = None;
         // No conservar el contenido del archivo anterior bajo la ruta recién enfocada: además de
         // ser engañoso, impedía saber que el preview actual llevaba demasiado tiempo cargando.
         self.loaded = None;
@@ -425,6 +498,16 @@ impl PreviewState {
             .unwrap_or(true)
     }
 
+    /// ¿El archivo enfocado lleva más de un segundo sin poder cargar porque lectores anteriores
+    /// siguen ocupando el cupo (p. ej. uno atascado en una unidad de red)? Basta reintentar de
+    /// vez en cuando en vez de en cada tick.
+    pub fn starved(&self, now: Instant) -> bool {
+        self.should_start(now)
+            && self
+                .since
+                .is_some_and(|t| now.duration_since(t) >= std::time::Duration::from_secs(1))
+    }
+
     /// Lanza el worker para el `wanted` actual (asume `should_start` == true).
     pub fn start(&mut self) {
         if !self.visible
@@ -439,11 +522,15 @@ impl PreviewState {
             return;
         };
         if !is_archive(&path) && preview::classify_rules(&path, &self.rules) == PreviewKind::Image {
+            let mut quality = self.quality;
+            if self.image_forced {
+                quality.image_limit = ImageLimit::Maximum;
+            }
             match animation::Playback::start(
                 &self.workers,
                 path,
                 self.preview_msgs.clone(),
-                self.quality,
+                quality,
             ) {
                 Ok(playback) => self.animation = playback,
                 Err(_) => {
@@ -563,8 +650,7 @@ impl PreviewState {
         if !self.mesh_interactive() {
             return false;
         }
-        // La cámara compone la órbita en sus ejes de pantalla. La orientación completa permite
-        // que los siguientes gestos sigan sintiéndose directos aunque el modelo esté inclinado.
+        // Giro de mesa: horizontal gira el modelo sobre su eje vertical y vertical inclina la vista.
         self.mesh_camera.orbit(delta_x * 0.45, delta_y * 0.35);
         self.request_mesh_render()
     }
@@ -890,6 +976,7 @@ impl PreviewState {
             return false;
         }
         self.terminal = false;
+        self.image_block = None;
         self.animation = None;
         self.loaded = None;
         self.set_last(None);
@@ -947,16 +1034,10 @@ impl PreviewState {
                     self.fail_resources();
                 }
             },
-            Ok(Some(Payload::Message(message))) => {
-                self.terminal = true;
-                self.set_last(Some(ViewCache::Message(message)));
-            }
+            Ok(Some(Payload::Message(message))) => self.finish_image_message(message),
             Ok(None) => {}
             _ => {
-                self.terminal = true;
-                self.set_last(Some(ViewCache::Message(
-                    self.preview_msgs.reader_stopped.clone(),
-                )));
+                self.finish_image_message(self.preview_msgs.reader_stopped.clone());
             }
         }
         true
@@ -1590,19 +1671,37 @@ fn read_image_with_quality(
     msgs: &PreviewMessages,
     quality: Quality,
 ) -> Payload {
-    use naygo_core::preview::IMAGE_MAX_BYTES;
-    match std::fs::metadata(path) {
-        Ok(m) if m.len() > IMAGE_MAX_BYTES => return Payload::Message(msgs.image_big.clone()),
-        Ok(_) => {}
-        Err(_) => return Payload::Message(msgs.read.clone()),
-    }
     if token.is_cancelled() {
         return Payload::Message(msgs.cancelled.clone());
     }
-    let bytes = match read_bounded(path, IMAGE_MAX_BYTES) {
-        Ok(bytes) => bytes,
-        Err(_) => return Payload::Message(msgs.image_big.clone()),
-    };
+    match read_image_bytes(path, msgs, quality) {
+        Ok(bytes) => decode_image(bytes, token, msgs, quality),
+        Err(payload) => payload,
+    }
+}
+
+/// Lee el archivo codificado respetando el tope elegido; el error ya es el mensaje a mostrar.
+fn read_image_bytes(
+    path: &Path,
+    msgs: &PreviewMessages,
+    quality: Quality,
+) -> Result<Vec<u8>, Payload> {
+    let maximum = quality.image_limit.caps().file_bytes;
+    match std::fs::metadata(path) {
+        Ok(m) if m.len() > maximum => return Err(Payload::Message(msgs.image_big.clone())),
+        Ok(_) => {}
+        Err(_) => return Err(Payload::Message(msgs.read.clone())),
+    }
+    read_bounded(path, maximum).map_err(|_| Payload::Message(msgs.read.clone()))
+}
+
+fn decode_image(
+    bytes: Vec<u8>,
+    token: &CancellationToken,
+    msgs: &PreviewMessages,
+    quality: Quality,
+) -> Payload {
+    let caps = quality.image_limit.caps();
     let Ok(mut reader) = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()
     else {
         return Payload::Message(msgs.decode.clone());
@@ -1610,12 +1709,12 @@ fn read_image_with_quality(
     // Decoder limits are defense in depth, NOT a claim about total process memory.
     // The Windows Job is the hard committed-memory backstop for non-cooperative codecs.
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16_384);
-    limits.max_image_height = Some(16_384);
-    limits.max_alloc = Some(64 * 1024 * 1024);
+    limits.max_image_width = Some(caps.side);
+    limits.max_image_height = Some(caps.side);
+    limits.max_alloc = Some(caps.decode_bytes);
     reader.limits(limits);
     let img = match reader.decode() {
-        Ok(img) if u64::from(img.width()) * u64::from(img.height()) <= 16 * 1024 * 1024 => img,
+        Ok(img) if u64::from(img.width()) * u64::from(img.height()) <= caps.pixels => img,
         Ok(_) | Err(image::ImageError::Limits(_)) => {
             return Payload::Message(msgs.image_big.clone())
         }
@@ -2198,7 +2297,7 @@ mod tests {
 
     #[test]
     fn imagen_con_ancho_mayor_al_limite_se_rechaza_antes_de_escalar() {
-        let width = 16_385;
+        let width = Quality::default().image_limit.caps().side + 1;
         let image = image::ImageBuffer::<image::Rgba<u8>, Vec<u8>>::from_raw(
             width,
             1,

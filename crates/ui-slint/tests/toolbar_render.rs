@@ -7,7 +7,7 @@
 //! en el umbral la barra amplia se ve completa y un píxel por debajo pasa a compacta. Además,
 //! que los glifos dibujados usan el color de toolbar fijado por el usuario.
 use naygo_core::icon_kind::{ActionIcon, DriveKind, IconKey};
-use naygo_ui_gen::{AppWindow, NavRow, Theme, Tr};
+use naygo_ui_gen::{AppWindow, DriveRow, Theme, Tr};
 use slint::{
     platform::{
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
@@ -106,9 +106,9 @@ fn set_icons(ui: &AppWindow, cache: &mut icons::IconCache) {
 }
 
 fn set_drives(ui: &AppWindow, cache: &mut icons::IconCache, count: usize) {
-    let drives: Vec<NavRow> = DRIVES[..count]
+    let drives: Vec<DriveRow> = DRIVES[..count]
         .iter()
-        .map(|(label, removable)| NavRow {
+        .map(|(label, removable)| DriveRow {
             label: (*label).into(),
             path: format!("{label}\\").into(),
             icon: cache.get(IconKey::Drive(if *removable {
@@ -117,6 +117,9 @@ fn set_drives(ui: &AppWindow, cache: &mut icons::IconCache, count: usize) {
                 DriveKind::Fixed
             })),
             removable: *removable,
+            tip: Default::default(),
+            usage: -1.0,
+            low: false,
         })
         .collect();
     ui.set_drives(ModelRc::new(VecModel::from(drives)));
@@ -140,6 +143,124 @@ fn count_color(pixels: &[slint::Rgb8Pixel], width: usize, rgb: [u8; 3], toleranc
                 <= tolerance
         })
         .count()
+}
+
+/// El relleno sigue la fracción ocupada, el aviso va en rojo, y el ▾ de una extraíble abre su
+/// menú en vez de navegar.
+fn drive_fill_and_eject(
+    ui: &AppWindow,
+    window: &MinimalSoftwareWindow,
+    cache: &mut icons::IconCache,
+    out: &std::path::Path,
+) {
+    use slint::{platform::WindowEvent, LogicalPosition, Model};
+    use std::cell::{Cell, RefCell};
+    let accent = ui.global::<Theme>().get_accent();
+    let error = ui.global::<Theme>().get_error();
+    ui.global::<Theme>()
+        .set_accent(slint::Color::from_rgb_u8(0, 0, 255));
+    ui.global::<Theme>()
+        .set_error(slint::Color::from_rgb_u8(255, 0, 0));
+    set_drives(ui, cache, 4);
+    let base = render(ui, window, 1500);
+    let model = ui.get_drives();
+    let set = |index: usize, usage: f32, low: bool| {
+        let mut row = model.row_data(index).unwrap();
+        row.usage = usage;
+        row.low = low;
+        row.tip = "Datos (D:)\nDisco local · NTFS\nCapacidad: 932 GB".into();
+        model.set_row_data(index, row);
+    };
+    // Píxeles que cambian respecto de la barra sin relleno; con `red`, solo los que viran a rojo.
+    let changed = |pixels: &[slint::Rgb8Pixel], red: bool| -> Vec<usize> {
+        (3..31)
+            .flat_map(|y| (0..1500).map(move |x| y * 1500 + x))
+            .filter(|&i| {
+                let (p, q) = (pixels[i], base[i]);
+                let delta = u32::from(p.r.abs_diff(q.r))
+                    + u32::from(p.g.abs_diff(q.g))
+                    + u32::from(p.b.abs_diff(q.b));
+                delta > 12 && (!red || p.r > p.g.saturating_add(40))
+            })
+            .collect()
+    };
+    set(0, 0.5, false);
+    let half = changed(&render(ui, window, 1500), false).len();
+    set(0, 1.0, false);
+    let full = changed(&render(ui, window, 1500), false).len();
+    assert!(
+        half > 200 && full.abs_diff(half * 2) < full / 4,
+        "medio {half}, completo {full}"
+    );
+    set(0, -1.0, false);
+    assert!(
+        changed(&render(ui, window, 1500), false).is_empty(),
+        "sin relleno"
+    );
+    set(1, 0.95, true);
+    let pixels = render(ui, window, 1500);
+    let alert = changed(&pixels, true);
+    assert!(alert.len() > 200, "el aviso va en rojo: {}", alert.len());
+    let red = alert[0];
+
+    // Hover: muestra los datos y pide refrescarlos; si llegan con el mouse encima, se actualiza.
+    let hovered = Rc::new(Cell::new(0));
+    ui.on_drive_hovered({
+        let hovered = hovered.clone();
+        move || hovered.set(hovered.get() + 1)
+    });
+    let position = LogicalPosition::new((red % 1500) as f32 + 6.0, (red / 1500) as f32 + 6.0);
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    render(ui, window, 1500);
+    assert_eq!(hovered.get(), 1);
+    assert!(ui.get_hovered_tip().starts_with("Datos (D:)"));
+    let mut row = model.row_data(1).unwrap();
+    row.tip = "Datos (D:)\nDisco local · NTFS\nCapacidad: 932 GB\nUsado: 885 GB (95%)\nLibre: 47 GB (5%)\nQueda poco espacio libre".into();
+    model.set_row_data(1, row);
+    let pixels = render(ui, window, 1500);
+    assert!(
+        ui.get_hovered_tip().contains("Libre: 47 GB"),
+        "el tooltip abierto se actualiza: {}",
+        ui.get_hovered_tip()
+    );
+    save(&out.join("discos-tooltip.png"), &pixels, 1500);
+
+    // Barrer la barra con clics: la extraíble (4.ª) debe poder abrir su menú de expulsión.
+    let navigated = Rc::new(RefCell::new(Vec::<String>::new()));
+    ui.on_nav_drive({
+        let navigated = navigated.clone();
+        move |path| navigated.borrow_mut().push(path.to_string())
+    });
+    let mut opened = false;
+    for x in (position.x as i32..position.x as i32 + 260).step_by(4) {
+        let position = LogicalPosition::new(x as f32, 17.0);
+        for event in [
+            WindowEvent::PointerPressed {
+                position,
+                button: slint::platform::PointerEventButton::Left,
+            },
+            WindowEvent::PointerReleased {
+                position,
+                button: slint::platform::PointerEventButton::Left,
+            },
+        ] {
+            ui.window().dispatch_event(event);
+        }
+        if ui.get_drive_menu_path() == "F:\\" {
+            opened = true;
+            ui.set_drive_menu_path("".into());
+            break;
+        }
+    }
+    assert!(navigated.borrow().iter().any(|path| path == "F:\\"));
+    assert!(
+        opened,
+        "el ▾ de la unidad extraíble abre el menú de expulsión"
+    );
+    ui.window().dispatch_event(WindowEvent::PointerExited);
+    ui.global::<Theme>().set_accent(accent);
+    ui.global::<Theme>().set_error(error);
 }
 
 #[test]
@@ -222,6 +343,7 @@ fn toolbar_groups_single_tone_and_compact_breakpoints() {
             }
         }
     }
+    drive_fill_and_eject(&ui, &window, &mut cache, &out);
     // Los glifos dibujados (Espacios, «Más opciones») siguen al color de toolbar del usuario.
     set_icon_only(&ui, false);
     let magenta = [255, 0, 255];

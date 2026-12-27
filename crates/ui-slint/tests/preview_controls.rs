@@ -18,16 +18,18 @@ slint::slint! {
         in property <image> poster;
         in property <int> animation-state;
         in property <bool> mesh;
-        callback cancel(); callback again();
+        in property <bool> force;
+        callback cancel(); callback again(); callback forced();
         callback animation-toggle();
         callback color-toggle(); callback surface-toggle();
         PreviewPanel {
             width: 100%; height: 100%;
             view: {mode: root.retry ? 3 : 2, path: "model.stl", image: root.poster,
-                message: "Cancelado", loading: false, can-cancel: !root.retry, can-retry: root.retry,
+                message: "Cancelado", loading: false, can-cancel: !root.retry, can-retry: root.retry && !root.force, can-force: root.force,
                 animation-state: root.animation-state, mesh-interactive: root.mesh};
             cancel-preview => { root.cancel(); }
             retry-preview => { root.again(); }
+            force-preview => { root.forced(); }
             toggle-animation => { root.animation-toggle(); }
             cycle-color => { root.color-toggle(); }
             cycle-surface => { root.surface-toggle(); }
@@ -110,6 +112,42 @@ fn cancel_is_clickable_over_ready_poster_and_retry_is_explicit() {
     }
     assert_eq!(cancels.get(), 1);
     assert_eq!(retries.get(), 1);
+    // Imagen sobre el límite: «Cargar igual» reemplaza a Reintentar y se puede pulsar.
+    let forced = Rc::new(Cell::new(0));
+    ui.on_forced({
+        let n = forced.clone();
+        move || n.set(n.get() + 1)
+    });
+    ui.global::<Theme>()
+        .set_accent(slint::Color::from_rgb_u8(17, 33, 230));
+    ui.set_retry(true);
+    ui.set_force(true);
+    ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(8., 220.),
+    });
+    slint::platform::update_timers_and_animations();
+    window.request_redraw();
+    let mut pixels = vec![slint::Rgb8Pixel::default(); 420 * 240];
+    window.draw_if_needed(|r| {
+        r.render(&mut pixels, 420);
+    });
+    let bytes: Vec<_> = pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
+    image::save_buffer(
+        out.join("preview-force.png"),
+        &bytes,
+        420,
+        240,
+        image::ColorType::Rgb8,
+    )
+    .unwrap();
+    let index = pixels[420 * 40..]
+        .iter()
+        .position(|p| (p.r, p.g, p.b) == (17, 230, 33))
+        .expect("botón Cargar igual visible en el cuerpo")
+        + 420 * 40;
+    click(&ui, (index % 420) as f32 + 4., (index / 420) as f32 + 6.);
+    assert_eq!(forced.get(), 1);
+    ui.set_force(false);
     let toggles = Rc::new(Cell::new(0));
     ui.on_animation_toggle({
         let n = toggles.clone();

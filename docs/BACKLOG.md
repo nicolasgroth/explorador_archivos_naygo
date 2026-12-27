@@ -194,6 +194,11 @@ La propuesta visual quedó implementada (ver el CHANGELOG y
 [`propuestas/propuesta-visual-0.5.7.html`](propuestas/propuesta-visual-0.5.7.html), que marca qué
 punto se hizo). Quedan estos pendientes, de mayor a menor importancia.
 
+Vista previa y discos:
+- Con el límite de imágenes en Alto (predeterminado) o Máximo, el lector ocupa todo el cupo de
+  trabajo: si otro lector queda atascado en una unidad de red, la imagen espera hasta que termine
+  su plazo (los reintentos ya se espacian a 250 ms).
+
 Seguridad de datos y operaciones:
 - «Verificar después de copiar» no cubre las entregas (Preparar entrega, `delivery.rs`): sus copias
   corren con la verificación apagada. Falta decidir si deben respetar el ajuste.

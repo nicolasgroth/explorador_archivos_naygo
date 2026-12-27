@@ -105,7 +105,9 @@ mod tests {
 
     /// Bombea hasta que todas las ops terminaron y no queda nada encadenado en vuelo.
     fn pump_until_settled(c: &mut OpsCtrl) {
-        for _ in 0..8000 {
+        // Plazo por reloj: un antivirus puede demorar varios segundos en 300 archivos.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        while std::time::Instant::now() < deadline {
             c.pump_ops();
             let all_done = c.active_ops.iter().all(|o| o.summary.is_some());
             if all_done && c.chained_after.is_empty() && c.ready_chained.is_empty() {

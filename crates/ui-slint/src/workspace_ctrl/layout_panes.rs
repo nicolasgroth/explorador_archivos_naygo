@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
+use crate::drive_tip;
 
 impl WorkspaceCtrl {
     /// Rects de los paneles (id, rect) dado el área de contenido.
@@ -1393,18 +1394,33 @@ impl WorkspaceCtrl {
     /// Tira de unidades de disco para la toolbar (paridad con egui): una entrada por unidad,
     /// etiqueta = letra (p. ej. "C:"), ícono de disco cacheado, ruta = raíz. Clic navega el
     /// panel Files activo a la raíz. Se reconsulta al cambiar los dispositivos (USB).
-    pub fn drive_strip(&mut self) -> Vec<NavRow> {
+    pub fn drive_strip(&mut self) -> Vec<crate::DriveRow> {
+        let settings = &self.config.settings;
+        let (show_usage, low_percent, size) = (
+            settings.show_drive_usage,
+            settings.drive_low_percent,
+            settings.size_format,
+        );
         self.drive_snapshot
             .iter()
             .map(|d| {
                 let icon = self
                     .icons
                     .get(naygo_core::icon_kind::IconKey::Drive(d.kind));
-                NavRow {
-                    // Letra compacta de la unidad, sin la barra final ("C:\\" → "C:").
-                    label: d.label.trim_end_matches(['\\', '/']).to_string(),
-                    path: d.path.display().to_string(),
+                // Letra compacta de la unidad, sin la barra final ("C:\\" → "C:").
+                let label = d.label.trim_end_matches(['\\', '/']);
+                let details = self.drive_details.get(&d.path);
+                let low = drive_tip::is_low(d.kind, details, low_percent);
+                crate::DriveRow {
+                    label: label.into(),
+                    path: d.path.display().to_string().into(),
                     icon,
+                    tip: drive_tip::text(label, d.kind, details, low, size, &|key| {
+                        self.config.t(key)
+                    })
+                    .into(),
+                    usage: drive_tip::fill(d.kind, details, show_usage, low),
+                    low,
                     // Marca las extraíbles (USB) para ofrecer la expulsión segura.
                     removable: d.kind == naygo_core::icon_kind::DriveKind::Removable,
                 }

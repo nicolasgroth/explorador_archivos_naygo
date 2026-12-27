@@ -231,6 +231,8 @@ pub struct WorkspaceCtrl {
     pub drive_snapshot: Vec<naygo_platform::drives::DriveInfo>,
     drive_refresh_rx: Option<Receiver<Vec<naygo_platform::drives::DriveInfo>>>,
     drive_refresh_pending: bool,
+    /// Espacio, etiqueta y sistema de archivos por unidad (ver `drive_io`).
+    drive_details: drive_io::DetailsCache,
     /// Expulsión segura con validación fresca y llamadas Win32 fuera del hilo de UI.
     eject_rx: Option<Receiver<EjectCompletion>>,
     /// Cursor de teclado por árbol (la fila enfocada para ↑↓←→). Si falta, se siembra con la
@@ -958,6 +960,7 @@ impl WorkspaceCtrl {
             drive_snapshot: Vec::new(),
             drive_refresh_rx: None,
             drive_refresh_pending: false,
+            drive_details: Default::default(),
             eject_rx: None,
             tree_cursor: HashMap::new(),
             tree_listings: HashMap::new(),

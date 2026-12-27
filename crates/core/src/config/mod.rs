@@ -360,6 +360,15 @@ pub struct Settings {
     /// Máximo de bytes leídos para el texto del preview; se restringe a opciones acotadas.
     #[serde(default = "default_preview_text_max_bytes")]
     pub preview_text_max_bytes: u32,
+    /// Tamaño máximo de imagen que se decodifica en la vista previa. Ausente = `High`.
+    #[serde(default)]
+    pub preview_image_limit: crate::preview_policy::ImageLimit,
+    /// Rellena el fondo de los botones de disco según el espacio ocupado.
+    #[serde(default = "default_show_drive_usage")]
+    pub show_drive_usage: bool,
+    /// Porcentaje libre bajo el cual el botón del disco se pone rojo. `0` = no avisar.
+    #[serde(default = "default_drive_low_percent")]
+    pub drive_low_percent: u8,
     /// Activa animaciones adicionales de mayor costo (p. ej. el brillo continuo de la barra del
     /// panel de operaciones). Flag GLOBAL: pensado para gobernar cualquier animación costosa
     /// futura de la app. Las transiciones baratas (interpolar un valor que cambió) NO dependen de
@@ -457,6 +466,17 @@ fn default_footer_enabled() -> bool {
 /// Default de `auto_highlight_code`: true (resaltar código en Auto).
 fn default_auto_highlight_code() -> bool {
     true
+}
+
+/// Opciones del aviso de poco espacio (porcentaje libre; `0` = nunca avisar).
+pub const DRIVE_LOW_PERCENTS: [u8; 5] = [0, 5, 10, 15, 20];
+
+fn default_show_drive_usage() -> bool {
+    true
+}
+
+fn default_drive_low_percent() -> u8 {
+    10
 }
 
 fn default_preview_text_max_bytes() -> u32 {
@@ -700,6 +720,9 @@ impl Default for Settings {
             auto_highlight_code: true,
             preview_economical: false,
             preview_text_max_bytes: default_preview_text_max_bytes(),
+            preview_image_limit: crate::preview_policy::ImageLimit::default(),
+            show_drive_usage: default_show_drive_usage(),
+            drive_low_percent: default_drive_low_percent(),
             animations_enabled: false,
             home_dir: String::new(),
             show_hidden: true,
@@ -890,6 +913,9 @@ fn load_settings_flagged_with_catalog_resolution(
             s.preview_text_max_bytes =
                 crate::preview::normalize_text_max_bytes(s.preview_text_max_bytes);
             s.preview_text_exts_legacy.clear();
+            if !DRIVE_LOW_PERCENTS.contains(&s.drive_low_percent) {
+                s.drive_low_percent = default_drive_low_percent();
+            }
             s
         }
         Some(_) => {
@@ -1199,6 +1225,9 @@ mod tests {
             auto_highlight_code: false,
             preview_economical: true,
             preview_text_max_bytes: 512 * 1024,
+            preview_image_limit: crate::preview_policy::ImageLimit::Maximum,
+            show_drive_usage: false,
+            drive_low_percent: 20,
             animations_enabled: true,
             home_dir: "D:\\Trabajo".into(),
             show_hidden: false,
@@ -1752,6 +1781,25 @@ mod tests {
         assert!(
             s.confirm_drop_between_panes,
             "por defecto se pregunta antes de copiar/mover entre paneles"
+        );
+    }
+
+    #[test]
+    fn settings_viejos_reciben_defaults_de_discos_e_imagenes() {
+        let mut json = serde_json::to_value(Settings::default()).unwrap();
+        for key in [
+            "show_drive_usage",
+            "drive_low_percent",
+            "preview_image_limit",
+        ] {
+            json.as_object_mut().unwrap().remove(key);
+        }
+        let viejo: Settings = serde_json::from_value(json).unwrap();
+        assert!(viejo.show_drive_usage);
+        assert_eq!(viejo.drive_low_percent, 10);
+        assert_eq!(
+            viejo.preview_image_limit,
+            crate::preview_policy::ImageLimit::High
         );
     }
 

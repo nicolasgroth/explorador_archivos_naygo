@@ -7,12 +7,21 @@ use std::time::Instant;
 
 impl WorkspaceCtrl {
     /// Filas del árbol del panel `id` (aplanadas con sangría). Vacío si el panel no tiene
-    /// árbol (no es un Tree). El uso de disco se consulta por unidad.
+    /// árbol (no es un Tree). El uso de disco sale de lo que ya leyó el worker: esto corre en
+    /// cada repintado y una unidad de red caída congelaría la ventana si se consultara aquí.
     pub fn tree_rows(&mut self, id: PaneId) -> Vec<TreeRow> {
         // Préstamos disjuntos: `trees` (lectura del árbol) e `icons` (mutable para cachear).
-        let WorkspaceCtrl { trees, icons, .. } = self;
+        let WorkspaceCtrl {
+            trees,
+            icons,
+            drive_details,
+            config,
+            ..
+        } = self;
+        let disk = |root: &Path| drive_details.get(root).and_then(|details| details.usage);
+        let template = config.t("disk.usage");
         match trees.get(&id) {
-            Some(t) => tree_rows(t, &disk_usage, &mut |key| icons.get(key)),
+            Some(t) => tree_rows(t, &disk, &template, &mut |key| icons.get(key)),
             None => Vec::new(),
         }
     }

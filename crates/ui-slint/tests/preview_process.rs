@@ -574,3 +574,132 @@ fn animation_cancel_bypasses_full_output_and_static_has_no_residual_process() {
     ));
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+/// Pide una imagen fija al lector con el límite indicado, como lo hace la vista previa.
+fn still_image(path: &Path, limit: naygo_core::preview_policy::ImageLimit) -> (Response, usize) {
+    use naygo_core::preview_animation_wire::Event;
+    use std::sync::mpsc;
+    let mut request: serde_json::Value = serde_json::from_slice(&request(path, "Image")).unwrap();
+    request["image_limit"] = serde_json::to_value(limit).unwrap();
+    let (credits, requests) = mpsc::sync_channel(1);
+    let (tx, events) = mpsc::sync_channel(1);
+    let worker = std::thread::spawn(move || {
+        preview_process::run_animation_with_limits(
+            &executable(),
+            serde_json::to_vec(&request).unwrap(),
+            limit.caps().into(),
+            &CancellationToken::new(),
+            requests,
+            tx,
+        )
+    });
+    credits.send(()).unwrap();
+    let event = events
+        .recv_timeout(limit.caps().wall + std::time::Duration::from_secs(2))
+        .unwrap();
+    let peak = worker.join().unwrap().unwrap();
+    match event.unwrap() {
+        Event::Static(response) => (response, peak),
+        _ => panic!("se esperaba una imagen fija"),
+    }
+}
+
+#[test]
+fn image_limit_explains_the_rejection_and_a_higher_one_loads_the_file() {
+    use naygo_core::preview_policy::ImageLimit;
+    let dir = tempfile::tempdir().unwrap();
+    // Más píxeles que el límite normal, en un archivo chico.
+    let wide = dir.path().join("pixeles.png");
+    image::GrayImage::from_pixel(4200, 4200, image::Luma([90]))
+        .save(&wide)
+        .unwrap();
+    // Más bytes que el límite normal: un PNG válido con relleno tras el final.
+    let heavy = dir.path().join("pesada.png");
+    image::RgbImage::from_pixel(64, 32, image::Rgb([200, 10, 10]))
+        .save(&heavy)
+        .unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&heavy)
+        .unwrap()
+        .set_len(naygo_core::preview::IMAGE_MAX_BYTES + 1)
+        .unwrap();
+    for (path, size) in [(&wide, (2048, 2048)), (&heavy, (64, 32))] {
+        // Antes, el archivo pesado respondía «el lector se detuvo» en vez del motivo real.
+        assert!(
+            matches!(still_image(path, ImageLimit::Standard).0, Response::Message(m) if m == "image_big"),
+            "{}",
+            path.display()
+        );
+        for limit in [ImageLimit::High, ImageLimit::Maximum] {
+            let (response, peak) = still_image(path, limit);
+            let Response::Image { width, height, .. } = response else {
+                panic!("{limit:?} no cargó {}: {response:?}", path.display());
+            };
+            assert_eq!((width, height), size);
+            assert!(peak <= limit.caps().process_bytes);
+        }
+    }
+}
+
+#[test]
+fn corrupt_image_reports_the_real_reason_instead_of_a_resource_limit() {
+    use naygo_core::preview_policy::ImageLimit;
+    let dir = tempfile::tempdir().unwrap();
+    for (name, bytes) in [
+        ("vacia.png", &b""[..]),
+        ("falsa.png", &b"esto no es una imagen"[..]),
+        ("cortada.gif", &b"GIF89a\x01\x00"[..]),
+    ] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let (response, _) = still_image(&path, ImageLimit::Standard);
+        assert!(
+            matches!(&response, Response::Message(m) if m == "decode"),
+            "{name}: {response:?}"
+        );
+    }
+}
+
+/// Medición manual con el binario de release (`NAYGO_PREVIEW_EXE`): el caso más pesado de cada
+/// límite debe caber en su memoria y en su tiempo.
+#[test]
+#[ignore = "medición manual: genera imágenes de cientos de MB"]
+fn image_limits_hold_at_their_real_maximum() {
+    use naygo_core::preview_policy::ImageLimit;
+    let dir = tempfile::tempdir().unwrap();
+    // Con más ruido, la mayor pasaría de los 300 MB de archivo permitidos.
+    for (limit, side, bits) in [
+        (ImageLimit::High, 8192u32, 7),
+        (ImageLimit::Maximum, 14_000, 3),
+    ] {
+        let path = dir.path().join(format!("{side}.png"));
+        // Ruido en los bits bajos: casi no se comprime, como una foto.
+        let mut seed = 0x9E37_79B9_u32;
+        let image = image::RgbImage::from_fn(side, side, |x, y| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let noise = |shift: u32| (seed >> shift) as u8 & bits;
+            image::Rgb([
+                (x / 64) as u8 ^ noise(8),
+                (y / 64) as u8 ^ noise(16),
+                noise(24),
+            ])
+        });
+        image.save(&path).unwrap();
+        drop(image);
+        let started = Instant::now();
+        let (response, peak) = still_image(&path, limit);
+        println!(
+            "{limit:?} {side}x{side} {} MiB: {} ms, pico {} MiB",
+            std::fs::metadata(&path).unwrap().len() >> 20,
+            started.elapsed().as_millis(),
+            peak >> 20
+        );
+        assert!(
+            matches!(response, Response::Image { width: 2048, .. }),
+            "{limit:?}"
+        );
+    }
+}

@@ -7,6 +7,33 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Discos
+- **Datos de cada unidad al pasar el mouse** por su botón de la barra: etiqueta, tipo, sistema de
+  archivos, capacidad, espacio usado y espacio libre. Se leen en segundo plano, una lectura por
+  unidad: una unidad de red que no responde no atrasa a las demás.
+- **Uso del disco como relleno del botón**, en un tono suave del tema. Pasa a rojo cuando queda
+  libre menos del 10 %. En Configuración → General se apaga el relleno y se elige el porcentaje del
+  aviso (nunca, 5, 10, 15 o 20 %).
+- El espacio libre se actualiza al terminar una operación, al navegar y al pasar el mouse por un
+  disco.
+- El **▾** de una unidad extraíble abre su menú de expulsión: el clic navegaba a la unidad y solo
+  funcionaba el clic derecho.
+- El panel Árbol ya no consulta el espacio de los discos en el hilo de la interfaz: una unidad de
+  red caída podía congelar la ventana. Su texto de espacio sale ahora en el idioma elegido.
+
+### Vista previa
+- **Tamaño máximo de imagen configurable** (Configuración → Previsualización): Normal (20 MB y 16
+  megapíxeles, el tope anterior), Alto (100 MB y 64, ahora el predeterminado) o Máximo (300 MB y
+  256).
+- **Cargar igual**: una imagen que supera el límite ofrece este botón, que la carga con el límite
+  máximo solo para ese archivo. Reemplaza a «Reintentar», que en ese caso daba siempre el mismo
+  resultado.
+- Una imagen de más de 20 MB ya no dice «El lector se detuvo por un error o límite de recursos»:
+  informa que es muy grande.
+- **Modelos STL y 3MF**: al girarlos ya no se aplastan ni se ven en espejo, y mantienen su tamaño en
+  pantalla. El giro es «de mesa»: el modelo da la vuelta sobre su eje vertical y siempre queda
+  derecho; se puede mirar desde justo arriba hasta justo abajo.
+
 ## [0.5.8] - 2026-12-15
 
 ### Pestañas, sincronización y copias

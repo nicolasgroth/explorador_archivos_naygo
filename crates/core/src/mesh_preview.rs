@@ -109,39 +109,62 @@ impl MeshScene {
     }
 }
 
-/// Cámara ortográfica del preview 3D. La orientación es un cuaternión para que cada arrastre se
-/// aplique en los ejes visibles de la cámara incluso después de inclinar o rotar el modelo.
+/// Cámara ortográfica del preview 3D, «de mesa»: el modelo gira sobre su eje vertical (Z) y la
+/// vista se inclina entre justo desde arriba y justo desde abajo. El eje vertical del modelo
+/// queda siempre derecho en pantalla, así una pieza nunca termina ladeada.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MeshCamera {
-    orientation: [f32; 4],
+    /// Giro sobre el eje vertical del modelo, en grados, en `[0, 360)`.
+    turn: f32,
+    /// Altura desde la que se mira, en grados: 90 = desde arriba, -90 = desde abajo.
+    elevation: f32,
     pub zoom: f32,
 }
+
+/// Altura de la vista isométrica que entrega `project`: atan(1 / √2).
+const ISOMETRIC_ELEVATION: f32 = 35.264_39;
 
 impl Default for MeshCamera {
     fn default() -> Self {
         Self {
-            orientation: [1.0, 0.0, 0.0, 0.0],
+            turn: 0.0,
+            elevation: ISOMETRIC_ELEVATION,
             zoom: 1.0,
         }
     }
 }
 
 impl MeshCamera {
-    /// Orbita alrededor de los ejes de pantalla, en grados. El delta horizontal gira sobre el
-    /// eje vertical de la cámara y el vertical sobre su eje derecho. Ignora entradas no finitas.
+    /// Gira el modelo con el arrastre, en grados: el delta horizontal sobre su eje vertical y el
+    /// vertical inclinando la vista. Ignora entradas no finitas.
     pub fn orbit(&mut self, horizontal_degrees: f32, vertical_degrees: f32) {
         if !horizontal_degrees.is_finite() || !vertical_degrees.is_finite() {
             return;
         }
-        let half_horizontal = -horizontal_degrees.to_radians() * 0.5;
-        let half_vertical = vertical_degrees.to_radians() * 0.5;
-        let horizontal = [half_horizontal.cos(), 0.0, 0.0, half_horizontal.sin()];
-        let vertical = [half_vertical.cos(), half_vertical.sin(), 0.0, 0.0];
-        // La orientación se compone después de la proyección fija del modelo. Sus ejes X/Y son
-        // literalmente los ejes horizontal/vertical de pantalla, así el arrastre sigue el eje
-        // visible aunque la proyección inicial sea isométrica y el modelo ya esté inclinado.
-        let delta_view = quaternion_multiply(vertical, horizontal);
-        self.orientation = quaternion_normalize(quaternion_multiply(delta_view, self.orientation));
+        self.turn = (self.turn + horizontal_degrees).rem_euclid(360.0);
+        self.elevation = (self.elevation + vertical_degrees).clamp(-90.0, 90.0);
+    }
+
+    /// Orientación que se aplica después de `project`: primero el giro sobre el eje vertical del
+    /// modelo tal como quedó en la vista isométrica, luego la inclinación sobre el eje X de
+    /// pantalla.
+    fn orientation(self) -> [f32; 4] {
+        let (turn_sin, turn_cos) = (self.turn.to_radians() * 0.5).sin_cos();
+        let (tilt_sin, tilt_cos) =
+            ((self.elevation - ISOMETRIC_ELEVATION).to_radians() * 0.5).sin_cos();
+        let up = project(Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 1.0,
+        });
+        let turn = [
+            turn_cos,
+            turn_sin * up[0],
+            turn_sin * up[1],
+            turn_sin * up[2],
+        ];
+        let tilt = [tilt_cos, tilt_sin, 0.0, 0.0];
+        quaternion_normalize(quaternion_multiply(tilt, turn))
     }
 }
 
@@ -176,7 +199,7 @@ struct Rotation {
 
 impl Rotation {
     fn new(camera: MeshCamera) -> Self {
-        let [w, x, y, z] = quaternion_normalize(camera.orientation);
+        let [w, x, y, z] = camera.orientation();
         Self {
             matrix: [
                 [
@@ -957,11 +980,7 @@ fn rasterize(
         return Err(MeshError::Cancelled);
     }
     let dimensions = [max.x - min.x, max.y - min.y, max.z - min.z];
-    let center = Vec3 {
-        x: (min.x + max.x) * 0.5,
-        y: (min.y + max.y) * 0.5,
-        z: (min.z + max.z) * 0.5,
-    };
+    let (center, radius) = bounding_sphere(&mesh.vertices);
     let rotation = Rotation::new(camera);
     // Admission before allocation. A retained scene cannot create unbounded scratch on
     // each camera gesture. Transform in place instead of keeping two vertex projections.
@@ -985,26 +1004,13 @@ fn rasterize(
         }
         projected.push(orient_projected(sub(*point, center), rotation));
     }
-    let min_x = projected.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
-    let max_x = projected
-        .iter()
-        .map(|p| p[0])
-        .fold(f32::NEG_INFINITY, f32::max);
-    let min_y = projected.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
-    let max_y = projected
-        .iter()
-        .map(|p| p[1])
-        .fold(f32::NEG_INFINITY, f32::max);
-    let span_x = (max_x - min_x).max(0.0001);
-    let span_y = (max_y - min_y).max(0.0001);
-    let zoom = camera.zoom.clamp(0.25, 4.0);
-    let scale = (((width as f32) * 0.86) / span_x).min(((height as f32) * 0.86) / span_y) * zoom;
+    let scale = fit_scale(radius, width, height, camera.zoom);
     for (index, point) in projected.iter_mut().enumerate() {
         if index % 1024 == 0 && token.is_cancelled() {
             return Err(MeshError::Cancelled);
         }
-        point[0] = (point[0] - (min_x + max_x) * 0.5) * scale + width as f32 * 0.5;
-        point[1] = (point[1] - (min_y + max_y) * 0.5) * -scale + height as f32 * 0.5;
+        point[0] = point[0] * scale + width as f32 * 0.5;
+        point[1] = point[1] * -scale + height as f32 * 0.5;
     }
     let screen = projected;
     let mut rgba = vec![0_u8; width as usize * height as usize * 4];
@@ -1029,13 +1035,17 @@ fn rasterize(
         else {
             continue;
         };
-        let normal = rotation.apply(cross(
-            sub(mesh.vertices[b as usize], mesh.vertices[a as usize]),
-            sub(mesh.vertices[c as usize], mesh.vertices[a as usize]),
-        ));
-        let length = (normal.x * normal.x + normal.y * normal.y + normal.z * normal.z).sqrt();
+        // Normal en los mismos ejes de pantalla: la luz queda fija respecto de quien mira.
+        let [nx, ny, nz] = orient_projected(
+            cross(
+                sub(mesh.vertices[b as usize], mesh.vertices[a as usize]),
+                sub(mesh.vertices[c as usize], mesh.vertices[a as usize]),
+            ),
+            rotation,
+        );
+        let length = (nx * nx + ny * ny + nz * nz).sqrt();
         let light = if length > 0.0 {
-            ((normal.x * 0.35 - normal.y * 0.25 + normal.z * 0.9) / length)
+            ((nx * 0.35 + ny * 0.25 + nz * 0.9) / length)
                 .abs()
                 .clamp(0.15, 1.0)
         } else {
@@ -1229,11 +1239,14 @@ fn edge(a: [f32; 3], b: [f32; 3], x: f32, y: f32) -> f32 {
     (x - a[0]) * (b[1] - a[1]) - (y - a[1]) * (b[0] - a[0])
 }
 
+/// Vista isométrica inicial: X a la derecha, Y hacia arriba y Z hacia quien mira. Los tres ejes
+/// son perpendiculares y de largo 1 (una rotación pura): si dejaran de serlo, girar la cámara
+/// mezclaría altura con profundidad y el modelo se vería aplastado o en espejo.
 fn project(point: Vec3) -> [f32; 3] {
     [
         (point.x - point.y) * 0.707_106_77,
         (point.x + point.y) * 0.408_248_3 + point.z * 0.816_496_6,
-        (point.x + point.y + point.z) * 0.577_350_26,
+        (point.z - point.x - point.y) * 0.577_350_26,
     ]
 }
 
@@ -1267,6 +1280,30 @@ fn bounds(vertices: &[Vec3]) -> (Vec3, Vec3) {
         max.z = max.z.max(point.z);
     }
     (min, max)
+}
+
+/// Centro de la caja que contiene al modelo y distancia máxima de un vértice a ese centro.
+fn bounding_sphere(vertices: &[Vec3]) -> (Vec3, f32) {
+    let (min, max) = bounds(vertices);
+    let center = Vec3 {
+        x: (min.x + max.x) * 0.5,
+        y: (min.y + max.y) * 0.5,
+        z: (min.z + max.z) * 0.5,
+    };
+    let radius = vertices
+        .iter()
+        .map(|point| {
+            let offset = sub(*point, center);
+            offset.x * offset.x + offset.y * offset.y + offset.z * offset.z
+        })
+        .fold(0.0_f32, f32::max)
+        .sqrt();
+    (center, radius)
+}
+
+/// Píxeles por unidad para que la esfera del modelo quepa en el lado menor, en cualquier giro.
+fn fit_scale(radius: f32, width: u32, height: u32, zoom: f32) -> f32 {
+    width.min(height) as f32 * 0.48 / radius.max(0.0001) * zoom.clamp(0.25, 4.0)
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -1663,42 +1700,182 @@ mod tests {
         assert_ne!(plain.rgba, rotated.rgba);
     }
 
-    #[test]
-    fn orbit_deltas_are_composed_in_camera_axes_after_model_is_tilted() {
-        let mut camera = MeshCamera::default();
-        camera.orbit(38.0, 24.0);
-        let point = Vec3 {
-            x: 0.4,
-            y: -0.7,
-            z: 1.2,
-        };
-        let before = orient_projected(point, Rotation::new(camera));
-        let horizontal_degrees = 13.0;
-        camera.orbit(horizontal_degrees, 0.0);
-        let after = orient_projected(point, Rotation::new(camera));
-        let radians = -horizontal_degrees.to_radians();
-        let expected = (
-            before[0] * radians.cos() - before[1] * radians.sin(),
-            before[0] * radians.sin() + before[1] * radians.cos(),
-            before[2],
-        );
-        assert!((after[0] - expected.0).abs() < 0.00001);
-        assert!((after[1] - expected.1).abs() < 0.00001);
-        assert!((after[2] - expected.2).abs() < 0.00001);
+    fn view_of(point: Vec3, camera: MeshCamera) -> [f32; 3] {
+        orient_projected(point, Rotation::new(camera))
+    }
 
-        let before = after;
-        let vertical_degrees = 9.0;
-        camera.orbit(0.0, vertical_degrees);
-        let after = orient_projected(point, Rotation::new(camera));
-        let radians = vertical_degrees.to_radians();
-        let expected = (
-            before[0],
-            before[1] * radians.cos() - before[2] * radians.sin(),
-            before[1] * radians.sin() + before[2] * radians.cos(),
+    #[test]
+    fn la_vista_es_rigida_y_no_aplasta_el_modelo() {
+        // Una vista ortográfica solo gira: conserva las distancias. Si los ejes de pantalla y de
+        // profundidad no son perpendiculares, el modelo se achata al inclinarlo.
+        let points = [
+            Vec3 {
+                x: 1.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            Vec3 {
+                x: 0.0,
+                y: 1.0,
+                z: 0.0,
+            },
+            Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 1.0,
+            },
+            Vec3 {
+                x: 0.4,
+                y: -0.7,
+                z: 1.2,
+            },
+        ];
+        let mut camera = MeshCamera::default();
+        for step in 0..12 {
+            for point in points {
+                let expected = (point.x * point.x + point.y * point.y + point.z * point.z).sqrt();
+                let view = view_of(point, camera);
+                let actual = view.iter().map(|v| v * v).sum::<f32>().sqrt();
+                assert!(
+                    (actual - expected).abs() < 0.0001,
+                    "paso {step}: {actual} en vez de {expected}"
+                );
+            }
+            camera.orbit(11.0, 17.0);
+        }
+    }
+
+    #[test]
+    fn la_vista_inicial_mira_desde_arriba_y_no_refleja_el_modelo() {
+        let x = view_of(
+            Vec3 {
+                x: 1.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            MeshCamera::default(),
         );
-        assert!((after[0] - expected.0).abs() < 0.00001);
-        assert!((after[1] - expected.1).abs() < 0.00001);
-        assert!((after[2] - expected.2).abs() < 0.00001);
+        let y = view_of(
+            Vec3 {
+                x: 0.0,
+                y: 1.0,
+                z: 0.0,
+            },
+            MeshCamera::default(),
+        );
+        let z = view_of(
+            Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 1.0,
+            },
+            MeshCamera::default(),
+        );
+        // Mayor profundidad = más cerca: la cara de arriba queda hacia quien mira.
+        assert!(z[1] > 0.0 && z[2] > 0.0);
+        // Determinante +1: rotación pura, sin espejo.
+        let determinant = x[0] * (y[1] * z[2] - y[2] * z[1]) - y[0] * (x[1] * z[2] - x[2] * z[1])
+            + z[0] * (x[1] * y[2] - x[2] * y[1]);
+        assert!((determinant - 1.0).abs() < 0.0001, "{determinant}");
+    }
+
+    #[test]
+    fn el_arrastre_mueve_la_cara_visible_en_la_direccion_del_mouse() {
+        let mut tilted = MeshCamera::default();
+        tilted.orbit(38.0, 24.0);
+        for start in [MeshCamera::default(), tilted] {
+            // Punto del modelo que está justo al frente (hacia quien mira), en el centro.
+            let front = [
+                Vec3 {
+                    x: 1.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                Vec3 {
+                    x: 0.0,
+                    y: 1.0,
+                    z: 0.0,
+                },
+                Vec3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 1.0,
+                },
+            ]
+            .map(|axis| view_of(axis, start)[2]);
+            let front = Vec3 {
+                x: front[0],
+                y: front[1],
+                z: front[2],
+            };
+            let before = view_of(front, start);
+            assert!((before[2] - 1.0).abs() < 0.0001);
+
+            let mut right = start;
+            right.orbit(13.0, 0.0);
+            let after = view_of(front, right);
+            assert!(after[0] > 0.1 && after[1].abs() < 0.03, "{after:?}");
+
+            // El eje Y de la vista crece hacia arriba: arrastrar hacia abajo lo baja.
+            let mut down = start;
+            down.orbit(0.0, 13.0);
+            let after = view_of(front, down);
+            assert!(after[1] < -0.2 && after[0].abs() < 0.0001, "{after:?}");
+        }
+    }
+
+    #[test]
+    fn el_giro_de_mesa_mantiene_el_modelo_derecho_y_no_lo_da_vuelta() {
+        let up = Vec3 {
+            x: 0.0,
+            y: 0.0,
+            z: 1.0,
+        };
+        let mut camera = MeshCamera::default();
+        for step in 0..200 {
+            camera.orbit(37.0, if step % 40 < 20 { 13.0 } else { -13.0 });
+            let view = view_of(up, camera);
+            assert!(
+                view[0].abs() < 0.0001,
+                "ladeado en el paso {step}: {view:?}"
+            );
+            assert!(view[1] > -0.0001, "de cabeza en el paso {step}: {view:?}");
+        }
+        // Los topes son justo arriba y justo abajo: también se puede revisar la base.
+        camera.orbit(0.0, 500.0);
+        assert!((view_of(up, camera)[2] - 1.0).abs() < 0.0001);
+        camera.orbit(0.0, -500.0);
+        assert!((view_of(up, camera)[2] + 1.0).abs() < 0.0001);
+
+        // Una vuelta completa vuelve al mismo lugar.
+        let mut around = MeshCamera::default();
+        for _ in 0..8 {
+            around.orbit(45.0, 0.0);
+        }
+        assert_eq!(around, MeshCamera::default());
+    }
+
+    #[test]
+    fn el_tamano_en_pantalla_no_cambia_al_girar() {
+        // Encajar el contorno en cada cuadro hacía que el modelo «respirara» al girar. La escala
+        // sale de la esfera que lo contiene, igual para toda orientación, y nada se sale.
+        let corners = (0..8).map(|i| Vec3 {
+            x: if i & 1 == 0 { 0.0 } else { 10.0 },
+            y: if i & 2 == 0 { 0.0 } else { 4.0 },
+            z: if i & 4 == 0 { 0.0 } else { 1.0 },
+        });
+        let vertices: Vec<Vec3> = corners.collect();
+        let (center, radius) = bounding_sphere(&vertices);
+        let scale = fit_scale(radius, 800, 600, 1.0);
+        let mut camera = MeshCamera::default();
+        for _ in 0..24 {
+            for &corner in &vertices {
+                let view = view_of(sub(corner, center), camera);
+                assert!(view[0].abs() * scale <= 400.0 && view[1].abs() * scale <= 300.0);
+            }
+            camera.orbit(15.0, 7.0);
+        }
+        assert!(radius * scale > 250.0, "aprovecha el panel");
     }
 
     #[test]

@@ -305,6 +305,7 @@ pub(crate) fn build_refresh_config_vm(
         // campos que no viven en SettingsVm; se vuelcan directo a las props de la ventana.
         cfg.set_auto_highlight_code(auto_hl);
         cfg.set_preview_economical(ctrl.borrow().config.settings.preview_economical);
+        cfg.set_preview_image_limit_index(ctrl.borrow().config.preview_image_limit_index());
         cfg.set_animations_enabled(anim_enabled);
         cfg.set_footer_enabled(footer_en);
         cfg.set_footer_preset_index(footer_preset);
@@ -359,6 +360,10 @@ pub(crate) fn build_refresh_config_vm(
                 })
                 .unwrap_or_default();
             cfg.set_release_notes(ModelRc::new(VecModel::from(sections)));
+        }
+        // El relleno, el aviso y el tooltip de los discos dependen de los ajustes y del idioma.
+        if let Some(ui) = ui_weak.upgrade() {
+            publish_drives(&ui, &ctrl);
         }
     })
 }
@@ -423,13 +428,7 @@ pub(crate) fn build_render_drives(
         let Some(ui) = ui_weak.upgrade() else {
             return;
         };
-        let drives: Vec<NavRow> = ctrl
-            .borrow_mut()
-            .drive_strip()
-            .into_iter()
-            .map(to_nav_row)
-            .collect();
-        ui.set_drives(ModelRc::from(Rc::new(VecModel::from(drives))));
+        publish_drives(&ui, &ctrl);
     })
 }
 

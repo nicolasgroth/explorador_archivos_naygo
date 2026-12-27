@@ -19,6 +19,25 @@ pub fn run(
     credits: Receiver<()>,
     events: SyncSender<Result<Event, Error>>,
 ) -> Result<usize, Error> {
+    run_with_limits(
+        executable,
+        request,
+        ReaderLimits::default(),
+        token,
+        credits,
+        events,
+    )
+}
+
+/// Como [`run`], con memoria y espera ampliadas para imágenes grandes.
+pub fn run_with_limits(
+    executable: &Path,
+    request: Vec<u8>,
+    limits: ReaderLimits,
+    token: &CancellationToken,
+    credits: Receiver<()>,
+    events: SyncSender<Result<Event, Error>>,
+) -> Result<usize, Error> {
     if token.is_cancelled() {
         return Err(Error::Cancelled);
     }
@@ -38,7 +57,7 @@ pub fn run(
         command.creation_flags(0x08000000 | 0x00004000);
     }
     let mut process = Process(command.spawn().map_err(|_| Error::Failed)?);
-    let job = Job::attach_mode(&process.0, true).map_err(|_| Error::Failed)?;
+    let job = Job::attach_mode(&process.0, true, limits.memory).map_err(|_| Error::Failed)?;
     let mut input = process.0.stdin.take().ok_or(Error::Failed)?;
     let mut output = process.0.stdout.take().ok_or(Error::Failed)?;
     let (pull_tx, pull_rx) = mpsc::sync_channel(1);
@@ -79,7 +98,7 @@ pub fn run(
             break Err(Error::Cancelled);
         }
         if let Some(started) = outstanding {
-            if Instant::now().duration_since(started) >= WALL_LIMIT {
+            if Instant::now().duration_since(started) >= limits.wall {
                 break Err(Error::Timeout);
             }
             match reply_rx.recv_timeout(Duration::from_millis(25)) {
@@ -90,7 +109,7 @@ pub fn run(
                             match process.0.try_wait() {
                                 Ok(Some(status)) if status.success() => break,
                                 Ok(None)
-                                    if !token.is_cancelled() && started.elapsed() < WALL_LIMIT =>
+                                    if !token.is_cancelled() && started.elapsed() < limits.wall =>
                                 {
                                     std::thread::sleep(Duration::from_millis(5));
                                 }

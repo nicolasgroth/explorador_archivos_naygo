@@ -149,6 +149,21 @@ pub(crate) fn wire_ops(ui: &AppWindow, ctx: &WireCtx) {
         let ctrl = ctrl.clone();
         let sync_rows = sync_rows.clone();
         let start_timer = start_timer.clone();
+        ui.on_preview_force(move || {
+            let forced = ctrl
+                .borrow_mut()
+                .preview
+                .force_image(std::time::Instant::now());
+            if forced {
+                start_timer();
+                sync_rows();
+            }
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        let sync_rows = sync_rows.clone();
+        let start_timer = start_timer.clone();
         ui.on_preview_zoom(move |delta| {
             if ctrl.borrow_mut().preview_zoom(delta) {
                 start_timer();

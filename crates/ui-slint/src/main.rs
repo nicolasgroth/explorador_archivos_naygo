@@ -42,6 +42,7 @@ mod callbacks_rename;
 mod callbacks_task_spaces;
 mod config_ctrl;
 mod devices;
+mod drive_tip;
 mod i18n_keys;
 mod icons;
 mod keys;

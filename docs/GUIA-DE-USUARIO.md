@@ -260,8 +260,20 @@ espacio libre/total del disco de su unidad. Se muestra u oculta y se da formato 
   puede omitirse con un aviso y reintento. Puedes abrirlo con su aplicación externa.
   `1:1` se refiere a esa imagen preparada, no al canvas original si tuvo que reducirse.
   Los delays inferiores a 10 ms se normalizan para evitar bucles de consumo excesivo.
-  Entrada hasta 20 MiB y canvas animado hasta cuatro millones de píxeles; un archivo
-  excesivo o dañado muestra un error/límite con **Reintentar** o apertura externa.
+  El canvas animado admite hasta cuatro millones de píxeles; un archivo dañado muestra un
+  error con **Reintentar** o apertura externa.
+- **Imágenes muy grandes:** **Configuración → Previsualización → Tamaño máximo de imagen**
+  define hasta dónde se muestra una imagen. Un límite mayor usa más memoria mientras carga:
+
+  | Opción | Archivo | Resolución | Memoria del lector | Tiempo |
+  |---|---|---|---|---|
+  | Normal | 20 MB | 16 megapíxeles | 192 MB | 5 s |
+  | Alto (por defecto) | 100 MB | 64 megapíxeles | 768 MB | 15 s |
+  | Máximo | 300 MB | 256 megapíxeles | 1,5 GB | 30 s |
+
+  Si una imagen supera el límite, el botón **Cargar igual** la abre con el límite máximo, solo ese
+  archivo y sin cambiar tu configuración. La memoria se devuelve al terminar de cargar. Una
+  animación dañada o que excede sus topes se muestra como imagen fija.
   Pausar no decodifica en segundo plano salvo el único pedido que ya estuviera en curso.
   En una configuración antigua puede faltar la regla `.apng`: agrégala en Previsualización
   como imagen. No se reemplazan tus reglas guardadas; APNG con extensión `.png` usa la regla PNG.
@@ -271,10 +283,12 @@ espacio libre/total del disco de su unidad. Se muestra u oculta y se da formato 
 - **Preview oculto:** cambiar su pestaña, maximizar otro panel o minimizar/ocultar Naygo
   cancela el trabajo y libera la vista/escena. Al volver sólo carga la selección vigente.
   Hay hasta dos workers, contando los cancelados que aún no terminan; mientras ambos
-  siguen ocupados, la nueva selección espera y también se puede cancelar.
+  siguen ocupados, la nueva selección espera y también se puede cancelar. Con el límite de imagen
+  en Alto o Máximo, una imagen carga sola: espera a que termine el lector anterior.
   En imágenes/SVG/PDF/comprimidos y también texto/código/STL/3MF, Cancelar termina el lector
   auxiliar incluso si una lectura queda bloqueada.
-  Cada lector tiene un tope de 192 MiB de memoria comprometida y cinco segundos de ejecución;
+  Cada lector tiene un tope de 192 MiB de memoria comprometida y cinco segundos de ejecución
+  (salvo las imágenes con un límite mayor, ver arriba);
   al exceder un límite aparece un aviso, con Reintentar o abrir externamente como alternativas.
   El resaltado, copia parcial y truncado de texto se conservan. Una vez cargada la geometría
   3D, girarla no relee el archivo: su rasterización en memoria sigue siendo cancelable y
@@ -293,8 +307,9 @@ espacio libre/total del disco de su unidad. Se muestra u oculta y se da formato 
   si no se puede interpretar, se utiliza la miniatura incrustada cuando existe. Los modelos con
   referencias a componentes externos requieren esa miniatura hasta que se admita dicho formato.
   El panel de propiedades informa dimensiones X/Y/Z, triángulos y, para 3MF, la unidad declarada.
-  Cuando la geometría está disponible, arrastrar hace girar el modelo siguiendo los ejes de la
-  cámara, incluso si ya está inclinado; la rueda cambia el zoom y restaurar reinicia la cámara. En
+  Cuando la geometría está disponible, arrastrar hacia los lados hace girar el modelo sobre
+  su eje vertical y arrastrar hacia arriba o abajo inclina la vista, desde justo arriba hasta
+  justo abajo; el modelo siempre queda derecho. La rueda cambia el zoom y restaurar reinicia la cámara. En
   un 3MF que utiliza la miniatura de respaldo, el primer arrastre intenta cargar la geometría
   interactiva. Los botones del encabezado alternan el tono
   uniforme (azul, blanco, cálido), el color del archivo y la presentación (sólido, bordes o malla);
@@ -395,6 +410,10 @@ La actualización automática depende de notificaciones de Windows/proveedor. Si
 de red no se actualiza o se reconecta, usa refresco manual; no hay sondeo global.
 
 **Unidades de disco:** la tira C:/D:/… de la toolbar navega el panel activo a esa unidad.
+Al pasar el mouse por una unidad se ven su etiqueta, tipo, sistema de archivos, capacidad, espacio
+usado y espacio libre. El fondo del botón se rellena según el espacio ocupado y pasa a rojo cuando
+queda libre menos del 10 %. En **Configuración → General** puedes apagar el relleno y elegir el
+porcentaje del aviso, o que nunca avise. Los discos ópticos no se rellenan: siempre están llenos.
 En una ventana angosta, abre **Más** para ver las unidades, refrescarlas o expulsar con seguridad
 las extraíbles.
 
@@ -930,7 +949,8 @@ Se abre desde la toolbar. Es **arrastrable** por su encabezado, **redimensionabl
 por la esquina inferior derecha (el contenido se adapta al tamaño) y se cierra con la
 **✕**. Secciones:
 
-- **General**: fila "..", botones solo-ícono (desactívalo para ver icono y etiqueta), posición de la barra, tamaño sin
+- **General**: fila "..", botones solo-ícono (desactívalo para ver icono y etiqueta), uso y aviso
+  de poco espacio en los botones de disco, posición de la barra, tamaño sin
   subcarpetas, iniciar con Windows, iniciar minimizado en la bandeja (requiere "iniciar
   con Windows" y el ícono de bandeja activos), e **Idioma** en su propia sección: **diez
   idiomas** de fábrica, cada uno mostrado con su nombre nativo en el selector.
@@ -938,7 +958,8 @@ por la esquina inferior derecha (el contenido se adapta al tamaño) y se cierra 
 - **Pegado**: todo lo del portapapeles en un solo lugar — confirmar nombre al pegar,
   plantilla/extensión del texto pegado, nombre del archivo de imagen pegada, **formato
   de imagen (PNG/JPG)** y **calidad JPG** (escala 1–100).
-- **Previsualización**: interruptor **"Resaltar código automáticamente"** (la presentación
+- **Previsualización**: modo económico, lectura máxima de texto, tamaño máximo de imagen,
+  interruptor **"Resaltar código automáticamente"** (la presentación
   seleccionable actual prioriza copia parcial; ver §2) y **reglas por
   extensión** para forzar un modo de vista a una extensión concreta (estas reglas
   tienen prioridad sobre el resaltado automático).

@@ -444,6 +444,8 @@ impl WorkspaceCtrl {
             naygo_core::text_match::clear_index_cache();
         }
         self.last_listing_dirs.insert(id, dir.clone());
+        // Otros programas también ocupan espacio: al navegar se refresca, a lo más cada 30 s.
+        self.refresh_drive_details(std::time::Duration::from_secs(30));
         // Un listado nuevo reemplaza al anterior: su reciente diferido (si lo había) ya no
         // aplica — el camino que navega decide si registra uno para el listado NUEVO.
         self.pending_recents.remove(&id);
@@ -1672,6 +1674,8 @@ impl WorkspaceCtrl {
         self.preview.set_wanted(focused_file, now);
         self.preview
             .set_economical(self.config.settings.preview_economical, now);
+        self.preview
+            .set_image_limit(self.config.settings.preview_image_limit, now);
         // El toggle global de auto-resaltado controla al worker: se sincroniza antes de lanzarlo.
         self.preview
             .set_auto_highlight(self.config.settings.auto_highlight_code);
@@ -1746,6 +1750,8 @@ impl WorkspaceCtrl {
         if changes.is_empty() {
             return;
         }
+        // Copiar, borrar o mover cambia el espacio libre.
+        self.refresh_drive_details(std::time::Duration::ZERO);
         let mut dirs = std::collections::HashSet::new();
         let mut created = std::collections::HashMap::<PathBuf, Vec<PathBuf>>::new();
         let mut renames = std::collections::HashMap::<PathBuf, Vec<(PathBuf, PathBuf)>>::new();

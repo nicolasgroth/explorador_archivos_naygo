@@ -339,7 +339,14 @@ mod tests {
         }
         for (quality, side, times) in [
             (Quality::default(), 768, vec![0, 80_000, 160_000]),
-            (Quality { economical: true }, 512, vec![0, 120_000]),
+            (
+                Quality {
+                    economical: true,
+                    ..Quality::default()
+                },
+                512,
+                vec![0, 120_000],
+            ),
         ] {
             let mut reader = Reader::with_quality(&bytes, quality).unwrap().unwrap();
             for at in times {

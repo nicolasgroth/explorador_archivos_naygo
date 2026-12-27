@@ -1844,13 +1844,7 @@ pub(crate) fn build_apply_device_change(
             }
         }
         if let Some(ui) = ui_weak.upgrade() {
-            let drives: Vec<NavRow> = ctrl
-                .borrow_mut()
-                .drive_strip()
-                .into_iter()
-                .map(to_nav_row)
-                .collect();
-            ui.set_drives(ModelRc::from(Rc::new(VecModel::from(drives))));
+            publish_drives(&ui, &ctrl);
         }
     })
 }

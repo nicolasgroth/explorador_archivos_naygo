@@ -351,6 +351,16 @@ pub(crate) fn wire_history(
             sync_layout();
         });
     }
+    // El mouse entró a un botón de disco: refrescar sus datos si ya tienen unos segundos.
+    {
+        let ctrl = ctrl.clone();
+        let start_timer = start_timer.clone();
+        ui.on_drive_hovered(move || {
+            ctrl.borrow_mut()
+                .refresh_drive_details(std::time::Duration::from_secs(5));
+            start_timer();
+        });
+    }
     // Expulsar de forma segura una unidad extraíble (botón ⏏ o clic derecho sobre la unidad).
     // Es una llamada de un solo disparo (desmontar+expulsar, sin sondeo); en la práctica retorna
     // de inmediato. El resultado se anuncia con un toast localizado. NUNCA fuerza: si el volumen

@@ -624,6 +624,18 @@ where
     tr.set_cfg_tip_preview_economical(c.t("slint.cfg.tip_preview_economical").into());
     tr.set_cfg_preview_text_limit(c.t("slint.cfg.preview_text_limit").into());
     tr.set_cfg_tip_preview_text_limit(c.t("slint.cfg.tip_preview_text_limit").into());
+    tr.set_preview_force(c.t("slint.preview.force").into());
+    tr.set_preview_force_hint(c.t("slint.preview.force_hint").into());
+    tr.set_cfg_preview_image_limit(c.t("slint.cfg.preview_image_limit").into());
+    tr.set_cfg_tip_preview_image_limit(c.t("slint.cfg.tip_preview_image_limit").into());
+    tr.set_cfg_image_limit_standard(c.t("slint.cfg.image_limit_standard").into());
+    tr.set_cfg_image_limit_high(c.t("slint.cfg.image_limit_high").into());
+    tr.set_cfg_image_limit_maximum(c.t("slint.cfg.image_limit_maximum").into());
+    tr.set_cfg_drive_usage(c.t("slint.cfg.drive_usage").into());
+    tr.set_cfg_tip_drive_usage(c.t("slint.cfg.tip_drive_usage").into());
+    tr.set_cfg_drive_low(c.t("slint.cfg.drive_low").into());
+    tr.set_cfg_tip_drive_low(c.t("slint.cfg.tip_drive_low").into());
+    tr.set_cfg_drive_low_off(c.t("slint.cfg.drive_low_off").into());
     tr.set_cfg_footer_section(c.t("slint.cfg.footer_section").into());
     tr.set_cfg_footer_enabled(c.t("slint.cfg.footer_enabled").into());
     tr.set_cfg_footer_template(c.t("slint.cfg.footer_template").into());

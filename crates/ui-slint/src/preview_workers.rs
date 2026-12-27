@@ -34,14 +34,24 @@ impl Drop for Permit {
 }
 impl Workers {
     pub(super) fn has_capacity(&self) -> bool {
+        // Un lector ampliado reserva todo el presupuesto y corre solo.
         self.0.load(Ordering::Acquire) < LIMIT
+            && self.1.used().saturating_add(WORKER_ALLOWANCE) <= WORKING_BUDGET
     }
     pub(super) fn spawn<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> std::io::Result<Option<mpsc::Receiver<T>>> {
+        self.spawn_reserving(WORKER_ALLOWANCE, work)
+    }
+    /// Como [`Self::spawn`], reservando `allowance` bytes de trabajo.
+    pub(super) fn spawn_reserving<T: Send + 'static>(
+        &self,
+        allowance: usize,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> std::io::Result<Option<mpsc::Receiver<T>>> {
         crate::metrics::job_submitted(crate::metrics::JobKind::Preview);
-        let Some(reservation) = self.1.reserve(WORKER_ALLOWANCE) else {
+        let Some(reservation) = self.1.reserve(allowance) else {
             crate::metrics::job_rejected(crate::metrics::JobKind::Preview);
             return Ok(None);
         };

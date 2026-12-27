@@ -77,6 +77,71 @@ fn c_ulong_to_u64(value: libc::c_ulong) -> u64 {
     value as u64
 }
 
+/// Etiqueta y sistema de archivos de un volumen. Vacíos si Windows no los informa.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VolumeInfo {
+    pub label: String,
+    pub file_system: String,
+}
+
+/// Lee la etiqueta y el sistema de archivos de la unidad `root` (`C:\\`). `None` si la unidad no
+/// responde. Como `read_space`, se llama siempre desde un worker.
+#[cfg(windows)]
+pub fn read_volume(root: &Path) -> Option<VolumeInfo> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
+
+    let root_w: Vec<u16> = root
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // MAX_PATH + 1 es el máximo documentado para ambos nombres.
+    let mut label = [0u16; 261];
+    let mut file_system = [0u16; 261];
+    // SAFETY: PCWSTR a cadena NUL-terminada viva durante la llamada; los buffers son propios y
+    // la API recibe su largo real.
+    unsafe {
+        GetVolumeInformationW(
+            PCWSTR(root_w.as_ptr()),
+            Some(&mut label),
+            None,
+            None,
+            None,
+            Some(&mut file_system),
+        )
+    }
+    .ok()?;
+    let text = |buffer: &[u16]| {
+        let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+        String::from_utf16_lossy(&buffer[..end])
+    };
+    Some(VolumeInfo {
+        label: text(&label),
+        file_system: text(&file_system),
+    })
+}
+
+/// Stub: fuera de Windows no hay etiqueta de volumen por letra de unidad.
+#[cfg(not(windows))]
+pub fn read_volume(_root: &Path) -> Option<VolumeInfo> {
+    None
+}
+
+/// Evita que Windows abra un diálogo («inserte un disco») cuando el hilo actual consulta una
+/// lectora vacía. Afecta solo a este hilo: llamarla al empezar el worker.
+pub fn silence_drive_dialogs() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Diagnostics::Debug::{
+            SetThreadErrorMode, SEM_FAILCRITICALERRORS,
+        };
+        // SAFETY: sin punteros; solo cambia el modo de error del hilo actual.
+        let _ = unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, None) };
+    }
+}
+
 /// Stub para plataformas sin consulta de espacio implementada.
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn read_space(_root: &Path) -> Option<(u64, u64)> {
@@ -99,6 +164,22 @@ mod tests {
         println!("read_space(C:\\) = total {total} bytes, free {free} bytes");
         assert!(total > 0, "el total debe ser > 0");
         assert!(free <= total, "el libre no puede superar el total");
+    }
+
+    // La unidad del sistema existe en cualquier Windows y siempre tiene sistema de archivos.
+    #[cfg(windows)]
+    #[test]
+    fn read_volume_lee_la_unidad_del_sistema() {
+        let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        let info = read_volume(Path::new(&format!("{system}\\"))).expect("volumen del sistema");
+        assert!(!info.file_system.is_empty());
+        assert!(!info.label.contains('\0'));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn read_volume_de_ruta_invalida_es_none() {
+        assert_eq!(read_volume(Path::new("no-es-una-unidad")), None);
     }
 
     #[cfg(target_os = "linux")]

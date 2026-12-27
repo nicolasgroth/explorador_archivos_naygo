@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { RowData, PaneVm, SplitVm, PickVm, DestinationRadarRowVm, TabVm, OpDialogVm, OpRowVm, OpFileVm, OpFileContextVm, ResumeRowVm, ClipboardHistoryRowVm, ContextMenuVm, ColumnMenuVm, NavRow, LayoutRow, MessageVm, FavTreeRow, PathSeg } from "types.slint";
+import { RowData, PaneVm, SplitVm, PickVm, DestinationRadarRowVm, TabVm, OpDialogVm, OpRowVm, OpFileVm, OpFileContextVm, ResumeRowVm, ClipboardHistoryRowVm, ContextMenuVm, ColumnMenuVm, NavRow, DriveRow, LayoutRow, MessageVm, FavTreeRow, PathSeg } from "types.slint";
 import { TabBar } from "tab-bar.slint";
 import { DragGrip } from "drag-grip.slint";
 import { PathBar } from "path-bar.slint";
@@ -646,6 +646,7 @@ export component AppWindow inherits Window {
     callback preview-cycle-surface();
     callback preview-cancel();            // detener la carga/rasterización pendiente
     callback preview-retry();
+    callback preview-force();             // cargar igual una imagen sobre el límite
     callback preview-toggle-animation();
     callback preview-copy-text(string);   // copiar el texto cargado explícitamente
     callback inspector-copy-text(string); // Propiedades: copiar un valor (toast si el SO confirma)
@@ -905,7 +906,8 @@ export component AppWindow inherits Window {
 
     // Tira de unidades de disco de la toolbar (6-fix): label = letra, icon = ícono de disco,
     // path = raíz. Clic navega el panel activo. Rust la rellena al arrancar y al cambiar de USB.
-    in property <[NavRow]> drives;
+    in property <[DriveRow]> drives;
+    callback drive-hovered();            // refrescar los datos de las unidades
     callback nav-drive(string);
     // Expulsar de forma segura la unidad extraíble cuya raíz es el argumento (botón ⏏ o clic
     // derecho sobre una unidad USB). Rust desmonta+expulsa y muestra un toast del resultado.
@@ -961,7 +963,7 @@ export component AppWindow inherits Window {
     property <length> top-bar-h: 34px;
     // Tooltip de la toolbar (texto + X del centro del botón). Lo publican los ToolBtn/DriveBtn
     // al pasar el mouse; se pinta como overlay al FINAL de la AppWindow (encima del contenido).
-    property <string> hovered-tip: "";
+    out property <string> hovered-tip: "";
     property <length> hovered-tip-x: 0;
     // Y del borde inferior del elemento que disparó el tooltip (coords de ventana): el overlay se
     // dibuja justo debajo de ahí, de modo que el tooltip salga JUNTO al ícono y no en una Y fija.
@@ -974,6 +976,8 @@ export component AppWindow inherits Window {
     // panel), así que esos cambios cierran el tooltip compartido. Sin Timer: solo eventos.
     property <int> pane-count: root.panes.length;
     changed pane-count => { root.hovered-tip = ""; }
+    property <int> drive-count: root.drives.length;
+    changed drive-count => { root.hovered-tip = ""; }
     changed maximized-pane => { root.hovered-tip = ""; }
     // Rust la llama al reconstruir los paneles (y con ellos las barras de pestañas): el asa o la
     // «x» de una pestaña recreada no reciben `has-hover = false`. Solo se apagan los tooltips
@@ -1301,9 +1305,12 @@ export component AppWindow inherits Window {
                     }
                     for d in root.drives: DriveBtn {
                     label: d.label;
-                    tip: d.path;
+                    tip: d.tip;
                     icon: d.icon;
                     removable: d.removable;
+                    usage: d.usage;
+                    low: d.low;
+                    hovered => { root.drive-hovered(); }
                     eject-tip: Tr.drive-eject-tip;
                     clicked => { root.nav-drive(d.path); }
                     eject-menu(x) => {
@@ -1815,6 +1822,7 @@ export component AppWindow inherits Window {
                         cycle-surface() => { root.preview-cycle-surface(); }
                         cancel-preview() => { root.preview-cancel(); }
                         retry-preview() => { root.preview-retry(); }
+                        force-preview() => { root.preview-force(); }
                         toggle-animation() => { root.preview-toggle-animation(); }
                         copy-text(text) => { root.preview-copy-text(text); }
                         hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
