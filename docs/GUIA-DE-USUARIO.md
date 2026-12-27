@@ -342,6 +342,8 @@ espacio libre/total del disco de su unidad. Se muestra u oculta y se da formato 
   la fila no cambia de color. Al pasar el mouse sobre el punto, un tooltip dice cuánto hace que
   llegó («Nuevo · llegó hace 2 min») o «Nuevo o modificado desde tu última visita». El punto dura
   **5 minutos** y se apaga solo, sin consumir CPU mientras tanto.
+- **Lo que llega queda seleccionado.** Al pegar, copiar o mover algo a la carpeta, la selección pasa a
+  los elementos nuevos. Si reemplazas un archivo que ya existía, la selección no cambia.
 - Los elementos nuevos se agregan al final en el orden en que Naygo los detecta. Siguen ahí
   cuando desaparece el resaltado, hasta que actualices u ordenes la lista. Puedes desactivar
   **Archivos nuevos al final del listado** en **Configuración → Avanzado**.
@@ -644,8 +646,11 @@ eliminan directamente, sin pasar por la Papelera (no hay nada que recuperar en e
   mueve: el panel dice que la ruta está ocupada y la entrada queda en el Historial. Lo mismo si en
   lugar del archivo ahora hay una carpeta, o si una carpeta copiada fue reemplazada por un enlace:
   no se toca nada a través de él. Una carpeta que se movió de un solo paso a una subcarpeta de su
-  mismo panel no vuelve si apareció otra en su lugar. En los demás casos, sus archivos vuelven
-  dentro de la carpeta que haya en la ruta original, sin reemplazar nada. «Reintentar»
+  mismo panel no vuelve si apareció otra en su lugar. En los demás casos, si en la ruta original ya
+  hay una carpeta con contenido, Naygo avisa cuál es y pregunta antes de mover nada: **Continuar**
+  deja los archivos junto a lo que ya hay ahí, sin reemplazar nada, y **Cancelar** deja todo como
+  está, con la entrada disponible en el Historial. También pregunta al retomar un deshacer que
+  quedó a medias, porque la carpeta ya tiene lo que alcanzó a volver. «Reintentar»
   sobre un paso fallido del deshacer sigue estas mismas reglas.
 - **Por pasos.** Deshacer corre en orden: primero devuelve y manda a la Papelera, y al final quita
   las carpetas que quedaron vacías. Si un paso falla o lo cancelas, la entrada queda en el

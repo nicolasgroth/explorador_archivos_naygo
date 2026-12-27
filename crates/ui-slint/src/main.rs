@@ -716,6 +716,12 @@ fn main() -> Result<(), slint::PlatformError> {
     ));
     let close_after_startup = Rc::new(std::cell::Cell::new(false));
     let deferred_close_action: DeferredCallback = Rc::new(RefCell::new(None));
+    // Id de la entrada del historial a DESHACER mientras el popup de confirmación (MessageVm kind 5)
+    // está abierto. El botón "Deshacer" ya NO ejecuta directo: abre el popup con el detalle de lo
+    // que se hará y guarda aquí el id; el deshacer real ocurre en `on_message_confirm` (kind 5).
+    // El tick usa el mismo popup para preguntar antes de volver a una carpeta con contenido.
+    let pending_undo: std::rc::Rc<std::cell::RefCell<Option<wire::PendingUndo>>> =
+        std::rc::Rc::new(std::cell::RefCell::new(None));
     let start_timer = tick::build_start_timer(tick::TickDeps {
         start_animation_timer: preview_animation_tick::build(
             ctrl.clone(),
@@ -749,6 +755,7 @@ fn main() -> Result<(), slint::PlatformError> {
         pack_result: pack_result.clone(),
         startup_refresh: startup_refresh.clone(),
         drive_refresh: drive_refresh.clone(),
+        pending_undo: pending_undo.clone(),
     });
     path_window_events::wire(&ui);
     start_timer();
@@ -803,11 +810,6 @@ fn main() -> Result<(), slint::PlatformError> {
     // Ids de los paneles a soltar (cerrar watcher) antes de expulsar, mientras el modal está abierto.
     let pending_eject_panes: std::rc::Rc<std::cell::RefCell<Vec<u64>>> =
         std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    // Id de la entrada del historial a DESHACER mientras el popup de confirmación (MessageVm kind 5)
-    // está abierto. El botón "Deshacer" ya NO ejecuta directo: abre el popup con el detalle de lo
-    // que se hará y guarda aquí el id; el deshacer real ocurre en `on_message_confirm` (kind 5).
-    let pending_undo: std::rc::Rc<std::cell::RefCell<Option<u64>>> =
-        std::rc::Rc::new(std::cell::RefCell::new(None));
 
     // Dependencias compartidas del cableado de callbacks (los `wire_*` de los módulos
     // `callbacks_*` las reciben como un solo struct; el cableado vive fuera de `main` por

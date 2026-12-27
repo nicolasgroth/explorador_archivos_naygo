@@ -217,9 +217,8 @@ Seguridad de datos y operaciones:
 - Deshacer: una carpeta que volvió a medias queda como un `MoveBack` por archivo pendiente, sin
   huella (la carpeta original tampoco la tenía). No se pisa nada (la vuelta nunca reemplaza), pero
   no se detecta si ese archivo se editó después.
-- Deshacer: una carpeta movida por pasos (entre discos o a otra ruta) vuelve archivo por archivo
-  dentro de la carpeta que haya en su ruta original, aunque sea ajena: no reemplaza nada, pero se
-  mezcla. Es el contrato actual, con test; bloquearlo es decisión de producto.
+- Deshacer: la pregunta antes de volver a una carpeta con contenido no distingue una ajena de la que
+  dejó un deshacer a medias (aparece en ambos casos).
 - Deshacer: un nombre no recreable bloquea la entrada completa, no sólo ese elemento.
 - Deshacer: en Windows un enlace movido se reconoce por su fecha de creación; si alguien lo borra y
   crea otro con el mismo nombre en unos segundos, NTFS puede repetir la fecha y no se detecta.

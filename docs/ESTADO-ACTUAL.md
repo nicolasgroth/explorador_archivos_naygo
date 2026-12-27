@@ -15,7 +15,7 @@ Solo lo vigente. El historial de entregas, gates y hashes anteriores está en el
   con `scripts\bump.ps1 -Level patch` (sin `-Level`, el script infiere el nivel desde el último
   tag). Después se suben solo `main` y el tag nuevo (`git push origin main v<versión>`): `-Push`
   también subiría los tags locales `archive/*`.
-- Rama única: `main`. Los PR #2 a #16 están fusionados.
+- Rama única: `main`. Los PR #2 a #17 están fusionados.
 
 ## Resumen del lote 0.5.7
 

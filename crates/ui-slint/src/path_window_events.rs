@@ -1,4 +1,4 @@
-// Naygo — eventos nativos: AltGr del editor y despertar por visibilidad, sin filesystem.
+// Naygo — eventos nativos: AltGr del editor, despertar y repintar por visibilidad, sin filesystem.
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 
@@ -39,6 +39,18 @@ pub(crate) fn wire(ui: &AppWindow) {
                     ui.invoke_wake();
                 }
             });
+        }
+        // Slint solo repinta lo que cambió. Si Windows descartó lo dibujado (la ventana vuelve de
+        // la bandeja, por ejemplo), sin esto queda en blanco hasta que cada panel cambie.
+        #[cfg(windows)]
+        if matches!(event, WindowEvent::RedrawRequested) {
+            if let Some(ui) = weak.upgrade() {
+                if crate::win_helpers::naygo_hwnd(&ui)
+                    .is_some_and(naygo_platform::window::os_invalidated)
+                {
+                    ui.set_repaint_epoch((ui.get_repaint_epoch() + 1) % 1024);
+                }
+            }
         }
         match event {
             WindowEvent::Focused(false) => held = [false; 4],

@@ -28,6 +28,15 @@ pub fn content_visible(hwnd: isize) -> bool {
     unsafe { IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() }
 }
 
+/// ¿Windows descartó parte de lo dibujado en `hwnd` y espera que se pinte de nuevo? Solo tiene
+/// sentido al atender un `WM_PAINT`: un repintado pedido por la propia app no deja región.
+#[cfg(windows)]
+pub fn os_invalidated(hwnd: isize) -> bool {
+    use windows::Win32::{Foundation::HWND, Graphics::Gdi::GetUpdateRect};
+    hwnd != 0
+        && unsafe { GetUpdateRect(HWND(hwnd as *mut core::ffi::c_void), None, false).as_bool() }
+}
+
 /// Convierte el punto de PANTALLA `(screen_x, screen_y)` (píxeles físicos) a coordenadas de
 /// CLIENTE (píxeles físicos) de la ventana `hwnd` mediante `ScreenToClient`. El origen del
 /// área de cliente queda bajo el marco y la barra de título nativos del SO, así que el

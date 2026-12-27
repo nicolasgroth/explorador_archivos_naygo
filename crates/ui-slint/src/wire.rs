@@ -29,5 +29,13 @@ pub(crate) struct WireCtx {
     pub pending_eject_panes: Rc<RefCell<Vec<u64>>>,
     /// Id de la entrada del historial a DESHACER mientras el popup de confirmación (MessageVm
     /// kind 5) está abierto.
-    pub pending_undo: Rc<RefCell<Option<u64>>>,
+    pub pending_undo: Rc<RefCell<Option<PendingUndo>>>,
+}
+
+/// Lo que se deshace si el usuario acepta el popup.
+#[derive(Clone, Copy)]
+pub(crate) struct PendingUndo {
+    pub entry_id: u64,
+    /// Aceptar significa dejar lo que vuelve dentro de la carpeta que ya existe.
+    pub into_existing: bool,
 }
