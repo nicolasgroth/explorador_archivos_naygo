@@ -27,7 +27,8 @@ pub use engine::{
 };
 pub use fingerprint::{DestFingerprint, FingerprintKind};
 pub use journal::{
-    journal_path, remove, resume_plan, scan, FileFingerprint, JournalWriter, OpJournal, ResumePlan,
+    journal_path, remove, resume_plan, scan, FileFingerprint, JournalSeed, JournalWriter,
+    OpJournal, ResumePlan,
 };
 pub use names::{dedup_name, is_valid_name};
 pub use plan::{plan, PlanError};
