@@ -249,15 +249,15 @@ fn file_import_needs_the_permission() {
 #[test]
 fn unknown_imports_are_missing() {
     let granted = [Permission::SelectedFile, Permission::NetworkConnections];
-    for (from, name) in [
-        ("naygo", "connections"),
-        ("env", "file_read"),
-        ("wasi", "exit"),
+    for (from, name, reported) in [
+        ("naygo", "connections", "connections"),
+        ("env", "file_read", "env.file_read"),
+        ("wasi", "exit", "wasi.exit"),
     ] {
         let wasm = module(&format!(r#"(import "{from}" "{name}" (func))"#), 1, ECHO);
         let out = run_with(&wasm, &granted, FakeHost::default());
         assert!(
-            matches!(&out, Err(EngineError::MissingImport(n)) if n == name),
+            matches!(&out, Err(EngineError::MissingImport(n)) if n == reported),
             "{out:?}"
         );
     }
@@ -278,4 +278,58 @@ fn missing_import_name_is_short_and_clean() {
         panic!("se esperaba una importación que falta");
     };
     assert_eq!(found, format!("a{}", "b".repeat(79)));
+}
+
+#[test]
+fn global_with_a_function_name_is_rejected() {
+    let wasm = module(r#"(import "naygo" "file_size" (global i64))"#, 1, ECHO);
+    let out = run_with(&wasm, &[Permission::SelectedFile], FakeHost::default());
+    assert!(matches!(out, Err(EngineError::Invalid)), "{out:?}");
+}
+
+#[test]
+fn host_error_during_start_is_a_trap() {
+    let wasm = wasm(&format!(
+        r#"(module {FILE_IMPORTS}
+            (memory (export "memory") 1)
+            (func $early i64.const 0 i32.const 65535 i32.const 2 call $read drop)
+            (start $early))"#
+    ));
+    let out = run_with(&wasm, &[Permission::SelectedFile], FakeHost::default());
+    assert!(matches!(out, Err(EngineError::Trap(_))), "{out:?}");
+}
+
+#[test]
+fn endless_recursion_is_a_trap() {
+    let out = run_plain(&module(
+        "(func $again call $again)",
+        1,
+        "call $again i64.const 0",
+    ));
+    assert!(matches!(out, Err(EngineError::Trap(_))), "{out:?}");
+}
+
+/// Módulo que además declara un tipo de función con esas cantidades.
+fn with_signature(params: usize, results: usize) -> Vec<u8> {
+    let ty = format!(
+        "(type (func (param{}) (result{})))",
+        " i32".repeat(params),
+        " i32".repeat(results)
+    );
+    module(&ty, 1, ECHO)
+}
+
+#[test]
+fn oversized_signatures_are_rejected_before_compiling() {
+    assert!(run_plain(&with_signature(32, 32)).is_ok());
+    for (params, results) in [(33, 0), (0, 33)] {
+        let out = run_plain(&with_signature(params, results));
+        assert!(matches!(out, Err(EngineError::Invalid)), "{out:?}");
+    }
+}
+
+#[test]
+fn swarm_of_tiny_functions_is_rejected_before_compiling() {
+    let out = run_plain(&module(&"(func)".repeat(500), 1, ECHO));
+    assert!(matches!(out, Err(EngineError::Invalid)), "{out:?}");
 }

@@ -2,18 +2,24 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 
-//! El módulo es ajeno: solo ve las funciones que sus permisos conceden y nada de lo que pida
-//! hace reservar al anfitrión según un número suyo sin revisarlo antes.
+//! El módulo es ajeno: solo ve las funciones que sus permisos conceden.
+//!
+//! Los topes de [`Limits`] rigen al instanciar y ejecutar. Compilar no tiene un tope de memoria
+//! propio: los de `EnforcedLimits::strict` cortan algunas formas de inflarla, pero no todas (por
+//! ejemplo, millones de bloques anidados). Por eso [`run`] solo se llama en el proceso aislado, cuyo
+//! Job acota la memoria, y nunca dentro de `naygo.exe`.
 //!
 //! No se mide el tiempo: un ciclo infinito lo corta el supervisor del proceso aislado.
 //! Los mensajes de [`EngineError`] son para el log, nunca para el usuario.
 
+use std::fmt::Display;
 use std::io;
 use std::ops::Range;
 
+use wasmi::errors::ErrorKind;
 use wasmi::{
-    Caller, Engine, Extern, Instance, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
-    TypedFunc,
+    Caller, Config, EnforcedLimits, Engine, Extern, Instance, Linker, Module, Store, StoreLimits,
+    StoreLimitsBuilder, TypedFunc,
 };
 
 use super::manifest::Permission;
@@ -64,8 +70,12 @@ pub fn run(
     input: &[u8],
     limits: Limits,
 ) -> Result<Vec<u8>, EngineError> {
-    let engine = Engine::default();
-    let module = Module::new(&engine, wasm).map_err(|_| EngineError::Invalid)?;
+    let mut config = Config::default();
+    config
+        .enforced_limits(EnforcedLimits::strict())
+        .ignore_custom_sections(true);
+    let engine = Engine::new(&config);
+    let module = Module::new(&engine, wasm).map_err(invalid)?;
 
     let mut linker = Linker::new(&engine);
     let registered = register(&mut linker, granted)?;
@@ -73,7 +83,11 @@ pub fn run(
         .imports()
         .find(|i| i.module() != IMPORT_MODULE || !registered.contains(&i.name()))
     {
-        return Err(EngineError::MissingImport(excerpt(missing.name())));
+        let name = match missing.module() {
+            IMPORT_MODULE => excerpt(missing.name()),
+            from => excerpt(&format!("{from}.{}", missing.name())),
+        };
+        return Err(EngineError::MissingImport(name));
     }
 
     let state = State {
@@ -91,17 +105,18 @@ pub fn run(
 
     let instance = linker
         .instantiate_and_start(&mut store, &module)
-        .map_err(|e| match e.as_trap_code() {
-            Some(_) => trapped(e),
-            None => EngineError::Invalid,
+        .map_err(|e| match e.kind() {
+            // La función `start` corre aquí: un trap suyo o un error del anfitrión.
+            ErrorKind::TrapCode(_) | ErrorKind::Message(_) => trapped(e),
+            _ => invalid(e),
         })?;
     let memory = instance
         .get_memory(&store, "memory")
-        .ok_or(EngineError::Invalid)?;
+        .ok_or_else(|| invalid("no exporta `memory`"))?;
     let alloc: TypedFunc<u32, u32> = export(&instance, &store, "alloc")?;
     let entry: TypedFunc<(u32, u32), u64> = export(&instance, &store, "run")?;
 
-    let len = u32::try_from(input.len()).map_err(|_| EngineError::Invalid)?;
+    let len = u32::try_from(input.len()).map_err(invalid)?;
     let ptr = alloc.call(&mut store, len).map_err(trapped)?;
     memory
         .write(&mut store, ptr as usize, input)
@@ -175,9 +190,13 @@ fn export<P: wasmi::WasmParams, R: wasmi::WasmResults>(
     store: &Store<State>,
     name: &str,
 ) -> Result<TypedFunc<P, R>, EngineError> {
-    instance
-        .get_typed_func(store, name)
-        .map_err(|_| EngineError::Invalid)
+    instance.get_typed_func(store, name).map_err(invalid)
+}
+
+/// El motivo va solo al log y puede traer texto del autor.
+fn invalid(reason: impl Display) -> EngineError {
+    tracing::debug!(reason = %excerpt(&reason.to_string()), "módulo de extensión inválido");
+    EngineError::Invalid
 }
 
 fn trapped(error: wasmi::Error) -> EngineError {
