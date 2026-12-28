@@ -2,16 +2,19 @@
 # Copyright (c) 2026 Nicolas Groth / ISGroth. MIT License.
 #
 # Punto de entrada UNICO para verificar el sistema completo de un solo comando.
-# Ejecuta, en orden, las tres puertas que deben estar verdes antes de cada commit:
+# Ejecuta, en orden, las puertas que deben estar verdes antes de cada commit:
 #   1. Tests de todo el workspace  (cargo test --workspace --locked)
 #   2. Clippy con warnings = error (cargo clippy --workspace --all-targets --locked -- -D warnings)
 #   3. Formato                     (cargo fmt --all --check)
+#   4. Lo mismo para el sistema de extensiones, que no va en la version publica: el workspace
+#      extensions\, el paquete compilado y el workspace principal con `extensions-dev`.
+#      Requiere Git Bash y `rustup target add wasm32-unknown-unknown`.
 #
 # Imprime un resumen legible (tests por crate, estado de clippy/fmt) y termina con
 # codigo de salida 0 si TODO paso, o 1 si algo fallo (apto para CI o para un hook).
 #
 # Uso:
-#   scripts\test-all.ps1            # corre las tres puertas y resume
+#   scripts\test-all.ps1            # corre todas las puertas y resume
 #   scripts\test-all.ps1 -NoLint    # solo tests (salta clippy y fmt; iteracion rapida)
 #   scripts\test-all.ps1 -FailFast  # se detiene en la primera puerta que falle
 #
@@ -105,12 +108,47 @@ if (-not $NoLint) {
     $results['Formato'] = 'OMITIDO  (-NoLint)'
 }
 
+# ─────────────────────────── 4. EXTENSIONES ───────────────────────────
+function Invoke-Gate($name, $folder, $command, $arguments) {
+    if (-not $script:allOk -and $FailFast) { return }
+    Write-Section "$name ($command $($arguments -join ' '))"
+    Push-Location $folder
+    & $command @arguments 2>&1 | ForEach-Object { Write-Host $_ }
+    $exit = $LASTEXITCODE
+    Pop-Location
+    if ($exit -eq 0) {
+        $script:results[$name] = 'OK'
+    } else {
+        $script:results[$name] = 'FALLO'
+        $script:allOk = $false
+    }
+}
+
+$extensions = Join-Path $repoRoot 'extensions'
+# El bash.exe de System32 es el de WSL: se usa el que viene con Git.
+$gitRoot = (& git --exec-path) -replace '[\\/]mingw64[\\/].*$', ''
+$gitBash = Join-Path $gitRoot 'bin\bash.exe'
+$withExtensions = @('--workspace', '--locked', '--features', 'naygo-ui-slint/extensions-dev')
+
+if (-not $NoLint) {
+    Invoke-Gate 'Ext. formato' $extensions 'cargo' @('fmt', '--all', '--', '--check')
+}
+Invoke-Gate 'Ext. tests' $extensions 'cargo' @('test', '--workspace', '--locked')
+if (-not $NoLint) {
+    Invoke-Gate 'Ext. clippy' $extensions 'cargo' @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
+}
+Invoke-Gate 'Ext. paquete' $repoRoot $gitBash @('scripts/build-extensions.sh')
+Invoke-Gate 'Tests con ext.' $repoRoot 'cargo' (@('test') + $withExtensions)
+if (-not $NoLint) {
+    Invoke-Gate 'Clippy con ext.' $repoRoot 'cargo' (@('clippy', '--all-targets') + $withExtensions + @('--', '-D', 'warnings'))
+}
+
 # ─────────────────────────── RESUMEN ───────────────────────────
 Write-Section 'Resumen'
 foreach ($k in $results.Keys) {
     $v = $results[$k]
     $color = if ($v -like 'OK*') { 'Green' } elseif ($v -like 'OMITIDO*') { 'Yellow' } else { 'Red' }
-    Write-Host ('  {0,-10} {1}' -f $k, $v) -ForegroundColor $color
+    Write-Host ('  {0,-16} {1}' -f $k, $v) -ForegroundColor $color
 }
 Write-Host ''
 if ($allOk) {

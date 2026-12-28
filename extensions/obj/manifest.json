@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "api": 1,
+  "id": "cl.isgroth.visor-obj",
+  "version": "1.0.0",
+  "name": "Visor de archivos OBJ",
+  "author": { "name": "ISGroth", "url": "https://github.com/nicolasgroth/explorador_archivos_naygo" },
+  "license": "MIT",
+  "permissions": ["selected-file"],
+  "runs": "visible",
+  "panels": [],
+  "viewers": [{ "id": "obj", "extensions": ["obj"], "max_file_mb": 20 }],
+  "privacy": { "collects_statistics": false, "servers": [], "statement": "No recopila datos." }
+}

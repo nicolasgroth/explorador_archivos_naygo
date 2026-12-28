@@ -12,6 +12,17 @@ license.workspace = true
 name = "naygo"
 path = "src/main.rs"
 
+[features]
+# Sistema de extensiones, en construcción: apagado en las versiones que se distribuyen.
+extensions = ["naygo-core/extensions", "naygo-platform/extensions"]
+# Acepta como de ISGroth lo firmado con una clave de desarrollo pública. Nunca se distribuye.
+extensions-dev = ["extensions", "naygo-core/extensions-dev"]
+
+# Usa el paquete que deja scripts/build-extensions.sh.
+[[test]]
+name = "extension_view"
+required-features = ["extensions-dev"]
+
 [dependencies]
 naygo-core = { path = "../core" }
 naygo-platform = { path = "../platform" }
@@ -55,6 +66,8 @@ winresource = "0.1"
 # Fixture encoders only; these exact versions already belong to the runtime dependency graph.
 png = "0.18.1"
 gif = "0.14.2"
+# Escribir en texto los módulos hostiles de las pruebas de extensiones.
+wat = "1"
 
 # La implementación de Windows usa tray-icon. Linux carga Ayatana AppIndicator GLib en tiempo
 # de ejecución para no enlazar el backend GTK obsoleto ni exigir sus bindings al compilar.

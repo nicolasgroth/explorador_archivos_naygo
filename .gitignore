@@ -1,6 +1,7 @@
 # Rust
 /target
 /extensions/target
+/extensions/dist
 **/*.rs.bk
 
 # Config local del usuario (portable, se genera al lado del .exe)

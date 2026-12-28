@@ -51,9 +51,14 @@ jobs:
         uses: dtolnay/rust-toolchain@3fc1e40d4c4ce3007de028907c886bc3996ce2ea # 1.96.0, verificado por GitHub API el 2026-10-15
         with:
           components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
 
       - name: Cache de dependencias
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2, verificado por GitHub API el 2026-10-15
+        with:
+          workspaces: |
+            .
+            extensions
 
       - name: Formato
         run: cargo fmt --all -- --check
@@ -83,6 +88,30 @@ jobs:
 
       - name: Clippy (warnings = error)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # Lo de arriba es la versión pública. Desde aquí, el sistema de extensiones, que no se distribuye.
+      - name: Extensiones - formato
+        working-directory: extensions
+        run: cargo fmt --all -- --check
+
+      - name: Extensiones - tests
+        working-directory: extensions
+        run: cargo test --workspace --locked
+
+      - name: Extensiones - clippy
+        working-directory: extensions
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # Las pruebas de naygo-ui-slint usan el paquete compilado.
+      - name: Extensiones - compilar y empaquetar
+        shell: bash
+        run: bash scripts/build-extensions.sh
+
+      - name: Tests con extensiones
+        run: cargo test --workspace --locked --features naygo-ui-slint/extensions-dev
+
+      - name: Clippy con extensiones
+        run: cargo clippy --workspace --all-targets --locked --features naygo-ui-slint/extensions-dev -- -D warnings
 
   # Validación nativa Linux opt-in mientras L-03/L-04 cierran sus capacidades y su matriz.
   # No forma parte del gate Windows por defecto: habilitarla explícitamente al despachar CI.
