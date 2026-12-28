@@ -8,22 +8,22 @@ SPDX-License-Identifier: MIT
 
 ## Resultado
 
-El proceso aislado (AppContainer y Job a la vez) arranca y lee el archivo entregado en las tres
-ubicaciones probadas, sin agregar permisos a ninguna carpeta. **Falta el USB.**
+El proceso aislado (AppContainer y Job a la vez) arranca y lee el archivo entregado en las cuatro
+ubicaciones probadas, un USB en FAT32 entre ellas, sin agregar permisos a ninguna carpeta. No se probó exFAT.
 
 | Ubicación | Disco | Largo de la ruta del `.exe` | Aislado | Lector actual | Archivo por su ruta |
 |---|---|---|---|---|---|
 | Carpeta en `D:` | NTFS, fijo | 58 | bien, 46 a 47 ms | bien, 38 a 39 ms | bloqueado (error 5) |
 | `%USERPROFILE%\…` en `C:` | NTFS, fijo | 69 | bien, 46 a 49 ms | bien, 38 a 41 ms | bloqueado (error 5) |
 | Ruta larga en `D:`, con espacios y tildes | NTFS, fijo | 286 | bien, 45 a 47 ms | bien, 41 a 43 ms | bloqueado (error 5) |
-| **USB en exFAT o FAT32** | | | **pendiente** | **pendiente** | **pendiente** |
+| Carpeta en un USB | FAT32, extraíble | 47 | bien, 277 ms | bien, 279 ms | bloqueado (error 5) |
 
 - **Aislado:** la copia responde solo si comprueba que está contenida, y devuelve el contenido del
-  archivo. En los tres casos llegó completo.
+  archivo. En los cuatro casos llegó completo.
 - **Lector actual:** la misma copia lanzada como lo hace hoy la Vista previa, para comparar.
 - **Archivo por su ruta:** lo que pasa si el proceso aislado intenta abrir el mismo archivo por su ruta.
-- **Tiempos:** mediana de 10 lanzamientos completos, en cuatro corridas. El primero de cada corrida tardó
-  entre 237 y 258 ms: incluye crear el perfil de AppContainer y ejecutar por primera vez una copia
+- **Tiempos:** mediana de 10 lanzamientos completos, en cuatro corridas por ubicación (una en el USB). En
+  disco fijo, el primero de las dos corridas iniciales tardó entre 237 y 258 ms: incluye crear el perfil de AppContainer y ejecutar por primera vez una copia
   recién escrita. No se midió cuánto aporta cada cosa.
 
 ## Rutas de más de 260 caracteres
@@ -41,17 +41,17 @@ si Naygo está en una ruta así y Windows tiene `LongPathsEnabled` apagado; no s
 cambiar la configuración del equipo. El largo del archivo que se previsualiza no influye: se abre con
 el prefijo `\\?\`.
 
-## Pendiente: USB
+## USB en FAT32
 
-No había ninguno conectado. Hace falta uno en exFAT o FAT32 con unos pocos MB libres; no se formatea y
-la prueba borra lo que crea, y también el perfil de AppContainer, que Naygo vuelve a crear al usarlo. Desde la raíz del repositorio, cambiando `X:` por su letra:
+Una corrida de 10 lanzamientos. El primero tardó 305 ms aislado y 274 ms con el lector actual.
 
-    cargo run --release -p naygo-platform --features extensions --example extension_location -- X:\naygo-prueba
-
-Se espera `aislado: bien` y `leído completo = true`. Hay que mirar también la última línea: exFAT y
-FAT32 no guardan permisos por archivo, así que ahí el contenedor podría no bloquear la apertura por
-ruta. Si dice `se pudo abrir`, el aislamiento de archivos depende en ese disco solo del motor de la
-extensión, y Nicolás decide antes de integrar.
+- **Tiempo:** unos 280 ms por lanzamiento, contra unos 47 en disco fijo. El lector actual tarda lo mismo
+  en ese USB, así que la demora no viene del aislamiento.
+- **Permisos:** FAT32 no guarda permisos por archivo y se temía que el contenedor no bloqueara la
+  apertura por ruta. La bloqueó. Se probó con el archivo que creó la propia prueba.
+- **Estado del disco:** Windows lo informaba con el sistema de archivos por reparar. No se reparó, y la
+  prueba no tuvo errores de lectura. La raíz quedó con los mismos elementos que antes.
+- **Sin probar:** exFAT.
 
 ## Condiciones
 
