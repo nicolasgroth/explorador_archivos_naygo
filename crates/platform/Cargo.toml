@@ -15,6 +15,10 @@ name = "extension_containment"
 harness = false
 required-features = ["extensions"]
 
+[[example]]
+name = "extension_location"
+required-features = ["extensions"]
+
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_System_Registry",
