@@ -548,7 +548,7 @@ fn a_name_in_another_alphabet_carries_its_id() {
             }),
         );
     }
-    let index = shelf.install(&SEED, &manifest(|_| {}));
+    let index = shelf.store.load().unwrap();
     let translate = catalog("es");
     let rows = Texts(&translate).type_rows(&index, &[], &naygo_opens);
     let shown = |name: &str| rows[0].vm.options.iter().any(|option| option == name);
