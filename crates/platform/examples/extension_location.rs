@@ -7,6 +7,9 @@
 //! Se copia a la carpeta, lanza la copia aislada contra un archivo de prueba y la compara con el
 //! lector actual, lanzado con `Command` desde la misma ruta. Con `--larga` agrega subcarpetas con
 //! espacios y tildes hasta pasar los 260 caracteres. Informa sin mostrar rutas y borra lo que creó.
+//!
+//! Al terminar borra también el perfil de AppContainer de Naygo, que es uno solo para todo el
+//! usuario, aunque existiera antes. Naygo lo vuelve a crear al usarlo; conviene cerrarlo antes.
 
 #[cfg(not(windows))]
 fn main() {
@@ -114,12 +117,11 @@ mod probe {
     }
 
     fn try_location(folder: &Path, long: bool) -> io::Result<bool> {
-        let mut folder =
-            std::path::absolute(folder)?.join(format!("naygo-ubicacion-{}", std::process::id()));
+        let (created, mut folder) = Created::inside(&std::path::absolute(folder)?)?;
         while long && length(&folder) <= 260 {
             folder.push("carpeta con espacios y tildes áéíóú ñ");
         }
-        let created = Created::folder(&folder)?;
+        fs::create_dir_all(to_verbatim(&folder))?;
         let (executable, file) = (folder.join("sonda.exe"), folder.join("ñandú de prueba.txt"));
         fs::copy(std::env::current_exe()?, to_verbatim(&executable))?;
         fs::write(to_verbatim(&file), CONTENT)?;
@@ -153,7 +155,9 @@ mod probe {
             println!("el mismo archivo por su ruta, desde el contenedor: {by_path}");
         }
         drop(created);
-        extension_process::remove_profile()?;
+        if let Err(error) = extension_process::remove_profile() {
+            eprintln!("no se pudo borrar el perfil de AppContainer: {error}");
+        }
         Ok(isolated.is_some_and(|answer| answer.ends_with(CONTENT)) && reader.is_some())
     }
 
@@ -195,38 +199,66 @@ mod probe {
         last
     }
 
-    /// Las carpetas que faltaban, de la más externa a la más profunda. Se borran al terminar.
+    /// Lo que creó esta corrida, y lo único que borra.
     struct Created {
-        outermost: PathBuf,
+        /// Carpetas que faltaban hasta llegar a la propia, de la más externa a la más profunda.
+        parents: Vec<PathBuf>,
+        own: Option<PathBuf>,
     }
 
     impl Created {
-        fn folder(path: &Path) -> io::Result<Self> {
-            let outermost = path
-                .ancestors()
-                .take_while(|folder| !to_verbatim(folder).exists())
-                .last()
-                .ok_or(io::ErrorKind::AlreadyExists)?;
-            let created = Self {
-                outermost: to_verbatim(outermost),
+        /// Crea una carpeta propia dentro de `parent`. Solo anota lo que ella misma creó.
+        fn inside(parent: &Path) -> io::Result<(Self, PathBuf)> {
+            let mut created = Self {
+                parents: Vec::new(),
+                own: None,
             };
-            fs::create_dir_all(to_verbatim(path))?;
-            Ok(created)
+            let ancestors: Vec<_> = parent.ancestors().collect();
+            for folder in ancestors.into_iter().rev().map(to_verbatim) {
+                match fs::create_dir(&folder) {
+                    Ok(()) => created.parents.push(folder),
+                    // La raíz de una unidad responde «acceso denegado» en vez de «ya existe».
+                    Err(_) if folder.is_dir() => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            let own = parent.join(format!("naygo-ubicacion-{}", std::process::id()));
+            // Si ya existe es de otro: falla sin tocarla.
+            fs::create_dir(to_verbatim(&own))?;
+            created.own = Some(to_verbatim(&own));
+            Ok((created, own))
         }
     }
 
     impl Drop for Created {
         fn drop(&mut self) {
-            // Un antivirus puede retener el ejecutable un momento después de que terminó.
-            for _ in 0..20 {
-                match fs::remove_dir_all(&self.outermost) {
-                    Ok(()) => return,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => return,
-                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            if let Some(own) = &self.own {
+                if !removed(|| fs::remove_dir_all(own)) {
+                    eprintln!("quedó sin borrar la carpeta de la prueba");
                 }
             }
-            eprintln!("quedó sin borrar la carpeta de la prueba");
+            for folder in self.parents.iter().rev() {
+                // Sin recursión: si alguien dejó algo dentro, la carpeta se queda.
+                if !removed(|| fs::remove_dir(folder)) {
+                    eprintln!(
+                        "quedó una carpeta creada por la prueba: no está vacía o está en uso"
+                    );
+                    return;
+                }
+            }
         }
+    }
+
+    /// Un antivirus puede retener el ejecutable un momento después de que terminó.
+    fn removed(remove: impl Fn() -> io::Result<()>) -> bool {
+        for _ in 0..20 {
+            match remove() {
+                Ok(()) => return true,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+        false
     }
 
     fn volume(path: &Path) -> io::Result<(String, &'static str)> {

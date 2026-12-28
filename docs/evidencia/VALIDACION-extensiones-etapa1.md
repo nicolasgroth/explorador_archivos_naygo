@@ -13,16 +13,16 @@ ubicaciones probadas, sin agregar permisos a ninguna carpeta. **Falta el USB.**
 
 | Ubicación | Disco | Largo de la ruta del `.exe` | Aislado | Lector actual | Archivo por su ruta |
 |---|---|---|---|---|---|
-| Carpeta en `D:` | NTFS, fijo | 58 | bien, 46 ms | bien, 38 ms | bloqueado (error 5) |
-| `%USERPROFILE%\…` en `C:` | NTFS, fijo | 69 | bien, 46 ms | bien, 38 ms | bloqueado (error 5) |
-| Ruta larga en `D:`, con espacios y tildes | NTFS, fijo | 286 | bien, 46 a 47 ms | bien, 42 a 43 ms | bloqueado (error 5) |
+| Carpeta en `D:` | NTFS, fijo | 58 | bien, 46 a 47 ms | bien, 38 a 39 ms | bloqueado (error 5) |
+| `%USERPROFILE%\…` en `C:` | NTFS, fijo | 69 | bien, 46 a 49 ms | bien, 38 a 41 ms | bloqueado (error 5) |
+| Ruta larga en `D:`, con espacios y tildes | NTFS, fijo | 286 | bien, 45 a 47 ms | bien, 41 a 43 ms | bloqueado (error 5) |
 | **USB en exFAT o FAT32** | | | **pendiente** | **pendiente** | **pendiente** |
 
 - **Aislado:** la copia responde solo si comprueba que está contenida, y devuelve el contenido del
   archivo. En los tres casos llegó completo.
 - **Lector actual:** la misma copia lanzada como lo hace hoy la Vista previa, para comparar.
 - **Archivo por su ruta:** lo que pasa si el proceso aislado intenta abrir el mismo archivo por su ruta.
-- **Tiempos:** mediana de 10 lanzamientos completos, en dos corridas. El primero de cada corrida tardó
+- **Tiempos:** mediana de 10 lanzamientos completos, en cuatro corridas. El primero de cada corrida tardó
   entre 237 y 258 ms: incluye crear el perfil de AppContainer y ejecutar por primera vez una copia
   recién escrita. No se midió cuánto aporta cada cosa.
 
@@ -44,7 +44,7 @@ el prefijo `\\?\`.
 ## Pendiente: USB
 
 No había ninguno conectado. Hace falta uno en exFAT o FAT32 con unos pocos MB libres; no se formatea y
-la prueba borra lo que crea. Desde la raíz del repositorio, cambiando `X:` por su letra:
+la prueba borra lo que crea, y también el perfil de AppContainer, que Naygo vuelve a crear al usarlo. Desde la raíz del repositorio, cambiando `X:` por su letra:
 
     cargo run --release -p naygo-platform --features extensions --example extension_location -- X:\naygo-prueba
 

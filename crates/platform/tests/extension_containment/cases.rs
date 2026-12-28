@@ -103,11 +103,11 @@ impl Scratch {
 
     /// Copia con nombre único, para encontrar al hijo en la lista de procesos.
     fn executable(&self) -> PathBuf {
-        self.executable_named("ext")
+        self.executable_named("naygo-ext-")
     }
 
-    fn executable_named(&self, kind: &str) -> PathBuf {
-        let name = format!("naygo-{kind}-{}-{}.exe", std::process::id(), nanos());
+    fn executable_named(&self, prefix: &str) -> PathBuf {
+        let name = format!("{prefix}{}-{}.exe", std::process::id(), nanos());
         let path = self.dir.path().join(name);
         std::fs::copy(executable(), &path).unwrap();
         path
@@ -311,7 +311,7 @@ fn cancel_kills_the_child() {
     assert!(!is_running(&executable));
 }
 
-/// El módulo no cabe en la tubería, así que el envío queda a medias.
+/// Con un módulo que supera lo que la tubería guarda, y un hijo que sigue vivo sin contestar.
 fn cancel_kills_a_child_that_does_not_read() {
     let scratch = Scratch::new("x");
     let executable = scratch.executable_named(child::DEAF);
@@ -330,7 +330,10 @@ fn cancel_kills_a_child_that_does_not_read() {
             is_running(&executable)
         });
         std::thread::sleep(Duration::from_millis(300));
-        assert!(!worker.is_finished(), "el envío no quedó retenido");
+        assert!(
+            !worker.is_finished(),
+            "el lanzamiento terminó antes de cancelar"
+        );
         let cancelled = Instant::now();
         token.cancel();
         let (result, ended) = worker.join().unwrap();

@@ -29,7 +29,8 @@ const POLL: Duration = Duration::from_millis(25);
 /// Lo que se espera a que el sistema suelte una apertura cancelada.
 const CANCEL_WAIT: Duration = Duration::from_millis(250);
 
-/// Hilos auxiliares a la vez. Solo se juntan si el sistema no suelta aperturas ya abandonadas.
+/// Hilos auxiliares a la vez, contando las aperturas en curso y las abandonadas que el sistema
+/// todavía no suelta.
 const MAX_WORKERS: usize = 4;
 pub(super) static WORKERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -253,7 +254,12 @@ mod tests {
                 .map(|_| scope.spawn(|| open_within(&held_path, &token, LIMIT, &WORKERS)))
                 .collect();
             held.wait_blocked();
+            let started = Instant::now();
             while WORKERS.load(Ordering::Acquire) < MAX_WORKERS {
+                if started.elapsed() > LIMIT {
+                    token.cancel();
+                    panic!("no se ocuparon todos los lugares");
+                }
                 std::thread::sleep(Duration::from_millis(1));
             }
 

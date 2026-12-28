@@ -41,8 +41,8 @@ pub const REFUSED: u8 = 3;
 pub const SUPERVISE: &str = "--supervise";
 /// Lee por un handle heredado, sin aislamiento: el control de `only_expected_handles…`.
 pub const READ_HANDLE: &str = "--read-handle";
-/// Con esto en su nombre, el ejecutable aislado nunca lee su entrada.
-pub const DEAF: &str = "deaf";
+/// Si su nombre empieza así, el ejecutable aislado nunca lee su entrada.
+pub const DEAF: &str = "naygo-deaf-";
 /// Cuánto vive un lector normal que no contesta.
 pub const READER_SLEEP: Duration = Duration::from_secs(3);
 
@@ -69,7 +69,7 @@ fn contained() -> ExitCode {
         .unwrap()
         .to_str()
         .unwrap()
-        .contains(DEAF)
+        .starts_with(DEAF)
     {
         std::thread::sleep(Duration::from_secs(60));
         return ExitCode::FAILURE;
