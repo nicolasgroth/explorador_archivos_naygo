@@ -7329,6 +7329,8 @@ fn carga_de_sesion_tardia_no_pisa_navegacion_del_usuario() {
         favorites: Favorites::default(),
         templates: naygo_core::workspace::TemplateStore::default(),
         first_launch_save_ticket: None,
+        #[cfg(feature = "extensions")]
+        extensions: None,
     }))
     .unwrap();
 

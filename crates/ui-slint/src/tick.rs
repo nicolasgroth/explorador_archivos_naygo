@@ -863,6 +863,8 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                     ui.window().is_visible()
                 }
             });
+            #[cfg(feature = "extensions")]
+            ctrl.borrow_mut().pump_extension_changes();
             let preview_busy = ctrl
                 .borrow_mut()
                 .drive_preview_visible(now, main_window_visible);
@@ -870,6 +872,8 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             let preview_wait = (preview_busy && ctrl.borrow().preview.starved(now))
                 .then_some(PREVIEW_RETRY_INTERVAL);
             let preview_ready = ctrl.borrow_mut().preview.poll().is_some();
+            #[cfg(feature = "extensions")]
+            ctrl.borrow_mut().save_extension_result();
             start_animation_timer();
             let _ = preview_ready;
             // Autocompletado async de la path-bar (por tecla): arrancar el worker vencido

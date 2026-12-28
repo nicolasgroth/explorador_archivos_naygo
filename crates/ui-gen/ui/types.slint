@@ -543,6 +543,10 @@ export struct PreviewVm {
     can-retry: bool,
     // Imagen sobre el límite: se ofrece cargarla igual, solo ese archivo.
     can-force: bool,
+    // De quién es lo que se ve si lo entregó una extensión ("" = Naygo). Lo escribe Naygo.
+    extension-label: string,
+    // Falló una extensión y Naygo también abre ese tipo: se ofrece su visor, solo ese archivo.
+    can-use-naygo: bool,
     // 0 static/loading/error, 1 playing, 2 paused, 3 finished (Repeat).
     animation-state: int,
 }

@@ -19,17 +19,21 @@ slint::slint! {
         in property <int> animation-state;
         in property <bool> mesh;
         in property <bool> force;
-        callback cancel(); callback again(); callback forced();
+        in property <string> message: "Cancelado";
+        in property <string> origin;
+        in property <bool> use-naygo;
+        callback cancel(); callback again(); callback forced(); callback naygo();
         callback animation-toggle();
         callback color-toggle(); callback surface-toggle();
         PreviewPanel {
             width: 100%; height: 100%;
             view: {mode: root.retry ? 3 : 2, path: "model.stl", image: root.poster,
-                message: "Cancelado", loading: false, can-cancel: !root.retry, can-retry: root.retry && !root.force, can-force: root.force,
+                message: root.message, extension-label: root.origin, can-use-naygo: root.use-naygo, loading: false, can-cancel: !root.retry, can-retry: root.retry && !root.force, can-force: root.force,
                 animation-state: root.animation-state, mesh-interactive: root.mesh};
             cancel-preview => { root.cancel(); }
             retry-preview => { root.again(); }
             force-preview => { root.forced(); }
+            use-naygo => { root.naygo(); }
             toggle-animation => { root.animation-toggle(); }
             cycle-color => { root.color-toggle(); }
             cycle-surface => { root.surface-toggle(); }
@@ -53,6 +57,75 @@ fn click(ui: &PreviewProbe, x: f32, y: f32) {
         button: PointerEventButton::Left,
     });
     slint::platform::update_timers_and_animations();
+}
+fn render(window: &MinimalSoftwareWindow) -> Vec<slint::Rgb8Pixel> {
+    slint::platform::update_timers_and_animations();
+    window.request_redraw();
+    let mut pixels = vec![slint::Rgb8Pixel::default(); 420 * 240];
+    window.draw_if_needed(|r| {
+        r.render(&mut pixels, 420);
+    });
+    pixels
+}
+fn save(name: &str, pixels: &[slint::Rgb8Pixel]) {
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/agent-out");
+    let bytes: Vec<_> = pixels.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
+    image::save_buffer(out.join(name), &bytes, 420, 240, image::ColorType::Rgb8).unwrap();
+}
+/// El pie dice de quién es lo que se ve, y nada de lo que entregue una extensión lo tapa.
+fn origin_stays_visible(ui: &PreviewProbe, window: &MinimalSoftwareWindow) {
+    const FOOTER: usize = 420 * (240 - 22);
+    let theme = ui.global::<Theme>();
+    let ink = slint::Color::from_rgb_u8(240, 3, 240);
+    theme.set_text_dim(ink);
+    ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(8., 120.),
+    });
+    ui.set_mesh(false);
+    ui.set_retry(true);
+    // El texto se suaviza contra el fondo: basta con que tire al color elegido.
+    let inked = |pixels: &[slint::Rgb8Pixel]| {
+        let footer = &pixels[FOOTER..];
+        footer
+            .iter()
+            .filter(|p| p.r > 120 && p.b > 120 && p.g < 90)
+            .count()
+    };
+    assert_eq!(inked(&render(window)), 0, "sin extensión no hay pie");
+
+    ui.set_origin("Extensión externa · J. Pérez".into());
+    let expected = render(window);
+    save("preview-extension-notice.png", &expected);
+    assert!(inked(&expected) > 20, "se lee el origen");
+    let expected = &expected[FOOTER..];
+    ui.set_message("Extensión de ISGroth\n".repeat(60).into());
+    let tall = render(window);
+    save("preview-extension-hostile.png", &tall);
+    assert!(&tall[FOOTER..] == expected, "el mensaje tapó el origen");
+    ui.set_message("Falló".into());
+    ui.set_retry(false);
+    assert!(
+        &render(window)[FOOTER..] == expected,
+        "la imagen tapó el origen"
+    );
+
+    // «Usar el visor de Naygo», en el cuerpo.
+    let uses = Rc::new(Cell::new(0));
+    ui.on_naygo({
+        let n = uses.clone();
+        move || n.set(n.get() + 1)
+    });
+    ui.set_retry(true);
+    ui.set_use_naygo(true);
+    let pixels = render(window);
+    save("preview-use-naygo.png", &pixels);
+    let index = pixels[420 * 40..FOOTER]
+        .iter()
+        .position(|p| (p.r, p.g, p.b) == (17, 230, 33))
+        .expect("botón visible en el cuerpo")
+        + 420 * 40;
+    click(ui, (index % 420) as f32 + 4., (index / 420) as f32 + 6.);
+    assert_eq!(uses.get(), 1);
 }
 #[test]
 fn cancel_is_clickable_over_ready_poster_and_retry_is_explicit() {
@@ -211,5 +284,6 @@ fn cancel_is_clickable_over_ready_poster_and_retry_is_explicit() {
     click(&ui, x + 26., y);
     assert_eq!(color_toggles.get(), 1);
     assert_eq!(surface_toggles.get(), 1);
+    origin_stays_visible(&ui, &window);
     ui.hide().unwrap();
 }

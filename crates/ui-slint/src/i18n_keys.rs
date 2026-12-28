@@ -626,6 +626,7 @@ where
     tr.set_cfg_tip_preview_text_limit(c.t("slint.cfg.tip_preview_text_limit").into());
     tr.set_preview_force(c.t("slint.preview.force").into());
     tr.set_preview_force_hint(c.t("slint.preview.force_hint").into());
+    tr.set_preview_use_naygo(c.t("slint.preview.use_naygo").into());
     tr.set_cfg_preview_image_limit(c.t("slint.cfg.preview_image_limit").into());
     tr.set_cfg_tip_preview_image_limit(c.t("slint.cfg.tip_preview_image_limit").into());
     tr.set_cfg_image_limit_standard(c.t("slint.cfg.image_limit_standard").into());

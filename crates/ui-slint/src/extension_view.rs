@@ -37,8 +37,8 @@ pub enum Outcome {
     /// No se pudo abrir, o el sistema falló al leerlo. No es culpa de la extensión.
     Unreadable,
     Timeout,
-    /// Con el motivo que ya quedó en el log. No es para mostrarlo.
-    Failed(String),
+    /// Con el motivo que ya quedó en el log. No es para mostrarlo: solo lo leen las pruebas.
+    Failed(#[allow(dead_code)] String),
     /// El proceso aislado no se pudo lanzar, o terminó antes de llegar al módulo, así que la extensión
     /// no llegó a ejecutarse. No es culpa de ella.
     NotContained,

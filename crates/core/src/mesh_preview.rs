@@ -86,6 +86,11 @@ pub struct MeshScene {
 }
 
 impl MeshScene {
+    /// Si el archivo traía colores.
+    pub fn has_colors(&self) -> bool {
+        !self.mesh.colors.is_empty()
+    }
+
     /// Capacidades realmente retenidas (no sólo longitudes). No estima temporales de parseo.
     pub fn retained_bytes(&self) -> Option<usize> {
         self.mesh

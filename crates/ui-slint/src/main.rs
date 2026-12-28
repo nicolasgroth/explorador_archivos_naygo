@@ -43,10 +43,10 @@ mod callbacks_task_spaces;
 mod config_ctrl;
 mod devices;
 mod drive_tip;
-// `view` todavía no se usa desde la Vista previa.
 #[cfg(feature = "extensions")]
-#[allow(dead_code)]
 mod extension_view;
+#[cfg(feature = "extensions")]
+mod extensions_io;
 mod i18n_keys;
 mod icons;
 mod keys;

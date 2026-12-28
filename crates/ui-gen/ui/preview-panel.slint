@@ -105,6 +105,31 @@ component ResetViewIcon inherits Rectangle {
     }
 }
 
+// Botón de los avisos del cuerpo: la salida que se ofrece cuando no hay contenido.
+component NoticeButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: text.preferred-width + 24px;
+    height: 26px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    background: touch.has-hover ? Theme.hover-bg : Theme.surface-raised;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.accent;
+    text := Text {
+        text: root.label;
+        color: Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component PreviewPanel inherits Rectangle {
     in property <bool> active;
     in property <PreviewVm> view;
@@ -118,6 +143,7 @@ export component PreviewPanel inherits Rectangle {
     callback cancel-preview();          // cancelar inmediatamente, incluso con miniatura
     callback retry-preview();
     callback force-preview();           // cargar una imagen que supera el límite
+    callback use-naygo();               // mostrar con el visor de Naygo, solo este archivo
     callback toggle-animation();
     callback copy-text(string);         // copiar contenido textual ya cargado
     callback hover-tip(string, length, length);   // tooltip flotante (texto, x centrada, y borde inferior) → AppWindow
@@ -127,6 +153,9 @@ export component PreviewPanel inherits Rectangle {
     // Las imágenes parten ajustadas, como hasta ahora. El segundo modo mantiene exactamente sus
     // píxeles rasterizados y deja que ScrollView aparezca solo si no caben en el panel.
     in-out property <bool> fit-image: true;
+    property <length> footer-height: root.view.extension-label != "" ? 22px : 0px;
+    // Un aviso largo de una extensión tampoco se sale hacia los paneles vecinos.
+    clip: root.view.extension-label != "";
     background: Theme.active-panel-bg;
     border-width: 1px;
     border-color: root.active ? Theme.active-pane-border : Theme.divider;
@@ -139,6 +168,8 @@ export component PreviewPanel inherits Rectangle {
     }
 
     VerticalLayout {
+        y: 0px;
+        height: root.height - root.footer-height;
         padding: 6px;
         spacing: 4px;
         // Barra de título: rótulo + (si hay archivo) botón "abrir con el sistema".
@@ -502,7 +533,7 @@ export component PreviewPanel inherits Rectangle {
             }
         }
 
-        if root.view.mode == 3 && !root.view.can-force: Text {
+        if root.view.mode == 3 && !root.view.can-force && !root.view.can-use-naygo: Text {
             text: root.view.message;
             color: Theme.text-dim;
             wrap: word-wrap;
@@ -523,26 +554,9 @@ export component PreviewPanel inherits Rectangle {
             }
             HorizontalLayout {
                 alignment: center;
-                force-button := Rectangle {
-                    width: force-label.preferred-width + 24px;
-                    height: 26px;
-                    accessible-role: button;
-                    accessible-label: Tr.preview-force;
-                    accessible-action-default => { root.force-preview(); }
-                    background: force-touch.has-hover ? Theme.hover-bg : Theme.surface-raised;
-                    border-radius: Theme.radius-md;
-                    border-width: 1px;
-                    border-color: Theme.accent;
-                    force-label := Text {
-                        text: Tr.preview-force;
-                        color: Theme.text;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    force-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.focus-pane(); root.force-preview(); }
-                    }
+                NoticeButton {
+                    label: Tr.preview-force;
+                    clicked => { root.focus-pane(); root.force-preview(); }
                 }
             }
             Text {
@@ -552,6 +566,45 @@ export component PreviewPanel inherits Rectangle {
                 wrap: word-wrap;
                 horizontal-alignment: center;
             }
+        }
+        // No resultó la extensión y Naygo abre el mismo tipo.
+        if root.view.mode == 3 && root.view.can-use-naygo: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: 8px;
+            Text {
+                text: root.view.message;
+                color: Theme.text;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                NoticeButton {
+                    label: Tr.preview-use-naygo;
+                    clicked => { root.focus-pane(); root.use-naygo(); }
+                }
+            }
+        }
+    }
+
+    // El origen, siempre a la vista: va encima, con fondo propio y fuera del layout, para que lo que
+    // entrega una extensión no lo pueda tapar ni empujar fuera del panel.
+    if root.view.extension-label != "": Rectangle {
+        y: root.height - self.height;
+        height: root.footer-height;
+        background: Theme.active-panel-bg;
+        border-width: 1px;
+        border-color: root.border-color;
+        Text {
+            x: 6px;
+            width: parent.width - 12px;
+            height: 100%;
+            text: root.view.extension-label;
+            color: Theme.text-dim;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            overflow: elide;
         }
     }
 }

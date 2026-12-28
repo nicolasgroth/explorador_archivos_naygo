@@ -164,6 +164,21 @@ pub(crate) fn wire_ops(ui: &AppWindow, ctx: &WireCtx) {
         let ctrl = ctrl.clone();
         let sync_rows = sync_rows.clone();
         let start_timer = start_timer.clone();
+        ui.on_preview_use_naygo(move || {
+            let changed = ctrl
+                .borrow_mut()
+                .preview
+                .use_naygo_viewer(std::time::Instant::now());
+            if changed {
+                start_timer();
+                sync_rows();
+            }
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        let sync_rows = sync_rows.clone();
+        let start_timer = start_timer.clone();
         ui.on_preview_zoom(move |delta| {
             if ctrl.borrow_mut().preview_zoom(delta) {
                 start_timer();
