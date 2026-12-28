@@ -71,6 +71,15 @@ Todas son licencias permisivas. Ninguna impone regalías ni restricciones de dis
 
 ---
 
+## Extensiones (en construcción)
+
+Solo se compilan con la feature `extensions`, apagada en las versiones que se distribuyen; por eso no
+entran en el conteo ni en la lista por licencia de este documento.
+
+- **ed25519-compact** 2.8.0 (<https://crates.io/crates/ed25519-compact>) — licencia MIT. Firma y verificación Ed25519 de los paquetes `.naygoext`, en puro Rust y sin dependencias.
+
+---
+
 ## Íconos (sets de fábrica)
 
 Los sets de íconos de fábrica se generan a partir de estas librerías de código abierto,

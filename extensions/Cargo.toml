@@ -1,0 +1,15 @@
+# Naygo — extensiones de ISGroth y su herramienta. Copyright (c) 2026 Nicolás Groth / ISGroth. MIT License.
+# Workspace aparte del principal: usa naygo-core con la feature `extensions-dev`, que la versión pública no lleva.
+[workspace]
+resolver = "2"
+members = ["tool"]
+
+[workspace.package]
+edition = "2021"
+authors = ["Nicolás Groth <ngroth@gmail.com>"]
+license = "MIT"
+repository = "https://github.com/nicolasgroth/explorador_archivos_naygo"
+
+[profile.release]
+opt-level = "s"
+strip = true

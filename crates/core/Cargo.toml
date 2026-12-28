@@ -20,7 +20,9 @@ harness = false
 [features]
 gen-icons = ["dep:resvg", "dep:usvg", "dep:tiny-skia"]
 # Sistema de extensiones, en construcción: apagado en las versiones que se distribuyen.
-extensions = []
+extensions = ["dep:ed25519-compact"]
+# Acepta como de ISGroth lo firmado con una clave de desarrollo pública. Nunca se distribuye.
+extensions-dev = ["extensions"]
 
 [dependencies]
 serde = { workspace = true }
@@ -54,6 +56,8 @@ tempfile.workspace = true
 # Identidad real de archivo (hard links, prefijos \?\, unidades mapeadas) antes de sobrescribir
 # o mover. Unlicense/MIT; ya estaba en el lock transitivamente.
 same-file = "1"
+# Firma Ed25519 de los paquetes de extensiones (solo bajo feature extensions). MIT, sin dependencias.
+ed25519-compact = { version = "2.8.0", default-features = false, features = ["std"], optional = true }
 # Deps del generador de íconos (solo bajo feature gen-icons, no se incluyen en la app).
 resvg = { version = "0.47", optional = true }
 usvg = { version = "0.47", optional = true }
