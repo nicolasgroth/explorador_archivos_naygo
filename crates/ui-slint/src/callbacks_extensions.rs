@@ -112,6 +112,10 @@ pub(crate) fn wire_extensions(
         let ask = ask.clone();
         move || ask(&WorkspaceCtrl::cancel_extension_dialog)
     });
+    ui.on_leave({
+        let ask = ask.clone();
+        move || ask(&WorkspaceCtrl::close_extension_dialogs)
+    });
     ui.on_set_viewer({
         let (ask, page) = (ask.clone(), page.clone());
         move |row, option| {
@@ -192,8 +196,8 @@ impl Page {
         let only = |dialog| (dialog, ExtensionSheetVm::default());
         match ctrl.extension_dialog() {
             None => Default::default(),
-            Some(Dialog::Reading(_)) => only(texts.wait_dialog(true)),
-            Some(Dialog::Saving) => only(texts.wait_dialog(false)),
+            Some(Dialog::Reading(..)) => only(texts.wait_dialog(true)),
+            Some(Dialog::Saving(_)) => only(texts.wait_dialog(false)),
             Some(Dialog::Types) => only(texts.types_dialog()),
             Some(Dialog::Refused(action, refusal)) => only(texts.refusal_dialog(*action, refusal)),
             Some(Dialog::Sheet(one)) => {

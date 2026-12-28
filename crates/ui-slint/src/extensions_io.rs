@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 //! Un solo hilo hace todos los cambios y entrega el índice de cada uno en el mismo orden, para que la
-//! interfaz nunca se quede con uno viejo. Las respuestas a lo que pidió la persona van aparte: de los
-//! índices basta el último, pero de ellas no se puede perder ninguna.
+//! interfaz nunca se quede con uno viejo. Los paquetes se leen en otros: una red caída no puede detener
+//! los cambios. Cada pedido lleva un número y recibe una sola respuesta con el mismo.
 
 use crate::extensions_vm::{Action, Refusal};
 use naygo_core::{
@@ -20,21 +20,26 @@ use naygo_platform::{
     extension_process::{open_file, OpenError},
 };
 use std::{
-    fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
     sync::{
-        mpsc::{self, Receiver, SyncSender, TryRecvError},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError},
         Arc,
     },
     time::{Duration, Instant},
 };
 
 const QUEUE: usize = 16;
-/// Lo que se lee entre una consulta y otra de si cancelaron.
+/// Lo que se lee de una vez.
 const CHUNK: u64 = 256 * 1024;
+/// Cada cuánto se consulta si cancelaron.
+const POLL: Duration = Duration::from_millis(20);
 /// Lo que se insiste en abrir el archivo elegido.
 const OPEN_WAIT: Duration = Duration::from_secs(5);
+/// Lo que se espera a que llegue más del archivo.
+const READ_STALL: Duration = Duration::from_secs(10);
+/// Lecturas a la vez, contando las que quedaron trabadas: el sistema puede tardar minutos en soltarlas.
+const READERS: usize = 2;
 
 /// Si Naygo abre ese tipo de archivo sin extensiones.
 pub(crate) type NaygoOpens = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -76,9 +81,11 @@ pub(crate) enum ExtensionOutcome {
 }
 
 pub(crate) type RemoveProfile = fn() -> io::Result<()>;
+pub(crate) type OpenPackage =
+    fn(&Path, &CancellationToken) -> Result<Box<dyn Read + Send>, OpenError>;
 
 struct Reply {
-    asked: bool,
+    id: u64,
     /// Si la persona lo cancela, la respuesta ya no se entrega.
     token: Option<CancellationToken>,
     /// `None` si no hay nada que contar: un uso que no se anotó, o una lectura cancelada.
@@ -86,13 +93,19 @@ struct Reply {
 }
 
 pub(crate) struct ExtensionIo {
-    jobs: SyncSender<ExtensionJob>,
+    jobs: SyncSender<(u64, ExtensionJob)>,
     done: Receiver<Reply>,
+    /// Aparte de `done`: ese canal se cierra cuando el hilo de los cambios se cae.
+    read: (Sender<Reply>, Receiver<Reply>),
+    store: Arc<Store>,
+    waker: Waker,
+    open: OpenPackage,
+    /// Cada lectura en curso guarda una copia.
+    readers: Arc<()>,
+    next: u64,
     pending: usize,
     /// De los pendientes, los que pidió la persona.
-    asked: usize,
-    /// Lo último que pidió, para nombrarlo si el hilo se cae.
-    last_action: Action,
+    asked: Vec<(u64, Action)>,
     stopped: bool,
 }
 
@@ -118,65 +131,119 @@ impl Drop for WakeOnExit {
     }
 }
 
+/// Entrega la respuesta de una lectura al soltarse, también si la lectura se cayó o no pudo partir.
+struct ReadReply {
+    reply: Option<Reply>,
+    tx: Sender<Reply>,
+    waker: Waker,
+}
+
+impl Drop for ReadReply {
+    fn drop(&mut self) {
+        if let Some(reply) = self.reply.take() {
+            // Si nadie la espera, no importa.
+            let _ = self.tx.send(reply);
+            (self.waker)();
+        }
+    }
+}
+
 impl ExtensionIo {
     /// `remove_profile` se llama al desinstalar la última extensión.
     pub(crate) fn new(
         store: Arc<Store>,
         waker: Waker,
         remove_profile: RemoveProfile,
+        open: OpenPackage,
     ) -> io::Result<Self> {
-        let (jobs, queue) = mpsc::sync_channel::<ExtensionJob>(QUEUE);
+        let (jobs, queue) = mpsc::sync_channel::<(u64, ExtensionJob)>(QUEUE);
         // Sin tope: el hilo nunca espera a la interfaz, y cada respuesta viene de un trabajo ya acotado.
         let (tx, done) = mpsc::channel();
         std::thread::Builder::new()
             .name("naygo-extensions".into())
-            .spawn(move || {
-                // Se suelta después de `tx`: al despertar, la interfaz ya ve el canal cerrado.
-                let _wake = WakeOnExit(waker.clone());
-                let tx = tx;
-                for job in queue {
-                    let asked = job.action().is_some();
-                    let token = match &job {
-                        ExtensionJob::Inspect(_, token) => Some(token.clone()),
-                        _ => None,
-                    };
-                    let outcome = run(&store, job, remove_profile);
-                    let reply = Reply {
-                        asked,
-                        token,
-                        outcome,
-                    };
-                    if tx.send(reply).is_err() {
-                        break;
+            .spawn({
+                let (store, waker) = (store.clone(), waker.clone());
+                move || {
+                    // Se suelta después de `tx`: al despertar, la interfaz ya ve el canal cerrado.
+                    let _wake = WakeOnExit(waker.clone());
+                    let tx = tx;
+                    for (id, job) in queue {
+                        let reply = Reply {
+                            id,
+                            token: None,
+                            outcome: run(&store, job, remove_profile),
+                        };
+                        if tx.send(reply).is_err() {
+                            break;
+                        }
+                        waker();
                     }
-                    waker();
                 }
             })?;
         Ok(Self {
             jobs,
             done,
+            read: mpsc::channel(),
+            store,
+            waker,
+            open,
+            readers: Arc::default(),
+            next: 0,
             pending: 0,
-            asked: 0,
-            last_action: Action::Load,
+            asked: Vec::new(),
             stopped: false,
         })
     }
 
-    /// No espera. Devuelve `false` si el trabajo no entró: si lo pidió la persona, hay que decírselo.
+    /// No espera. Entrega el número del pedido, o `None` si no entró: si era de la persona, hay que
+    /// decírselo.
     #[must_use]
-    pub(crate) fn submit(&mut self, job: ExtensionJob) -> bool {
-        let action = job.action();
-        let sent = self.jobs.try_send(job).is_ok();
-        if sent {
-            self.pending += 1;
-            if let Some(action) = action {
-                self.asked += 1;
-                self.last_action = action;
-            }
-        } else {
-            crate::logging::log_line("[extensión] se descartó un cambio: cola llena o hilo caído");
+    pub(crate) fn submit(&mut self, job: ExtensionJob) -> Option<u64> {
+        let (id, action) = (self.next, job.action());
+        let sent = match job {
+            ExtensionJob::Inspect(path, token) => self.start_reading(id, path, token),
+            job => self.jobs.try_send((id, job)).is_ok(),
+        };
+        if !sent {
+            crate::logging::log_line(
+                "[extensión] se descartó un pedido: no hay lugar o hilo caído",
+            );
+            return None;
         }
-        sent
+        self.next += 1;
+        self.pending += 1;
+        self.asked.extend(action.map(|action| (id, action)));
+        Some(id)
+    }
+
+    fn start_reading(&self, id: u64, path: PathBuf, token: CancellationToken) -> bool {
+        if Arc::strong_count(&self.readers) > READERS {
+            return false;
+        }
+        let place = self.readers.clone();
+        let mut answer = ReadReply {
+            reply: Some(Reply {
+                id,
+                token: Some(token.clone()),
+                outcome: Some(ExtensionOutcome::Refused(Action::Install, Refusal::Busy)),
+            }),
+            tx: self.read.0.clone(),
+            waker: self.waker.clone(),
+        };
+        let (store, open) = (self.store.clone(), self.open);
+        let started = std::thread::Builder::new()
+            .name("naygo-extension-package".into())
+            .spawn(move || {
+                let outcome = inspect(&store, &path, &token, open, place);
+                if let Some(reply) = &mut answer.reply {
+                    reply.outcome = outcome;
+                }
+            });
+        if let Err(error) = started {
+            // `answer` ya respondió al soltarse.
+            crate::logging::log_line(&format!("[extensión] sin hilo de lectura: {error}"));
+        }
+        true
     }
 
     #[cfg(test)]
@@ -189,40 +256,48 @@ impl ExtensionIo {
         self.pending > 0
     }
 
-    /// Falta responder algo que pidió la persona.
-    pub(crate) fn is_asked(&self) -> bool {
-        self.asked > 0
-    }
-
-    /// El índice más nuevo que haya llegado, y todas las demás respuestas en orden. Si el hilo se cayó
-    /// con algo pendiente, lo dice y ya no sirve: `is_stopped`.
-    pub(crate) fn poll(&mut self) -> (Option<Index>, Vec<ExtensionOutcome>) {
+    /// El índice más nuevo que haya llegado, y cada pedido de la persona que terminó, con lo que haya que
+    /// contarle. Si el hilo de los cambios se cayó, todo lo pendiente termina y ya no sirve: `is_stopped`.
+    pub(crate) fn poll(&mut self) -> (Option<Index>, Vec<(u64, Option<ExtensionOutcome>)>) {
         let mut newest = None;
-        let mut answers = Vec::new();
+        let mut finished = Vec::new();
         loop {
-            match self.done.try_recv() {
+            let reply = match self.read.1.try_recv() {
+                Ok(reply) => Ok(reply),
+                Err(_) => self.done.try_recv(),
+            };
+            match reply {
                 Ok(reply) => {
                     self.pending -= 1;
-                    self.asked -= usize::from(reply.asked);
                     let cancelled = reply.token.is_some_and(|token| token.is_cancelled());
-                    match reply.outcome.filter(|_| !cancelled) {
-                        Some(ExtensionOutcome::Changed(index)) => newest = Some(index),
-                        Some(answer) => answers.push(answer),
-                        None => {}
+                    let outcome = match reply.outcome.filter(|_| !cancelled) {
+                        Some(ExtensionOutcome::Changed(index)) => {
+                            newest = Some(index);
+                            None
+                        }
+                        outcome => outcome,
+                    };
+                    let asked = self.asked.iter().position(|(id, _)| *id == reply.id);
+                    if let Some(at) = asked {
+                        self.asked.remove(at);
+                        finished.push((reply.id, outcome));
                     }
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    if self.asked > 0 {
-                        answers.push(ExtensionOutcome::Refused(self.last_action, Refusal::Busy));
+                    // Basta decirlo una vez, por lo último que pidió.
+                    let last = self.asked.len().saturating_sub(1);
+                    for (at, (id, action)) in self.asked.drain(..).enumerate() {
+                        let refused = ExtensionOutcome::Refused(action, Refusal::Busy);
+                        finished.push((id, (at == last).then_some(refused)));
                     }
                     self.stopped = true;
-                    (self.pending, self.asked) = (0, 0);
+                    self.pending = 0;
                     break;
                 }
             }
         }
-        (newest, answers)
+        (newest, finished)
     }
 
     pub(crate) fn is_stopped(&self) -> bool {
@@ -238,7 +313,8 @@ fn run(
     let action = job.action();
     let result = match job {
         ExtensionJob::Load => store.load().map_err(StoreError::Io),
-        ExtensionJob::Inspect(path, token) => return inspect(store, &path, &token),
+        // `submit` lo manda a otro hilo.
+        ExtensionJob::Inspect(..) => return None,
         ExtensionJob::Install(inspected, naygo_opens) => {
             return Some(install(store, *inspected, &naygo_opens))
         }
@@ -280,13 +356,19 @@ fn run(
 }
 
 /// `None` si lo cancelaron.
-fn inspect(store: &Store, path: &Path, token: &CancellationToken) -> Option<ExtensionOutcome> {
+fn inspect(
+    store: &Store,
+    path: &Path,
+    token: &CancellationToken,
+    open: OpenPackage,
+    place: Arc<()>,
+) -> Option<ExtensionOutcome> {
     let refused = |refusal: Refusal| {
         // Sin la ruta: puede traer el nombre de la persona.
         crate::logging::log_line(&format!("[extensión] paquete rechazado: {refusal:?}"));
         Some(ExtensionOutcome::Refused(Action::Install, refusal))
     };
-    let bytes = match read_file(path, token) {
+    let bytes = match open(path, token).and_then(|file| read_all(file, token, place, READ_STALL)) {
         Ok(bytes) => bytes,
         Err(OpenError::Cancelled) => return None,
         Err(error) => {
@@ -311,29 +393,66 @@ fn inspect(store: &Store, path: &Path, token: &CancellationToken) -> Option<Exte
 
 /// `open_file` responde `Timeout` al instante si los pocos lugares que comparte con la Vista previa están
 /// ocupados. Como esto lo pidió la persona, aquí se espera a que se libere uno.
-fn open_in_turn(path: &Path, token: &CancellationToken) -> Result<File, OpenError> {
+pub(crate) fn open_in_turn(
+    path: &Path,
+    token: &CancellationToken,
+) -> Result<Box<dyn Read + Send>, OpenError> {
     let started = Instant::now();
     loop {
         match open_file(path, token) {
             Err(OpenError::Timeout) if started.elapsed() < OPEN_WAIT => {
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::sleep(POLL);
             }
-            result => return result,
+            result => return result.map(|file| Box::new(file) as _),
         }
     }
 }
 
-/// Hasta un byte más que el máximo de un paquete: `package::read` rechaza el que se pase.
-fn read_file(path: &Path, token: &CancellationToken) -> Result<Vec<u8>, OpenError> {
-    let mut file = open_in_turn(path, token)?.take(PACKED_MAX as u64 + 1);
+/// Hasta un byte más que el máximo de un paquete: `package::read` rechaza el que se pase. Lee en otro hilo,
+/// porque una lectura trabada no se puede interrumpir; ese hilo conserva `place` hasta que termine.
+fn read_all(
+    file: Box<dyn Read + Send>,
+    token: &CancellationToken,
+    place: Arc<()>,
+    stall: Duration,
+) -> Result<Vec<u8>, OpenError> {
+    // Un trozo vacío es el final. Si ya nadie recibe, el hilo termina.
+    let (tx, chunks) = mpsc::sync_channel::<io::Result<Vec<u8>>>(1);
+    std::thread::Builder::new()
+        .name("naygo-extension-read".into())
+        .spawn(move || {
+            let _place = place;
+            let mut file = file.take(PACKED_MAX as u64 + 1);
+            loop {
+                let mut chunk = Vec::new();
+                let read = (&mut file).take(CHUNK).read_to_end(&mut chunk);
+                let last = !matches!(read, Ok(size) if size > 0);
+                if tx.send(read.map(|_| chunk)).is_err() || last {
+                    break;
+                }
+            }
+        })
+        .map_err(OpenError::Io)?;
     let mut bytes = Vec::new();
+    let mut progress = Instant::now();
     loop {
         if token.is_cancelled() {
             return Err(OpenError::Cancelled);
         }
-        let read = (&mut file).take(CHUNK).read_to_end(&mut bytes);
-        if read.map_err(OpenError::Io)? == 0 {
-            return Ok(bytes);
+        match chunks.recv_timeout(POLL) {
+            Ok(chunk) => {
+                let chunk = chunk.map_err(OpenError::Io)?;
+                if chunk.is_empty() {
+                    return Ok(bytes);
+                }
+                bytes.extend(chunk);
+                progress = Instant::now();
+            }
+            Err(RecvTimeoutError::Timeout) if progress.elapsed() < stall => {}
+            Err(RecvTimeoutError::Timeout) => return Err(OpenError::Timeout),
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(OpenError::Io(io::Error::other("la lectura se cayó")))
+            }
         }
     }
 }
@@ -378,4 +497,4 @@ fn install(store: &Store, inspected: Inspected, naygo_opens: &NaygoOpens) -> Ext
 
 #[cfg(test)]
 #[path = "extensions_io_tests.rs"]
-mod tests;
+pub(crate) mod tests;

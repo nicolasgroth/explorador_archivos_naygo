@@ -5,10 +5,41 @@
 use super::*;
 use crate::preview::extension_tests::{install as put, package as bytes, ID};
 use naygo_core::extensions::store::Change;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Condvar, Mutex,
+};
 use tempfile::TempDir;
 
 const SEED: [u8; 32] = [7; 32];
+
+/// Un archivo que no entrega nada hasta que se abre la compuerta, como uno de una red caída.
+pub(crate) struct Gate(Mutex<bool>, Condvar);
+
+impl Gate {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new(false), Condvar::new())
+    }
+
+    pub(crate) fn release(&self) {
+        *self.0.lock().unwrap() = true;
+        self.1.notify_all();
+    }
+
+    pub(crate) fn stuck(&'static self) -> Result<Box<dyn Read + Send>, OpenError> {
+        Ok(Box::new(Stuck(self)))
+    }
+}
+
+struct Stuck(&'static Gate);
+
+impl Read for Stuck {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        let held = self.0 .0.lock().unwrap();
+        drop(self.0 .1.wait_while(held, |released| !*released).unwrap());
+        Ok(0)
+    }
+}
 
 struct Setup {
     dir: TempDir,
@@ -20,7 +51,8 @@ impl Setup {
     fn new(remove_profile: RemoveProfile) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::new(&dir.path().join("config")));
-        let io = ExtensionIo::new(store.clone(), Arc::new(|| {}), remove_profile).unwrap();
+        let io =
+            ExtensionIo::new(store.clone(), Arc::new(|| {}), remove_profile, open_in_turn).unwrap();
         Self { dir, store, io }
     }
 
@@ -31,7 +63,7 @@ impl Setup {
     }
 
     fn submit(&mut self, job: ExtensionJob) {
-        assert!(self.io.submit(job));
+        assert!(self.io.submit(job).is_some());
     }
 
     fn inspect(&mut self, path: PathBuf) {
@@ -46,10 +78,10 @@ impl Setup {
             assert!(Instant::now() < deadline);
             let (index, more) = self.io.poll();
             newest = index.or(newest);
-            answers.extend(more);
+            answers.extend(more.into_iter().filter_map(|(_, outcome)| outcome));
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(!self.io.is_asked());
+        assert!(self.io.asked.is_empty());
         (newest, answers)
     }
 
@@ -85,14 +117,22 @@ fn answers_survive_among_newer_indexes() {
     setup.submit(ExtensionJob::SetEnabled(ID.into(), true));
     setup.inspect(good);
     setup.submit(ExtensionJob::Load);
-    assert!(setup.io.is_asked());
     let (index, answers) = setup.settle();
     assert_eq!(index, Some(setup.store.load().unwrap()));
-    let [ExtensionOutcome::Refused(Action::Install, Refusal::Package(_)), ExtensionOutcome::Inspected(good)] =
-        &answers[..]
-    else {
-        panic!("faltan respuestas o llegaron en otro orden");
+    // Cada una se lee en su hilo: pueden llegar en cualquier orden.
+    assert_eq!(answers.len(), 2);
+    let refused = |one: &ExtensionOutcome| {
+        matches!(
+            one,
+            ExtensionOutcome::Refused(Action::Install, Refusal::Package(_))
+        )
     };
+    assert!(answers.iter().any(refused));
+    let good = answers.iter().find_map(|one| match one {
+        ExtensionOutcome::Inspected(good) => Some(good),
+        _ => None,
+    });
+    let good = good.expect("falta la ficha");
     assert!(matches!(good.plan.change, Change::Update { .. }));
     assert_eq!(good.previous.as_ref().unwrap().version.to_string(), "1.0.0");
 }
@@ -169,12 +209,13 @@ fn a_cancelled_inspection_answers_nothing() {
 fn unreadable_and_oversized_files_are_refused() {
     let mut setup = Setup::new(nothing);
     let missing = setup.dir.path().join("no-existe.naygoext");
-    setup.inspect(missing);
     let folder = setup.dir.path().to_path_buf();
-    setup.inspect(folder);
     let huge = setup.file("enorme.naygoext", &vec![0; PACKED_MAX + 10]);
-    setup.inspect(huge);
-    let (_, answers) = setup.settle();
+    let mut answers = Vec::new();
+    for path in [missing, folder, huge] {
+        setup.inspect(path);
+        answers.extend(setup.settle().1);
+    }
     let refusals: Vec<_> = answers
         .iter()
         .map(|answer| match answer {
@@ -199,13 +240,16 @@ fn a_full_queue_is_reported() {
     });
     is_locked.recv().unwrap();
     let sent = (0..QUEUE + 2)
-        .filter(|_| setup.io.submit(ExtensionJob::Load))
+        .filter(|_| setup.io.submit(ExtensionJob::Load).is_some())
         .count();
     assert!((QUEUE..QUEUE + 2).contains(&sent), "{sent}");
     release.send(()).unwrap();
     holder.join().unwrap().unwrap();
     setup.settle();
-    assert!(setup.io.submit(ExtensionJob::Load), "vuelve a haber lugar");
+    assert!(
+        setup.io.submit(ExtensionJob::Load).is_some(),
+        "vuelve a haber lugar"
+    );
     setup.settle();
 }
 
@@ -219,7 +263,7 @@ fn a_crashed_worker_answers_what_was_asked() {
         panic!("la persona tiene que saber que falló");
     };
     assert!(setup.io.is_stopped());
-    assert!(!setup.io.submit(ExtensionJob::Load));
+    assert!(setup.io.submit(ExtensionJob::Load).is_none());
 }
 
 /// Los lugares para abrir archivos son pocos y se comparten con la Vista previa: que estén ocupados un
@@ -233,11 +277,102 @@ fn reading_waits_for_its_turn() {
     std::thread::scope(|scope| {
         let read = || {
             start.wait();
-            read_file(&path, &CancellationToken::new())
+            let token = CancellationToken::new();
+            read_all(
+                open_in_turn(&path, &token)?,
+                &token,
+                Arc::default(),
+                READ_STALL,
+            )
         };
         let all: Vec<_> = (0..32).map(|_| scope.spawn(read)).collect();
         for one in all {
             assert_eq!(one.join().unwrap().unwrap(), b"abc");
         }
     });
+}
+
+#[test]
+fn a_stuck_read_does_not_hold_the_other_jobs() {
+    static GATE: Gate = Gate::new();
+    let mut setup = Setup::new(nothing);
+    put(&setup.store, SEED, "1.0.0", &["obj"]);
+    let store = setup.store.clone();
+    setup.io = ExtensionIo::new(store, Arc::new(|| {}), nothing, |_, _| GATE.stuck()).unwrap();
+    setup.inspect("a.naygoext".into());
+    setup.submit(ExtensionJob::SetEnabled(ID.into(), false));
+    let started = Instant::now();
+    let mut index = None;
+    while index.is_none() && started.elapsed() < Duration::from_secs(3) {
+        index = setup.io.poll().0;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    GATE.release();
+    setup.settle();
+    assert!(
+        !index
+            .expect("el interruptor espera a la lectura")
+            .extensions[0]
+            .enabled
+    );
+}
+
+#[test]
+fn stuck_reads_can_be_cancelled_and_do_not_pile_up() {
+    static GATE: Gate = Gate::new();
+    let mut setup = Setup::new(nothing);
+    let store = setup.store.clone();
+    setup.io = ExtensionIo::new(store, Arc::new(|| {}), nothing, |_, _| GATE.stuck()).unwrap();
+    let inspect = |io: &mut ExtensionIo| {
+        let token = CancellationToken::new();
+        let sent = io.submit(ExtensionJob::Inspect("a.naygoext".into(), token.clone()));
+        token.cancel();
+        sent.is_some()
+    };
+    for _ in 0..READERS {
+        assert!(inspect(&mut setup.io));
+        // La cancelada responde aunque su lectura siga trabada.
+        assert!(setup.settle().1.is_empty());
+    }
+    assert!(!inspect(&mut setup.io), "no se acumulan");
+    assert!(!setup.io.has_pending());
+    GATE.release();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !inspect(&mut setup.io) {
+        assert!(Instant::now() < deadline, "no volvió a haber lugar");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    setup.settle();
+}
+
+#[test]
+fn a_read_that_stops_advancing_gives_up() {
+    static GATE: Gate = Gate::new();
+    let file = GATE.stuck().unwrap();
+    let place = Arc::new(());
+    let read = read_all(
+        file,
+        &CancellationToken::new(),
+        place.clone(),
+        Duration::from_millis(60),
+    );
+    assert!(matches!(read, Err(OpenError::Timeout)));
+    assert_eq!(Arc::strong_count(&place), 2, "su hilo sigue ocupando lugar");
+    GATE.release();
+}
+
+#[test]
+fn a_read_that_crashes_is_answered() {
+    let mut setup = Setup::new(nothing);
+    let store = setup.store.clone();
+    let open: OpenPackage = |_, _| panic!("caída de prueba");
+    setup.io = ExtensionIo::new(store, Arc::new(|| {}), nothing, open).unwrap();
+    setup.inspect("a.naygoext".into());
+    let (_, answers) = setup.settle();
+    let [ExtensionOutcome::Refused(Action::Install, Refusal::Busy)] = &answers[..] else {
+        panic!("la persona tiene que saber que falló");
+    };
+    // Los cambios siguen funcionando.
+    setup.submit(ExtensionJob::Load);
+    assert!(setup.settle().0.is_some());
 }

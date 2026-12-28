@@ -5,13 +5,14 @@
 use super::WorkspaceCtrl;
 use crate::{
     extensions_io::{
-        ExtensionIo, ExtensionJob, ExtensionOutcome, Inspected, NaygoOpens, RemoveProfile,
+        open_in_turn, ExtensionIo, ExtensionJob, ExtensionOutcome, Inspected, NaygoOpens,
+        OpenPackage, RemoveProfile,
     },
     extensions_vm::{Action, Refusal},
     preview::{naygo_opens, ExtensionSet},
 };
 use naygo_core::{
-    extensions::store::{Change, Index, Store},
+    extensions::store::{Change, Index, Store, StoreError},
     CancellationToken,
 };
 use naygo_platform::dir_watch::Waker;
@@ -28,6 +29,7 @@ pub(crate) struct Extensions {
     set: Option<Arc<ExtensionSet>>,
     io: Option<ExtensionIo>,
     remove_profile: RemoveProfile,
+    open: OpenPackage,
     /// `None` hasta que la página lee el índice.
     loaded: Option<Result<(), Refusal>>,
     /// El de más arriba es el que se ve.
@@ -36,14 +38,14 @@ pub(crate) struct Extensions {
 
 /// Lo que está abierto sobre la página.
 pub(crate) enum Dialog {
-    /// Se está leyendo un paquete; cancelar lo detiene.
-    Reading(CancellationToken),
+    /// Se está leyendo un paquete; cancelar lo detiene. El número es el del pedido.
+    Reading(u64, CancellationToken),
     /// La ficha de un paquete por instalar.
     Sheet(Box<Inspected>),
     /// La segunda pregunta antes de volver a una versión anterior.
     Downgrade(Box<Inspected>),
     /// Se está instalando o desinstalando.
-    Saving,
+    Saving(u64),
     Installed(String),
     Uninstall(String),
     Types,
@@ -58,6 +60,7 @@ impl Extensions {
             set: None,
             io: None,
             remove_profile: naygo_platform::extension_process::remove_profile,
+            open: open_in_turn,
             loaded: None,
             dialogs: Vec::new(),
         }
@@ -87,13 +90,8 @@ impl WorkspaceCtrl {
     /// Aplica lo que terminó el worker, o el idioma nuevo si lo cambiaron: los visores lo reciben para
     /// escribir sus textos. Indica si hay algo nuevo que mostrar en la página.
     pub(crate) fn pump_extension_changes(&mut self) -> bool {
-        let had_pending = self
-            .extensions
-            .io
-            .as_ref()
-            .is_some_and(ExtensionIo::has_pending);
         let polled = self.extensions.io.as_mut().map(ExtensionIo::poll);
-        let (changed, answers) = polled.unwrap_or_default();
+        let (changed, finished) = polled.unwrap_or_default();
         if self
             .extensions
             .io
@@ -103,12 +101,6 @@ impl WorkspaceCtrl {
             // El próximo pedido parte otro hilo.
             self.extensions.io = None;
         }
-        let answered = had_pending
-            && !self
-                .extensions
-                .io
-                .as_ref()
-                .is_some_and(ExtensionIo::is_asked);
         if changed.is_some() {
             self.extensions.loaded = Some(Ok(()));
         }
@@ -116,37 +108,40 @@ impl WorkspaceCtrl {
         let set = self.extensions.set.as_ref();
         let translate = set.filter(|set| set.language != language);
         let index = changed.or_else(|| translate.map(|set| set.index.clone()));
-        let news = index.is_some() || !answers.is_empty() || answered;
+        let news = index.is_some() || !finished.is_empty();
         if let Some(index) = index {
             self.apply_extension_index(index);
         }
-        for answer in answers {
-            self.receive_extension_answer(answer);
-        }
-        if answered {
-            self.stop_waiting();
+        for (id, outcome) in finished {
+            self.finish_extension_job(id, outcome);
         }
         news
     }
 
-    fn stop_waiting(&mut self) {
-        let waits = |one: &Dialog| matches!(one, Dialog::Saving | Dialog::Reading(_));
-        self.extensions.dialogs.retain(|one| !waits(one));
-    }
-
-    fn receive_extension_answer(&mut self, answer: ExtensionOutcome) {
-        let dialog = match answer {
-            // `poll` lo entrega aparte.
-            ExtensionOutcome::Changed(_) => return,
-            ExtensionOutcome::Refused(Action::Load, refusal) => {
-                self.extensions.loaded = Some(Err(refusal));
+    /// Cierra la espera de ese pedido, si sigue abierta, y muestra lo que haya que contar.
+    fn finish_extension_job(&mut self, id: u64, outcome: Option<ExtensionOutcome>) {
+        let extensions = &mut self.extensions;
+        let open = extensions.dialogs.len();
+        extensions.dialogs.retain(
+            |one| !matches!(one, Dialog::Reading(own, _) | Dialog::Saving(own) if *own == id),
+        );
+        let waited = extensions.dialogs.len() < open;
+        let dialog = match outcome {
+            // `poll` entrega el índice aparte.
+            None | Some(ExtensionOutcome::Changed(_)) => return,
+            Some(ExtensionOutcome::Refused(Action::Load, refusal)) => {
+                extensions.loaded = Some(Err(refusal));
                 return;
             }
-            ExtensionOutcome::Inspected(inspected) => Dialog::Sheet(inspected),
-            ExtensionOutcome::Refused(action, refusal) => Dialog::Refused(action, refusal),
+            Some(ExtensionOutcome::Inspected(inspected)) if waited => Dialog::Sheet(inspected),
+            // Una instalación que hay que volver a preguntar, pero ya cerraron su espera: basta con decir
+            // que no se instaló. Una lectura cancelada no llega hasta aquí.
+            Some(ExtensionOutcome::Inspected(_)) => {
+                Dialog::Refused(Action::Install, Refusal::Store(StoreError::Stale))
+            }
+            Some(ExtensionOutcome::Refused(action, refusal)) => Dialog::Refused(action, refusal),
         };
-        self.stop_waiting();
-        self.extensions.dialogs.push(dialog);
+        extensions.dialogs.push(dialog);
     }
 
     /// Lo instalado, o `None` si no hay nada.
@@ -173,8 +168,8 @@ impl WorkspaceCtrl {
 
     pub(crate) fn inspect_extension(&mut self, path: PathBuf) {
         let token = CancellationToken::new();
-        if self.ask_extensions(ExtensionJob::Inspect(path, token.clone())) {
-            self.extensions.dialogs.push(Dialog::Reading(token));
+        if let Some(id) = self.ask_extensions(ExtensionJob::Inspect(path, token.clone())) {
+            self.extensions.dialogs.push(Dialog::Reading(id, token));
         }
     }
 
@@ -225,19 +220,29 @@ impl WorkspaceCtrl {
             }
             None => return,
         };
-        if self.ask_extensions(job) {
-            self.extensions.dialogs.push(Dialog::Saving);
+        if let Some(id) = self.ask_extensions(job) {
+            self.extensions.dialogs.push(Dialog::Saving(id));
         }
     }
 
     pub(crate) fn cancel_extension_dialog(&mut self) {
         match self.extensions.dialogs.pop() {
-            Some(Dialog::Reading(token)) => token.cancel(),
+            Some(Dialog::Reading(_, token)) => token.cancel(),
             // Vuelve a la ficha.
             Some(Dialog::Downgrade(inspected)) => {
                 self.extensions.dialogs.push(Dialog::Sheet(inspected));
             }
             _ => {}
+        }
+    }
+
+    /// Se cerró Configuración: nada a medio aceptar debe reaparecer cuando la abran de nuevo. Lo que ya se
+    /// mandó a guardar sigue.
+    pub(crate) fn close_extension_dialogs(&mut self) {
+        for one in self.extensions.dialogs.drain(..) {
+            if let Dialog::Reading(_, token) = one {
+                token.cancel();
+            }
         }
     }
 
@@ -247,12 +252,18 @@ impl WorkspaceCtrl {
         Arc::new(move |ext| naygo_opens(ext, &rules))
     }
 
-    /// Encola algo que pidió la persona. Si no entra, se lo dice.
-    fn ask_extensions(&mut self, job: ExtensionJob) -> bool {
+    /// Encola algo que pidió la persona y entrega su número. Si no entra, se lo dice.
+    fn ask_extensions(&mut self, job: ExtensionJob) -> Option<u64> {
         let action = job.action().unwrap_or(Action::Change);
-        let sent = self.extension_io().is_some_and(|io| io.submit(job));
-        if !sent {
-            self.receive_extension_answer(ExtensionOutcome::Refused(action, Refusal::Busy));
+        let sent = self.extension_io().and_then(|io| io.submit(job));
+        if sent.is_none() {
+            match action {
+                Action::Load => self.extensions.loaded = Some(Err(Refusal::Busy)),
+                _ => {
+                    let refused = Dialog::Refused(action, Refusal::Busy);
+                    self.extensions.dialogs.push(refused);
+                }
+            }
         }
         sent
     }
@@ -264,7 +275,7 @@ impl WorkspaceCtrl {
             let waker = extensions.waker.clone();
             let waker = waker.unwrap_or_else(|| Arc::new(|| {}));
             let store = extensions.store.clone();
-            match ExtensionIo::new(store, waker, extensions.remove_profile) {
+            match ExtensionIo::new(store, waker, extensions.remove_profile, extensions.open) {
                 Ok(io) => extensions.io = Some(io),
                 Err(error) => {
                     crate::logging::log_line(&format!("[extensión] sin hilo de trabajo: {error}"));
@@ -308,6 +319,11 @@ impl WorkspaceCtrl {
     /// Las pruebas no borran el perfil de aislamiento de este equipo.
     pub(crate) fn keep_extension_profile_for_test(&mut self) {
         self.extensions.remove_profile = || Ok(());
+    }
+
+    pub(crate) fn restart_extension_io_for_test(&mut self, open: OpenPackage) {
+        self.extensions.open = open;
+        self.extensions.io = None;
     }
 
     pub(crate) fn extensions_pending_for_test(&self) -> bool {

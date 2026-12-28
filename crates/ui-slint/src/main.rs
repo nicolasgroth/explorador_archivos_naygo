@@ -466,7 +466,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let cfg_weak = cfg_win.as_weak();
         cfg_win.window().on_close_requested(move || {
             if let Some(w) = cfg_weak.upgrade() {
-                let _ = w.hide();
+                callbacks_config::hide_config(&w);
             }
             slint::CloseRequestResponse::HideWindow
         });

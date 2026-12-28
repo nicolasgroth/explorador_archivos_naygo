@@ -3,7 +3,11 @@
 // SPDX-License-Identifier: MIT
 
 use super::*;
-use crate::preview::extension_tests::{package, ID};
+use crate::{
+    callbacks_config::hide_config,
+    extensions_io::tests::Gate,
+    preview::extension_tests::{package, ID},
+};
 use slint::platform::{
     software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
     Platform, WindowAdapter,
@@ -323,4 +327,74 @@ fn rows_keep_their_model() {
     setup.ui().invoke_set_enabled(ID.into(), false);
     setup.settle();
     assert!(setup.ui().get_rows() == model);
+}
+
+/// Deja el índice de una versión más nueva: ningún cambio se puede guardar.
+fn break_index(setup: &Setup) {
+    let index = setup.dir.path().join("config/extensions/index.json");
+    std::fs::write(index, r#"{"schema":99}"#).unwrap();
+}
+
+#[test]
+fn an_answer_only_closes_its_own_wait() {
+    static GATE: Gate = Gate::new();
+    let setup = Setup::new();
+    setup.install(ID, "1.0.0", &["obj"]);
+    break_index(&setup);
+    let mut ctrl = setup.ctrl.borrow_mut();
+    ctrl.restart_extension_io_for_test(|_, _| GATE.stuck());
+    drop(ctrl);
+    // Un cambio que va a fallar, y una lectura que sigue en curso.
+    setup.ui().invoke_set_enabled(ID.into(), false);
+    setup.ui().invoke_import();
+    assert_eq!(setup.ui().get_dialog().kind, kind::WAIT);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while setup.ui().get_dialog().kind != kind::MESSAGE {
+        assert!(Instant::now() < deadline);
+        if setup.ctrl.borrow_mut().pump_extension_changes() {
+            (setup.refresh.borrow().as_ref().unwrap())();
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    setup.ui().invoke_cancel();
+    let below = setup.ui().get_dialog().kind;
+    GATE.release();
+    setup.settle();
+    assert_eq!(below, kind::WAIT, "la lectura sigue en curso");
+    assert_eq!(setup.title(), "No se pudo instalar");
+}
+
+#[test]
+fn an_install_that_no_one_waits_for_does_not_bring_back_its_sheet() {
+    let setup = Setup::new();
+    setup.install(ID, "1.0.0", &["obj"]);
+    setup.import(&package(ID, SEED, "1.1.0", &["obj"]));
+    let store = naygo_core::extensions::store::Store::new(&setup.dir.path().join("config"));
+    crate::preview::extension_tests::install(&store, SEED, "1.2.0", &["obj"]);
+    setup.ui().invoke_confirm();
+    setup.ui().invoke_cancel();
+    setup.settle();
+    // No se instaló, y se dice por qué.
+    let dialog = setup.ui().get_dialog();
+    assert_eq!(
+        (dialog.kind, dialog.title.as_str()),
+        (kind::MESSAGE, "No se pudo instalar")
+    );
+    assert!(dialog.body.contains("no se instaló nada"));
+}
+
+#[test]
+fn closing_the_window_discards_what_was_open() {
+    let setup = Setup::new();
+    setup.import(&package(ID, SEED, "1.0.0", &["obj"]));
+    assert_eq!(setup.ui().get_dialog().kind, kind::SHEET);
+    hide_config(&setup.window);
+    assert_eq!(setup.ui().get_dialog().kind, 0);
+    setup.ui().invoke_confirm();
+    // También una lectura en curso.
+    setup.ui().invoke_import();
+    hide_config(&setup.window);
+    setup.settle();
+    assert_eq!(setup.ui().get_dialog().kind, 0);
+    assert!(setup.versions().is_empty());
 }

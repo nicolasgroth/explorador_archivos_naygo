@@ -1461,7 +1461,7 @@ pub(crate) fn wire_config(
         let cfg_weak = cfg_win.as_weak();
         cfg_win.on_close(move || {
             if let Some(cfg) = cfg_weak.upgrade() {
-                let _ = cfg.hide();
+                hide_config(&cfg);
             }
         });
     }
@@ -1482,4 +1482,11 @@ pub(crate) fn wire_config(
             }
         });
     }
+}
+
+/// Oculta la ventana sin destruirla. Lo que estaba a medio aceptar se descarta: no debe reaparecer
+/// cuando la vuelvan a abrir.
+pub(crate) fn hide_config(window: &ConfigWindow) {
+    window.global::<crate::ExtensionsUi>().invoke_leave();
+    let _ = window.hide();
 }
