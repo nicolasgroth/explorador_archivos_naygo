@@ -599,23 +599,25 @@ fn heaviest_obj_files() {
     largest.push_str(&"v 1 2 3\n".repeat(vertices));
 
     // Como los que exporta un programa: muchos decimales y caras con textura y normal.
-    let mut typical = String::new();
-    let side = 330;
-    for y in 0..side {
-        for x in 0..side {
-            let z = ((x * y) as f32 * 0.001).sin();
-            let (x, y) = (x as f32 * 0.123_457, y as f32 * 0.234_567);
-            writeln!(typical, "v {x:.6} {y:.6} {z:.6}").unwrap();
+    let typical = |limit: usize, side: usize| {
+        let mut text = String::new();
+        for y in 0..side {
+            for x in 0..side {
+                let z = ((x * y) as f32 * 0.001).sin();
+                let (x, y) = (x as f32 * 0.123_457, y as f32 * 0.234_567);
+                writeln!(text, "v {x:.6} {y:.6} {z:.6}").unwrap();
+            }
         }
-    }
-    let mut at = 0;
-    while typical.len() < LIMIT - 100 {
-        let (row, column) = (at / (side - 1) % (side - 1), at % (side - 1));
-        let corner = row * side + column + 1;
-        let [a, b, c, d] = [corner, corner + 1, corner + side + 1, corner + side];
-        writeln!(typical, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c} {d}/{d}/{d}").unwrap();
-        at += 1;
-    }
+        let mut at = 0;
+        while text.len() < limit - 100 {
+            let (row, column) = (at / (side - 1) % (side - 1), at % (side - 1));
+            let corner = row * side + column + 1;
+            let [a, b, c, d] = [corner, corner + 1, corner + side + 1, corner + side];
+            writeln!(text, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c} {d}/{d}/{d}").unwrap();
+            at += 1;
+        }
+        text
+    };
 
     // Solo vértices, y largos: lo más lento de leer por byte.
     let mut digits = "v -1.2345678e-1 9.8765432e-2 -5.5555555e-3\n".repeat(LIMIT / 43 - 1);
@@ -623,7 +625,9 @@ fn heaviest_obj_files() {
 
     for (name, contents) in [
         ("escena más grande", largest),
-        ("típico", typical),
+        ("típico de 1 MB", typical(1 << 20, 75)),
+        ("típico de 5 MB", typical(5 << 20, 165)),
+        ("típico de 20 MB", typical(LIMIT, 330)),
         ("vértices", digits),
     ] {
         assert!(contents.len() <= LIMIT);
