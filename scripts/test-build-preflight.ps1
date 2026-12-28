@@ -5,7 +5,8 @@
 #
 # Uso (Windows PowerShell 5.1):
 #   powershell -ExecutionPolicy Bypass -File scripts\test-build-preflight.ps1
-# Trabaja sobre una copia temporal, con un cargo simulado: no compila ni toca dist/.
+# Trabaja sobre una copia temporal, con un cargo simulado: no compila ni toca dist/. Del verdadero solo
+# usa `cargo tree`.
 
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -gt 5) {
@@ -51,11 +52,11 @@ try {
         $_ -notmatch '^\s*#' -and $_ -match 'extensions|InternalExtensions|NAYGO_INTERNAL_BUILD|--features|--all-features'
     })
     Assert-True ($active.Count -eq 0) "release.yml activa características que no se publican: $($active -join '; ')"
-    foreach ($crate in 'core', 'platform', 'ui-gen', 'ui-slint') {
-        $manifest = [IO.File]::ReadAllText((Join-Path $repo "crates\$crate\Cargo.toml"))
-        Assert-True ($manifest -notmatch '(?m)^\s*default\s*=.*extensions') "$crate activa extensiones por defecto."
-        Assert-True ($manifest -notmatch 'path = "\.\./[^\n]*features[^\n]*extensions') "$crate pide extensiones a otro crate."
-    }
+    # Lo que de verdad resuelve cargo sin pedirle nada: da lo mismo qué Cargo.toml lo active, o cómo esté escrito.
+    $tree = @(cargo tree --manifest-path (Join-Path $repo 'Cargo.toml') -p naygo-ui-slint -e normal --prefix none --locked)
+    Assert-True ($LASTEXITCODE -eq 0 -and $tree -match '^naygo-core ') 'No se pudo revisar qué se compila en la versión normal.'
+    $engine = @($tree -match '^(wasmi|ed25519-compact) ')
+    Assert-True ($engine.Count -eq 0) "La versión normal lleva extensiones: $($engine -join '; ')"
 
     # --- El instalador interno es otra aplicación ---
     $installer = [IO.File]::ReadAllText((Join-Path $repo 'installer\naygo.iss'))

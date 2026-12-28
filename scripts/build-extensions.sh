@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Naygo — compila las extensiones de ISGroth y las deja en extensions/dist/, con firma de desarrollo.
-# Copyright (c) 2026 Nicolás Groth / ISGroth. MIT License.
+# Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+# SPDX-License-Identifier: MIT
 #
 # Esos paquetes solo los reconoce como propios una compilación con `extensions-dev`; las pruebas de
 # naygo-ui-slint los usan. Necesita `rustup target add wasm32-unknown-unknown`.

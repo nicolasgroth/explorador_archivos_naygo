@@ -52,8 +52,9 @@ pub const DEAF: &str = "naygo-deaf-";
 pub const STILLBORN: &str = "naygo-stillborn-";
 /// Y si empieza así, tarda en recibir el pedido, como con un antivirus que revisa el ejecutable.
 pub const SLOW: &str = "naygo-slow-";
-/// Lo que tarda ese, y lo que tarda el módulo de «nap»: juntos no caben en el plazo de uno.
-pub const NAP: Duration = Duration::from_millis(3500);
+/// Lo que tarda ese, y lo que tarda el módulo de «nap»: juntos no caben en el plazo de uno. Cada uno deja
+/// tiempo de sobra para lanzar el ejecutable en un equipo cargado.
+pub const NAP: Duration = Duration::from_millis(2600);
 const DLL_NOT_FOUND: u32 = 0xc000_0135;
 /// Cuánto vive un lector normal que no contesta.
 pub const READER_SLEEP: Duration = Duration::from_secs(3);
