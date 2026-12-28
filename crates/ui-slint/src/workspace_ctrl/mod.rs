@@ -1225,24 +1225,27 @@ impl WorkspaceCtrl {
             if let Some(cli) = self.startup_cli_overrides.take() {
                 if let Some(name) = cli.layout.as_deref() {
                     if !self.apply_template_ephemeral(name) {
-                        self.startup_warnings
-                            .push(format!("La plantilla \"{name}\" no existe; se ignoró."));
+                        self.startup_warnings.push(
+                            self.config
+                                .t_with("cli.warn.layout_missing", &[("name", name)]),
+                        );
                     }
                 }
                 if let Some(dir) = cli.dir {
                     self.navigate_active_to(dir);
                 } else if let Some(raw) = cli.dir_arg_raw {
-                    self.startup_warnings
-                        .push(format!("La ruta \"{raw}\" no es una carpeta; se ignoró."));
+                    self.startup_warnings.push(
+                        self.config
+                            .t_with("cli.warn.not_a_folder", &[("path", &raw)]),
+                    );
                 }
                 if let Some(id) = cli.theme.as_deref() {
                     self.startup_pending_theme = Some(id.to_string());
                 }
             }
         } else if self.startup_cli_overrides.take().is_some() {
-            self.startup_warnings.push(
-                "Se omitieron argumentos de inicio porque la navegación cambió mientras cargaba la configuración.".to_string(),
-            );
+            self.startup_warnings
+                .push(self.config.t("cli.warn.args_skipped"));
         }
         if self.startup_session_dirty {
             match self.save_session_async() {

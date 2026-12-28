@@ -399,7 +399,11 @@ fn main() -> Result<(), slint::PlatformError> {
             // 1) --layout: aplica la plantilla por nombre SIN persistir (built-in + usuario).
             if let Some(name) = cli_args.layout.as_deref() {
                 if !ctrl.borrow_mut().apply_template_ephemeral(name) {
-                    avisos.push(format!("La plantilla \"{name}\" no existe; se ignoró."));
+                    avisos.push(
+                        ctrl.borrow()
+                            .config
+                            .t_with("cli.warn.layout_missing", &[("name", name)]),
+                    );
                 }
             }
             // 2) carpeta: navega el panel Files activo de la disposición resultante. Manda sobre la
@@ -408,9 +412,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 ctrl.borrow_mut().navigate_active_to(dir);
             } else if let Some(raw) = cli_args.dir_arg_raw.as_deref() {
                 // 4) carpeta inválida: se pasó algo que no resolvió a una carpeta.
-                avisos.push(format!(
-                    "La ruta \"{}\" no es una carpeta; se ignoró.",
-                    naygo_core::cli::display_os_argument(raw)
+                avisos.push(ctrl.borrow().config.t_with(
+                    "cli.warn.not_a_folder",
+                    &[("path", &naygo_core::cli::display_os_argument(raw))],
                 ));
             }
             // 3) --theme: aplica el tema por id SOLO en memoria y repinta ambas ventanas.
@@ -424,9 +428,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     theme_apply::apply(&ui, c.config.active_theme());
                     theme_apply::apply(&*cfg_win, c.config.active_theme());
                 } else {
-                    avisos.push(format!(
-                        "El tema \"{id}\" no existe; se usó el predeterminado."
-                    ));
+                    avisos.push(
+                        ctrl.borrow()
+                            .config
+                            .t_with("cli.warn.theme_missing", &[("name", id)]),
+                    );
                 }
             }
             // 5) avisos: al log siempre; un diálogo solo si hubo alguno. La app abre igual.
@@ -434,9 +440,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 crate::logging::log_line(&format!("CLI: {a}"));
             }
             if !avisos.is_empty() {
+                // Fuera de la cadena: el diálogo es modal y no debe retener el préstamo de `ctrl`.
+                let title = ctrl.borrow().config.t("cli.warn.title");
                 rfd::MessageDialog::new()
                     .set_level(rfd::MessageLevel::Warning)
-                    .set_title("Naygo — argumentos")
+                    .set_title(title)
                     .set_description(avisos.join("\n"))
                     .set_buttons(rfd::MessageButtons::Ok)
                     .show();
@@ -968,9 +976,11 @@ fn main() -> Result<(), slint::PlatformError> {
                     crate::logging::log_line(&format!("CLI: {warning}"));
                 }
                 if !startup_warnings.is_empty() {
+                    // Fuera de la cadena: el diálogo es modal y no debe retener el préstamo de `ctrl`.
+                    let title = ctrl.borrow().config.t("cli.warn.title");
                     rfd::MessageDialog::new()
                         .set_level(rfd::MessageLevel::Warning)
-                        .set_title("Naygo — argumentos")
+                        .set_title(title)
                         .set_description(startup_warnings.join("\n"))
                         .set_buttons(rfd::MessageButtons::Ok)
                         .show();

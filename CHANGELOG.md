@@ -7,6 +7,11 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Idiomas
+- **Los errores al importar o exportar salen en el idioma elegido**: con un paquete dañado de idioma,
+  tema, set de íconos o configuración, el motivo se mostraba siempre en español. También se traducen
+  los avisos de `--theme`, `--layout` y de una carpeta de inicio que no existe.
+
 ### Diagnóstico
 - **El log registra los avisos internos**: una configuración ilegible, un ajuste que no se pudo
   guardar o una carpeta que no se pudo vigilar no dejaban rastro en `naygo-AAAA-MM-DD.log`. Si un

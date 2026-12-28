@@ -3722,13 +3722,14 @@ mod tests {
 
     #[test]
     fn op_en_cola_cancelada_nunca_se_ejecuta() {
-        // Modo cola: mientras corre una copia larga, se encolan una carpeta nueva (plan ya
+        // Modo cola: mientras corre una copia, se encolan una carpeta nueva (plan ya
         // resuelto, `pending`) y una copia (request crudo, `pending_req`). Ambas se cancelan
-        // antes de su turno: ninguna debe llegar a ejecutarse.
+        // antes de su turno (aún no hubo `pump_ops`): ninguna debe llegar a ejecutarse. Pocos archivos:
+        // cada uno se fuerza a disco, y con 300 un equipo cargado agotaba la espera.
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
         std::fs::create_dir(&src).unwrap();
-        for i in 0..300 {
+        for i in 0..20 {
             std::fs::write(src.join(format!("f{i}.bin")), vec![0u8; 16 * 1024]).unwrap();
         }
         let first_dst = tmp.path().join("primera");
@@ -3779,7 +3780,7 @@ mod tests {
             "la copia encolada y cancelada no copió nada"
         );
         assert!(
-            first_dst.join("src").join("f299.bin").exists(),
+            first_dst.join("src").join("f19.bin").exists(),
             "la primera sí terminó"
         );
         for id in &queued {

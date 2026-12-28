@@ -3607,12 +3607,25 @@ fn batch_rename_abre_edita_y_aplica() {
     let work = tempfile::tempdir().unwrap();
     std::fs::write(work.path().join("a.txt"), b"x").unwrap();
     std::fs::write(work.path().join("b.txt"), b"x").unwrap();
+    for (name, epoch) in [("a.txt", 1_600_000_000), ("b.txt", 1_700_000_000)] {
+        std::fs::File::options()
+            .write(true)
+            .open(work.path().join(name))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(epoch))
+            .unwrap();
+    }
     let mut c = WorkspaceCtrl::new_in(work.path().to_path_buf(), cfg.path().to_path_buf());
     assert!(drain(&mut c));
     // Seleccionar todo y abrir el batch-rename.
     c.ws.active_files_mut().unwrap().select_all();
     c.batch_open();
     assert!(c.batch.is_some(), "se abrió la ventana");
+    // Cada archivo lleva su propia fecha (la usan los comodines de fecha de la plantilla).
+    let mut dates: Vec<_> = c.batch.as_ref().unwrap().items.iter().collect();
+    dates.sort_by(|x, y| x.path.cmp(&y.path));
+    let dates: Vec<_> = dates.iter().map(|item| item.modified_epoch_secs).collect();
+    assert_eq!(dates, [Some(1_600_000_000), Some(1_700_000_000)]);
 
     // Plantilla "foto{n}" con contador desde 1 → foto1.txt, foto2.txt.
     c.batch_set_template("foto{n}");
