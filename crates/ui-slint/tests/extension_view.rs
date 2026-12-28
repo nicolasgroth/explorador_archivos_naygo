@@ -243,7 +243,10 @@ fn infinite_loop_ends_as_timeout() {
     let package = hostile(module(1, "loop br 0 end i64.const 0"));
     let path = scratch.file(CUBE);
     let (outcome, elapsed) = show_timed(&executable(), &package, &path, "es");
-    assert!(matches!(outcome, Outcome::Timeout), "{outcome:?}");
+    assert!(
+        matches!(outcome, Outcome::Timeout { in_cloud: false }),
+        "{outcome:?}"
+    );
     assert!(elapsed < Duration::from_secs(7), "{elapsed:?}");
     assert_eq!(
         logging::take(),
@@ -303,8 +306,16 @@ fn missing_file_is_unreadable() {
     for path in [path.as_path(), scratch.0.path()] {
         let outcome = show(&visor(), path);
         assert!(matches!(outcome, Outcome::Unreadable), "{outcome:?}");
+        let lines = logging::take();
+        assert!(
+            lines.len() == 1 && lines[0].contains("no se pudo abrir el archivo"),
+            "{lines:?}"
+        );
+        assert!(
+            !lines[0].contains("ñandú") && !lines[0].contains("secreta"),
+            "{lines:?}"
+        );
     }
-    assert_eq!(logging::take(), [""; 0], "no es una falla de la extensión");
 }
 
 /// Otro programa bloquea el archivo después de que Naygo lo abre, como haría una red que se cae.
@@ -534,7 +545,7 @@ fn compile_bomb_is_a_failure() {
             "sin respuesta; el proceso terminó con código 0xc0000409"
         ),
         // En un equipo lento el plazo llega antes que el límite de memoria.
-        Outcome::Timeout => {}
+        Outcome::Timeout { .. } => {}
         other => panic!("{other:?}"),
     }
 }

@@ -408,7 +408,12 @@ fn only_its_own_failures_count() {
     let not_contained = format!("No se pudo aislar el visor «{NAME}», así que no se ejecutó.");
     type Case = (fn() -> Outcome, String, bool, Option<bool>);
     let cases: [Case; 6] = [
-        (|| Outcome::Timeout, slow.clone(), true, Some(false)),
+        (
+            || Outcome::Timeout { in_cloud: false },
+            slow.clone(),
+            true,
+            Some(false),
+        ),
         (|| Outcome::TooBig { max_mb: 5 }, too_big, false, None),
         (|| Outcome::Unreadable, naygo.read, true, None),
         (|| Outcome::NotContained, not_contained, true, None),
@@ -425,7 +430,10 @@ fn only_its_own_failures_count() {
     }
     // Un archivo en red: el plazo se pudo ir esperando al servidor.
     let remote = Some(r"\\servidor\carpeta\a.obj");
-    let timeout = result_of(|| Outcome::Timeout, remote);
+    let timeout = result_of(|| Outcome::Timeout { in_cloud: false }, remote);
+    assert_eq!(timeout, (slow.clone(), true, None));
+    // Y uno que solo estaba en la nube, bajándolo.
+    let timeout = result_of(|| Outcome::Timeout { in_cloud: true }, None);
     assert_eq!(timeout, (slow, true, None));
 }
 

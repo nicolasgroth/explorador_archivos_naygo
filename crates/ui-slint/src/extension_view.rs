@@ -13,6 +13,7 @@ use naygo_core::{
         package::Package,
         view::{self, FileFacts, ViewRequest},
     },
+    listing::is_cloud_placeholder_offline,
     preview_wire::{self, Response},
     CancellationToken,
 };
@@ -36,7 +37,10 @@ pub enum Outcome {
     },
     /// No se pudo abrir, o el sistema falló al leerlo. No es culpa de la extensión.
     Unreadable,
-    Timeout,
+    Timeout {
+        /// El archivo todavía no estaba en el equipo al abrirlo: había que bajarlo de la nube.
+        in_cloud: bool,
+    },
     /// Con el motivo que ya quedó en el log. No es para mostrarlo: solo lo leen las pruebas.
     Failed(#[allow(dead_code)] String),
     /// El proceso aislado no se pudo lanzar, o terminó antes de llegar al módulo, así que la extensión
@@ -71,16 +75,16 @@ pub fn view_with(
     language: &str,
     token: &CancellationToken,
 ) -> Outcome {
-    let file = match extension_process::open_file(path, token) {
-        Ok(file) => file,
+    let (file, metadata) = match extension_process::open_file(path, token) {
+        Ok(opened) => opened,
         Err(OpenError::Cancelled) => return Outcome::Cancelled,
-        Err(OpenError::Timeout | OpenError::NotAFile | OpenError::Io(_)) => {
-            return Outcome::Unreadable
+        Err(error) => {
+            log(package, &format!("no se pudo abrir el archivo: {error:?}"));
+            return Outcome::Unreadable;
         }
     };
-    let Ok(metadata) = file.metadata() else {
-        return Outcome::Unreadable;
-    };
+    // Al leerlo se baja, y deja de estar marcado.
+    let in_cloud = is_cloud_placeholder_offline(&metadata);
     let size = metadata.len();
     if size > u64::from(viewer.max_file_mb) * 1024 * 1024 {
         return Outcome::TooBig {
@@ -107,7 +111,7 @@ pub fn view_with(
         Err(Error::Cancelled) => Outcome::Cancelled,
         Err(Error::Timeout) => {
             log(package, "se le acabó el tiempo");
-            Outcome::Timeout
+            Outcome::Timeout { in_cloud }
         }
         Err(Error::Unreadable(reason)) => {
             log(package, &reason);

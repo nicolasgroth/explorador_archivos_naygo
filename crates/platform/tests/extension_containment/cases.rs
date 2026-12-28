@@ -105,7 +105,9 @@ impl Scratch {
     }
 
     fn open(&self) -> File {
-        extension_process::open_file(&self.path, &CancellationToken::new()).unwrap()
+        extension_process::open_file(&self.path, &CancellationToken::new())
+            .unwrap()
+            .0
     }
 
     /// Copia con nombre único, para encontrar al hijo en la lista de procesos.

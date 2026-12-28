@@ -5,7 +5,7 @@
 use super::OpenError;
 use naygo_core::CancellationToken;
 use std::{
-    fs::{File, OpenOptions},
+    fs::{File, Metadata, OpenOptions},
     io,
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
@@ -60,7 +60,7 @@ pub(super) fn open_within(
     token: &CancellationToken,
     limit: Duration,
     workers: &'static AtomicUsize,
-) -> Result<File, OpenError> {
+) -> Result<(File, Metadata), OpenError> {
     if token.is_cancelled() {
         return Err(OpenError::Cancelled);
     }
@@ -110,7 +110,7 @@ fn cancel_io(worker: &JoinHandle<()>) {
     }
 }
 
-fn open_regular(path: PathBuf) -> Result<File, OpenError> {
+fn open_regular(path: PathBuf) -> Result<(File, Metadata), OpenError> {
     let file = OpenOptions::new()
         .read(true)
         .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
@@ -122,10 +122,14 @@ fn open_regular(path: PathBuf) -> Result<File, OpenError> {
         .map_err(OpenError::Io)?;
     // SAFETY: `file` mantiene abierto el handle.
     let on_disk = unsafe { GetFileType(HANDLE(file.as_raw_handle())) } == FILE_TYPE_DISK;
-    if !on_disk || !file.metadata().map_err(OpenError::Io)?.is_file() {
+    if !on_disk {
         return Err(OpenError::NotAFile);
     }
-    Ok(file)
+    let metadata = file.metadata().map_err(OpenError::Io)?;
+    if !metadata.is_file() {
+        return Err(OpenError::NotAFile);
+    }
+    Ok((file, metadata))
 }
 
 #[cfg(test)]
@@ -305,7 +309,9 @@ mod tests {
         let verbatim = crate::long_path::to_verbatim(&path);
         std::fs::write(&verbatim, "antes").unwrap();
 
-        let mut file = open_within(&path, &CancellationToken::new(), LIMIT, &IDLE).unwrap();
+        let (mut file, metadata) =
+            open_within(&path, &CancellationToken::new(), LIMIT, &IDLE).unwrap();
+        assert_eq!(metadata.len(), path.metadata().unwrap().len());
         std::fs::write(&verbatim, "ahora").unwrap();
         let moved = verbatim.with_file_name("otro.txt");
         std::fs::rename(&verbatim, &moved).unwrap();

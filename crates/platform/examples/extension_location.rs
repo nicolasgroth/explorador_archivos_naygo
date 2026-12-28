@@ -137,7 +137,9 @@ mod probe {
                 executable: &executable,
                 request: to_verbatim(&file).to_string_lossy().into_owned().into(),
                 module: vec![1],
-                file: extension_process::open_file(&file, &token).map_err(|e| format!("{e:?}"))?,
+                file: extension_process::open_file(&file, &token)
+                    .map_err(|e| format!("{e:?}"))?
+                    .0,
             };
             text(extension_process::run(launch, &token))
         });

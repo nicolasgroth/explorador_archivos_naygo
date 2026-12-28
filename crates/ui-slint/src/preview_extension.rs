@@ -482,11 +482,11 @@ fn run(
         Outcome::Unreadable => return Finished::notice(Notice::Unreadable),
         Outcome::NotContained => return Finished::notice(Notice::NotContained),
         Outcome::Cancelled => return Finished::notice(Notice::Cancelled),
-        Outcome::Timeout => {
+        Outcome::Timeout { in_cloud } => {
             return Finished {
                 shown: Shown::Notice(Notice::Timeout),
-                // Una red colgada no es culpa de la extensión.
-                worked: (!is_remote(path)).then_some(false),
+                // Una red colgada no es culpa de la extensión, ni lo que demora bajar el archivo.
+                worked: (!in_cloud && !is_remote(path)).then_some(false),
             };
         }
         Outcome::Failed(_) => {

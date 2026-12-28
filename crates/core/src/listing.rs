@@ -453,13 +453,13 @@ pub(crate) fn attrs_need_recall(attrs: u32) -> bool {
 /// recetas, huella de puntos de comparación) deben omitirlo para no disparar descargas.
 /// Nombres y tamaños siguen disponibles. Fuera de Windows siempre `false`.
 #[cfg(windows)]
-pub(crate) fn is_cloud_placeholder_offline(meta: &Metadata) -> bool {
+pub fn is_cloud_placeholder_offline(meta: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     attrs_need_recall(meta.file_attributes())
 }
 
 #[cfg(not(windows))]
-pub(crate) fn is_cloud_placeholder_offline(_meta: &Metadata) -> bool {
+pub fn is_cloud_placeholder_offline(_meta: &Metadata) -> bool {
     false
 }
 

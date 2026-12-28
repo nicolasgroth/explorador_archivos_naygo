@@ -15,7 +15,11 @@
 use crate::preview_process;
 use crate::preview_process::Output;
 use naygo_core::CancellationToken;
-use std::{fs::File, io, path::Path};
+use std::{
+    fs::{File, Metadata},
+    io,
+    path::Path,
+};
 
 #[cfg(windows)]
 #[path = "extension_container.rs"]
@@ -70,8 +74,9 @@ pub struct Received {
 /// Abre un archivo normal sin impedir que otros lo lean, escriban, muevan o borren.
 ///
 /// Una unidad de red caída puede retener la apertura: al cancelar o vencer el plazo se retorna
-/// igual, aunque el sistema siga esperando.
-pub fn open_file(path: &Path, token: &CancellationToken) -> Result<File, OpenError> {
+/// igual, aunque el sistema siga esperando. Entrega también los metadatos de ese momento, que se piden
+/// en la misma espera: después, la red ya puede haberse caído.
+pub fn open_file(path: &Path, token: &CancellationToken) -> Result<(File, Metadata), OpenError> {
     #[cfg(windows)]
     {
         open::open_within(path, token, preview_process::WALL_LIMIT, &open::WORKERS)
