@@ -16,6 +16,10 @@ use slint::{ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[cfg(test)]
+#[path = "callbacks_config_tests.rs"]
+mod tests;
+
 /// Registra todos los callbacks de la ventana de Configuración y el `on_open_config` de la
 /// AppWindow (el engranaje de la toolbar que la muestra).
 pub(crate) struct ConfigRefreshCallbacks<'a> {
@@ -600,6 +604,7 @@ pub(crate) fn wire_config(
         let sync_layout = sync_layout.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
+        let start = ctx.start_timer.clone();
         cfg_win.on_set_language(move |code| {
             let lang = naygo_core::i18n::LangId::new(&code);
             ctrl.borrow_mut().config.set_language(lang);
@@ -621,6 +626,8 @@ pub(crate) fn wire_config(
             // previa/…) los calcula `pane_label` en Rust, no son claves Tr, así que `refresh()`
             // (que solo toca el VM de Config) no los actualiza. `sync_layout` los re-rotula.
             sync_layout();
+            // El tick pasa el idioma nuevo a los visores de extensiones, y puede estar en reposo.
+            start();
         });
     }
     // Cambio de tema en caliente: persiste + re-vuelca los colores a Theme. Se aplica a AMBAS

@@ -130,6 +130,17 @@ fn origin_stays_visible(ui: &PreviewProbe, window: &MinimalSoftwareWindow) {
     let text = render(window);
     save("preview-extension-text.png", &text);
     assert!(&text[FOOTER..] == expected, "el texto tapó el origen");
+    // En un panel angosto los botones del título siguen a la vista: el del ajuste responde.
+    ui.set_panel_width(200.);
+    let narrow = render(window);
+    click(ui, 200. - 51., 16.);
+    ui.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(8., 120.),
+    });
+    let toggled = render(window);
+    save("preview-extension-narrow.png", &toggled);
+    assert!(toggled != narrow, "el botón del ajuste quedó fuera");
+    ui.set_panel_width(420.);
     ui.set_text("".into());
 
     // «Usar el visor de Naygo», en el cuerpo.
@@ -345,10 +356,21 @@ fn no_text_of_an_extension_closes_naygo() {
         pixels
     };
 
+    let ink = slint::Color::from_rgb_u8(255, 0, 255);
+    ui.global::<Theme>().set_text(ink);
+    let shows_text = |pixels: &[slint::Rgb8Pixel]| {
+        let body = &pixels[pixels.len() / 5..];
+        let inked = |p: &&slint::Rgb8Pixel| p.r > 200 && p.g < 60 && p.b > 200;
+        body.iter().filter(inked).count() > 50
+    };
+
     let line = |unit: &str| {
         let chars = unit.chars().count();
         unit.repeat(1_000 / chars) + "\n"
     };
+    // Una sílaba se une a las letras hangul que la rodean, y un número a ciertos signos anteriores.
+    let syllable = "\u{1100}".repeat(200) + "가" + &"\u{11a8}".repeat(200);
+    let number = "\u{600}".repeat(200) + "1" + &"\u{301}".repeat(200);
     let worst = [
         "x\u{2028}",
         "x\u{2029}",
@@ -370,6 +392,10 @@ fn no_text_of_an_extension_closes_naygo() {
         "\u{1100}",
         "क\u{94d}",
         "ث",
+        "\u{3000}",
+        "\u{2003}",
+        &syllable,
+        &number,
     ];
     for unit in worst {
         let mut response = Response::Text {
@@ -386,10 +412,17 @@ fn no_text_of_an_extension_closes_naygo() {
         ui.set_mode(1);
         ui.set_text(text.into());
         for _ in 0..2 {
-            for width in [420., 60.] {
-                println!("{unit:?} a {width} px");
+            for (width, scale) in [420., 60.]
+                .into_iter()
+                .flat_map(|width| [1., 2., 3., 5.].map(|scale| (width, scale)))
+            {
+                println!("{unit:?} a {width} px y escala {scale}");
                 ui.set_panel_width(width);
-                draw(2.);
+                let pixels = draw(scale);
+                // Hasta el 200 %, lo que `fit_panel` acepta se ve; no lo reemplaza un aviso.
+                if ["x", "palabra ", "漢"].contains(&unit) && width == 420. && scale <= 2. {
+                    assert!(shows_text(&pixels), "se ve el texto");
+                }
             }
             // Cambia el ajuste de línea.
             ui.set_panel_width(420.);
@@ -405,7 +438,7 @@ fn no_text_of_an_extension_closes_naygo() {
         };
         ui.set_mode(3);
         ui.set_message(fit_panel(&message).0.into());
-        for scale in [1., 2., 5.] {
+        for scale in [1., 2., 3., 5.] {
             println!("mensaje {unit:?} al {scale}");
             ui.set_panel_width(60.);
             draw(scale);

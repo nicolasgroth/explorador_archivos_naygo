@@ -196,11 +196,7 @@ export component PreviewPanel inherits Rectangle {
     }
 
     VerticalLayout {
-        x: 0px;
         y: 0px;
-        // Más angosto, el texto de una extensión se ajustaría en más renglones de los que Naygo
-        // calcula al acotarlo (`extensions/text.rs`): se corta a la derecha.
-        width: max(root.width, root.view.mode == 1 && root.view.extension-label != "" ? 280px : 0px);
         height: root.height - root.footer-height;
         padding: 6px;
         spacing: 4px;
@@ -636,7 +632,7 @@ export component PreviewPanel inherits Rectangle {
                 viewport-height: notice-text.preferred-height;
                 notice-text := Text {
                     // El renderer no puede dibujar más allá de 32.767 px, aunque quede fuera del panel.
-                    visible: self.preferred-height < 24000phx;
+                    visible: self.preferred-height <= root.max-text-extent;
                     width: notice-scroll.viewport-width;
                     height: self.preferred-height;
                     text: root.view.message;

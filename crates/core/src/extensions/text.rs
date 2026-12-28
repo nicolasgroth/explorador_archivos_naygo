@@ -5,16 +5,17 @@
 //! Se quita lo que permite disfrazar un nombre: caracteres de control y de cambio de dirección. Y se
 //! acota lo que ocupa en pantalla: el renderer cierra la aplicación si un glifo pasa de 32.767 px.
 
-/// Ancho mínimo del texto en el panel, en em: 240 px con letra de 12.
+/// Ancho del texto con que se calcula cuántos renglones ocupa, en em: 240 px con letra de 12. En un
+/// panel más angosto ocupa más, y el panel mide antes de dibujar.
 const COLUMN: u32 = 20 * EM;
-/// Alto y ancho máximos en em: 24.000 px con la pantalla al 200 %. El resto hasta 32.767 es margen
-/// para letras más altas que las medidas.
+/// Alto y ancho máximos en em: 24.000 px con la pantalla al 200 %, el máximo que dibuja el panel. Con
+/// más escala puede no caber, y el panel lo avisa en vez de dibujarlo.
 const MAX_SIDE: u32 = 1_000 * EM;
 /// Alto de un renglón, y de uno con escrituras altas como la javanesa o la birmana.
 const ROW: u32 = 140;
 const TALL_ROW: u32 = 280;
-/// El motor de texto cuenta en un byte los caracteres que se dibujan juntos, como una letra con sus
-/// marcas.
+/// El motor de texto cuenta en un byte los caracteres que se dibujan juntos: una letra con sus marcas y
+/// con los signos que se le unen por delante. Este tope no cuenta la letra.
 const JOINED_MAX: u32 = 200;
 /// Las medidas van en centésimas de em.
 const EM: u32 = 100;
@@ -35,11 +36,17 @@ pub fn fit_panel(text: &str) -> (String, bool) {
     let mut left = MAX_SIDE;
     for (at, line) in text.split('\n').enumerate() {
         let (mut width, mut tall, mut end) = (0, 0, line.len());
-        let (mut word, mut longest, mut joined) = (0, 0, 0);
+        let (mut word, mut longest) = (0, 0);
+        // Los que se unen al último carácter que empieza grupo, por delante y por detrás.
+        let (mut before, mut joined) = (0, 0);
         for (at, c) in line.char_indices() {
             let (advance, is_tall) = size(c);
-            joined = if stands_alone(c) { 0 } else { joined + 1 };
-            if width + advance > MAX_SIDE - EM || joined > JOINED_MAX {
+            if stands_alone(c) {
+                (before, joined) = (joined, 0);
+            } else {
+                joined += 1;
+            }
+            if width + advance > MAX_SIDE - EM || before + joined > JOINED_MAX {
                 end = at;
                 break;
             }
@@ -68,7 +75,8 @@ pub fn fit_panel(text: &str) -> (String, bool) {
     (fitted, cut)
 }
 
-/// Nunca se dibuja pegado al carácter anterior.
+/// No es una marca del carácter anterior. Igual se le unen los de delante si son letras hangul sueltas
+/// («ᄀ» y «가») o signos que preceden a un número o una letra (U+0600).
 fn stands_alone(c: char) -> bool {
     match c {
         '©' | '®' => false,
@@ -193,6 +201,14 @@ mod tests {
             let long = joined.chars().count() > 1;
             assert!(cut == long && line.chars().count() <= 201, "{joined:?}");
         }
+        // Un número se une también a los signos que trae antes.
+        let number = |marks| "\u{600}".repeat(marks) + "1" + &"\u{301}".repeat(marks);
+        let (line, cut) = fit_panel(&number(150));
+        assert!(cut && line.chars().count() == 202);
+        assert!(fit_panel(&number(100)) == (number(100), false));
+        let syllable = "\u{1100}".repeat(200) + "가" + &"\u{11a8}".repeat(200);
+        let (line, cut) = fit_panel(&syllable);
+        assert!(cut && line.chars().count() <= 202);
         let (line, cut) = fit_panel(&"W".repeat(2_000));
         assert!(cut && line.ends_with('…') && line.chars().count() < 1_070);
     }
