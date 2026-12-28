@@ -31,10 +31,14 @@ pub const PROFILE_NAME: &str = "ISGroth.Naygo.Extensions";
 pub enum Error {
     Cancelled,
     Timeout,
-    /// Con el motivo, para el log: el que dio el hijo, ya limpio, o lo que se vio desde afuera.
+    /// Falló el hijo ya lanzado, o el pedido no se le podía entregar. Con el motivo, para el log: el
+    /// que dio él, ya limpio, o lo que se vio desde afuera.
     Failed(String),
-    /// No se pudo aislar al hijo, así que no se ejecutó.
-    NotContained,
+    /// El sistema no pudo leer el archivo. Con el motivo, para el log.
+    Unreadable(String),
+    /// No se pudo lanzar al hijo, o no aislado, así que no se ejecutó nada de la extensión. Con el
+    /// motivo, para el log.
+    NotContained(String),
 }
 
 #[derive(Debug)]
@@ -86,14 +90,14 @@ pub fn run(launch: Launch<'_>, token: &CancellationToken) -> Result<Output, Erro
     #[cfg(not(windows))]
     {
         let _ = (launch, token);
-        Err(Error::NotContained)
+        Err(Error::NotContained("solo existe en Windows".into()))
     }
 }
 
 #[cfg(windows)]
 fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output, Error> {
     use naygo_core::{
-        extension_wire::{self, Answer, Frame, MODULE_MAX},
+        extension_wire::{self, Answer, Failure, Frame, MODULE_MAX},
         preview_wire::{Response, REQUEST_MAX},
     };
     use preview_process::{Job, MEMORY_LIMIT, WALL_LIMIT};
@@ -111,7 +115,7 @@ fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output
     let started = std::time::Instant::now();
     let job = Job::create(false, MEMORY_LIMIT).map_err(|error| {
         tracing::warn!(%error, "extensión: no se pudo crear el Job");
-        Error::NotContained
+        Error::NotContained(format!("no se pudo crear el Job: {error}"))
     })?;
     let child = container::spawn(launch.executable, &job, launch.file)?;
     let frame = Frame {
@@ -141,7 +145,8 @@ fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output
     let supervised =
         preview_process::supervise(child.process, &job, exchange, token, started, WALL_LIMIT);
     match supervised {
-        Ok((Answer::Failure(reason), _)) => Err(Error::Failed(reason)),
+        Ok((Answer::Failure(Failure::Extension(reason)), _)) => Err(Error::Failed(reason)),
+        Ok((Answer::Failure(Failure::Unreadable(reason)), _)) => Err(Error::Unreadable(reason)),
         Ok((Answer::Response(Response::StyledText { .. }), _)) => {
             Err(Error::Failed("respuesta de un tipo no permitido".into()))
         }

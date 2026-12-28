@@ -47,6 +47,7 @@ pub struct Limits {
 /// Lo único que el módulo puede pedirle a la aplicación.
 pub trait Host {
     fn file_size(&mut self) -> u64;
+    /// `Err` es solo que el sistema no pudo leer. Pedir más allá del final no es un error.
     fn file_read(&mut self, offset: u64, out: &mut [u8]) -> io::Result<usize>;
 }
 
@@ -56,6 +57,8 @@ pub enum EngineError {
     MissingImport(String),
     Trap(String),
     BadOutput,
+    /// El sistema no pudo leer el archivo. No es culpa del módulo, que se detiene ahí mismo.
+    Unreadable(String),
 }
 
 impl Display for EngineError {
@@ -65,9 +68,23 @@ impl Display for EngineError {
             Self::MissingImport(name) => write!(f, "el módulo pide algo no concedido: {name}"),
             Self::Trap(reason) => write!(f, "el módulo se detuvo: {reason}"),
             Self::BadOutput => f.write_str("la salida del módulo no es un rango válido"),
+            Self::Unreadable(reason) => write!(f, "no se pudo leer el archivo: {reason}"),
         }
     }
 }
+
+/// El error de lectura mientras cruza el intérprete. Con tipo propio, porque un módulo elige sus
+/// trampas y hasta podría imitar un texto, pero no esto.
+#[derive(Debug)]
+struct ReadFailed(io::Error);
+
+impl Display for ReadFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl wasmi::errors::HostError for ReadFailed {}
 
 struct State {
     host: Box<dyn Host>,
@@ -119,7 +136,7 @@ pub fn run(
         .instantiate_and_start(&mut store, &module)
         .map_err(|e| match e.kind() {
             // La función `start` corre aquí: un trap suyo o un error del anfitrión.
-            ErrorKind::TrapCode(_) | ErrorKind::Message(_) => trapped(e),
+            ErrorKind::TrapCode(_) | ErrorKind::Message(_) | ErrorKind::Host(_) => stopped(e),
             _ => invalid(e),
         })?;
     let memory = instance
@@ -129,11 +146,11 @@ pub fn run(
     let entry: TypedFunc<(u32, u32), u64> = export(&instance, &store, "run")?;
 
     let len = u32::try_from(input.len()).map_err(invalid)?;
-    let ptr = alloc.call(&mut store, len).map_err(trapped)?;
+    let ptr = alloc.call(&mut store, len).map_err(stopped)?;
     memory
         .write(&mut store, ptr as usize, input)
         .map_err(|_| EngineError::BadOutput)?;
-    let packed = entry.call(&mut store, (ptr, len)).map_err(trapped)?;
+    let packed = entry.call(&mut store, (ptr, len)).map_err(stopped)?;
 
     // Puntero en los 32 bits altos, largo en los bajos.
     let output = guest_range((packed >> 32) as u32, packed as u32)
@@ -187,7 +204,7 @@ fn file_read(
     let read = state
         .host
         .file_read(offset, out)
-        .map_err(|e| wasmi::Error::new(format!("file_read: {e}")))?;
+        .map_err(|e| wasmi::Error::host(ReadFailed(e)))?;
     Ok(read.min(out.len()) as u32)
 }
 
@@ -206,6 +223,14 @@ fn export<P: wasmi::WasmParams, R: wasmi::WasmResults>(
 
 fn invalid(reason: impl Display) -> EngineError {
     EngineError::Invalid(excerpt(&reason.to_string()))
+}
+
+/// Por qué el módulo no llegó al final.
+fn stopped(error: wasmi::Error) -> EngineError {
+    match error.downcast_ref::<ReadFailed>() {
+        Some(ReadFailed(cause)) => EngineError::Unreadable(excerpt(&cause.to_string())),
+        None => trapped(error),
+    }
 }
 
 fn trapped(error: impl Display) -> EngineError {

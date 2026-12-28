@@ -2,7 +2,12 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 
-use naygo_core::{extension_wire, preview_wire, preview_wire::Response, CancellationToken};
+use naygo_core::{
+    extension_wire::{self, Failure},
+    preview_wire,
+    preview_wire::Response,
+    CancellationToken,
+};
 use naygo_platform::{extension_process, preview_process};
 use std::{
     fs::File,
@@ -100,18 +105,17 @@ fn contained() -> ExitCode {
         "exit-silently" => return 7.into(),
         "abort" => std::process::abort(),
         "garbage" => raw_and_wait(b"NGP1\x63 basura de sobra"),
-        "huge-reason" => raw_and_wait(b"NGXF\xff\xff\xff\xff"),
-        "reason" => {
-            extension_wire::write_failure(&mut io::stdout().lock(), "módulo inválido: ñ\n").unwrap()
-        }
+        "huge-reason" => raw_and_wait(b"NGXF\x01\xff\xff\xff\xff"),
+        "reason" => fail(&Failure::Extension("módulo inválido: ñ\n".into())),
+        "unreadable" => fail(&Failure::Unreadable("red caída\n".into())),
         "hostile-reason" => {
             let reason = format!("a\n\u{202e}b{}", "x".repeat(1000));
-            let mut bytes = b"NGXF".to_vec();
+            let mut bytes = b"NGXF\x01".to_vec();
             bytes.extend((reason.len() as u32).to_le_bytes());
             bytes.extend(reason.as_bytes());
             io::stdout().write_all(&bytes).unwrap();
         }
-        "imitation" => answer(&Response::Message("NGXF\u{4}\0\0\0hola".into())),
+        "imitation" => answer(&Response::Message("NGXF\u{2}\u{4}\0\0\0hola".into())),
         _ => answer(&text(attempt(case, value, received.file, &received.module))),
     }
     ExitCode::SUCCESS
@@ -209,6 +213,10 @@ pub fn shell() -> Command {
 
 fn answer(response: &Response) {
     preview_wire::write_response(&mut io::stdout().lock(), response).unwrap();
+}
+
+fn fail(failure: &Failure) {
+    extension_wire::write_failure(&mut io::stdout().lock(), failure).unwrap();
 }
 
 fn text(text: impl Into<String>) -> Response {

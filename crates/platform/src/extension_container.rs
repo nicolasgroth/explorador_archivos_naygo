@@ -17,12 +17,12 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 use windows::{
-    core::{Error as WinError, HRESULT, PCWSTR, PWSTR},
+    core::{PCWSTR, PWSTR},
     Win32::{
         Foundation::{
             DuplicateHandle, DUPLICATE_HANDLE_OPTIONS, DUPLICATE_SAME_ACCESS, ERROR_ALREADY_EXISTS,
-            ERROR_FILE_NOT_FOUND, ERROR_NOT_FOUND, ERROR_PATH_NOT_FOUND, GENERIC_READ, HANDLE,
-            WAIT_OBJECT_0, WAIT_TIMEOUT,
+            ERROR_FILE_NOT_FOUND, ERROR_NOT_FOUND, GENERIC_READ, HANDLE, WAIT_OBJECT_0,
+            WAIT_TIMEOUT,
         },
         Security::{
             FreeSid, GetTokenInformation,
@@ -121,15 +121,15 @@ impl Drop for Process {
 /// Crea al hijo dentro del AppContainer y del Job. Solo hereda su entrada, su salida, un `NUL`
 /// para los errores y el archivo.
 pub(super) fn spawn(executable: &Path, job: &Job, file: File) -> Result<Child, Error> {
-    let (child_input, input) = io::pipe().map_err(failed)?;
-    let (output, child_output) = io::pipe().map_err(failed)?;
+    let (child_input, input) = io::pipe().map_err(not_launched)?;
+    let (output, child_output) = io::pipe().map_err(not_launched)?;
     let child_errors = File::options()
         .write(true)
         .open(r"\\.\NUL")
-        .map_err(failed)?;
+        .map_err(not_launched)?;
 
     let _profile = lock(&PROFILE);
-    let sid = Sid::of_profile().map_err(not_contained)?;
+    let sid = Sid::of_profile().map_err(not_launched)?;
     let capabilities = SECURITY_CAPABILITIES {
         AppContainerSid: sid.0,
         ..Default::default()
@@ -141,10 +141,10 @@ pub(super) fn spawn(executable: &Path, job: &Job, file: File) -> Result<Child, E
     let _spawn = lock(&SPAWN_LOCK);
     let same = DUPLICATE_SAME_ACCESS;
     let inherited = [
-        inheritable(&child_input, 0, same).map_err(failed)?,
-        inheritable(&child_output, 0, same).map_err(failed)?,
-        inheritable(&child_errors, 0, same).map_err(failed)?,
-        inheritable(&file, GENERIC_READ.0, DUPLICATE_HANDLE_OPTIONS(0)).map_err(failed)?,
+        inheritable(&child_input, 0, same).map_err(not_launched)?,
+        inheritable(&child_output, 0, same).map_err(not_launched)?,
+        inheritable(&child_errors, 0, same).map_err(not_launched)?,
+        inheritable(&file, GENERIC_READ.0, DUPLICATE_HANDLE_OPTIONS(0)).map_err(not_launched)?,
     ];
     let handles = [
         raw(&inherited[0]),
@@ -153,15 +153,14 @@ pub(super) fn spawn(executable: &Path, job: &Job, file: File) -> Result<Child, E
         raw(&inherited[3]),
     ];
 
-    let mut attributes = Attributes::new(3).map_err(not_contained)?;
+    let mut attributes = Attributes::new(3).map_err(not_launched)?;
     // SAFETY: los tres valores siguen vivos y en su lugar hasta después de `CreateProcessW`.
-    unsafe { attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &handles) }
-        .map_err(not_contained)?;
+    unsafe { attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &handles) }.map_err(not_launched)?;
     // SAFETY: igual que arriba.
     unsafe { attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities) }
-        .map_err(not_contained)?;
+        .map_err(not_launched)?;
     // SAFETY: igual que arriba.
-    unsafe { attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs) }.map_err(not_contained)?;
+    unsafe { attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs) }.map_err(not_launched)?;
 
     let mut startup = STARTUPINFOEXW::default();
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
@@ -197,14 +196,7 @@ pub(super) fn spawn(executable: &Path, job: &Job, file: File) -> Result<Child, E
             &mut created,
         )
     }
-    .map_err(|error| {
-        let missing = [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND].map(|code| code.to_hresult());
-        if missing.contains(&error.code()) {
-            failed(error)
-        } else {
-            not_contained(error)
-        }
-    })?;
+    .map_err(not_launched)?;
     // SAFETY: `CreateProcessW` entregó ambos handles y este es su único dueño.
     let process = unsafe {
         drop(OwnedHandle::from_raw_handle(created.hThread.0));
@@ -409,14 +401,9 @@ fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain([0]).collect()
 }
 
-fn failed(error: impl Into<io::Error>) -> Error {
+/// Nada de esto depende de la extensión.
+fn not_launched(error: impl Into<io::Error>) -> Error {
     let error = error.into();
-    tracing::warn!(%error, "extensión: no se pudo lanzar el proceso");
-    Error::Failed(format!("no se pudo lanzar el proceso: {error}"))
-}
-
-fn not_contained(error: WinError) -> Error {
-    let HRESULT(code) = error.code();
-    tracing::warn!(code, %error, "extensión: no se pudo aislar el proceso");
-    Error::NotContained
+    tracing::warn!(%error, "extensión: no se pudo lanzar el proceso aislado");
+    Error::NotContained(format!("no se pudo lanzar el proceso aislado: {error}"))
 }

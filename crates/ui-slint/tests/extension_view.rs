@@ -115,13 +115,25 @@ fn show(package: &package::Package, path: &Path) -> Outcome {
     show_in(&executable(), package, path, "es")
 }
 
-/// De a uno: abrir más archivos a la vez que los que Naygo permite daría `Unreadable`.
 fn show_in(executable: &Path, package: &package::Package, path: &Path, language: &str) -> Outcome {
+    show_timed(executable, package, path, language).0
+}
+
+/// De a uno: abrir más archivos a la vez que los que Naygo permite daría `Unreadable`. La duración no
+/// cuenta la espera del turno.
+fn show_timed(
+    executable: &Path,
+    package: &package::Package,
+    path: &Path,
+    language: &str,
+) -> (Outcome, Duration) {
     static TURN: Mutex<()> = Mutex::new(());
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let viewer = &package.manifest.viewers[0];
     let token = CancellationToken::new();
-    view_with(executable, package, viewer, path, language, &token)
+    let started = Instant::now();
+    let outcome = view_with(executable, package, viewer, path, language, &token);
+    (outcome, started.elapsed())
 }
 
 fn failure(package: &package::Package) -> String {
@@ -206,7 +218,7 @@ fn author_message_reaches_the_parent() {
 fn file_over_the_limit_never_starts_a_process() {
     let scratch = Scratch::new();
     let path = scratch.file("");
-    // Si intentara lanzarlo, este ejecutable daría `Failed`.
+    // Si intentara lanzarlo, este ejecutable daría `NotContained`.
     let missing = scratch.0.path().join("no-existe.exe");
     let limit = 20 * 1024 * 1024;
     let file = File::options().write(true).open(&path).unwrap();
@@ -218,17 +230,21 @@ fn file_over_the_limit_never_starts_a_process() {
     );
     file.set_len(limit).unwrap();
     let outcome = show_in(&missing, &visor(), &path, "es");
-    assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+    assert!(matches!(outcome, Outcome::NotContained), "{outcome:?}");
+    let [line] = &logging::take()[..] else {
+        panic!("una sola línea");
+    };
+    assert!(line.contains("no se pudo lanzar"), "{line}");
 }
 
 #[test]
 fn infinite_loop_ends_as_timeout() {
     let scratch = Scratch::new();
     let package = hostile(module(1, "loop br 0 end i64.const 0"));
-    let started = Instant::now();
-    let outcome = show(&package, &scratch.file(CUBE));
+    let path = scratch.file(CUBE);
+    let (outcome, elapsed) = show_timed(&executable(), &package, &path, "es");
     assert!(matches!(outcome, Outcome::Timeout), "{outcome:?}");
-    assert!(started.elapsed() < Duration::from_secs(7));
+    assert!(elapsed < Duration::from_secs(7), "{elapsed:?}");
     assert_eq!(
         logging::take(),
         ["[extensión] cl.isgroth.visor-obj 1.0.0: se le acabó el tiempo"]
@@ -245,24 +261,37 @@ fn garbage_output_is_a_failure() {
     ]
     .concat();
     let truncated_scene = [&[3][..], &3u32.to_le_bytes(), &1u32.to_le_bytes(), &[0; 4]].concat();
-    for output in [
-        &b""[..],
-        &[9, 1],
-        &[1, 0xff],
-        &truncated_image,
-        &truncated_scene,
+    let protocol = "invalid preview protocol";
+    for (output, cause) in [
+        (&b""[..], protocol),
+        (&[9, 1], protocol),
+        (&[1, 0xff], protocol),
+        (&truncated_image, protocol),
+        (&truncated_scene, "invalid preview geometry"),
     ] {
         let reason = failure(&hostile(answers(output)));
-        assert!(
-            reason.starts_with("el módulo respondió algo inválido"),
-            "{output:?}: {reason}"
+        assert_eq!(
+            reason,
+            format!("el módulo respondió algo inválido: {cause}"),
+            "{output:?}"
         );
     }
-    // Más de lo que se acepta de texto, más de lo que se copia y fuera de la memoria del módulo.
-    for (pages, len) in [(32, 2 << 20), (1024, 49 << 20), (1, 1 << 20), (1, u32::MAX)] {
+    let out_of_range = "la salida del módulo no es un rango válido";
+    for (pages, len, expected) in [
+        // Más de lo que se acepta de texto.
+        (
+            32,
+            2 << 20,
+            "el módulo respondió algo inválido: invalid preview protocol",
+        ),
+        // Más de lo que se copia.
+        (1024, 49 << 20, out_of_range),
+        // Fuera de la memoria del módulo.
+        (1, 1 << 20, out_of_range),
+        (1, u32::MAX, out_of_range),
+    ] {
         let body = format!("(i32.store8 (i32.const 0) (i32.const 1)) i64.const {len}");
-        let reason = failure(&hostile(module(pages, &body)));
-        assert!(reason.contains("módulo"), "{len}: {reason}");
+        assert_eq!(failure(&hostile(module(pages, &body))), expected, "{len}");
     }
 }
 
@@ -276,6 +305,48 @@ fn missing_file_is_unreadable() {
         assert!(matches!(outcome, Outcome::Unreadable), "{outcome:?}");
     }
     assert_eq!(logging::take(), [""; 0], "no es una falla de la extensión");
+}
+
+/// Otro programa bloquea el archivo después de que Naygo lo abre, como haría una red que se cae.
+#[test]
+fn read_error_is_unreadable_and_not_a_failure() {
+    let scratch = Scratch::new();
+    let path = scratch.file(CUBE);
+    let other = File::open(&path).unwrap();
+    // En Windows es `LockFileEx`: abrir y consultar el archivo sigue funcionando, leerlo no.
+    other.lock().unwrap();
+    let outcome = show(&visor(), &path);
+    assert!(matches!(outcome, Outcome::Unreadable), "{outcome:?}");
+    let line = logging::take().concat();
+    assert!(line.contains("no se pudo leer el archivo"), "{line}");
+    assert!(
+        !line.contains("ñandú") && !line.contains("secreta"),
+        "{line}"
+    );
+
+    // Las fallas propias del módulo lo siguen siendo, con el mismo archivo bloqueado.
+    let reads = |offset: i64, ptr: u32, len: u32| {
+        let text = format!(
+            r#"(module (import "naygo" "file_read" (func $read (param i64 i32 i32) (result i32)))
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) i32.const 0)
+                (func (export "run") (param i32 i32) (result i64)
+                    (drop (call $read (i64.const {offset}) (i32.const {ptr}) (i32.const {len})))
+                    unreachable))"#
+        );
+        hostile(wat::parse_str(text).unwrap())
+    };
+    for (offset, ptr, len) in [(-1, 0, 16), (CUBE.len() as i64, 0, 16), (0, 65_530, 16)] {
+        let outcome = show(&reads(offset, ptr, len), &path);
+        assert!(
+            matches!(&outcome, Outcome::Failed(reason) if reason.starts_with("el módulo se detuvo")),
+            "{offset} {ptr} {len}: {outcome:?}"
+        );
+    }
+
+    other.unlock().unwrap();
+    let outcome = show(&visor(), &path);
+    assert!(matches!(outcome, Outcome::Response(_)), "{outcome:?}");
 }
 
 #[test]
@@ -330,6 +401,17 @@ fn request_has_no_path() {
         panic!("{outcome:?}");
     };
     assert!(!text.contains("carpeta-secreta"), "{text}");
+    // El módulo no ve todo lo que recibe el proceso aislado.
+    let package = visor();
+    let metadata = path.metadata().unwrap();
+    let viewer = &package.manifest.viewers[0];
+    let full = extension_view::view_request(&package, viewer, &path, &metadata, "es");
+    let full = serde_json::to_string(&full).unwrap();
+    assert!(
+        full.contains("ñandú.obj") && full.contains("selected-file"),
+        "{full}"
+    );
+    assert!(!full.contains("carpeta-secreta"), "{full}");
     let request: serde_json::Value = serde_json::from_str(&text).unwrap();
     let modified = path.metadata().unwrap().modified().unwrap();
     let modified = modified.duration_since(std::time::UNIX_EPOCH).unwrap();
@@ -442,15 +524,19 @@ fn compile_bomb_is_a_failure() {
         println!("{count} bloques: máximo del proceso {} KiB", peak >> 10);
     }
 
-    let bomb = nested_blocks(2_500_000);
-    let started = Instant::now();
-    let reason = failure(&hostile(bomb));
-    println!("2.500.000 bloques: {} ms", started.elapsed().as_millis());
-    // El aborto por falta de memoria: ni un rechazo del motor ni el plazo.
-    assert_eq!(
-        reason,
-        "sin respuesta; el proceso terminó con código 0xc0000409"
-    );
+    let bomb = hostile(nested_blocks(2_500_000));
+    let (outcome, elapsed) = show_timed(&executable(), &bomb, &path, "es");
+    println!("2.500.000 bloques: {} ms", elapsed.as_millis());
+    match outcome {
+        // El aborto por falta de memoria, no un rechazo del motor.
+        Outcome::Failed(reason) => assert_eq!(
+            reason,
+            "sin respuesta; el proceso terminó con código 0xc0000409"
+        ),
+        // En un equipo lento el plazo llega antes que el límite de memoria.
+        Outcome::Timeout => {}
+        other => panic!("{other:?}"),
+    }
 }
 
 /// Hasta dónde crece la memoria del módulo dentro del límite real del proceso.

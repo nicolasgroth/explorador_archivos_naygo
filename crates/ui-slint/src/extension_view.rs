@@ -6,9 +6,9 @@
 //! abierto, así que da lo mismo si después lo mueven, lo cambian o lo borran.
 
 use naygo_core::{
-    extension_wire,
+    extension_wire::{self, Failure},
     extensions::{
-        engine::{self, Host, Limits, MODULE_MEMORY},
+        engine::{self, EngineError, Host, Limits, MODULE_MEMORY},
         manifest::ViewerDecl,
         package::Package,
         view::{self, FileFacts, ViewRequest},
@@ -18,7 +18,7 @@ use naygo_core::{
 };
 use naygo_platform::extension_process::{self, Error, Launch, OpenError, Received};
 use std::{
-    fs::File,
+    fs::{File, Metadata},
     io::{self, Read, Seek, SeekFrom},
     path::Path,
     time::UNIX_EPOCH,
@@ -34,11 +34,13 @@ pub enum Outcome {
     TooBig {
         max_mb: u32,
     },
-    /// No se pudo abrir o leer. No es culpa de la extensión.
+    /// No se pudo abrir, o el sistema falló al leerlo. No es culpa de la extensión.
     Unreadable,
     Timeout,
     /// Con el motivo que ya quedó en el log. No es para mostrarlo.
     Failed(String),
+    /// No se pudo lanzar el proceso aislado, así que la extensión no llegó a ejecutarse. No es culpa
+    /// de ella.
     NotContained,
     Cancelled,
 }
@@ -53,7 +55,10 @@ pub fn view(
 ) -> Outcome {
     match std::env::current_exe() {
         Ok(executable) => view_with(&executable, package, viewer, path, language, token),
-        Err(error) => failed(package, format!("no se ubicó el ejecutable: {error}")),
+        Err(error) => {
+            log(package, &format!("no se ubicó el ejecutable: {error}"));
+            Outcome::NotContained
+        }
     }
 }
 
@@ -82,27 +87,7 @@ pub fn view_with(
             max_mb: viewer.max_file_mb,
         };
     }
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .and_then(|since| i64::try_from(since.as_secs()).ok());
-    let request = ViewRequest {
-        api: API,
-        viewer: viewer.id.clone(),
-        language: language.to_owned(),
-        file: FileFacts {
-            // Solo el nombre: la ruta no sale de este proceso.
-            name: path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-            size,
-            modified,
-        },
-        permissions: package.manifest.permissions.clone(),
-    };
+    let request = view_request(package, viewer, path, &metadata, language);
     let request = match serde_json::to_vec(&request) {
         Ok(request) => request,
         Err(error) => return failed(package, format!("no se pudo armar el pedido: {error}")),
@@ -124,11 +109,46 @@ pub fn view_with(
             log(package, "se le acabó el tiempo");
             Outcome::Timeout
         }
-        Err(Error::NotContained) => {
-            log(package, "no se pudo aislar el proceso");
+        Err(Error::Unreadable(reason)) => {
+            log(package, &reason);
+            Outcome::Unreadable
+        }
+        Err(Error::NotContained(reason)) => {
+            log(package, &reason);
             Outcome::NotContained
         }
         Err(Error::Failed(reason)) => failed(package, reason),
+    }
+}
+
+/// Lo que se le entrega al proceso aislado.
+pub fn view_request(
+    package: &Package,
+    viewer: &ViewerDecl,
+    path: &Path,
+    metadata: &Metadata,
+    language: &str,
+) -> ViewRequest {
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .and_then(|since| i64::try_from(since.as_secs()).ok());
+    ViewRequest {
+        api: API,
+        viewer: viewer.id.clone(),
+        language: language.to_owned(),
+        file: FileFacts {
+            // Solo el nombre: la ruta no sale de este proceso.
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            size: metadata.len(),
+            modified,
+        },
+        permissions: package.manifest.permissions.clone(),
     }
 }
 
@@ -152,16 +172,14 @@ pub fn serve() -> io::Result<()> {
     let mut output = io::BufWriter::with_capacity(64 * 1024, io::stdout().lock());
     match answer(received) {
         Ok(response) => preview_wire::write_response(&mut output, &response),
-        Err(reason) => extension_wire::write_failure(&mut output, &reason),
+        Err(failure) => extension_wire::write_failure(&mut output, &failure),
     }
 }
 
-fn answer(received: Received) -> Result<Response, String> {
-    let request: ViewRequest = serde_json::from_slice(&received.request)
-        .map_err(|error| format!("pedido inválido: {error}"))?;
-    let input = request
-        .module_input()
-        .map_err(|error| format!("pedido inválido: {error}"))?;
+fn answer(received: Received) -> Result<Response, Failure> {
+    let bad_request = |error| Failure::Extension(format!("pedido inválido: {error}"));
+    let request: ViewRequest = serde_json::from_slice(&received.request).map_err(bad_request)?;
+    let input = request.module_input().map_err(bad_request)?;
     let host = SelectedFile {
         file: received.file,
         size: request.file.size,
@@ -176,10 +194,14 @@ fn answer(received: Received) -> Result<Response, String> {
         &input,
         limits,
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| match error {
+        EngineError::Unreadable(_) => Failure::Unreadable(error.to_string()),
+        _ => Failure::Extension(error.to_string()),
+    })?;
     // Ya sin el módulo ni su memoria: la respuesta decodificada ocupa hasta otro tanto que `output`.
     drop(received.module);
-    view::decode(&output).map_err(|error| format!("el módulo respondió algo inválido: {error}"))
+    view::decode(&output)
+        .map_err(|error| Failure::Extension(format!("el módulo respondió algo inválido: {error}")))
 }
 
 /// El único archivo que ve el módulo, hasta el tamaño que se le anunció aunque después crezca.

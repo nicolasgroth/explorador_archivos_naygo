@@ -54,8 +54,9 @@ pub fn run_all(arguments: &[String]) -> ExitCode {
         unexpected_answers_fail_with_a_reason,
         silent_death_reports_the_exit_code,
         reasons_from_the_child_arrive_clean,
+        unreadable_file_is_not_a_failure,
         message_that_imitates_a_reason_is_a_message,
-        missing_executable_fails,
+        missing_executable_is_not_a_failure,
         profile_can_be_removed_twice,
     ];
     let mut failed = Vec::new();
@@ -557,19 +558,27 @@ fn reasons_from_the_child_arrive_clean() {
     assert_eq!(reason.chars().count(), 200, "{reason}");
 }
 
+fn unreadable_file_is_not_a_failure() {
+    let result = ask("unreadable", Scratch::new("x").open());
+    assert!(
+        matches!(&result, Err(Error::Unreadable(reason)) if reason == "red caída"),
+        "{result:?}"
+    );
+}
+
 fn message_that_imitates_a_reason_is_a_message() {
     let output = ask("imitation", Scratch::new("x").open()).unwrap();
     assert_eq!(
         output.response,
-        Response::Message("NGXF\u{4}\0\0\0hola".into())
+        Response::Message("NGXF\u{2}\u{4}\0\0\0hola".into())
     );
 }
 
-fn missing_executable_fails() {
+fn missing_executable_is_not_a_failure() {
     let scratch = Scratch::new("x");
     let missing = scratch.dir.path().join("no-existe.exe");
     let result = launch(&missing, "read", scratch.open(), &CancellationToken::new());
-    assert!(matches!(result, Err(Error::Failed(_))), "{result:?}");
+    assert!(matches!(result, Err(Error::NotContained(_))), "{result:?}");
 }
 
 fn profile_can_be_removed_twice() {

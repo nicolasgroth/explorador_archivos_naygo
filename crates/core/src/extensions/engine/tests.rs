@@ -233,16 +233,35 @@ fn read_outside_memory_never_reaches_the_host() {
 }
 
 #[test]
-fn host_read_error_is_a_trap() {
+fn host_read_error_is_not_a_trap() {
     let host = FakeHost {
         fail_read: true,
         ..FakeHost::default()
     };
+    // Lo que venga después no corre: el módulo no puede seguir ni cambiar el resultado.
     let out = run_file(
-        "i64.const 0 i32.const 0 i32.const 4 call $read drop i64.const 0",
+        "i64.const 0 i32.const 0 i32.const 4 call $read drop unreachable",
         host,
     );
-    assert!(matches!(out, Err(EngineError::Trap(m)) if m.contains("disco desconectado")));
+    let Err(EngineError::Unreadable(reason)) = out else {
+        panic!("{out:?}");
+    };
+    assert_eq!(reason, "disco desconectado");
+
+    let imports = format!(
+        "{FILE_IMPORTS} (func $start i64.const 0 i32.const 0 i32.const 4 call $read drop)
+         (start $start)"
+    );
+    let host = FakeHost {
+        fail_read: true,
+        ..FakeHost::default()
+    };
+    let out = run_with(
+        &module(&imports, 1, ECHO),
+        &[Permission::SelectedFile],
+        host,
+    );
+    assert!(matches!(out, Err(EngineError::Unreadable(_))), "{out:?}");
 }
 
 #[test]
