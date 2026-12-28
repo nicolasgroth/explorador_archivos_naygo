@@ -53,6 +53,7 @@ pub(crate) fn wire_config(
             crate::packs::PackOutcome::CatalogsLoaded {
                 result: Ok((themes, icon_sets)),
             } => {
+                let mut missing_theme = None;
                 {
                     let mut c = ctrl.borrow_mut();
                     c.config.themes = themes;
@@ -66,12 +67,7 @@ pub(crate) fn wire_config(
                                 .config
                                 .t_with("cli.warn.theme_missing", &[("name", &theme)]);
                             crate::logging::log_line(&format!("CLI: {message}"));
-                            rfd::MessageDialog::new()
-                                .set_level(rfd::MessageLevel::Warning)
-                                .set_title(c.config.t("cli.warn.title"))
-                                .set_description(message)
-                                .set_buttons(rfd::MessageButtons::Ok)
-                                .show();
+                            missing_theme = Some((c.config.t("cli.warn.title"), message));
                         }
                     }
                     let resolved = c.config.icon_sets.resolve(&c.config.settings.icon_set);
@@ -92,6 +88,16 @@ pub(crate) fn wire_config(
                 refresh_icons();
                 refresh_drives();
                 refresh();
+                // Al final y sin retener el préstamo de `ctrl`: el diálogo es modal y, mientras está
+                // abierto, Windows sigue entregando eventos a la ventana.
+                if let Some((title, message)) = missing_theme {
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Warning)
+                        .set_title(title)
+                        .set_description(message)
+                        .set_buttons(rfd::MessageButtons::Ok)
+                        .show();
+                }
             }
             crate::packs::PackOutcome::CatalogsLoaded { result: Err(error) } => {
                 crate::logging::log_line(&format!(
@@ -178,7 +184,7 @@ pub(crate) fn wire_config(
                 if let Some(ui) = ui_weak.upgrade() {
                     let base = ctrl.borrow().config.t("settings.icons.import_err");
                     let detail = pack_error_text(&ctrl, &error);
-                    ui.invoke_show_toast(format!("{base}: {detail}").into());
+                    ui.invoke_show_toast(format!("{base} {detail}").into());
                 }
             }
             crate::packs::PackOutcome::ExportIcon(Ok(())) => {
@@ -191,7 +197,7 @@ pub(crate) fn wire_config(
                 if let Some(ui) = ui_weak.upgrade() {
                     let base = ctrl.borrow().config.t("settings.icons.export_err");
                     let detail = pack_error_text(&ctrl, &error);
-                    ui.invoke_show_toast(format!("{base}: {detail}").into());
+                    ui.invoke_show_toast(format!("{base} {detail}").into());
                 }
             }
             crate::packs::PackOutcome::CopyUserPng { icon_key, result } => match result {
@@ -214,7 +220,7 @@ pub(crate) fn wire_config(
                     if let Some(ui) = ui_weak.upgrade() {
                         let base = ctrl.borrow().config.t("settings.icons.png_copy_err");
                         let detail = pack_error_text(&ctrl, &error);
-                        ui.invoke_show_toast(format!("{base}: {detail}").into());
+                        ui.invoke_show_toast(format!("{base} {detail}").into());
                     }
                 }
             },
@@ -1003,7 +1009,7 @@ pub(crate) fn wire_config(
                 if let Some(ui) = ui_weak.upgrade() {
                     let base = ctrl.borrow().config.t("settings.icons.png_copy_err");
                     let detail = pack_error_text(&ctrl, &error);
-                    ui.invoke_show_toast(format!("{base}: {detail}").into());
+                    ui.invoke_show_toast(format!("{base} {detail}").into());
                 }
             }
         });
@@ -1069,7 +1075,7 @@ pub(crate) fn wire_config(
                 if let Some(ui) = ui_weak.upgrade() {
                     let base = ctrl.borrow().config.t("settings.icons.import_err");
                     let detail = pack_error_text(&ctrl, &error);
-                    ui.invoke_show_toast(format!("{base}: {detail}").into());
+                    ui.invoke_show_toast(format!("{base} {detail}").into());
                 }
             }
         });
@@ -1108,7 +1114,7 @@ pub(crate) fn wire_config(
                 if let Some(ui) = ui_weak.upgrade() {
                     let base = ctrl.borrow().config.t("settings.icons.export_err");
                     let detail = pack_error_text(&ctrl, &error);
-                    ui.invoke_show_toast(format!("{base}: {detail}").into());
+                    ui.invoke_show_toast(format!("{base} {detail}").into());
                 }
             }
         });
