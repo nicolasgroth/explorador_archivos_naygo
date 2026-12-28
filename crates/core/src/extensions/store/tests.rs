@@ -428,7 +428,11 @@ fn file_name_is_never_a_path() {
             "{file}"
         );
         setup.edit_index(|index| index["extensions"][0]["file"] = json!(file));
-        assert_eq!(setup.load(), Index::default(), "{file}");
+        let loaded = setup.load();
+        assert!(
+            loaded.extensions.is_empty() && loaded.viewers.is_empty(),
+            "{file}"
+        );
     }
 }
 
@@ -491,6 +495,108 @@ fn unreadable_index_is_set_aside() {
     }
 }
 
+/// Dos instaladas y el índice dañado de una forma; entrega el paquete que se perdió.
+fn damaged(edit: impl FnOnce(&Setup)) -> (Setup, (Vec<u8>, Package), String) {
+    let setup = Setup::new();
+    let lost = package(ID, "1.0.0", &["obj"]);
+    let file = setup.install(&lost).extensions[0].file.clone();
+    setup.install(&package(OTHER, "1.0.0", &["ply"]));
+    edit(&setup);
+    (setup, lost, file)
+}
+
+fn damaged_in_two_ways() -> [(Setup, (Vec<u8>, Package), String); 2] {
+    [
+        damaged(|setup| fs::write(setup.path("index.json"), "{").unwrap()),
+        damaged(|setup| setup.edit_index(|index| index["extensions"][0] = json!(null))),
+    ]
+}
+
+#[test]
+fn a_damaged_index_does_not_delete_the_packages() {
+    for (setup, _, file) in damaged_in_two_ways() {
+        setup.install(&package("cl.tercera.x", "1.0.0", &["raro"]));
+        assert!(setup.names().contains(&file), "{:?}", setup.names());
+    }
+}
+
+#[test]
+fn the_damage_is_remembered_until_it_is_solved() {
+    // Instalar de nuevo lo que se perdió, en la misma versión o en otra.
+    for version in ["1.0.0", "1.1.0"] {
+        for (setup, _, _) in damaged_in_two_ways() {
+            let names = setup.names();
+            assert!(setup.load().damaged && setup.load().damaged);
+            assert_eq!(
+                setup.names().len(),
+                names.len(),
+                "cargar no copia ni borra nada"
+            );
+            // Lo que no toca al perdido no apaga el aviso.
+            assert!(
+                setup
+                    .install(&package("cl.tercera.x", "1.0.0", &["raro"]))
+                    .damaged
+            );
+            assert!(
+                setup
+                    .update(|index| index.set_enabled("cl.tercera.x", false))
+                    .damaged
+            );
+            assert!(
+                setup
+                    .install(&package("cl.tercera.x", "2.0.0", &["raro"]))
+                    .damaged
+            );
+            assert!(
+                setup
+                    .store
+                    .uninstall("cl.tercera.x", &naygo_opens)
+                    .unwrap()
+                    .damaged
+            );
+            assert!(setup.load().damaged && setup.path("index.json.bad").exists());
+
+            // La otra también se perdió si no se pudo leer nada.
+            setup.install(&package(OTHER, "1.0.0", &["ply"]));
+            let index = setup.install(&package(ID, version, &["obj"]));
+            assert!(!index.damaged && !setup.load().damaged);
+            let mut expected: Vec<_> = index
+                .extensions
+                .iter()
+                .map(|one| one.file.clone())
+                .collect();
+            expected.push("index.json".into());
+            expected.sort();
+            assert_eq!(setup.names(), expected, "no se acumula nada");
+        }
+    }
+    // O descartarlo.
+    for (setup, _, file) in damaged_in_two_ways() {
+        setup.install(&package(OTHER, "1.0.0", &["ply"]));
+        let index = setup.store.forget_lost().unwrap();
+        assert!(!index.damaged && !setup.names().contains(&file));
+        assert_eq!(setup.load(), index);
+        assert_eq!(
+            setup.names(),
+            [index.extensions[0].file.as_str(), "index.json"]
+        );
+    }
+}
+
+#[test]
+fn without_damage_there_is_nothing_to_forget() {
+    let setup = Setup::new();
+    let index = setup.install(&package(ID, "1.0.0", &["obj"]));
+    // Lo que deja una instalación interrumpida no es un daño.
+    let (bytes, new) = package(ID, "2.0.0", &["obj"]);
+    let file = package_file(ID, &signature::to_hex(&new.sha256));
+    fs::write(setup.path(&file), bytes).unwrap();
+    let names = setup.names();
+    assert_eq!(setup.store.forget_lost().unwrap(), index);
+    assert_eq!(setup.names(), names);
+}
+
 #[test]
 fn index_from_a_newer_naygo_is_untouched() {
     let setup = Setup::new();
@@ -548,7 +654,6 @@ fn cleanup_only_touches_its_own_files() {
         format!("Mayus.id-{hex}.naygoext"),
         format!("cl.uno-{}.naygoext", hex.to_uppercase()),
         format!("cl.uno-{hex}.naygoext.bak"),
-        "index.json.bad".to_owned(),
     ];
     for name in &foreign {
         fs::write(setup.path(name), "x").unwrap();

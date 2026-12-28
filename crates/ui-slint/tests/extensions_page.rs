@@ -609,6 +609,7 @@ impl Page {
         ext.on_enter(note("enter"));
         ext.on_import(note("import"));
         ext.on_open_types(note("types"));
+        ext.on_forget_lost(note("forget"));
         ext.on_confirm(note("confirm"));
         ext.on_cancel(note("cancel"));
         ext.on_open_sheet(about("sheet"));
@@ -803,6 +804,24 @@ fn everything_in_the_page_is_reached_with_the_keyboard() {
     ] {
         assert!(used.contains(expected), "falta {expected}: {used:?}");
     }
+
+    // El aviso de un índice dañado, también sin ninguna extensión.
+    assert!(!used.contains("forget"));
+    page.ext().set_damaged(true);
+    for rows in [Texts(&translate).rows(&index), Vec::new()] {
+        page.ext().set_rows(models(rows));
+        page.paint();
+        for _ in 0..40 {
+            page.key(Key::Tab);
+            page.key(" ");
+            page.ui.set_cat(10);
+            page.settle();
+            page.paint();
+        }
+        let used = page.taken();
+        assert!(used.contains(&"forget".into()) && used.contains(&"import".into()));
+    }
+    page.ext().set_damaged(false);
 
     // Los selectores de visor.
     page.ext().set_types(type_vms(Texts(&translate).type_rows(
@@ -1231,6 +1250,12 @@ fn save_shots() {
         save(&format!("2-vacio-{suffix}"));
         page.ext().set_rows(models(texts.rows(&index)));
         save(&format!("1-lista-{suffix}"));
+        page.ext().set_damaged(true);
+        save(&format!("1-danada-{suffix}"));
+        page.ext().set_rows(models(Vec::new()));
+        save(&format!("2-danada-vacia-{suffix}"));
+        page.ext().set_damaged(false);
+        page.ext().set_rows(models(texts.rows(&index)));
         page.show(texts.install_dialog(&new, &new_plan, None, false));
         save(&format!("3-instalar-{suffix}"));
         page.show(texts.install_dialog(&update, &update_plan, Some(&dxf.manifest), false));

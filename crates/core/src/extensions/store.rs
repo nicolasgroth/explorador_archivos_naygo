@@ -6,8 +6,11 @@
 //! el paquete, después el índice y al final borra lo que sobra: si se corta, sigue la versión anterior.
 //! Todo cambio parte del índice que está en disco, nunca de una copia en memoria.
 //!
-//! El índice se puede editar a mano, así que al leerlo se valida como cualquier dato ajeno. Todo aquí
-//! hace I/O: no llamar desde el hilo de UI.
+//! El índice se puede editar a mano, así que al leerlo se valida como cualquier dato ajeno. Si al hacerlo
+//! se pierde alguna extensión, su paquete no se borra: queda un `index.json.bad` y rige
+//! [`Index::damaged`] hasta que cada paquete perdido se instale de nuevo o la persona los descarte.
+//!
+//! Todo aquí hace I/O: no llamar desde el hilo de UI.
 
 use super::manifest::{self, Manifest, Version, ViewerDecl};
 use super::package::{self, Package, PACKED_MAX};
@@ -44,6 +47,9 @@ pub struct Index {
     pub extensions: Vec<Installed>,
     /// Qué extensión abre cada tipo de archivo. Los que no figuran son del visor de Naygo.
     pub viewers: BTreeMap<String, String>,
+    /// El índice se dañó y hay paquetes de extensiones que ya no figuran en él.
+    #[serde(skip)]
+    pub damaged: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +133,7 @@ impl Default for Index {
             schema: SCHEMA,
             extensions: Vec::new(),
             viewers: BTreeMap::new(),
+            damaged: false,
         }
     }
 }
@@ -259,7 +266,7 @@ impl Store {
             None => next.extensions.push(installed),
         }
         self.write_index(&next)?;
-        self.remove_leftovers(&next);
+        self.remove_leftovers(&mut next, &id);
         Ok(next)
     }
 
@@ -289,7 +296,22 @@ impl Store {
             }
         }
         self.write_index(&index)?;
-        self.remove_leftovers(&index);
+        self.remove_leftovers(&mut index, id);
+        Ok(index)
+    }
+
+    /// Descarta las extensiones que se perdieron al dañarse el índice: borra sus paquetes.
+    ///
+    /// No se puede llamar desde un cierre pasado a este mismo `Store`: se cuelga, porque el candado ya
+    /// está tomado.
+    pub fn forget_lost(&self) -> Result<Index, StoreError> {
+        let _guard = self.guard();
+        let mut index = self.read_index()?;
+        if index.damaged {
+            index.damaged = false;
+            self.write_index(&index)?;
+            self.remove_leftovers(&mut index, "");
+        }
         Ok(index)
     }
 
@@ -348,7 +370,11 @@ impl Store {
     fn read_index(&self) -> io::Result<Index> {
         let bytes = match fs_util::read_with_retry(&self.index_path()) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Index::default()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let mut index = Index::default();
+                index.damaged = self.has_lost(&index, true)?;
+                return Ok(index);
+            }
             Err(error) => return Err(error),
         };
         let value: Value = serde_json::from_slice(&bytes).unwrap_or_default();
@@ -358,36 +384,70 @@ impl Store {
                 "el índice es de una versión más nueva de Naygo",
             ));
         }
-        match serde_json::from_value::<SavedIndex>(value) {
-            Ok(saved) if saved.schema == SCHEMA => Ok(saved.check()),
+        let (mut index, complete) = match serde_json::from_value::<SavedIndex>(value) {
+            Ok(saved) if saved.schema == SCHEMA => saved.check(),
             _ => {
                 tracing::warn!("extensiones: índice ilegible; queda como index.json.bad");
-                fs::rename(self.index_path(), self.dir.join("index.json.bad"))?;
-                Ok(Index::default())
+                fs::rename(self.index_path(), self.bad_path())?;
+                (Index::default(), false)
             }
+        };
+        index.damaged = self.has_lost(&index, complete)?;
+        Ok(index)
+    }
+
+    /// Si hubo un daño que todavía deja paquetes sin dueño.
+    fn has_lost(&self, index: &Index, complete: bool) -> io::Result<bool> {
+        if complete && !self.bad_path().exists() {
+            return Ok(false);
         }
+        let leftovers = self.leftovers(index)?;
+        Ok(leftovers.iter().any(|(_, name)| !name.ends_with(".tmp")))
+    }
+
+    fn bad_path(&self) -> PathBuf {
+        self.dir.join("index.json.bad")
     }
 
     fn write_index(&self, index: &Index) -> io::Result<()> {
+        // El que está en disco menciona extensiones que `index` ya no trae: se guarda antes de reemplazarlo,
+        // y es lo que recuerda el daño.
+        if index.damaged && !self.bad_path().exists() {
+            fs::copy(self.index_path(), self.bad_path())?;
+        }
         fs_util::write_atomic(&self.index_path(), &serde_json::to_string_pretty(index)?)
     }
 
-    /// Borra los paquetes que el índice no menciona y los temporales. Lo que no se pueda borrar
-    /// queda para la próxima vez.
-    fn remove_leftovers(&self, index: &Index) {
-        let Ok(entries) = fs::read_dir(&self.dir) else {
+    /// Paquetes que el índice no menciona, y temporales.
+    fn leftovers(&self, index: &Index) -> io::Result<Vec<(PathBuf, String)>> {
+        let entries = fs::read_dir(&self.dir)?.flatten();
+        Ok(entries
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+            .filter_map(|entry| Some((entry.path(), entry.file_name().into_string().ok()?)))
+            .filter(|(_, name)| {
+                own_file_id(name).is_some() && !index.extensions.iter().any(|one| one.file == *name)
+            })
+            .collect())
+    }
+
+    /// Borra lo que sobra después de instalar o quitar `changed`. Con el índice dañado solo borra lo de esa
+    /// extensión: los demás paquetes pueden ser de una que se perdió. Lo que no se pueda borrar queda para
+    /// la próxima vez.
+    fn remove_leftovers(&self, index: &mut Index, changed: &str) {
+        let Ok(leftovers) = self.leftovers(index) else {
             return;
         };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let leftover = name.to_str().is_some_and(|name| {
-                is_own_file(name) && !index.extensions.iter().any(|one| one.file == name)
-            });
-            if leftover && entry.file_type().is_ok_and(|kind| kind.is_file()) {
-                if let Err(error) = fs::remove_file(entry.path()) {
-                    tracing::warn!("extensiones: no se pudo borrar un paquete sobrante: {error}");
-                }
+        let damaged = std::mem::take(&mut index.damaged);
+        for (path, name) in leftovers {
+            if damaged && !name.ends_with(".tmp") && own_file_id(&name) != Some(changed) {
+                index.damaged = true;
+            } else if let Err(error) = fs::remove_file(path) {
+                tracing::warn!("extensiones: no se pudo borrar un paquete sobrante: {error}");
             }
+        }
+        if !index.damaged {
+            // Ya no falta nada. Si quedara, un sobrante cualquiera parecería una extensión perdida.
+            let _ = fs::remove_file(self.bad_path());
         }
     }
 }
@@ -526,12 +586,11 @@ fn package_file(id: &str, sha256: &str) -> String {
     format!("{id}-{}.naygoext", sha256.get(..16).unwrap_or_default())
 }
 
-/// Si el nombre es de un paquete guardado aquí, o de su temporal.
-fn is_own_file(name: &str) -> bool {
+/// De qué extensión es un paquete guardado aquí, o su temporal. `None` si el nombre no es de los nuestros.
+fn own_file_id(name: &str) -> Option<&str> {
     let name = name.strip_suffix(".tmp").unwrap_or(name);
-    name.strip_suffix(".naygoext")
-        .and_then(|name| name.rsplit_once('-'))
-        .is_some_and(|(id, hash)| manifest::is_id(id) && signature::from_hex::<8>(hash).is_some())
+    let (id, hash) = name.strip_suffix(".naygoext")?.rsplit_once('-')?;
+    (manifest::is_id(id) && signature::from_hex::<8>(hash).is_some()).then_some(id)
 }
 
 /// El índice tal como está en disco, antes de revisar cada extensión.
@@ -555,9 +614,10 @@ struct SavedExtension {
 }
 
 impl SavedIndex {
-    /// Descarta lo que no valida, sin botar lo demás.
-    fn check(self) -> Index {
+    /// Descarta lo que no valida, sin botar lo demás. Indica también si se conservó todo.
+    fn check(self) -> (Index, bool) {
         let mut index = Index::default();
+        let listed = self.extensions.len();
         for (at, value) in self.extensions.into_iter().enumerate() {
             match SavedExtension::check(value) {
                 Some(one) if index.get(&one.manifest.id).is_none() => index.extensions.push(one),
@@ -567,7 +627,8 @@ impl SavedIndex {
         index.viewers = self.viewers;
         let valid = index.clone();
         index.viewers.retain(|ext, id| valid.opens(id, ext));
-        index
+        let complete = index.extensions.len() == listed;
+        (index, complete)
     }
 }
 

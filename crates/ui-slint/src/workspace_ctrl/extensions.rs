@@ -27,6 +27,8 @@ pub(crate) struct Extensions {
     pub(super) waker: Option<Waker>,
     /// `None` mientras no haya ninguna instalada.
     set: Option<Arc<ExtensionSet>>,
+    /// Aparte de `set`: también puede no haber quedado ninguna.
+    damaged: bool,
     io: Option<ExtensionIo>,
     remove_profile: RemoveProfile,
     open: OpenPackage,
@@ -58,6 +60,7 @@ impl Extensions {
             store: Arc::new(Store::new(config_dir)),
             waker: None,
             set: None,
+            damaged: false,
             io: None,
             remove_profile: naygo_platform::extension_process::remove_profile,
             open: open_in_turn,
@@ -77,6 +80,7 @@ impl WorkspaceCtrl {
             Dialog::Installed(id) | Dialog::Uninstall(id) => index.get(id).is_some(),
             _ => true,
         });
+        self.extensions.damaged = index.damaged;
         self.extensions.set = (!index.extensions.is_empty()).then(|| {
             Arc::new(ExtensionSet {
                 store: self.extensions.store.clone(),
@@ -149,6 +153,11 @@ impl WorkspaceCtrl {
         self.extensions.set.as_ref().map(|set| &set.index)
     }
 
+    /// El índice se dañó y hay paquetes de extensiones que ya no figuran en él.
+    pub(crate) fn extensions_damaged(&self) -> bool {
+        self.extensions.damaged
+    }
+
     /// `None` mientras no se sabe qué hay instalado.
     pub(crate) fn extensions_loaded(&self) -> Option<Result<(), &Refusal>> {
         match &self.extensions.loaded {
@@ -164,6 +173,10 @@ impl WorkspaceCtrl {
     /// Lee de nuevo lo instalado, al entrar a la página o al reintentar.
     pub(crate) fn load_extensions(&mut self) {
         self.ask_extensions(ExtensionJob::Load);
+    }
+
+    pub(crate) fn forget_lost_extensions(&mut self) {
+        self.ask_extensions(ExtensionJob::ForgetLost);
     }
 
     pub(crate) fn inspect_extension(&mut self, path: PathBuf) {

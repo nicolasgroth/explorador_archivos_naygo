@@ -52,6 +52,8 @@ pub(crate) enum ExtensionJob {
     /// Instala exactamente los bytes que se inspeccionaron.
     Install(Box<Inspected>, NaygoOpens),
     Uninstall(String, NaygoOpens),
+    /// Borra los paquetes de las que se perdieron al dañarse el índice.
+    ForgetLost,
     SetEnabled(String, bool),
     /// `None` deja el tipo con el visor de Naygo.
     SetViewer(String, Option<String>),
@@ -116,7 +118,7 @@ impl ExtensionJob {
             Self::Load => Some(Action::Load),
             Self::Inspect(..) | Self::Install(..) => Some(Action::Install),
             Self::Uninstall(..) => Some(Action::Uninstall),
-            Self::SetEnabled(..) | Self::SetViewer(..) => Some(Action::Change),
+            Self::SetEnabled(..) | Self::SetViewer(..) | Self::ForgetLost => Some(Action::Change),
             Self::Record { .. } => None,
         }
     }
@@ -332,6 +334,7 @@ fn run(
             }
             result
         }
+        ExtensionJob::ForgetLost => store.forget_lost(),
         ExtensionJob::SetEnabled(id, enabled) => {
             store.update(|index| index.set_enabled(&id, enabled))
         }
@@ -403,7 +406,7 @@ pub(crate) fn open_in_turn(
             Err(OpenError::Timeout) if started.elapsed() < OPEN_WAIT => {
                 std::thread::sleep(POLL);
             }
-            result => return result.map(|file| Box::new(file) as _),
+            result => return result.map(|(file, _)| Box::new(file) as _),
         }
     }
 }

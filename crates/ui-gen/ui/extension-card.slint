@@ -13,6 +13,7 @@ export global ExtensionsUi {
     in property <string> failure-title;
     in property <string> failure;
     in property <[ExtensionRowVm]> rows;
+    in property <bool> damaged;           // el índice se dañó y quedaron paquetes de extensiones perdidas
     in property <ExtensionDialogVm> dialog;
     in property <int> dialog-serial;      // cambia con cada diálogo distinto
     in property <ExtensionSheetVm> sheet;
@@ -21,6 +22,7 @@ export global ExtensionsUi {
     callback enter();
     callback import();
     callback open-types();
+    callback forget-lost();
     callback open-sheet(string);
     callback ask-uninstall(string);
     callback set-enabled(string, bool);

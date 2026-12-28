@@ -790,6 +790,9 @@ where
     tr.set_ext_resume(c.t("extensions.resume").into());
     tr.set_ext_empty_title(c.t("extensions.empty_title").into());
     tr.set_ext_empty_body(c.t("extensions.empty_body").into());
+    tr.set_ext_damaged_title(c.t("extensions.damaged_title").into());
+    tr.set_ext_damaged_body(c.t("extensions.damaged_body").into());
+    tr.set_ext_damaged_forget(c.t("extensions.damaged_forget").into());
     tr.set_ext_external_title(c.t("extensions.external_title").into());
     tr.set_ext_can(c.t("extensions.label.can").into());
     tr.set_ext_cannot(c.t("extensions.label.cannot").into());

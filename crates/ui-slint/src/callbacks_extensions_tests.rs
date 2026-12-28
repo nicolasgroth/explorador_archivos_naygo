@@ -336,6 +336,37 @@ fn break_index(setup: &Setup) {
 }
 
 #[test]
+fn a_damaged_index_is_told_until_it_is_solved() {
+    let setup = Setup::new();
+    setup.install(ID, "1.0.0", &["obj"]);
+    assert!(!setup.ui().get_damaged());
+    let folder = setup.dir.path().join("config/extensions");
+    let packages = || {
+        let names = std::fs::read_dir(&folder).unwrap();
+        names
+            .filter(|one| one.as_ref().unwrap().path().extension() == Some("naygoext".as_ref()))
+            .count()
+    };
+    let damage = || {
+        std::fs::write(folder.join("index.json"), "{").unwrap();
+        setup.ui().invoke_enter();
+        setup.settle();
+        assert!(setup.ui().get_damaged() && setup.versions().is_empty());
+    };
+    damage();
+    // Otra extensión no borra la que se perdió ni apaga el aviso.
+    setup.install("cl.otra.x", "1.0.0", &["raro"]);
+    assert!(setup.ui().get_damaged() && packages() == 2);
+    setup.install(ID, "1.0.0", &["obj"]);
+    assert!(!setup.ui().get_damaged() && packages() == 2);
+    // O se descartan.
+    damage();
+    setup.ui().invoke_forget_lost();
+    setup.settle();
+    assert!(!setup.ui().get_damaged() && packages() == 0);
+}
+
+#[test]
 fn an_answer_only_closes_its_own_wait() {
     static GATE: Gate = Gate::new();
     let setup = Setup::new();

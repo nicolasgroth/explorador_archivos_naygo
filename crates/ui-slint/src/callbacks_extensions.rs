@@ -88,6 +88,10 @@ pub(crate) fn wire_extensions(
         let ask = ask.clone();
         move || ask(&WorkspaceCtrl::load_extensions)
     });
+    ui.on_forget_lost({
+        let ask = ask.clone();
+        move || ask(&WorkspaceCtrl::forget_lost_extensions)
+    });
     ui.on_open_types({
         let ask = ask.clone();
         move || ask(&WorkspaceCtrl::open_extension_types)
@@ -169,6 +173,7 @@ impl Page {
         ui.set_state(state);
         ui.set_failure_title(title.into());
         ui.set_failure(body.into());
+        ui.set_damaged(ctrl.extensions_damaged());
         update(&self.rows, texts.rows(index), |a, b| a.id == b.id);
 
         let (dialog, sheet) = self.dialog(&texts, index, ctrl);
