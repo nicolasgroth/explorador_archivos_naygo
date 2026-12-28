@@ -528,6 +528,37 @@ fn names_that_look_the_same_carry_their_id() {
 }
 
 #[test]
+fn a_name_in_another_alphabet_carries_its_id() {
+    let shelf = Shelf::new();
+    // «а» cirílica, «ο» griega, letras de ancho completo y una marca suelta sobre la «o».
+    let names = [
+        "N\u{430}ygo",
+        "Nayg\u{3bf}",
+        "\u{ff2e}aygo",
+        "Naygo\u{307}",
+        "Visión",
+    ];
+    for (at, name) in names.iter().enumerate() {
+        shelf.install(
+            &SEED,
+            &manifest(|one| {
+                one["id"] = json!(format!("cl.a.v{at}"));
+                one["name"] = json!(name);
+                one["viewers"][0]["extensions"] = json!(["obj"]);
+            }),
+        );
+    }
+    let index = shelf.install(&SEED, &manifest(|_| {}));
+    let translate = catalog("es");
+    let rows = Texts(&translate).type_rows(&index, &[], &naygo_opens);
+    let shown = |name: &str| rows[0].vm.options.iter().any(|option| option == name);
+    for (at, name) in names[..4].iter().enumerate() {
+        assert!(shown(&format!("{name} (cl.a.v{at})")), "{name:?}");
+    }
+    assert!(shown("Visión"));
+}
+
+#[test]
 fn long_rows_give_the_author_its_own_line() {
     let shelf = Shelf::new();
     shelf.install(&SEED, &manifest(|_| {}));

@@ -528,7 +528,8 @@ impl Texts<'_> {
     }
 
     /// El nombre de cada extensión en las listas de visores. Uno que se ve igual a otro, o a lo que ahí
-    /// dice Naygo, lleva su `id`: si no, no se sabría cuál se elige.
+    /// dice Naygo, lleva su `id`: si no, no se sabría cuál se elige. También uno con caracteres de fuera
+    /// del latino (hasta U+024F), porque muchas letras de otros alfabetos se dibujan iguales.
     fn labels<'a>(&self, index: &'a Index) -> BTreeMap<&'a str, String> {
         let plain = |one: &Installed| foreign(&one.manifest.name);
         let mut times: BTreeMap<String, usize> = BTreeMap::new();
@@ -538,10 +539,11 @@ impl Texts<'_> {
         }
         let label = |one: &'a Installed| {
             let (id, name) = (one.manifest.id.as_str(), plain(one));
+            let latin = name.chars().all(|c| c <= '\u{24f}');
             let unique = times[&visible_key(&name)] == 1;
             (
                 id,
-                if unique {
+                if unique && latin {
                     name
                 } else {
                     format!("{name} ({id})")
