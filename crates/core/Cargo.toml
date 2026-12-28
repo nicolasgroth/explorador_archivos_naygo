@@ -20,7 +20,7 @@ harness = false
 [features]
 gen-icons = ["dep:resvg", "dep:usvg", "dep:tiny-skia"]
 # Sistema de extensiones, en construcción: apagado en las versiones que se distribuyen.
-extensions = ["dep:ed25519-compact", "dep:flate2"]
+extensions = ["dep:ed25519-compact", "dep:flate2", "dep:wasmi"]
 # Acepta como de ISGroth lo firmado con una clave de desarrollo pública. Nunca se distribuye.
 extensions-dev = ["extensions"]
 
@@ -60,10 +60,17 @@ same-file = "1"
 ed25519-compact = { version = "2.8.0", default-features = false, features = ["std"], optional = true }
 # Descompresión de los paquetes de extensiones, midiendo lo consumido. Ya venía con `zip` (MIT/Apache).
 flate2 = { version = "1", optional = true }
+# Intérprete de los módulos de las extensiones (solo bajo feature extensions). MIT/Apache.
+# Sin `wat` ni `memory64`: no se necesitan y achican la superficie expuesta a un módulo ajeno.
+wasmi = { version = "=2.0.6", default-features = false, features = ["std", "validate", "stable", "auto-dispatch"], optional = true }
 # Deps del generador de íconos (solo bajo feature gen-icons, no se incluyen en la app).
 resvg = { version = "0.47", optional = true }
 usvg = { version = "0.47", optional = true }
 tiny-skia = { version = "0.12", optional = true }
+
+[dev-dependencies]
+# Escribir en texto los módulos hostiles de las pruebas del motor.
+wat = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # renameat2(RENAME_NOREPLACE) evita pisar destinos creados en una carrera durante Move.

@@ -77,6 +77,9 @@ Solo se compilan con la feature `extensions`, apagada en las versiones que se di
 entran en el conteo ni en la lista por licencia de este documento.
 
 - **ed25519-compact** 2.8.0 (<https://crates.io/crates/ed25519-compact>) — licencia MIT. Firma y verificación Ed25519 de los paquetes `.naygoext`, en puro Rust y sin dependencias.
+- **wasmi** 2.0.6, con `wasmi_collections`, `wasmi_core` y `wasmi_ir` 2.0.6 (<https://crates.io/crates/wasmi>) — licencia MIT o Apache-2.0. Intérprete de WebAssembly, en puro Rust, que ejecuta los módulos de las extensiones.
+- **wasmparser** 0.228.0 (<https://crates.io/crates/wasmparser>) — licencia Apache-2.0 con excepción LLVM, Apache-2.0 o MIT. Lee y valida los módulos; lo usa `wasmi`.
+- **spin** 0.9.9 (<https://crates.io/crates/spin>) — licencia MIT. Sincronización; lo usa `wasmi`.
 
 ---
 

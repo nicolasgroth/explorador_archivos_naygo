@@ -46,6 +46,16 @@ slint = { version = "1.16", default-features = false, features = [
 [profile.dev.package.naygo-ui-gen]
 debug = false
 
+# Sin optimizar, el intérprete de las extensiones tarda minutos en las pruebas.
+[profile.dev.package.wasmi]
+opt-level = 3
+[profile.dev.package.wasmi_collections]
+opt-level = 3
+[profile.dev.package.wasmi_core]
+opt-level = 3
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+
 # Perfil de release optimizado para distribución: binario chico, pensado para correr
 # en máquinas con pocos recursos. La velocidad es la prioridad del proyecto, así que
 # opt-level="s" (tamaño sin sacrificar tanto rendimiento como "z") y panic=unwind

@@ -34,6 +34,12 @@ fn length(vertices: usize, triangles: usize, unit: usize, colors: bool) -> io::R
         .ok_or_else(invalid)
 }
 impl MeshScene {
+    /// La unidad está repetida en los datos y en la geometría: se cambian juntas.
+    #[cfg(feature = "extensions")]
+    pub(crate) fn set_unit(&mut self, unit: String) {
+        self.info.unit.clone_from(&unit);
+        self.mesh.unit = unit;
+    }
     pub fn wire_len(&self) -> io::Result<usize> {
         if !self.mesh.colors.is_empty() && self.mesh.colors.len() != self.mesh.triangles.len() {
             return Err(invalid());

@@ -1,0 +1,188 @@
+// Naygo — motor de módulos de extensiones: límites de memoria y permisos sobre `wasmi`.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+
+//! El módulo es ajeno: solo ve las funciones que sus permisos conceden y nada de lo que pida
+//! hace reservar al anfitrión según un número suyo sin revisarlo antes.
+//!
+//! No se mide el tiempo: un ciclo infinito lo corta el supervisor del proceso aislado.
+//! Los mensajes de [`EngineError`] son para el log, nunca para el usuario.
+
+use std::io;
+use std::ops::Range;
+
+use wasmi::{
+    Caller, Engine, Extern, Instance, Linker, Module, Store, StoreLimits, StoreLimitsBuilder,
+    TypedFunc,
+};
+
+use super::manifest::Permission;
+use super::text::excerpt;
+
+/// Memoria lineal máxima del módulo.
+pub const MODULE_MEMORY: usize = 128 * 1024 * 1024;
+
+/// Salida más larga que se copia: la escena más grande y los bytes de su encabezado.
+const OUTPUT_MAX: usize = crate::mesh_preview::SCENE_MAX_BYTES + 16;
+
+/// Módulo de wasm del que se importan las funciones del anfitrión.
+const IMPORT_MODULE: &str = "naygo";
+
+/// La memoria no basta como tope: una tabla enorme también reserva en el anfitrión.
+const MAX_TABLE_ELEMENTS: usize = 10_000;
+
+/// Topes de una instancia.
+#[derive(Clone, Copy)]
+pub struct Limits {
+    pub memory: usize,
+}
+
+/// Lo único que el módulo puede pedirle a la aplicación.
+pub trait Host {
+    fn file_size(&mut self) -> u64;
+    fn file_read(&mut self, offset: u64, out: &mut [u8]) -> io::Result<usize>;
+}
+
+#[derive(Debug)]
+pub enum EngineError {
+    Invalid,
+    MissingImport(String),
+    Trap(String),
+    BadOutput,
+}
+
+struct State {
+    host: Box<dyn Host>,
+    limits: StoreLimits,
+}
+
+/// Instancia el módulo, le entrega `input` y copia su salida.
+pub fn run(
+    wasm: &[u8],
+    granted: &[Permission],
+    host: Box<dyn Host>,
+    input: &[u8],
+    limits: Limits,
+) -> Result<Vec<u8>, EngineError> {
+    let engine = Engine::default();
+    let module = Module::new(&engine, wasm).map_err(|_| EngineError::Invalid)?;
+
+    let mut linker = Linker::new(&engine);
+    let registered = register(&mut linker, granted)?;
+    if let Some(missing) = module
+        .imports()
+        .find(|i| i.module() != IMPORT_MODULE || !registered.contains(&i.name()))
+    {
+        return Err(EngineError::MissingImport(excerpt(missing.name())));
+    }
+
+    let state = State {
+        host,
+        limits: StoreLimitsBuilder::new()
+            .memory_size(limits.memory)
+            .table_elements(MAX_TABLE_ELEMENTS)
+            .instances(1)
+            .memories(1)
+            .tables(1)
+            .build(),
+    };
+    let mut store = Store::new(&engine, state);
+    store.limiter(|state| &mut state.limits);
+
+    let instance = linker
+        .instantiate_and_start(&mut store, &module)
+        .map_err(|e| match e.as_trap_code() {
+            Some(_) => trapped(e),
+            None => EngineError::Invalid,
+        })?;
+    let memory = instance
+        .get_memory(&store, "memory")
+        .ok_or(EngineError::Invalid)?;
+    let alloc: TypedFunc<u32, u32> = export(&instance, &store, "alloc")?;
+    let entry: TypedFunc<(u32, u32), u64> = export(&instance, &store, "run")?;
+
+    let len = u32::try_from(input.len()).map_err(|_| EngineError::Invalid)?;
+    let ptr = alloc.call(&mut store, len).map_err(trapped)?;
+    memory
+        .write(&mut store, ptr as usize, input)
+        .map_err(|_| EngineError::BadOutput)?;
+    let packed = entry.call(&mut store, (ptr, len)).map_err(trapped)?;
+
+    // Puntero en los 32 bits altos, largo en los bajos.
+    let output = guest_range((packed >> 32) as u32, packed as u32)
+        .filter(|range| range.len() <= OUTPUT_MAX)
+        .and_then(|range| memory.data(&store).get(range))
+        .ok_or(EngineError::BadOutput)?;
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(output.len())
+        .map_err(|_| EngineError::BadOutput)?;
+    copy.extend_from_slice(output);
+    Ok(copy)
+}
+
+/// Registra solo lo que los permisos conceden y devuelve los nombres registrados.
+/// `NetworkConnections` todavía no concede ninguna función.
+fn register(
+    linker: &mut Linker<State>,
+    granted: &[Permission],
+) -> Result<Vec<&'static str>, EngineError> {
+    let failed = |e: wasmi::errors::LinkerError| EngineError::Trap(e.to_string());
+    if !granted.contains(&Permission::SelectedFile) {
+        return Ok(Vec::new());
+    }
+    linker
+        .func_wrap(IMPORT_MODULE, "file_size", file_size)
+        .map_err(failed)?;
+    linker
+        .func_wrap(IMPORT_MODULE, "file_read", file_read)
+        .map_err(failed)?;
+    Ok(vec!["file_size", "file_read"])
+}
+
+fn file_size(mut caller: Caller<'_, State>) -> u64 {
+    caller.data_mut().host.file_size()
+}
+
+fn file_read(
+    mut caller: Caller<'_, State>,
+    offset: u64,
+    ptr: u32,
+    len: u32,
+) -> Result<u32, wasmi::Error> {
+    let memory = caller
+        .get_export("memory")
+        .and_then(Extern::into_memory)
+        .ok_or_else(|| wasmi::Error::new("el módulo no exporta memoria"))?;
+    let (data, state) = memory.data_and_store_mut(&mut caller);
+    // Se lee directo en la memoria del módulo: el anfitrión no reserva según `len`.
+    let out = guest_range(ptr, len)
+        .and_then(|range| data.get_mut(range))
+        .ok_or_else(|| wasmi::Error::new("acceso fuera de la memoria del módulo"))?;
+    let read = state
+        .host
+        .file_read(offset, out)
+        .map_err(|e| wasmi::Error::new(format!("file_read: {e}")))?;
+    Ok(read.min(out.len()) as u32)
+}
+
+fn guest_range(ptr: u32, len: u32) -> Option<Range<usize>> {
+    let start = ptr as usize;
+    start.checked_add(len as usize).map(|end| start..end)
+}
+
+fn export<P: wasmi::WasmParams, R: wasmi::WasmResults>(
+    instance: &Instance,
+    store: &Store<State>,
+    name: &str,
+) -> Result<TypedFunc<P, R>, EngineError> {
+    instance
+        .get_typed_func(store, name)
+        .map_err(|_| EngineError::Invalid)
+}
+
+fn trapped(error: wasmi::Error) -> EngineError {
+    EngineError::Trap(error.to_string())
+}
+
+#[cfg(test)]
+mod tests;
