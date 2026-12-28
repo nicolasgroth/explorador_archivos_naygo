@@ -210,7 +210,7 @@ fn line(
 
 /// `^[a-z0-9]+(\.[a-z0-9-]+)+$`, hasta 64. Nombra un archivo, así que tampoco puede partir con un
 /// nombre reservado de Windows (`nul.algo`).
-fn is_id(id: &str) -> bool {
+pub(super) fn is_id(id: &str) -> bool {
     let mut parts = id.split('.');
     let first = parts.next().unwrap_or_default();
     id.len() <= 64

@@ -322,4 +322,4 @@ fn unpack(entry: &ZipEntry<'_>) -> Result<Vec<u8>, PackageError> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

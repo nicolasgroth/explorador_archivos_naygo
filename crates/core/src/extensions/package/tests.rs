@@ -10,7 +10,7 @@ use std::io::{Cursor, Write};
 const SEED: [u8; 32] = [7; 32];
 const MIB: usize = 1024 * 1024;
 
-fn source() -> Files {
+pub(in crate::extensions) fn source() -> Files {
     [
         (MANIFEST, manifest::tests::valid().to_string().into_bytes()),
         (MODULE, b"\0asm\x01\0\0\0".to_vec()),

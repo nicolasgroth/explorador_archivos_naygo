@@ -36,6 +36,14 @@ pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
     })
 }
 
+/// [`write_atomic`] para contenido binario.
+#[cfg(feature = "extensions")]
+pub(crate) fn write_atomic_bytes(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(path, contents, RetryPolicy::Wait, &mut |from, to| {
+        std::fs::rename(from, to)
+    })
+}
+
 /// Como [`write_atomic`] (mismo tmp + rename durable, sin reabrir el archivo publicado), pero
 /// sin esperas: un bloqueo pasajero en el rename falla al primer intento. Para el hilo de UI,
 /// que nunca debe dormir.
@@ -55,7 +63,7 @@ enum RetryPolicy {
 /// [`write_atomic`] con el rename inyectado: las pruebas simulan bloqueos de un antivirus.
 fn write_atomic_with(
     path: &Path,
-    contents: &str,
+    contents: impl AsRef<[u8]>,
     policy: RetryPolicy,
     rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
@@ -73,7 +81,7 @@ fn write_atomic_with(
     let tmp = std::path::PathBuf::from(tmp_name);
     // El handle queda abierto durante el rename: std abre compartiendo borrado, así que el
     // rename (y el reemplazo del destino) funcionan con él abierto.
-    let file = match write_synced(&tmp, contents) {
+    let file = match write_synced(&tmp, contents.as_ref()) {
         Ok(file) => file,
         Err(error) => {
             let _ = std::fs::remove_file(&tmp);
@@ -95,10 +103,10 @@ fn write_atomic_with(
 
 /// Crea (o trunca) `path`, escribe `contents`, fuerza el contenido a disco y devuelve el handle
 /// abierto para confirmar después el rename sin reabrir el archivo.
-fn write_synced(path: &Path, contents: &str) -> std::io::Result<std::fs::File> {
+fn write_synced(path: &Path, contents: &[u8]) -> std::io::Result<std::fs::File> {
     use std::io::Write;
     let mut file = std::fs::File::create(path)?;
-    file.write_all(contents.as_bytes())?;
+    file.write_all(contents)?;
     file.sync_all()?;
     Ok(file)
 }

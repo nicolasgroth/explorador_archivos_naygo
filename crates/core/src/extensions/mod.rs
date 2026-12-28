@@ -8,4 +8,5 @@ mod json;
 pub mod manifest;
 pub mod package;
 pub mod signature;
+pub mod store;
 pub mod text;
