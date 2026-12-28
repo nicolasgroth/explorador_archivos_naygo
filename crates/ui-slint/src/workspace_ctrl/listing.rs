@@ -1918,42 +1918,37 @@ impl WorkspaceCtrl {
         }
         if deep_refresh {
             if let Some(job) = self.deep_job.as_mut() {
-                // Los cambios vienen en orden real de ejecución; también trasladar marcas
-                // descendientes de una carpeta renombrada sin inventar éxitos parciales.
-                for (source, destination) in &deep_renames {
-                    // Una carpeta puede trasladar descendientes ya visibles. Mantener la posición
-                    // también mientras el nuevo recorrido resuelve metadata y entradas faltantes.
-                    job.items.retain(|(entry, _)| {
-                        !entry.path.starts_with(destination) || entry.path.starts_with(source)
-                    });
-                    for (entry, _) in job.items.iter_mut() {
-                        if let Ok(suffix) = entry.path.strip_prefix(source) {
-                            if suffix.as_os_str().is_empty() {
-                                entry.path = destination.clone();
-                                entry.name = destination
-                                    .file_name()
-                                    .map(|name| name.to_string_lossy().into_owned())
-                                    .unwrap_or_default();
-                            } else {
-                                entry.path = destination.join(suffix);
+                if !deep_renames.is_empty() {
+                    // Los cambios vienen en orden real de ejecución. Mantener filas y marcas en su
+                    // lugar, incluidos los descendientes de una carpeta renombrada, mientras el
+                    // nuevo recorrido resuelve metadata y entradas faltantes.
+                    use naygo_core::rename_trail::{Fate, RenameTrail};
+                    let trail = RenameTrail::new(&deep_renames);
+                    job.items
+                        .retain_mut(|(entry, _)| match trail.follow_row(&entry.path) {
+                            Fate::Unchanged => true,
+                            Fate::Replaced => false,
+                            Fate::Moved { path, renamed } => {
+                                if renamed {
+                                    entry.name = path
+                                        .file_name()
+                                        .map(|name| name.to_string_lossy().into_owned())
+                                        .unwrap_or_default();
+                                }
+                                entry.path = path;
+                                true
                             }
-                        }
-                    }
+                        });
                     job.selected_paths = job
                         .selected_paths
                         .drain()
-                        .map(|path| {
-                            path.strip_prefix(source)
-                                .map_or_else(|_| path.clone(), |suffix| destination.join(suffix))
-                        })
+                        .map(|path| trail.follow_mark(&path).unwrap_or(path))
                         .collect();
-                    if let Some(anchor) = job.selection_anchor.as_ref() {
-                        if let Ok(suffix) = anchor.strip_prefix(source) {
-                            job.selection_anchor = Some(destination.join(suffix));
+                    if let Some(anchor) = job.selection_anchor.as_mut() {
+                        if let Some(path) = trail.follow_mark(anchor) {
+                            *anchor = path;
                         }
                     }
-                }
-                if !deep_renames.is_empty() {
                     job.selection_revision = job.selection_revision.wrapping_add(1);
                 }
             }

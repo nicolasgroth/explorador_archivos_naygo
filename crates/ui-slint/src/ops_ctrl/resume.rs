@@ -2,79 +2,86 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 //
-// El journal se consulta y procesa fuera de la UI. Este módulo conserva el
+// El journal y los orígenes se consultan en workers, nunca en la UI. Este módulo conserva el
 // diálogo de reanudación como única frontera con el controlador principal.
 
 use super::*;
 
+/// Journal del que viene una op que todavía revalida sus orígenes.
+pub(super) struct ResumeTicket {
+    journal_id: String,
+    conflict: ConflictPolicy,
+}
+
 impl OpsCtrl {
-    /// Al arrancar la app: si hay journals pendientes, abre el modal de retomar.
+    /// Al arrancar la app: busca en un worker las operaciones interrumpidas. `pump_ops` recoge el
+    /// resultado y abre el modal de retomar; mientras tanto no está en reposo.
     pub fn scan_resume(&mut self) {
         if !self.journal_resume_enabled {
             return;
         }
-        let pend = journal::scan(&self.config_dir);
-        if !pend.is_empty() {
-            self.pending_dialog = Some(OpDialog::Resume { items: pend });
+        let config_dir = self.config_dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(journal::scan(&config_dir));
+        });
+        self.resume_scan_rx = Some(rx);
+    }
+
+    /// Recoge la búsqueda de interrumpidas y ofrece retomarlas cuando no hay otro diálogo.
+    pub(super) fn pump_resume_scan(&mut self) {
+        if let Some(rx) = &self.resume_scan_rx {
+            match rx.try_recv() {
+                Ok(found) => {
+                    // Una operación lanzada mientras se buscaba ya pudo escribir su journal: está
+                    // en curso, no interrumpida.
+                    let own = format!("op-{}-", self.journal_session);
+                    self.resume_found = found;
+                    self.resume_found.retain(|j| !j.id.starts_with(&own));
+                    self.resume_scan_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    crate::logging::log_line(
+                        "no se pudieron leer las operaciones interrumpidas: el hilo se detuvo",
+                    );
+                    self.resume_scan_rx = None;
+                }
+            }
+        }
+        if self.pending_dialog.is_none() && !self.resume_found.is_empty() {
+            self.pending_dialog = Some(OpDialog::Resume {
+                items: std::mem::take(&mut self.resume_found),
+            });
         }
     }
 
-    /// Retoma la operación journaleada `id`: replanifica los pasos pendientes y la lanza
-    /// con un journal nuevo que reusa el id. Devuelve true si arrancó algo o si dejó en el
-    /// historial el aviso de lo omitido (para que la UI muestre el panel de Operaciones).
+    /// Retoma la operación `id` del modal: queda en «Calculando…» mientras un worker revalida sus
+    /// orígenes y `pump_ops` la lanza al terminar (ver `launch_resumed`). Cancelar en esa fase
+    /// conserva el journal. Devuelve `false` si el modal no la ofrece.
     pub fn resume(&mut self, id: &str) -> bool {
         if !self.journal_resume_enabled {
             return false;
         }
-        // Tomar el journal del modal (si está ahí) o del disco.
-        let journal = match &self.pending_dialog {
-            Some(OpDialog::Resume { items }) => items.iter().find(|j| j.id == id).cloned(),
-            _ => None,
-        }
-        .or_else(|| {
-            journal::scan(&self.config_dir)
-                .into_iter()
-                .find(|j| j.id == id)
-        });
-        let Some(journal) = journal else {
+        let Some(journal) = self.take_resume_item(id) else {
             return false;
         };
-        let mut resume = journal::resume_plan(&journal);
-        self.stamp_verify(&mut resume.plan);
-        // Cuántos orígenes se omiten por haber cambiado/desaparecido o por pertenecer a un
-        // reemplazo de carpeta que ya no se puede publicar completo (se reporta al usuario).
-        let resume_skipped = resume.skipped_changed.len();
-        if resume.plan.steps.is_empty() {
-            // Nada que ejecutar: limpiar el journal.
-            journal::remove(&self.config_dir, id);
-            self.drop_resume_item(id);
-            if resume_skipped == 0 {
-                return false;
-            }
-            // Todo quedó omitido (p. ej. un reemplazo bloqueado): no lanzar nada, pero dejar en
-            // el historial cuántos elementos no se procesaron en vez de descartarlos en silencio.
-            self.push_resume_notice(journal.label(), journal.kind.clone(), resume_skipped);
-            return true;
-        }
-        let label = journal.label();
-        let token = CancellationToken::new();
-        let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
-        let seed = self.journal_seed(journal.id.clone());
-        let size_map = size_map_of(&resume.plan);
-        let directory_sources = directory_sources_of(&resume.plan);
-        let (rx, _h) = engine::spawn_with_no_replace_rename(
-            resume.plan,
-            journal.kind.clone(),
-            journal.conflict,
-            token.clone(),
-            conflict_rx,
-            Some(seed),
-            std::sync::Arc::new(naygo_platform::move_rename::PlatformNoReplaceRename),
-        );
         let op_id = self.alloc_op_id();
+        self.resuming.insert(
+            op_id,
+            ResumeTicket {
+                journal_id: journal.id.clone(),
+                conflict: journal.conflict,
+            },
+        );
+        let token = CancellationToken::new();
+        let label = journal.label();
+        let plan_kind = journal.kind.clone();
+        let (plan_rx, _h) = naygo_core::ops::spawn_resume_plan(journal, token.clone());
+        let (conflict_tx, _conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
         self.active_ops.push(ActiveOp {
             id: op_id,
-            rx: Some(rx),
+            rx: None,
             conflict_tx,
             token,
             label,
@@ -82,16 +89,16 @@ impl OpsCtrl {
             summary: None,
             started: true,
             pending: None,
-            journal_id: Some(journal.id.clone()),
+            journal_id: None,
             request: None,
             awaiting_conflict: None,
             awaiting_folders: None,
-            resume_skipped,
+            resume_skipped: 0,
             started_at: None,
             last_sample: None,
             peak_speed: 0,
-            plan_rx: None,
-            plan_kind: journal.kind.clone(),
+            plan_rx: Some(plan_rx),
+            plan_kind,
             plan_record_undo: false,
             scan_files: 0,
             scan_bytes: 0,
@@ -99,50 +106,6 @@ impl OpsCtrl {
             zip_undo_rx: None,
             trash_receipts_rx: None,
             finished_epoch_secs: None,
-            size_map,
-            directory_sources,
-            type_count_cursor: 0,
-            type_counts: (0, 0, 0),
-            staging_guards: Vec::new(),
-            finished: Default::default(),
-        });
-        self.drop_resume_item(id);
-        true
-    }
-
-    /// Agrega al historial de Operaciones una op ya terminada, sin pasos, que solo informa los
-    /// `skipped` elementos omitidos al retomar.
-    fn push_resume_notice(&mut self, label: String, kind: OpKind, skipped: usize) {
-        let (conflict_tx, _conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
-        let op_id = self.alloc_op_id();
-        self.active_ops.push(ActiveOp {
-            id: op_id,
-            rx: None,
-            conflict_tx,
-            token: CancellationToken::new(),
-            label,
-            progress: None,
-            summary: Some(OpSummary::default()),
-            started: true,
-            pending: None,
-            journal_id: None,
-            request: None,
-            awaiting_conflict: None,
-            awaiting_folders: None,
-            resume_skipped: skipped,
-            started_at: None,
-            last_sample: None,
-            peak_speed: 0,
-            plan_rx: None,
-            // El tipo real del journal: el panel muestra el verbo y el ícono (Mover, Copiar…).
-            plan_kind: kind,
-            plan_record_undo: false,
-            scan_files: 0,
-            scan_bytes: 0,
-            pending_req: None,
-            zip_undo_rx: None,
-            trash_receipts_rx: None,
-            finished_epoch_secs: Some(now_epoch_secs()),
             size_map: HashMap::new(),
             directory_sources: Default::default(),
             type_count_cursor: 0,
@@ -150,23 +113,97 @@ impl OpsCtrl {
             staging_guards: Vec::new(),
             finished: Default::default(),
         });
+        true
+    }
+
+    /// La op `idx` terminó de revalidar: arranca el motor en su mismo lugar, con un journal que
+    /// reusa el id.
+    pub(super) fn launch_resumed(&mut self, idx: usize, mut resume: ResumePlan) {
+        let op_id = self.active_ops[idx].id;
+        let Some(ticket) = self.resuming.remove(&op_id) else {
+            debug_assert!(false, "solo una op de Retomar recibe este mensaje");
+            return;
+        };
+        self.stamp_verify(&mut resume.plan);
+        let op = &mut self.active_ops[idx];
+        op.plan_rx = None;
+        op.scan_files = 0;
+        op.scan_bytes = 0;
+        // Cuántos orígenes se omiten por haber cambiado/desaparecido o por pertenecer a un
+        // reemplazo de carpeta que ya no se puede publicar completo (se reporta al usuario).
+        op.resume_skipped = resume.skipped_changed.len();
+        if resume.plan.steps.is_empty() {
+            // Nada que ejecutar. Si algo quedó omitido (p. ej. un reemplazo bloqueado), la fila
+            // informa cuánto en vez de descartarlo en silencio; si no, no aporta y se retira.
+            op.summary = Some(OpSummary::default());
+            op.finished_epoch_secs = Some(now_epoch_secs());
+            if op.resume_skipped == 0 {
+                self.drop_preparations.insert(op_id);
+            }
+            journal::remove(&self.config_dir, &ticket.journal_id);
+            return;
+        }
+        let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
+        op.size_map = size_map_of(&resume.plan);
+        op.directory_sources = directory_sources_of(&resume.plan);
+        op.conflict_tx = conflict_tx;
+        op.journal_id = Some(ticket.journal_id.clone());
+        let (kind, token) = (op.plan_kind.clone(), op.token.clone());
+        let seed = self.journal_seed(ticket.journal_id);
+        let (rx, _h) = engine::spawn_with_no_replace_rename(
+            resume.plan,
+            kind,
+            ticket.conflict,
+            token,
+            conflict_rx,
+            Some(seed),
+            std::sync::Arc::new(naygo_platform::move_rename::PlatformNoReplaceRename),
+        );
+        self.active_ops[idx].rx = Some(rx);
+    }
+
+    /// La op `op_id` no llegó a retomarse (cancelada o sin resultado): su journal sigue en disco y
+    /// el próximo arranque la ofrece otra vez.
+    pub(super) fn keep_resume_journal(&mut self, op_id: u64) {
+        if let Some(ticket) = self.resuming.remove(&op_id) {
+            crate::logging::log_line(&format!(
+                "journal {} conservado: no se llegó a retomar",
+                ticket.journal_id
+            ));
+        }
     }
 
     /// Descarta la operación journaleada `id` (borra el journal sin retomar).
     pub fn discard(&mut self, id: &str) {
         journal::remove(&self.config_dir, id);
-        self.drop_resume_item(id);
+        self.take_resume_item(id);
     }
 
-    /// Quita un ítem del modal Resume; si queda vacío, cierra el modal.
-    fn drop_resume_item(&mut self, id: &str) {
-        if let Some(OpDialog::Resume { items }) = &mut self.pending_dialog {
-            items.retain(|j| j.id != id);
-            if items.is_empty() {
-                self.pending_dialog = None;
-            }
+    /// Saca un ítem del modal Resume; si queda vacío, cierra el modal.
+    fn take_resume_item(&mut self, id: &str) -> Option<OpJournal> {
+        let Some(OpDialog::Resume { items }) = &mut self.pending_dialog else {
+            return None;
+        };
+        let index = items.iter().position(|j| j.id == id)?;
+        let journal = items.remove(index);
+        if items.is_empty() {
+            self.pending_dialog = None;
         }
+        Some(journal)
     }
+}
+
+/// Tests: espera el resultado de `scan_resume`.
+#[cfg(test)]
+pub(super) fn wait_resume_scan(c: &mut OpsCtrl) {
+    for _ in 0..8000 {
+        c.pump_ops();
+        if c.resume_scan_rx.is_none() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("la búsqueda de interrumpidas no terminó");
 }
 
 #[cfg(test)]
@@ -198,7 +235,9 @@ mod tests {
 
         let mut c = OpsCtrl::new(cfg.clone());
         c.scan_resume();
+        wait_resume_scan(&mut c);
         assert!(c.resume("op-bloq"), "la UI muestra el panel con el aviso");
+        drain_ops(&mut c);
         (tmp, cfg, existing, c)
     }
 
@@ -253,6 +292,7 @@ mod tests {
 
         let mut c = OpsCtrl::new(cfg.clone());
         c.scan_resume();
+        wait_resume_scan(&mut c);
         assert!(c.resume("op-mover"));
         assert_eq!(c.active_ops[0].plan_kind, OpKind::Move);
         for _ in 0..4000 {
@@ -262,6 +302,75 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(dst.join("a.txt").exists());
+    }
+
+    /// Un journal pendiente que copia `src/a.txt` a `dst`, y su controlador recién arrancado.
+    fn pending_copy(id: &str) -> (tempfile::TempDir, PathBuf, PathBuf, OpsCtrl) {
+        let (tmp, src, dst) = copy_fixture();
+        let cfg = tmp.path().join("cfg");
+        std::fs::create_dir_all(&cfg).unwrap();
+        let plan = copy_plan_of(&src, &dst);
+        let j = OpJournal::new(id.into(), OpKind::Copy, ConflictPolicy::Ask, plan);
+        drop(JournalWriter::new(&cfg, j));
+        let c = OpsCtrl::new(cfg.clone());
+        (tmp, cfg, dst, c)
+    }
+
+    #[test]
+    fn cancelar_mientras_revalida_conserva_la_operacion_para_retomarla_despues() {
+        let (_tmp, cfg, dst, mut c) = pending_copy("op-pendiente");
+        c.scan_resume();
+        wait_resume_scan(&mut c);
+        assert!(c.resume("op-pendiente"));
+        assert!(c.pending_dialog.is_none());
+        assert!(c.active_ops[0].is_planning(), "se ve «Calculando…»");
+        c.cancel_op(c.active_ops[0].id as i32);
+        // El worker pudo terminar antes de la cancelación: en ese caso el motor la respeta.
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(PlanMsg::Cancelled).unwrap();
+        c.active_ops[0].plan_rx = Some(rx);
+        drain_ops(&mut c);
+        assert!(c.resuming.is_empty());
+        assert!(!dst.join("a.txt").exists());
+        assert_eq!(journal::scan(&cfg).len(), 1, "se ofrece otra vez");
+    }
+
+    #[test]
+    fn la_busqueda_espera_a_que_se_cierre_otro_dialogo_e_ignora_las_ops_en_curso() {
+        let (tmp, cfg, _dst, mut c) = pending_copy("op-pendiente");
+        // Journal de una operación de esta misma sesión, lanzada mientras se buscaba.
+        let own = c.alloc_journal_id();
+        let plan = copy_plan_of(&tmp.path().join("src"), &tmp.path().join("dst"));
+        let j = OpJournal::new(own, OpKind::Copy, ConflictPolicy::Ask, plan);
+        drop(JournalWriter::new(&cfg, j));
+        c.pending_dialog = Some(OpDialog::ClipboardHistory);
+        c.scan_resume();
+        wait_resume_scan(&mut c);
+        assert!(matches!(c.pending_dialog, Some(OpDialog::ClipboardHistory)));
+        assert!(!c.pump_ops(), "queda pendiente ofrecerla");
+        c.pending_dialog = None;
+        c.pump_ops();
+        let rows = c.resume_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "op-pendiente");
+    }
+
+    #[test]
+    fn retomar_algo_ya_terminado_limpia_su_journal_sin_dejar_una_fila() {
+        let (tmp, src, dst) = copy_fixture();
+        let cfg = tmp.path().join("cfg");
+        std::fs::create_dir_all(&cfg).unwrap();
+        let plan = copy_plan_of(&src, &dst);
+        let mut j = OpJournal::new("op-hecha".into(), OpKind::Copy, ConflictPolicy::Ask, plan);
+        j.done_through = j.plan.steps.len();
+        drop(JournalWriter::new(&cfg, j));
+        let mut c = OpsCtrl::new(cfg.clone());
+        c.scan_resume();
+        wait_resume_scan(&mut c);
+        assert!(c.resume("op-hecha"));
+        drain_ops(&mut c);
+        assert!(c.active_ops.is_empty());
+        assert!(journal::scan(&cfg).is_empty());
     }
 
     // --- «Verificar después de copiar»: cableado en lanzar, promover y retomar ---
@@ -340,6 +449,7 @@ mod tests {
         let mut c = OpsCtrl::new(cfg);
         c.verify_after_copy = setting;
         c.scan_resume();
+        wait_resume_scan(&mut c);
         assert!(c.resume("op-v"));
         drain_ops(&mut c);
         c.last_stamped_verify

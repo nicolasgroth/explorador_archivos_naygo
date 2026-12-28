@@ -7,6 +7,15 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Operaciones
+- **Retomar una operación interrumpida ya no congela la ventana**: la búsqueda al abrir Naygo y la
+  revisión de cada archivo pendiente corren aparte. Mientras revisa se ve «Calculando…» y se puede
+  cancelar; en ese caso la operación se conserva y se vuelve a ofrecer al abrir Naygo.
+- **Copiar o mover muchas carpetas a la vez ya no detiene la ventana al buscar cuáles existen en el
+  destino**, algo que se notaba sobre todo en unidades de red.
+- **Renombrar en lote desde la vista recursiva ya no congela la ventana al terminar**: buscaba cada
+  archivo renombrado entre todas las filas.
+
 ## [0.5.11] - 2026-12-28
 
 ### Vista previa

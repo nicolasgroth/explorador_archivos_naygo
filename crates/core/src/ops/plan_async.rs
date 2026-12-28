@@ -9,21 +9,25 @@
 //! `spawn_plan` mueve ese recorrido a un worker, espejando el molde de `search::spawn_search`
 //! y `deep_listing::spawn_deep_listing`: un hilo recorre el árbol con un `CancellationToken`,
 //! emite `PlanMsg::Progress` con throttle (cada ~100 ms) mientras avanza, y al terminar emite
-//! `PlanMsg::Done(OpPlan)` (o `Cancelled`/`Failed`). La UI drena el `Receiver` frame a frame y
+//! `PlanMsg::Done` (o `Cancelled`/`Failed`). La UI drena el `Receiver` frame a frame y
 //! recién entonces arranca el motor de copia. El recorrido REUSA `plan::plan_transfer_with`
 //! (no se duplica el walk); solo se le inyecta un sink de progreso y el predicado de cancelación.
 //!
 //! Copy/Move/Delete pasan por aquí porque recorren el árbol, y BatchRename porque consulta el disco
 //! dos veces por archivo. Rename/Create usan la planificación O(1), también dentro del worker para
-//! conservar un único contrato.
+//! conservar un único contrato. Retomar una operación interrumpida (`spawn_resume_plan`) consulta un
+//! archivo por paso y usa el mismo canal.
 
+use super::journal::resume_plan_with;
 use super::plan::{
     plan, plan_batch_rename_with, plan_delete_with, plan_duplicate_with, plan_transfer_with,
     PlanError,
 };
-use super::{OpKind, OpPlan, OpRequest};
+use super::{
+    folder_conflicts_with, FolderConflict, OpJournal, OpKind, OpPlan, OpRequest, ResumePlan,
+};
 use crate::cancel::CancellationToken;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -37,8 +41,14 @@ const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
 pub enum PlanMsg {
     /// Avance del escaneo: archivos y bytes contabilizados hasta ahora (throttled).
     Progress { files: u64, bytes: u64 },
-    /// Terminó de recorrer: el plan completo, listo para arrancar el motor.
-    Done(OpPlan),
+    /// Terminó de recorrer: el plan completo, listo para arrancar el motor, y las carpetas de
+    /// origen que ya existen en el destino (solo Copy/Move).
+    Done {
+        plan: OpPlan,
+        folder_conflicts: Vec<FolderConflict>,
+    },
+    /// Terminó de revalidar una operación interrumpida.
+    Resumed(ResumePlan),
     /// Se abortó porque el token fue cancelado durante el escaneo.
     Cancelled,
     /// No se pudo planificar (origen ilegible, destino dentro del origen, etc.).
@@ -67,7 +77,10 @@ pub fn spawn_plan(req: OpRequest, token: CancellationToken) -> (Receiver<PlanMsg
         );
         if !scans_disk {
             let msg = match plan(&req) {
-                Ok(p) => PlanMsg::Done(p),
+                Ok(plan) => PlanMsg::Done {
+                    plan,
+                    folder_conflicts: Vec::new(),
+                },
                 Err(e) => PlanMsg::Failed(e),
             };
             let _ = tx.send(msg);
@@ -77,20 +90,7 @@ pub fn spawn_plan(req: OpRequest, token: CancellationToken) -> (Receiver<PlanMsg
         // Recorrido con progreso: REUSA `plan_transfer_with`, inyectando el sink y el predicado.
         // El PRIMER archivo emite ya (feedback inmediato "Calculando… 1 archivo"); a partir de
         // ahí, throttle para no inundar el canal en árboles enormes.
-        let mut last: Option<Instant> = None;
-        let mut sink = |files: usize, bytes: u64| {
-            let fire = match last {
-                None => true,
-                Some(t) => t.elapsed() >= PROGRESS_THROTTLE,
-            };
-            if fire {
-                let _ = tx.send(PlanMsg::Progress {
-                    files: files as u64,
-                    bytes,
-                });
-                last = Some(Instant::now());
-            }
-        };
+        let mut sink = progress_sink(&tx);
         let cancelled = || token.is_cancelled();
         let result = if matches!(req.kind, OpKind::Delete { .. }) {
             plan_delete_with(&req, &mut sink, &cancelled)
@@ -102,18 +102,58 @@ pub fn spawn_plan(req: OpRequest, token: CancellationToken) -> (Receiver<PlanMsg
             plan_transfer_with(&req, &mut sink, &cancelled)
         };
 
+        let folder_conflicts = match &result {
+            Ok(_) => folder_conflicts_with(&req, &cancelled),
+            Err(_) => Vec::new(),
+        };
+
         // Si se canceló durante el escaneo, prima el `Cancelled` (el plan parcial se descarta).
         if token.is_cancelled() {
             let _ = tx.send(PlanMsg::Cancelled);
             return;
         }
         let msg = match result {
-            Ok(p) => PlanMsg::Done(super::plan::with_guards(p, &req)),
+            Ok(plan) => PlanMsg::Done {
+                plan: super::plan::with_guards(plan, &req),
+                folder_conflicts,
+            },
             Err(e) => PlanMsg::Failed(e),
         };
         let _ = tx.send(msg);
     });
     (rx, handle)
+}
+
+/// Lanza la revalidación de una operación interrumpida: consulta cada origen pendiente y termina con
+/// [`PlanMsg::Resumed`] o, si se canceló, con `Cancelled`. No modifica el journal.
+pub fn spawn_resume_plan(
+    journal: OpJournal,
+    token: CancellationToken,
+) -> (Receiver<PlanMsg>, JoinHandle<()>) {
+    let (tx, rx) = channel();
+    let handle = thread::spawn(move || {
+        let resume = resume_plan_with(&journal, &mut progress_sink(&tx), &|| token.is_cancelled());
+        let msg = match resume {
+            Some(resume) if !token.is_cancelled() => PlanMsg::Resumed(resume),
+            _ => PlanMsg::Cancelled,
+        };
+        let _ = tx.send(msg);
+    });
+    (rx, handle)
+}
+
+/// Emisor de `Progress` limitado a uno cada [`PROGRESS_THROTTLE`]; el primero sale siempre.
+fn progress_sink(tx: &Sender<PlanMsg>) -> impl FnMut(usize, u64) + '_ {
+    let mut last: Option<Instant> = None;
+    move |files, bytes| {
+        if last.is_none_or(|sent| sent.elapsed() >= PROGRESS_THROTTLE) {
+            let _ = tx.send(PlanMsg::Progress {
+                files: files as u64,
+                bytes,
+            });
+            last = Some(Instant::now());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -180,7 +220,7 @@ mod tests {
         let done = msgs
             .iter()
             .find_map(|m| match m {
-                PlanMsg::Done(p) => Some(p.clone()),
+                PlanMsg::Done { plan, .. } => Some(plan.clone()),
                 _ => None,
             })
             .expect("emite Done");
@@ -198,6 +238,49 @@ mod tests {
     }
 
     #[test]
+    fn el_plan_llega_con_las_carpetas_que_ya_existen_en_el_destino() {
+        let (_dir, src, dest) = arbol();
+        fs::create_dir(dest.join("carpeta")).unwrap();
+        for is_move in [false, true] {
+            let req = transfer(is_move, vec![src.clone()], dest.clone());
+            let (rx, _h) = spawn_plan(req.clone(), CancellationToken::new());
+            let Some(PlanMsg::Done {
+                folder_conflicts, ..
+            }) = drain(rx).pop()
+            else {
+                panic!("sin plan");
+            };
+            assert_eq!(folder_conflicts, crate::ops::folder_conflicts(&req));
+            assert_eq!(folder_conflicts.len(), 1);
+        }
+    }
+
+    #[test]
+    fn retomar_en_worker_da_el_mismo_plan_y_se_puede_cancelar() {
+        let (_dir, src, dest) = arbol();
+        let req = transfer(false, vec![src.clone()], dest);
+        let journal = OpJournal::new(
+            "op".into(),
+            req.kind.clone(),
+            req.conflict,
+            plan(&req).unwrap(),
+        );
+        fs::write(src.join("a.txt"), b"otro contenido").unwrap();
+        let expected = crate::ops::resume_plan(&journal);
+        assert_eq!(expected.skipped_changed, [src.join("a.txt")]);
+
+        let (rx, _h) = spawn_resume_plan(journal.clone(), CancellationToken::new());
+        let msgs = drain(rx);
+        assert!(matches!(msgs[0], PlanMsg::Progress { files: 1, .. }));
+        assert_eq!(msgs.last(), Some(&PlanMsg::Resumed(expected)));
+
+        let token = CancellationToken::new();
+        token.cancel();
+        let (rx, _h) = spawn_resume_plan(journal, token);
+        assert_eq!(drain(rx), [PlanMsg::Cancelled]);
+    }
+
+    #[test]
     fn cancelar_antes_de_empezar_emite_cancelled_y_no_done() {
         let (_dir, src, dest) = arbol();
         let req = transfer(false, vec![src], dest);
@@ -210,7 +293,7 @@ mod tests {
             "emite Cancelled: {msgs:?}"
         );
         assert!(
-            !msgs.iter().any(|m| matches!(m, PlanMsg::Done(_))),
+            !msgs.iter().any(|m| matches!(m, PlanMsg::Done { .. })),
             "NO emite Done si se canceló"
         );
     }
@@ -254,7 +337,7 @@ mod tests {
         let plan = msgs
             .iter()
             .find_map(|m| match m {
-                PlanMsg::Done(plan) => Some(plan),
+                PlanMsg::Done { plan, .. } => Some(plan),
                 _ => None,
             })
             .expect("emite el plan final");
@@ -278,7 +361,7 @@ mod tests {
         let done = msgs
             .iter()
             .find_map(|m| match m {
-                PlanMsg::Done(p) => Some(p.clone()),
+                PlanMsg::Done { plan, .. } => Some(plan.clone()),
                 _ => None,
             })
             .expect("emite Done");
@@ -302,7 +385,7 @@ mod tests {
                 .any(|m| matches!(m, PlanMsg::Failed(PlanError::DestInsideSource))),
             "destino dentro del origen → Failed(DestInsideSource): {msgs:?}"
         );
-        assert!(!msgs.iter().any(|m| matches!(m, PlanMsg::Done(_))));
+        assert!(!msgs.iter().any(|m| matches!(m, PlanMsg::Done { .. })));
     }
 
     #[test]
@@ -399,7 +482,10 @@ mod tests {
         );
         let ultimo = cola.last();
         assert!(
-            matches!(ultimo, Some(PlanMsg::Cancelled) | Some(PlanMsg::Done(_))),
+            matches!(
+                ultimo,
+                Some(PlanMsg::Cancelled) | Some(PlanMsg::Done { .. })
+            ),
             "el último mensaje es terminal (Cancelled o Done): {ultimo:?}"
         );
     }

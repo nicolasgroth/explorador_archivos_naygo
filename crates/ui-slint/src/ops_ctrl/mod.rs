@@ -12,9 +12,9 @@ use naygo_core::ops::engine;
 use naygo_core::ops::journal::{self, JournalSeed, OpJournal};
 use naygo_core::ops::undo::{self, UndoAction, UndoEntry};
 use naygo_core::ops::{
-    apply_folder_decision, folder_conflicts, ConflictAction, ConflictDecision, ConflictPolicy,
-    ConflictPrompt, FolderConflict, FolderDecision, OpItem, OpKind, OpMsg, OpOutcome, OpPlan,
-    OpProgress, OpRequest, OpSummary, PlanError, PlanMsg,
+    apply_folder_decision, ConflictAction, ConflictDecision, ConflictPolicy, ConflictPrompt,
+    FolderConflict, FolderDecision, OpItem, OpKind, OpMsg, OpOutcome, OpPlan, OpProgress,
+    OpRequest, OpSummary, PlanError, PlanMsg, ResumePlan,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -349,6 +349,12 @@ pub struct OpsCtrl {
     /// `false` en modo multi-instancia de depuración: los journals del directorio de
     /// configuración pueden ser de OTRA instancia viva, así que no se ofrecen ni se reanudan.
     journal_resume_enabled: bool,
+    /// Búsqueda de operaciones interrumpidas al arrancar, en su worker (ver `resume.rs`).
+    resume_scan_rx: Option<Receiver<Vec<OpJournal>>>,
+    /// Interrumpidas ya encontradas, a la espera de que no haya otro diálogo abierto.
+    resume_found: Vec<OpJournal>,
+    /// Ops que están revalidando sus orígenes para retomarse: id de op → journal del que vienen.
+    resuming: HashMap<u64, resume::ResumeTicket>,
     /// Ops a lanzar solo si la op del id indicado termina bien (ver `chained.rs`).
     chained_after: HashMap<u64, ChainedOp>,
     /// Encadenadas cuya op previa ya terminó bien: se lanzan al final de `pump_ops`.
@@ -433,6 +439,9 @@ impl OpsCtrl {
             clipboard_notices: VecDeque::new(),
             completed_changes: Vec::new(),
             journal_resume_enabled: true,
+            resume_scan_rx: None,
+            resume_found: Vec::new(),
+            resuming: HashMap::new(),
             chained_after: HashMap::new(),
             ready_chained: Vec::new(),
             held_chained: Vec::new(),
@@ -1339,7 +1348,8 @@ impl OpsCtrl {
             }
             // Drenar sin retener el préstamo del receptor mientras mutamos la op.
             let mut last_scan: Option<(u64, u64)> = None;
-            let mut done_plan: Option<OpPlan> = None;
+            let mut done_plan: Option<(OpPlan, Vec<FolderConflict>)> = None;
+            let mut resumed: Option<ResumePlan> = None;
             let mut cancelled = false;
             let mut failed: Option<PlanError> = None;
             let mut worker_lost = false;
@@ -1355,8 +1365,15 @@ impl OpsCtrl {
                     };
                     match msg {
                         PlanMsg::Progress { files, bytes } => last_scan = Some((files, bytes)),
-                        PlanMsg::Done(p) => {
-                            done_plan = Some(p);
+                        PlanMsg::Done {
+                            plan,
+                            folder_conflicts,
+                        } => {
+                            done_plan = Some((plan, folder_conflicts));
+                            break;
+                        }
+                        PlanMsg::Resumed(resume) => {
+                            resumed = Some(resume);
                             break;
                         }
                         PlanMsg::Cancelled => {
@@ -1373,6 +1390,13 @@ impl OpsCtrl {
             if let Some((files, bytes)) = last_scan {
                 self.active_ops[i].scan_files = files;
                 self.active_ops[i].scan_bytes = bytes;
+            }
+            if let Some(resume) = resumed {
+                self.launch_resumed(i, resume);
+                continue;
+            }
+            if worker_lost || cancelled || failed.is_some() {
+                self.keep_resume_journal(self.active_ops[i].id);
             }
 
             if worker_lost {
@@ -1412,14 +1436,13 @@ impl OpsCtrl {
                 continue;
             }
 
-            if let Some(plan) = done_plan {
+            if let Some((plan, folder_conflicts)) = done_plan {
                 // Reconstruir el request para el pre-check de conflicto y el undo.
                 let req = self.active_ops[i].request.clone();
                 let kind = self.active_ops[i].plan_kind.clone();
                 let record_undo = self.active_ops[i].plan_record_undo;
                 // Un pedido de Deshacer conserva su política (`FailIfOccupied`: jamás pisa nada) y
-                // nunca pregunta por carpetas: su destino ya se validó y `folder_conflicts` haría
-                // un stat por origen en el hilo de UI.
+                // nunca pregunta por carpetas: su destino ya se validó.
                 let undo_op = self.undo.is_tracked(self.active_ops[i].id);
                 // La política se resuelve dentro del motor en worker; no hacer `exists()` aquí.
                 let conflict = match (&req, undo_op) {
@@ -1447,13 +1470,8 @@ impl OpsCtrl {
                 // op se detiene a esperar la decisión de carpeta (Fusionar/Reemplazar/Saltar/
                 // Cancelar) ANTES de copiar. El escaneo ya terminó (sale de "Calculando…"), pero
                 // no arranca el motor todavía: queda en `awaiting_folders` y `pump_ops` abrirá el
-                // modal FolderConflict.
-                let fconflicts = if undo_op {
-                    Vec::new()
-                } else {
-                    req.as_ref().map(folder_conflicts).unwrap_or_default()
-                };
-                if !fconflicts.is_empty() {
+                // modal FolderConflict. Las detectó el worker del plan: aquí no se toca el disco.
+                if !undo_op && !folder_conflicts.is_empty() {
                     let op = &mut self.active_ops[i];
                     op.plan_rx = None;
                     op.scan_files = 0;
@@ -1463,7 +1481,7 @@ impl OpsCtrl {
                         kind,
                         conflict,
                         undo_req,
-                        conflicts: fconflicts,
+                        conflicts: folder_conflicts,
                     });
                     continue;
                 }
@@ -1498,6 +1516,7 @@ impl OpsCtrl {
         self.pump_clipboard_writes();
         // Primero, la fase "Calculando…": recoger planes terminados y arrancar/encolar.
         self.pump_planning();
+        self.pump_resume_scan();
         // La escritura async del pegado de texto/imagen (canal de una muestra).
         self.pump_paste_write();
         for i in 0..self.active_ops.len() {
@@ -1887,6 +1906,8 @@ impl OpsCtrl {
         let counts_pending = self.pump_type_counts();
         !counts_pending
             && self.undo.idle()
+            && self.resume_scan_rx.is_none()
+            && self.resume_found.is_empty()
             && self.paste_write_rx.is_none()
             && self.pending_clipboard_writes.is_empty()
             && self
@@ -4679,6 +4700,8 @@ mod tests {
         let _w = JournalWriter::new(&cfg, j); // persiste al crear
         let mut c = OpsCtrl::new(cfg);
         c.scan_resume();
+        assert!(c.pending_dialog.is_none(), "la búsqueda corre en un worker");
+        resume::wait_resume_scan(&mut c);
         assert!(
             matches!(c.pending_dialog, Some(OpDialog::Resume { .. })),
             "scan_resume abre el modal de retomar"

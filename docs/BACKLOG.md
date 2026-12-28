@@ -158,12 +158,8 @@ Técnico (sin efecto visible):
 
 - Medir un Mover durable de 5.000 archivos pequeños a un USB (`FlushFileBuffers` +
   `MOVEFILE_WRITE_THROUGH` por archivo) y dejar la cifra en BENCHMARKS.
-- Retomar una operación interrumpida todavía hace I/O en el hilo de UI: `journal::scan` al arrancar y
-  `resume_plan` (un `stat` por paso) al aceptar. Lanzar una operación ya no (`JournalSeed`), salvo
-  `folder_conflicts` al terminar de planificar un Copiar o Mover (un `stat` por origen).
-- Renombrar en lote desde la vista recursiva recorre todas las filas (dos veces) y la selección por
-  cada archivo renombrado, en el hilo de UI (`deep_renames` en `listing.rs`). El panel normal ya no.
-  Sin medir.
+- Borrar un journal (al terminar o descartar una operación) sigue en el hilo de UI: es un solo
+  archivo de la carpeta de configuración.
 
 - Tests inestables bajo carga: `platform::preview_process` (timeout de procesos hijo).
 - Build: medir A/B el tiempo del release (`line-tables-only` contra `debug = true` en el mismo
