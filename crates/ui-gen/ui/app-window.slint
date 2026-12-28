@@ -62,6 +62,7 @@ export { Splash }
 // La ventana de config es ahora una ventana nativa propia; se reexporta para que `include_modules!`
 // genere su tipo en Rust (su wiring vive en main.rs contra esa instancia).
 export { ConfigWindow }
+export { ExtensionsUi } from "extension-card.slint";
 
 // Botón de la barra de herramientas: etiqueta de texto (el renderizador por software no
 // dibuja glifos Unicode raros, así que usamos texto legible) + tooltip al pasar el mouse.

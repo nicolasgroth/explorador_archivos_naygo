@@ -847,3 +847,66 @@ export struct HistoryItemVm {
     name: string,             // nombre de la carpeta
     path: string,             // ruta completa (atenuada)
 }
+
+// Configuración → Extensiones: una extensión instalada.
+export struct ExtensionRowVm {
+    id: string,
+    name: string,
+    version: string,
+    origin: string,           // «ISGroth» o «Externa · autor»
+    external: bool,
+    long: bool,               // el nombre y el origen no caben en una misma fila
+    opens: string,
+    on: bool,                 // apagado también si está en pausa o bloqueada
+    blocked: bool,
+    paused: bool,
+    notice: string,           // vacío = ninguno
+}
+
+// Un dato de la ficha. `mark` y `before` solo vienen si cambió.
+export struct ExtensionFactVm {
+    label: string,
+    value: string,
+    mark: string,
+    before: string,
+}
+
+export struct ExtensionAbilityVm {
+    label: string,
+    mark: string,
+}
+
+// La ficha: lo que dice el paquete y lo que Naygo le permite.
+export struct ExtensionSheetVm {
+    external: string,         // vacío si es de ISGroth
+    facts: [ExtensionFactVm],
+    page: ExtensionFactVm,
+    details: [ExtensionFactVm],
+    can: [ExtensionAbilityVm],
+    cannot: [string],
+    quote: string,
+    quote-mark: string,
+    quote-before: string,
+    declared: string,
+    statistics: string,
+    has-marks: bool,
+}
+
+export struct ExtensionDialogVm {
+    kind: int,                // 0=ninguno 1=espera 2=ficha 3=mensaje 4=tipos de archivo
+    title: string,
+    alert: string,
+    body: string,
+    hint: string,
+    confirm: string,          // vacío = solo cerrar
+    cancels: bool,            // el otro botón dice «Cancelar» en vez de «Cerrar»
+    danger: bool,
+}
+
+export struct ExtensionTypeVm {
+    ext: string,
+    options: [string],
+    current: int,
+    state: int,               // 0=se ve 1=desactivado o en pausa 2=no se ve
+    note: string,
+}

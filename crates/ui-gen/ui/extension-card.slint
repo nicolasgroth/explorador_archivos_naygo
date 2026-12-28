@@ -1,0 +1,316 @@
+// Naygo — piezas de Configuración → Extensiones: estado, íconos, botones y tarjeta de la lista.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { ExtensionRowVm, ExtensionDialogVm, ExtensionSheetVm, ExtensionTypeVm } from "types.slint";
+import { Tr } from "i18n.slint";
+import { Theme } from "theme.slint";
+
+// Lo que Rust muestra en la página y lo que la persona pide en ella.
+export global ExtensionsUi {
+    // Apagado en las versiones que no traen el sistema de extensiones: la categoría no existe.
+    in property <bool> available: false;
+    in property <int> state;              // 0=todavía no se sabe 1=lista 2=no se pudo leer
+    in property <string> failure-title;
+    in property <string> failure;
+    in property <bool> busy;
+    in property <[ExtensionRowVm]> rows;
+    in property <ExtensionDialogVm> dialog;
+    in property <int> dialog-serial;      // cambia con cada diálogo distinto
+    in property <ExtensionSheetVm> sheet;
+    in property <[ExtensionTypeVm]> types;
+
+    callback enter();
+    callback import();
+    callback open-types();
+    callback open-sheet(string);
+    callback ask-uninstall(string);
+    callback set-enabled(string, bool);
+    callback set-viewer(int, int);        // (fila, opción)
+    callback copy(string) -> bool;
+    callback confirm();
+    callback cancel();
+
+    // El último botón de la página que tuvo el foco: lo recupera al cerrar el diálogo que abrió.
+    in-out property <string> last-button;
+    in-out property <int> restore-serial;
+}
+
+// Los íconos se dibujan: la fuente puede no traer el signo.
+export component WarnIcon inherits Rectangle {
+    width: 16px;
+    height: 16px;
+    Path {
+        width: 14px;
+        height: 13px;
+        x: 1px;
+        y: 1.5px;
+        viewbox-width: 14;
+        viewbox-height: 13;
+        stroke: Theme.error;
+        stroke-width: 1.4px;
+        fill: transparent;
+        MoveTo { x: 7; y: 1; }
+        LineTo { x: 13; y: 12; }
+        LineTo { x: 1; y: 12; }
+        Close { }
+        MoveTo { x: 7; y: 4.8; }
+        LineTo { x: 7; y: 8.2; }
+        MoveTo { x: 7; y: 9.4; }
+        LineTo { x: 7; y: 10.6; }
+    }
+}
+
+export component PauseIcon inherits Rectangle {
+    width: 16px;
+    height: 16px;
+    Rectangle { x: 4px; y: 3px; width: 3px; height: 10px; background: Theme.error; }
+    Rectangle { x: 9px; y: 3px; width: 3px; height: 10px; background: Theme.error; }
+}
+
+export component YesNoIcon inherits Rectangle {
+    in property <bool> yes;
+    width: 14px;
+    height: 17px;
+    if root.yes: Path {
+        width: 11px;
+        height: 11px;
+        stroke: Theme.accent;
+        stroke-width: 1.8px;
+        fill: transparent;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        MoveTo { x: 2.5; y: 8.5; }
+        LineTo { x: 6.5; y: 12.5; }
+        LineTo { x: 13.5; y: 3.5; }
+    }
+    if !root.yes: Path {
+        width: 9px;
+        height: 9px;
+        stroke: Theme.text-dim;
+        stroke-width: 1.6px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        MoveTo { x: 1; y: 1; }
+        LineTo { x: 9; y: 9; }
+        MoveTo { x: 9; y: 1; }
+        LineTo { x: 1; y: 9; }
+    }
+}
+
+// Botón con foco de teclado. Con `key`, recupera el foco cuando se cierra lo que abrió.
+export component ExtButton inherits Rectangle {
+    in property <string> label;
+    in property <string> description: root.label;
+    in property <string> key;
+    in property <bool> danger;
+    callback clicked();
+
+    property <int> restore: ExtensionsUi.restore-serial;
+    changed restore => {
+        if root.key != "" && root.key == ExtensionsUi.last-button { scope.focus(); }
+    }
+
+    height: 28px;
+    min-width: max(80px, text.preferred-width + 24px);
+    horizontal-stretch: 0;
+    border-radius: 4px;
+    background: root.danger ? Theme.error.with-alpha(touch.has-hover ? 0.28 : 0.16)
+        : (touch.has-hover ? Theme.selection-bg : Theme.row-bg);
+    border-width: scope.has-focus ? 2px : 1px;
+    border-color: scope.has-focus ? Theme.accent
+        : (root.danger ? Theme.error.with-alpha(0.7) : Theme.control-border);
+    forward-focus: scope;
+
+    text := Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 12px;
+        x: (parent.width - self.width) / 2;
+        vertical-alignment: center;
+    }
+    scope := FocusScope {
+        accessible-role: button;
+        accessible-label: root.description;
+        accessible-action-default => { root.clicked(); }
+        focus-gained(reason) => {
+            if root.key != "" { ExtensionsUi.last-button = root.key; }
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") && !event.repeat {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+// Interruptor que solo muestra lo guardado: cambia cuando Rust confirma, no al hacer clic.
+component ExtSwitch inherits Rectangle {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled(bool);
+    width: 40px;
+    height: 24px;
+    border-radius: 12px;
+    border-width: scope.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+    opacity: root.enabled ? 1 : 0.5;
+    Rectangle {
+        x: 3px;
+        y: 3px;
+        width: 34px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.on ? Theme.accent : Theme.row-bg;
+        border-width: 1px;
+        border-color: root.on ? Theme.accent : Theme.control-border;
+        Rectangle {
+            x: root.on ? parent.width - self.width - 3px : 3px;
+            y: 3px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: root.on ? Theme.panel-bg : Theme.text-dim;
+        }
+    }
+    scope := FocusScope {
+        enabled: root.enabled;
+        accessible-role: switch;
+        accessible-label: root.label;
+        accessible-checked: root.on;
+        accessible-checkable: true;
+        accessible-enabled: root.enabled;
+        accessible-action-default => { root.toggled(!root.on); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") && !event.repeat {
+                root.toggled(!root.on);
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            scope.focus();
+            root.toggled(!root.on);
+        }
+    }
+}
+
+component Origin inherits HorizontalLayout {
+    in property <ExtensionRowVm> item;
+    spacing: 6px;
+    horizontal-stretch: 0;
+    if root.item.external: VerticalLayout {
+        width: 16px;
+        alignment: center;
+        WarnIcon { }
+    }
+    Text {
+        text: root.item.origin;
+        color: Theme.text;
+        font-size: 12px;
+        wrap: word-wrap;
+        vertical-alignment: center;
+    }
+}
+
+export component ExtensionCard inherits Rectangle {
+    in property <ExtensionRowVm> item;
+    in property <bool> narrow;
+    property <bool> stacked: root.narrow || root.item.long;
+    background: Theme.panel-bg;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 7px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.item.name;
+                color: Theme.text;
+                font-weight: 700;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.item.version;
+                color: Theme.text-dim;
+                vertical-alignment: center;
+                min-width: self.preferred-width;
+            }
+            Rectangle { min-width: 6px; horizontal-stretch: 1; }
+            if !root.stacked: Origin { item: root.item; alignment: end; }
+            VerticalLayout {
+                alignment: center;
+                ExtSwitch {
+                    on: root.item.on;
+                    enabled: !root.item.blocked;
+                    label: root.item.name;
+                    toggled(on) => { ExtensionsUi.set-enabled(root.item.id, on); }
+                }
+            }
+        }
+        if root.stacked: Origin { item: root.item; }
+        Text { text: root.item.opens; color: Theme.text-dim; wrap: word-wrap; }
+        if root.item.notice != "": Rectangle {
+            background: Theme.error.with-alpha(0.10);
+            border-radius: 4px;
+            HorizontalLayout {
+                padding: 6px;
+                padding-left: 8px;
+                spacing: 7px;
+                VerticalLayout {
+                    alignment: center;
+                    if root.item.paused: PauseIcon { }
+                    if !root.item.paused: WarnIcon { }
+                }
+                Text {
+                    text: root.item.notice;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                }
+                if root.item.paused: VerticalLayout {
+                    alignment: center;
+                    ExtButton {
+                        label: Tr.ext-resume;
+                        description: self.label + " " + root.item.name;
+                        clicked => { ExtensionsUi.set-enabled(root.item.id, true); }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            ExtButton {
+                label: Tr.ext-sheet;
+                description: self.label + " " + root.item.name;
+                key: "sheet " + root.item.id;
+                clicked => { ExtensionsUi.open-sheet(root.item.id); }
+            }
+            ExtButton {
+                label: Tr.ext-uninstall;
+                description: self.label + " " + root.item.name;
+                key: "uninstall " + root.item.id;
+                danger: true;
+                clicked => { ExtensionsUi.ask-uninstall(root.item.id); }
+            }
+        }
+    }
+}
