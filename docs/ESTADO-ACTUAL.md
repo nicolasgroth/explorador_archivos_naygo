@@ -17,6 +17,11 @@ Solo lo vigente. El historial de entregas, gates y hashes anteriores está en el
   también subiría los tags locales `archive/*`.
 - Rama única: `main`. Los PR #2 a #18 están fusionados.
 
+- **Extensiones (rama `feat/extensiones-etapa1`):** hechos el paquete firmado, el proceso aislado, el
+  visor `.obj`, la Vista previa y Configuración → Extensiones. Solo van en la
+  [versión interna](BUILD.md#versión-interna-con-extensiones); las públicas no las traen. Faltan las
+  mediciones y la validación de Nicolás ([backlog](BACKLOG.md#4-extensiones)).
+
 ## Resumen del lote 0.5.7
 
 1. Copiar y mover ya no atraviesan enlaces (junctions, symlinks) al planificar: no hay bucles ni

@@ -153,6 +153,34 @@ powershell -ExecutionPolicy Bypass -File scripts\build-release-guarded.ps1 -W07R
 powershell -ExecutionPolicy Bypass -File scripts\build-release-guarded.ps1 -W07InputMeasurement
 ```
 
+## Versión interna (con extensiones)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-release-guarded.ps1 -InternalExtensions
+```
+
+Compila con la feature `extensions-dev`: trae el sistema de [extensiones](EXTENSIONES.md) y reconoce
+como de ISGroth lo firmado con la clave de desarrollo, que es pública. **No se distribuye.** Usa los
+mismos pasos de arriba, con estas diferencias:
+
+- Los archivos son `Naygo-<versión>-portable-interna.zip`, `Naygo-<versión>-setup-interna.exe` y
+  `SHA256SUMS-interna.txt`. No tocan los de la versión normal.
+- El ejecutable y el instalador se llaman «Naygo (interna)» en sus propiedades. `-SkipBuild` revisa ese
+  nombre, así que un ejecutable no se puede empaquetar como si fuera de la otra versión.
+- Se niega a compilar si recibe datos de firma de código, por parámetro o por variable de entorno.
+- El instalador es otra aplicación para Windows: tiene su carpeta, sus accesos directos, su
+  desinstalador y su configuración. No ofrece «Abrir con» ni el menú contextual de carpetas, que serían
+  los mismos de la normal.
+- El portable guarda su configuración junto al ejecutable, como siempre: descomprímelo en una carpeta
+  nueva, no sobre la versión normal.
+
+Las dos versiones comparten la instancia única: **cierra una antes de abrir la otra**, también desde la
+bandeja. Si no, la que ya está abierta pasa al frente y la nueva se cierra.
+
+Una versión para distribuir no puede llevar extensiones: `build.rs` detiene la compilación si recibe
+un ID de build junto con esas features, y `scripts\test-build-preflight.ps1` comprueba que
+`release.yml` no las active.
+
 ## Artefactos (en `dist\`, no versionado)
 
 Ejecutar el empaquetador SOLO, sin otra compilación pesada: release usa ThinLTO, 16 unidades
