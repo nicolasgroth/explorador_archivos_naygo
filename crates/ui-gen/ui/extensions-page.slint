@@ -19,6 +19,7 @@ component PageButtons inherits HorizontalLayout {
     ExtButton {
         label: Tr.ext-import;
         key: "import";
+        fallback: true;
         clicked => { ExtensionsUi.import(); }
     }
 }
@@ -289,10 +290,9 @@ component Sheet inherits VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 2px;
                 Marked { text: ExtensionsUi.sheet.quote; mark: ExtensionsUi.sheet.quote-mark; }
-                if ExtensionsUi.sheet.statistics != "": Text {
+                if ExtensionsUi.sheet.statistics != "": Marked {
                     text: ExtensionsUi.sheet.statistics;
-                    color: Theme.text;
-                    wrap: word-wrap;
+                    mark: ExtensionsUi.sheet.statistics-mark;
                 }
                 Before { text: ExtensionsUi.sheet.declared; }
                 if ExtensionsUi.sheet.quote-before != "": Before {
@@ -386,6 +386,8 @@ export component ExtensionsDialog inherits Rectangle {
     // Lo que se resuelve al tiro no alcanza a mostrar la espera.
     property <bool> late;
     property <int> serial: ExtensionsUi.dialog-serial;
+    // El título lleva el nombre que puso el autor: cuatro renglones normales.
+    property <length> title-max: 72px;
     // Pide el foco para el último botón, si existe.
     property <int> last-wanted;
 
@@ -446,6 +448,7 @@ export component ExtensionsDialog inherits Rectangle {
                 height: self.preferred-height;
                 padding: 16px;
                 padding-bottom: 12px;
+                spacing: 12px;
                 HorizontalLayout {
                     spacing: 10px;
                     Rectangle {
@@ -453,15 +456,24 @@ export component ExtensionsDialog inherits Rectangle {
                         border-radius: 1.5px;
                         background: ExtensionsUi.dialog.danger ? Theme.error : Theme.accent;
                     }
-                    Text {
-                        text: ExtensionsUi.dialog.title;
-                        color: Theme.text;
-                        font-size: 15px;
-                        font-weight: 600;
-                        wrap: word-wrap;
+                    Rectangle {
                         horizontal-stretch: 1;
+                        height: min(title.preferred-height, root.title-max);
+                        title := Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: ExtensionsUi.dialog.title;
+                            color: Theme.text;
+                            font-size: 15px;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                            overflow: elide;
+                            vertical-alignment: top;
+                        }
                     }
                 }
+                // Fija: ni el nombre de la extensión ni el desplazamiento la pueden sacar de la vista.
+                if root.kind == 2 && ExtensionsUi.sheet.external != "": ExternalNotice { }
             }
 
             area := FocusScope {
@@ -495,13 +507,19 @@ export component ExtensionsDialog inherits Rectangle {
                         padding-right: 16px;
                         padding-bottom: 2px;
                         spacing: 12px;
+                        // Lo que no cupo arriba se lee entero aquí.
+                        if title.preferred-height > root.title-max: Text {
+                            text: ExtensionsUi.dialog.title;
+                            color: Theme.text;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
                         if ExtensionsUi.dialog.alert != "": Text {
                             text: ExtensionsUi.dialog.alert;
                             color: Theme.text;
                             font-weight: 600;
                             wrap: word-wrap;
                         }
-                        if root.kind == 2 && ExtensionsUi.sheet.external != "": ExternalNotice { }
                         if ExtensionsUi.dialog.body != "": Text {
                             text: ExtensionsUi.dialog.body;
                             color: Theme.text;

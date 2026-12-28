@@ -1351,6 +1351,7 @@
   "extensions.cannot.change": "कंप्यूटर में कुछ भी बदलना",
   "extensions.quote": "“{text}”",
   "extensions.declared": "{author} का दावा। Naygo इसकी पुष्टि नहीं कर सकता।",
+  "extensions.statistics_dropped": "अब यह नहीं बताया गया है कि यह उपयोग के आँकड़े जुटाता है।",
   "extensions.statistics": "यह भी बताया गया है कि यह उपयोग के आँकड़े जुटाता है।",
   "extensions.uninstall.title": "“{name}” अनइंस्टॉल करें?",
   "extensions.uninstall.loses": "इसके बाद {types} फ़ाइलें पूर्वावलोकन में नहीं दिखेंगी।",

@@ -12,7 +12,6 @@ export global ExtensionsUi {
     in property <int> state;              // 0=todavía no se sabe 1=lista 2=no se pudo leer
     in property <string> failure-title;
     in property <string> failure;
-    in property <bool> busy;
     in property <[ExtensionRowVm]> rows;
     in property <ExtensionDialogVm> dialog;
     in property <int> dialog-serial;      // cambia con cada diálogo distinto
@@ -29,10 +28,12 @@ export global ExtensionsUi {
     callback copy(string) -> bool;
     callback confirm();
     callback cancel();
+    callback leave();                     // se cerró Configuración
 
-    // El último botón de la página que tuvo el foco: lo recupera al cerrar el diálogo que abrió.
+    // El último control de la página que tuvo el foco: lo recupera al cerrar lo que se abrió encima.
     in-out property <string> last-button;
     in-out property <int> restore-serial;
+    in-out property <bool> restored;
 }
 
 // Los íconos se dibujan: la fuente puede no traer el signo.
@@ -97,17 +98,29 @@ export component YesNoIcon inherits Rectangle {
     }
 }
 
-// Botón con foco de teclado. Con `key`, recupera el foco cuando se cierra lo que abrió.
+// Botón con foco de teclado. Con `key`, recupera el foco cuando se cierra lo que abrió. El de `fallback`
+// lo toma si el que lo tenía ya no existe.
 export component ExtButton inherits Rectangle {
     in property <string> label;
     in property <string> description: root.label;
     in property <string> key;
+    in property <bool> fallback;
     in property <bool> danger;
     callback clicked();
 
     property <int> restore: ExtensionsUi.restore-serial;
     changed restore => {
-        if root.key != "" && root.key == ExtensionsUi.last-button { scope.focus(); }
+        if root.key != "" && root.key == ExtensionsUi.last-button {
+            ExtensionsUi.restored = true;
+            scope.focus();
+        } else if root.fallback {
+            root.unclaimed = root.restore;
+        }
+    }
+    // Cambia una vuelta después: a esa altura ya respondió el dueño del foco, si existe.
+    property <int> unclaimed;
+    changed unclaimed => {
+        if !ExtensionsUi.restored { scope.focus(); }
     }
 
     height: 28px;
@@ -156,7 +169,17 @@ component ExtSwitch inherits Rectangle {
     in property <bool> on;
     in property <bool> enabled: true;
     in property <string> label;
+    in property <string> key;
     callback toggled(bool);
+
+    property <int> restore: ExtensionsUi.restore-serial;
+    changed restore => {
+        if root.key == ExtensionsUi.last-button {
+            ExtensionsUi.restored = true;
+            scope.focus();
+        }
+    }
+
     width: 40px;
     height: 24px;
     border-radius: 12px;
@@ -189,6 +212,7 @@ component ExtSwitch inherits Rectangle {
         accessible-checkable: true;
         accessible-enabled: root.enabled;
         accessible-action-default => { root.toggled(!root.on); }
+        focus-gained(reason) => { ExtensionsUi.last-button = root.key; }
         key-pressed(event) => {
             if (event.text == Key.Return || event.text == " ") && !event.repeat {
                 root.toggled(!root.on);
@@ -260,6 +284,7 @@ export component ExtensionCard inherits Rectangle {
                     on: root.item.on;
                     enabled: !root.item.blocked;
                     label: root.item.name;
+                    key: "switch " + root.item.id;
                     toggled(on) => { ExtensionsUi.set-enabled(root.item.id, on); }
                 }
             }
@@ -290,6 +315,7 @@ export component ExtensionCard inherits Rectangle {
                     ExtButton {
                         label: Tr.ext-resume;
                         description: self.label + " " + root.item.name;
+                        key: "resume " + root.item.id;
                         clicked => { ExtensionsUi.set-enabled(root.item.id, true); }
                     }
                 }

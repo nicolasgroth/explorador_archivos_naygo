@@ -1351,6 +1351,7 @@
   "extensions.cannot.change": "コンピューターの内容の変更",
   "extensions.quote": "“{text}”",
   "extensions.declared": "{author} による申告です。Naygo は確認できません。",
+  "extensions.statistics_dropped": "使用統計を収集するという申告はなくなりました。",
   "extensions.statistics": "使用統計を収集するとも申告しています。",
   "extensions.uninstall.title": "“{name}”をアンインストールしますか?",
   "extensions.uninstall.loses": "{types} ファイルをプレビューで表示できなくなります。",

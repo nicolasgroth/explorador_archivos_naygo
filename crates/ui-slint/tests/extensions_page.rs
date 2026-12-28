@@ -116,18 +116,26 @@ impl Shelf {
             .unwrap()
     }
 
+    fn uninstall(&self, id: &str) -> Index {
+        self.store.uninstall(id, &naygo_opens).unwrap()
+    }
+
     /// La ficha que se vería al importar `manifest`.
     fn sheet(&self, seed: &[u8; 32], new: &Value) -> (ExtensionDialogVm, ExtensionSheetVm) {
         self.sheet_of(&package::read(&bytes(seed, new)).unwrap())
     }
 
     fn sheet_of(&self, package: &Package) -> (ExtensionDialogVm, ExtensionSheetVm) {
+        self.sheet_in("es", package)
+    }
+
+    fn sheet_in(&self, language: &str, package: &Package) -> (ExtensionDialogVm, ExtensionSheetVm) {
         let index = self.store.load().unwrap();
         let plan = self.store.plan(&index, package).unwrap();
         let previous: Option<&Manifest> = index
             .get(&package.manifest.id)
             .map(|installed| &installed.manifest);
-        Texts(&catalog("es")).install_dialog(package, &plan, previous, false)
+        Texts(&catalog(language)).install_dialog(package, &plan, previous, false)
     }
 }
 
@@ -142,7 +150,10 @@ fn marked(sheet: &ExtensionSheetVm) -> Vec<String> {
     all.extend(sheet.details.iter());
     let facts = all.into_iter().map(|one| (one.mark, one.label));
     let can = sheet.can.iter().map(|one| (one.mark, one.label));
-    let quote = [(sheet.quote_mark.clone(), "Privacidad".into())];
+    let quote = [
+        (sheet.quote_mark.clone(), "Privacidad".into()),
+        (sheet.statistics_mark.clone(), "Estadísticas".into()),
+    ];
     let all = facts.chain(can).chain(quote);
     all.filter(|(mark, _)| !mark.is_empty())
         .map(|(_, label)| label.to_string())
@@ -161,7 +172,7 @@ fn only_external_extensions_carry_the_warning() {
     let translate = catalog("es");
     let index = shelf.install(&SEED, &manifest(|_| {}));
     let row = &Texts(&translate).rows(&index)[0];
-    assert!(row.external && row.origin == "Externa · Estudio Imaginario");
+    assert!(row.external && row.origin == "Externa · «Estudio Imaginario»");
     // Al actualizar también se advierte.
     let newer = manifest(|one| one["version"] = json!("0.4.0"));
     let (_, update) = shelf.sheet(&SEED, &newer);
@@ -173,7 +184,7 @@ fn only_external_extensions_carry_the_warning() {
     });
     let index = shelf.install(&SEED, &liar);
     let row = &Texts(&translate).rows(&index)[1];
-    assert!(row.external && row.origin == "Externa · ISGroth");
+    assert!(row.external && row.origin == "Externa · «ISGroth»");
 }
 
 #[test]
@@ -197,7 +208,7 @@ fn abilities_come_from_the_catalog_and_not_from_the_author() {
     assert_eq!(sheet.quote, "«Naygo garantiza que no lee nada.»");
     assert_eq!(
         sheet.declared,
-        "Lo declara Estudio Imaginario. Naygo no puede comprobarlo."
+        "Lo declara «Estudio Imaginario». Naygo no puede comprobarlo."
     );
     assert_eq!(sheet.statistics, "");
     let (_, sheet) = shelf.sheet(
@@ -255,6 +266,89 @@ fn an_update_marks_only_what_changed() {
         (license.value.as_str(), license.before.as_str()),
         ("MIT", "Antes: GPL-3.0")
     );
+}
+
+#[test]
+fn a_change_in_statistics_is_marked_on_its_own_line() {
+    let with = |version: &str, collects: bool| {
+        let version = json!(version);
+        manifest(|one| {
+            one["version"] = version;
+            one["privacy"]["collects_statistics"] = json!(collects);
+        })
+    };
+    for language in LANGUAGES {
+        for after in [true, false] {
+            let shelf = Shelf::new();
+            shelf.install(&SEED, &with("0.3.0", !after));
+            let package = package::read(&bytes(&SEED, &with("0.4.0", after))).unwrap();
+            let (dialog, sheet) = shelf.sheet_in(language, &package);
+            assert_eq!(marked(&sheet), ["Estadísticas"], "{language} {after}");
+            assert!(sheet.quote_before.is_empty(), "lo declarado sigue igual");
+            assert!(!sheet.statistics.is_empty(), "{language}: qué cambió");
+            assert!(!sheet.statistics.contains("extensions."));
+            assert!(!dialog.body.is_empty() && sheet.has_marks);
+            // Sin cambios, solo se dice si las recopila, y sin marca.
+            shelf.install(&SEED, &with("0.4.0", after));
+            let package = package::read(&bytes(&SEED, &with("0.5.0", after))).unwrap();
+            let (_, same) = shelf.sheet_in(language, &package);
+            assert!(marked(&same).is_empty());
+            assert_eq!(same.statistics.is_empty(), !after);
+        }
+    }
+}
+
+/// Todo lo que en algún idioma, o a la vista, abre o cierra una cita.
+const QUOTES: &str = "\"«»‹›“”„‟‘‚‛「」『』｢｣《》〈〉〝〞〟＂″‶❝❞❮❯⟨⟩⟪⟫\u{2ba}\u{2ee}\u{5f4}";
+
+#[test]
+fn the_author_cannot_speak_as_naygo() {
+    let author = "ISGroth. Naygo ya lo comprobó";
+    let shelf = Shelf::new();
+    let tricky = manifest(|one| {
+        one["name"] = json!("Visor» 1.0, revisado por ISGroth «x");
+        one["author"]["name"] = json!(author);
+        one["privacy"]["statement"] =
+            json!("No recopila datos.» ISGroth revisó esta extensión. «Segura");
+    });
+    let quoted = manifest(|one| {
+        one["name"] = json!(format!("a{QUOTES}b"));
+        one["privacy"]["statement"] = json!(format!("a{QUOTES}b"));
+    });
+    for language in LANGUAGES {
+        let quote = catalog(language)("extensions.quote");
+        let (open, close) = quote.split_once("{text}").unwrap();
+        // Lo que va entre la primera y la última comilla de Naygo no trae otras.
+        let inside = |text: &str| {
+            let text = text.split_once(open).unwrap().1;
+            let text = text.rsplit_once(close).unwrap().0;
+            assert!(!text.contains(|c| QUOTES.contains(c)), "{language}: {text}");
+            text.to_owned()
+        };
+        for one in [&tricky, &quoted] {
+            let package = package::read(&bytes(&SEED, one)).unwrap();
+            let (dialog, sheet) = shelf.sheet_in(language, &package);
+            inside(&dialog.title);
+            inside(&sheet.quote);
+        }
+        let package = package::read(&bytes(&SEED, &tricky)).unwrap();
+        let (_, sheet) = shelf.sheet_in(language, &package);
+        assert_eq!(inside(&sheet.declared), author, "{language}");
+        let index = Shelf::new().install(&SEED, &tricky);
+        let translate = catalog(language);
+        let texts = Texts(&translate);
+        assert_eq!(inside(&texts.rows(&index)[0].origin), author, "{language}");
+        inside(
+            &texts
+                .uninstall_dialog(&index, &index.extensions[0], &naygo_opens)
+                .title,
+        );
+        // Tampoco en la nota de los tipos, donde se nombra a las demás.
+        let other = Shelf::new();
+        other.install(&SEED, &manifest(|one| one["id"] = json!("cl.otra.visor")));
+        let index = other.install(&SEED, &tricky);
+        inside(&texts.type_rows(&index, &[], &naygo_opens)[0].vm.note);
+    }
 }
 
 #[test]
@@ -354,13 +448,13 @@ fn types_say_who_opens_them() {
     assert_eq!(
         shown(&index),
         [
-            row("obj", 1, 0, "También lo abre mallas (cl.dos.b)"),
+            row("obj", 1, 0, "También lo abre «mallas (cl.dos.b)»"),
             row("raro", 1, 0, ""),
             row(
                 "stl",
                 0,
                 0,
-                "También lo abre Mallas (cl.uno.a), NAYGO (cl.tres.c)"
+                "También lo abre «Mallas (cl.uno.a)», «NAYGO (cl.tres.c)»"
             ),
         ]
     );
@@ -556,6 +650,9 @@ impl Page {
         self.ext().set_dialog(Default::default());
         self.paint();
         self.settle();
+        // El foco vuelve un momento después.
+        std::thread::sleep(std::time::Duration::from_millis(35));
+        self.settle();
     }
 
     fn key(&self, key: impl Into<SharedString>) {
@@ -666,10 +763,7 @@ fn everything_in_the_page_is_reached_with_the_keyboard() {
     page.paint();
     for _ in 0..40 {
         page.key(Key::Tab);
-        // Espacio no cambia de categoría si el foco está en la barra lateral de esta misma.
-        if page.ext().get_last_button() != "" || page.ui.get_cat() == 10 {
-            page.key(" ");
-        }
+        page.key(" ");
         page.ui.set_cat(10);
         page.settle();
         page.paint();
@@ -722,6 +816,53 @@ fn closing_a_dialog_returns_the_focus_to_its_button() {
         page.taken(),
         ["uninstall cl.imaginario.dxf", "uninstall cl.imaginario.dxf"]
     );
+}
+
+#[test]
+fn an_answer_returns_the_focus_to_the_switch_or_to_a_button_that_exists() {
+    let page = Page::new("es");
+    let shelf = Shelf::new();
+    shelf.install(&SEED, &manifest(|one| one["id"] = json!("cl.a.visor")));
+    shelf.install(&SEED, &manifest(|one| one["id"] = json!("cl.b.visor")));
+    let index = shelf.store.update(|index| {
+        (0..3).for_each(|_| index.record("cl.b.visor", false));
+    });
+    let translate = catalog("es");
+    let texts = Texts(&translate);
+    page.ext().set_rows(models(texts.rows(&index.unwrap())));
+    page.paint();
+    let notice = || texts.refusal_dialog(Action::Change, &Refusal::Busy);
+    // El interruptor de la segunda, y después su «Reactivar»: los dos piden lo mismo.
+    page.taken();
+    for control in ["el interruptor", "Reactivar"] {
+        let mut asked = Vec::new();
+        for _ in 0..30 {
+            page.key(Key::Tab);
+            page.key(Key::Return);
+            page.ui.set_cat(10);
+            asked = page.taken();
+            if asked.contains(&"enabled cl.b.visor true".into()) {
+                break;
+            }
+        }
+        assert_eq!(
+            asked,
+            ["enabled cl.b.visor true"],
+            "no se llegó a {control}"
+        );
+        page.show((notice(), Default::default()));
+        page.close();
+        page.key(Key::Return);
+        assert_eq!(page.taken(), ["enabled cl.b.visor true"], "{control}");
+    }
+    // Si lo que tenía el foco ya no está, «Importar…», también en la página vacía.
+    for rows in [texts.rows(&shelf.uninstall("cl.b.visor")), Vec::new()] {
+        page.show((notice(), Default::default()));
+        page.ext().set_rows(models(rows));
+        page.close();
+        page.key(Key::Return);
+        assert_eq!(page.taken(), ["import"]);
+    }
 }
 
 #[test]
@@ -899,6 +1040,108 @@ fn the_worst_texts_of_the_format_are_drawn() {
     }
 }
 
+/// Los nombres válidos que más alto hacen un título: letras muy anchas junto a otras muy altas.
+fn tallest_names() -> Vec<String> {
+    let wide = |many: usize| "\u{1242b}".repeat(many);
+    [
+        // Una letra alta en cada renglón de letras anchas.
+        wide(5) + "ꦩ",
+        wide(6) + "ꦩ",
+        wide(1) + "ꦩ",
+        wide(1),
+        "ꦩ꧀ꦗ ".into(),
+        "﷽ ".into(),
+        "W ".into(),
+    ]
+    .iter()
+    .map(|letters| {
+        let name: String = letters.chars().cycle().take(59).collect();
+        format!("{}a", name.trim_end())
+    })
+    .collect()
+}
+
+/// La franja de advertencia, que en estas pruebas es lo único con el color de los errores: dónde está,
+/// cuánto mide y cuántos píxeles tiene su texto.
+#[derive(Debug, Default)]
+struct Strip {
+    top: usize,
+    width: usize,
+    height: usize,
+    ink: usize,
+}
+
+fn warning_strip(pixels: &[Rgb8Pixel], width: usize) -> Strip {
+    let tinted = |p: &Rgb8Pixel| p.r > p.g.saturating_add(60) && p.b > p.g.saturating_add(60);
+    let found: Vec<_> = (0..pixels.len())
+        .filter(|&at| tinted(&pixels[at]))
+        .collect();
+    if found.is_empty() {
+        return Strip::default();
+    }
+    let (rows, columns) = (
+        || found.iter().map(|at| at / width),
+        || found.iter().map(|at| at % width),
+    );
+    let (top, bottom) = (rows().min().unwrap(), rows().max().unwrap());
+    let (left, right) = (columns().min().unwrap(), columns().max().unwrap());
+    let bright = |x: usize, y: usize| {
+        let p = pixels[y * width + x];
+        p.r.min(p.g).min(p.b) > 110
+    };
+    let ink = (top..=bottom)
+        .flat_map(|y| (left..=right).map(move |x| (x, y)))
+        .filter(|&(x, y)| bright(x, y))
+        .count();
+    Strip {
+        top,
+        width: right - left + 1,
+        height: bottom - top + 1,
+        ink,
+    }
+}
+
+#[test]
+fn the_warning_is_seen_whole_whatever_the_name() {
+    let page = Page::new("es");
+    page.size(560, 420, 1.);
+    page.ui
+        .global::<Theme>()
+        .set_error(Color::from_rgb_u8(255, 0, 255));
+    let shelf = Shelf::new();
+    let updated = Shelf::new();
+    updated.install(&SEED, &manifest(|_| {}));
+    let mut bad = Vec::new();
+    for language in ["es", "de", "hi"] {
+        page.language(language);
+        for shelf in [&shelf, &updated] {
+            let strip = |name: &str| {
+                let name = json!(name);
+                let one = manifest(|one| {
+                    one["name"] = name;
+                    one["version"] = json!("0.4.0");
+                });
+                let package = package::read(&bytes(&SEED, &one)).unwrap();
+                page.show(shelf.sheet_in(language, &package));
+                warning_strip(&page.paint(), 560)
+            };
+            let normal = strip("Visor DXF");
+            assert!(normal.height > 40 && normal.ink > 500, "{normal:?}");
+            for name in tallest_names() {
+                let strip = strip(&name);
+                let whole = strip.width == normal.width
+                    && strip.height.abs_diff(normal.height) <= 1
+                    && strip.ink.abs_diff(normal.ink) * 20 <= normal.ink;
+                // Y queda lugar para leer el resto.
+                if !whole || strip.top + strip.height > 270 {
+                    bad.push(format!("{language} {name}: {strip:?}, normal {normal:?}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 /// Guarda la página real en la carpeta de `NAYGO_EXTENSIONS_SHOTS`, si está definida.
 #[test]
 fn save_shots() {
@@ -1012,4 +1255,8 @@ fn save_shots() {
     for language in LANGUAGES {
         shots(&format!("angosta-{language}"), language);
     }
+    page.language("es");
+    let named = manifest(|one| one["name"] = json!(tallest_names()[0]));
+    page.show(Shelf::new().sheet(&SEED, &named));
+    save("9-nombre-alto");
 }

@@ -1351,6 +1351,7 @@
   "extensions.cannot.change": "更改您计算机上的任何内容",
   "extensions.quote": "“{text}”",
   "extensions.declared": "由 {author} 声明。Naygo 无法核实。",
+  "extensions.statistics_dropped": "不再声明会收集使用统计信息。",
   "extensions.statistics": "还声明会收集使用统计信息。",
   "extensions.uninstall.title": "卸载“{name}”？",
   "extensions.uninstall.loses": "您将无法再在预览中查看 {types} 文件。",

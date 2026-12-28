@@ -76,6 +76,11 @@ impl Texts<'_> {
         fill_placeholders(&self.t(key), values)
     }
 
+    /// Un texto del autor delimitado, para insertarlo en una frase de Naygo.
+    fn quoted(&self, text: &str) -> String {
+        self.fill("quote", &[("text", &foreign(text))])
+    }
+
     fn can(&self, permission: Permission) -> String {
         self.t(match permission {
             Permission::SelectedFile => "can.selected_file",
@@ -310,7 +315,7 @@ impl Texts<'_> {
         };
         let name = |one: &Manifest| foreign(&one.name);
         let author = |one: &Manifest| foreign(&one.author.name);
-        let page = |one: &Manifest| foreign(&one.author.url);
+        let page = |one: &Manifest| paragraph(&one.author.url);
         let license = |one: &Manifest| foreign(&one.license);
         let opens = |one: &Manifest| join(types_of(one));
 
@@ -350,8 +355,16 @@ impl Texts<'_> {
                 .into(),
             })
             .collect();
-        let quote =
-            |one: &Manifest| self.fill("quote", &[("text", &foreign(&one.privacy.statement))]);
+        let quote = |one: &Manifest| self.quoted(&one.privacy.statement);
+        let counted = old.map(|(old, _)| old.privacy.collects_statistics);
+        let (statistics, statistics_mark) = match (counted, manifest.privacy.collects_statistics) {
+            (Some(false), true) => (self.t("statistics"), self.t("new")),
+            (_, true) => (self.t("statistics"), String::new()),
+            (Some(true), false) => (self.t("statistics_dropped"), self.t("changed")),
+            (_, false) => Default::default(),
+        };
+        let statement_changed =
+            old.is_some_and(|(old, _)| old.privacy.statement != manifest.privacy.statement);
         let page_fact = fact("label.page", page_changed, &page);
         let has_marks = changed.author
             || changed.license
@@ -376,17 +389,16 @@ impl Texts<'_> {
                     .collect(),
             ),
             quote: quote(manifest).into(),
-            quote_mark: mark(changed.privacy),
-            quote_before: before(changed.privacy && differs(&quote), &quote),
+            quote_mark: mark(statement_changed),
+            quote_before: before(statement_changed && differs(&quote), &quote),
             declared: self
-                .fill("declared", &[("author", &author(manifest))])
+                .fill(
+                    "declared",
+                    &[("author", &self.quoted(&manifest.author.name))],
+                )
                 .into(),
-            statistics: if manifest.privacy.collects_statistics {
-                self.t("statistics")
-            } else {
-                String::new()
-            }
-            .into(),
+            statistics: statistics.into(),
+            statistics_mark: statistics_mark.into(),
             has_marks,
         }
     }
@@ -409,7 +421,7 @@ impl Texts<'_> {
         let types = join(types.into_iter().take(TYPES_IN_ROW)) + more;
         let name = foreign(&manifest.name);
         let origin = if external {
-            let author = foreign(&manifest.author.name);
+            let author = self.quoted(&manifest.author.name);
             self.fill("external_author", &[("author", &author)])
         } else {
             "ISGroth".into()
@@ -472,7 +484,7 @@ impl Texts<'_> {
                     .iter()
                     .enumerate()
                     .filter(|(other, one)| Some(*other) != at && is_on(one))
-                    .map(|(_, one)| label(one))
+                    .map(|(_, one)| self.quoted(&label(one)))
                     .collect();
                 if native && at.is_some() {
                     names.insert(0, "Naygo".into());
@@ -589,8 +601,17 @@ fn is_on(installed: &Installed) -> bool {
     installed.enabled && !installed.paused && !is_blocked(installed)
 }
 
-/// Un texto del autor en un solo párrafo, acotado para que se pueda dibujar.
+/// Lo que abre o cierra una cita en los idiomas de Naygo, y lo que se le parece a la vista.
+const QUOTES: &str = "\"«»‹›“”„‟‘’‚‛「」『』｢｣《》〈〉〝〞〟＂″‶❛❜❝❞❮❯⟨⟩⟪⟫≪≫\u{2ba}\u{2ee}\u{5f4}";
+
+/// Un texto del autor para mostrarlo entre textos de Naygo. Sin comillas propias: no puede cerrar las que
+/// le ponen y seguir como si hablara Naygo.
 fn foreign(text: &str) -> String {
+    paragraph(&text.replace(|c| QUOTES.contains(c), "'"))
+}
+
+/// En un solo párrafo, acotado para que se pueda dibujar.
+fn paragraph(text: &str) -> String {
     let words: Vec<_> = text.split_whitespace().collect();
     fit_panel(&words.join(" ")).0
 }

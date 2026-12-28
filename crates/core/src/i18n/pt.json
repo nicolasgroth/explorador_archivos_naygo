@@ -1351,6 +1351,7 @@
   "extensions.cannot.change": "Mudar nada no seu computador",
   "extensions.quote": "“{text}”",
   "extensions.declared": "Declarado por {author}. O Naygo não pode verificar.",
+  "extensions.statistics_dropped": "Já não declara que coleta estatísticas de uso.",
   "extensions.statistics": "Também declara que coleta estatísticas de uso.",
   "extensions.uninstall.title": "Desinstalar “{name}”?",
   "extensions.uninstall.loses": "Você não poderá mais ver arquivos {types} na Pré-visualização.",

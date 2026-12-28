@@ -1351,6 +1351,7 @@
   "extensions.cannot.change": "컴퓨터의 내용 변경",
   "extensions.quote": "“{text}”",
   "extensions.declared": "{author}의 설명입니다. Naygo는 확인할 수 없습니다.",
+  "extensions.statistics_dropped": "사용 통계를 수집한다는 내용이 더 이상 없습니다.",
   "extensions.statistics": "사용 통계를 수집한다고도 밝힙니다.",
   "extensions.uninstall.title": "“{name}”을(를) 제거할까요?",
   "extensions.uninstall.loses": "더 이상 미리 보기에서 {types} 파일을 볼 수 없습니다.",

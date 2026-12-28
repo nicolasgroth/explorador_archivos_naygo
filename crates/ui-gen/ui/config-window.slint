@@ -2294,7 +2294,19 @@ export component ConfigWindow inherits Window {
     }
     property <bool> extension-dialog: ExtensionsUi.dialog.kind != 0;
     changed extension-dialog => {
-        if !root.extension-dialog { ExtensionsUi.restore-serial += 1; }
+        if !root.extension-dialog { focus-back.running = true; }
+    }
+    // Espera a que la página se dibuje al día: el botón que tenía el foco pudo irse con su extensión.
+    focus-back := Timer {
+        interval: 30ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if !root.extension-dialog {
+                ExtensionsUi.restored = false;
+                ExtensionsUi.restore-serial += 1;
+            }
+        }
     }
 
     // --- Easter egg de "Acerca de": lluvia de Naygo + mensaje letra a letra ---

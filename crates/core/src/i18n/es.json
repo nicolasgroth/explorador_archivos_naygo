@@ -1351,6 +1351,7 @@
   "extensions.cannot.change": "Cambiar nada en tu equipo",
   "extensions.quote": "«{text}»",
   "extensions.declared": "Lo declara {author}. Naygo no puede comprobarlo.",
+  "extensions.statistics_dropped": "Ya no declara que recopile estadísticas de uso.",
   "extensions.statistics": "También declara que recopila estadísticas de uso.",
   "extensions.uninstall.title": "¿Desinstalar «{name}»?",
   "extensions.uninstall.loses": "Ya no podrás ver archivos {types} en la Vista previa.",

@@ -1351,6 +1351,7 @@
   "extensions.cannot.change": "Etwas an deinem Computer ändern",
   "extensions.quote": "„{text}“",
   "extensions.declared": "Angabe von {author}. Naygo kann sie nicht überprüfen.",
+  "extensions.statistics_dropped": "Die Erhebung von Nutzungsstatistiken wird nicht mehr angegeben.",
   "extensions.statistics": "Laut Angabe werden auch Nutzungsstatistiken erhoben.",
   "extensions.uninstall.title": "„{name}“ deinstallieren?",
   "extensions.uninstall.loses": "Du kannst {types}-Dateien dann nicht mehr in der Vorschau sehen.",

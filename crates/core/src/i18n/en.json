@@ -1351,6 +1351,7 @@
   "extensions.cannot.change": "Change anything on your computer",
   "extensions.quote": "“{text}”",
   "extensions.declared": "Stated by {author}. Naygo cannot verify it.",
+  "extensions.statistics_dropped": "It no longer states that it collects usage statistics.",
   "extensions.statistics": "It also states that it collects usage statistics.",
   "extensions.uninstall.title": "Uninstall “{name}”?",
   "extensions.uninstall.loses": "You will no longer be able to see {types} files in the Preview.",
