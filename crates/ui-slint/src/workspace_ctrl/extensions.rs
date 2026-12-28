@@ -49,7 +49,7 @@ impl WorkspaceCtrl {
     /// Aplica el último cambio que terminó el worker, o el idioma nuevo si lo cambiaron: los visores lo
     /// reciben para escribir sus textos.
     pub(crate) fn pump_extension_changes(&mut self) {
-        let changed = self.extensions.io.as_ref().and_then(ExtensionIo::poll);
+        let changed = self.extensions.io.as_mut().and_then(ExtensionIo::poll);
         let language = self.config.settings.language.as_str();
         let set = self.extensions.set.as_ref();
         let translate = set.filter(|set| set.language != language);
@@ -70,6 +70,15 @@ impl WorkspaceCtrl {
         let Some(installed) = all.find(|one| one.manifest.id == id) else {
             return;
         };
+        // Un uso correcto solo importa si corta una racha; una falla puede ir todavía en la cola.
+        let pending = self
+            .extensions
+            .io
+            .as_ref()
+            .is_some_and(ExtensionIo::has_pending);
+        if ok && installed.failures == 0 && !pending {
+            return;
+        }
         let sha256 = installed.sha256.clone();
         if self.extensions.io.is_none() {
             let waker = self.extensions.waker.clone();
@@ -82,7 +91,7 @@ impl WorkspaceCtrl {
                 }
             }
         }
-        if let Some(io) = &self.extensions.io {
+        if let Some(io) = &mut self.extensions.io {
             io.submit(ExtensionJob::Record { id, sha256, ok });
         }
     }
@@ -92,7 +101,11 @@ impl WorkspaceCtrl {
 mod tests {
     use super::*;
     use crate::{extension_view::Outcome, preview::extension_tests::install};
-    use std::time::{Duration, Instant};
+    use naygo_core::preview_wire::Response;
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::{Duration, Instant},
+    };
 
     struct Setup {
         ctrl: WorkspaceCtrl,
@@ -156,6 +169,46 @@ mod tests {
             "el aviso ya es el de pausa"
         );
         assert_eq!(setup.ctrl.preview.take_extension_result(), None);
+    }
+
+    #[test]
+    fn a_success_is_saved_only_if_it_ends_a_streak() {
+        let mut setup = Setup::new();
+        let works = Arc::new(AtomicBool::new(true));
+        let answer = works.clone();
+        setup
+            .ctrl
+            .preview
+            .set_extension_view_for_test(move |_, _, _, _, _| {
+                if answer.load(Ordering::SeqCst) {
+                    Outcome::Response(Response::Message("Sin caras.".into()))
+                } else {
+                    Outcome::Failed("falla".into())
+                }
+            });
+        setup.show("a.obj");
+        setup.ctrl.save_extension_result();
+        assert!(
+            setup.ctrl.extensions.io.is_none(),
+            "no había nada que cortar"
+        );
+
+        // La falla sigue en la cola: la interfaz todavía ve cero.
+        works.store(false, Ordering::SeqCst);
+        setup.show("b.obj");
+        setup.ctrl.save_extension_result();
+        works.store(true, Ordering::SeqCst);
+        setup.show("c.obj");
+        assert_eq!(setup.set().index.extensions[0].failures, 0);
+        setup.ctrl.save_extension_result();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while setup.ctrl.extensions.io.as_ref().unwrap().has_pending() {
+            assert!(Instant::now() < deadline);
+            setup.ctrl.pump_extension_changes();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let saved = setup.ctrl.extensions.store.load().unwrap();
+        assert_eq!(saved.extensions[0].failures, 0);
     }
 
     #[test]

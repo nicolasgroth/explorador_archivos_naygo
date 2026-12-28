@@ -267,9 +267,26 @@ impl PreviewState {
             return;
         }
         self.quality.economical = economical;
+        if self.extension.is_assigned() {
+            // Lo que entregó la extensión sirve igual: basta con dibujar de nuevo la escena.
+            if self.mesh_scene.is_some() {
+                self.request_mesh_render();
+            }
+        } else {
+            self.reload(now);
+        }
+    }
+
+    /// Vuelve a cargar el archivo enfocado desde cero, con el mismo visor.
+    fn reload(&mut self, now: Instant) {
+        let uses_naygo = self.extension.uses_naygo();
         let wanted = self.wanted.clone();
         self.set_wanted(None, now);
         self.set_wanted(wanted, now);
+        if uses_naygo {
+            self.extension.keep_naygo();
+            self.mesh_appearance = self.default_mesh_appearance();
+        }
     }
 
     /// Cambia el límite de imágenes. Solo vuelve a cargar si lo enfocado es una imagen.
@@ -278,10 +295,8 @@ impl PreviewState {
             return;
         }
         self.quality.image_limit = limit;
-        if self.wanted_is_image() {
-            let wanted = self.wanted.clone();
-            self.set_wanted(None, now);
-            self.set_wanted(wanted, now);
+        if self.wanted_is_image() && !self.extension.is_assigned() {
+            self.reload(now);
         }
     }
 
@@ -435,13 +450,10 @@ impl PreviewState {
                 preview::classify_rules(path, &self.rules) != preview::classify_rules(path, &rules)
             });
             self.rules = rules;
-            if changed_kind {
+            if changed_kind && !self.extension.is_assigned() {
                 // Disabling/changing the active reader is explicit user input. Retire its
                 // generation immediately; unrelated rule edits do not restart playback.
-                let wanted = self.wanted.clone();
-                let now = Instant::now();
-                self.set_wanted(None, now);
-                self.set_wanted(wanted, now);
+                self.reload(Instant::now());
             } else {
                 self.reassign_extension(true);
             }
@@ -460,11 +472,8 @@ impl PreviewState {
             .wanted
             .as_ref()
             .is_some_and(|path| preview::classify_rules(path, &self.rules) == PreviewKind::Text);
-        if is_text {
-            let wanted = self.wanted.clone();
-            let now = Instant::now();
-            self.set_wanted(None, now);
-            self.set_wanted(wanted, now);
+        if is_text && !self.extension.is_assigned() {
+            self.reload(Instant::now());
         }
     }
 

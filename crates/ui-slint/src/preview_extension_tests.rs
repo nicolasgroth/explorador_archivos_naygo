@@ -463,6 +463,62 @@ fn naygo_viewer_is_offered_and_lasts_for_that_file() {
     assert!(setup.state.can_use_naygo());
 }
 
+/// Cambia ajustes de los lectores de Naygo que no afectan a una extensión.
+fn change_other_settings(state: &mut PreviewState) {
+    let now = Instant::now();
+    state.set_image_limit(ImageLimit::Maximum, now);
+    state.set_text_max_bytes(1024 * 1024);
+    state.set_economical(!state.quality.economical, now);
+}
+
+#[test]
+fn settings_of_naygo_viewers_do_not_run_it_again() {
+    for name in ["a.obj", "a.png", "a.txt"] {
+        let types = &["obj", "png", "txt"];
+        let mut setup = Setup::new(types, |_| Outcome::Response(text("hola")));
+        setup.show(name);
+        change_other_settings(&mut setup.state);
+        setup.settle();
+        assert_eq!((setup.calls(), setup.text()), (1, "hola"), "{name}");
+    }
+    let mut setup = Setup::new(&["obj"], |_| Outcome::Response(scene(false)));
+    setup.show("a.obj");
+    let before = setup.state.view_revision();
+    change_other_settings(&mut setup.state);
+    setup.settle();
+    assert_ne!(setup.state.view_revision(), before, "otra calidad");
+    assert_eq!(setup.calls(), 1);
+}
+
+#[test]
+fn reloading_the_same_file_keeps_the_naygo_viewer() {
+    for name in ["a.png", "a.txt", "a.stl"] {
+        let types = &["png", "txt", "stl"];
+        let mut setup = Setup::new(types, |_| Outcome::Failed("falla".into()));
+        setup.show(name);
+        assert!(setup.state.use_naygo_viewer(Instant::now()));
+        change_other_settings(&mut setup.state);
+        assert!(!setup.state.extension.is_assigned(), "{name}");
+        let later = Instant::now() + PREVIEW_DEBOUNCE;
+        assert!(setup.state.should_start(later), "{name}");
+        // Otro archivo vuelve a la extensión.
+        setup.focus("b.stl");
+        assert!(setup.state.extension.is_assigned());
+    }
+}
+
+#[test]
+fn a_blocked_version_is_explained() {
+    let mut setup = Setup::new(&["obj"], |_| Outcome::Cancelled);
+    setup.focus("a.obj");
+    let blocked = Notice::Unavailable(Unavailable::Blocked);
+    setup.state.finish_extension_notice(blocked);
+    let expected = format!("Naygo bloqueó esta versión de «{NAME}» por seguridad.");
+    assert_eq!(setup.message(), expected);
+    assert!(!setup.state.offers_retry());
+    assert_eq!(setup.state.take_extension_result(), None);
+}
+
 #[test]
 fn naygo_viewer_is_not_offered_for_a_type_it_does_not_open() {
     let mut setup = Setup::new(&["obj"], |_| Outcome::Failed("falla".into()));
@@ -572,11 +628,25 @@ fn hostile_texts_fit_in_the_panel() {
     };
     assert!(truncated && text.lines().count() <= preview::TEXT_MAX_LINES);
 
+    // Saltos de línea que `str::lines` no cuenta y la pantalla sí.
+    let mut hidden = self::text(&("x\u{2028}".repeat(500) + "\n").repeat(10));
+    naygo_core::extensions::view::clean(&mut hidden);
+    let Shown::Payload(Payload::Text {
+        text, truncated, ..
+    }) = shown(hidden, &RetainedBudget::new(0))
+    else {
+        panic!("se esperaba texto");
+    };
+    let breaks = text.matches(['\n', '\u{2028}', '\u{2029}']).count();
+    assert!(truncated && breaks <= preview::TEXT_MAX_LINES, "{breaks}");
+
     let wide = short_message(&"ñ".repeat(100_000));
     assert_eq!(wide.chars().count(), MESSAGE_MAX_CHARS + 1);
     let tall = short_message(&"\n x".repeat(1_000));
     assert_eq!(tall.lines().count(), MESSAGE_MAX_LINES);
     assert!(wide.ends_with('…') && tall.ends_with('…'));
+    let huge = short_message(&"\u{fdfd}".repeat(10_000));
+    assert!(huge.ends_with('…') && huge.chars().count() < 200);
     assert_eq!(short_message(" Sin caras.\n"), "Sin caras.");
 }
 

@@ -13,12 +13,13 @@ use naygo_core::{
         package::Package,
         signature::{self, Origin},
         store::{Index, Installed, LoadError, Store, Unavailable, Viewer},
+        text::fit_panel,
     },
     preview_wire::Response,
 };
 use std::sync::mpsc::TryRecvError;
 
-/// Un mensaje del autor no tiene scroll: largo, no se leería y taparía el panel.
+/// Un mensaje del autor es un aviso, no un documento.
 const MESSAGE_MAX_CHARS: usize = 600;
 const MESSAGE_MAX_LINES: usize = 12;
 
@@ -186,6 +187,19 @@ impl State {
         self.assigned.is_some()
     }
 
+    pub(super) fn uses_naygo(&self) -> bool {
+        self.use_naygo
+    }
+
+    /// Mantiene «Usar el visor de Naygo» al recargar, si Naygo todavía abre el tipo.
+    pub(super) fn keep_naygo(&mut self) {
+        let assigned = self.assigned.as_ref();
+        if assigned.is_none_or(|one| one.naygo_opens) {
+            self.use_naygo = true;
+            self.assigned = None;
+        }
+    }
+
     pub(super) fn is_final(&self) -> bool {
         self.is_final
     }
@@ -272,10 +286,7 @@ impl PreviewState {
             _ => false,
         };
         if !same {
-            let wanted = self.wanted.clone();
-            let now = Instant::now();
-            self.set_wanted(None, now);
-            self.set_wanted(wanted, now);
+            self.reload(Instant::now());
         }
     }
 
@@ -498,9 +509,10 @@ fn shown(response: Response, budget: &RetainedBudget) -> Shown {
             text, truncated, ..
         } => {
             let text = preview::truncate_text(text.as_bytes(), false);
+            let (fitted, cut) = fit_panel(&text.text);
             Shown::Payload(Payload::Text {
-                text: text.text,
-                truncated: truncated || text.truncated,
+                text: fitted,
+                truncated: truncated || text.truncated || cut,
                 bytes_read: None,
                 highlighted: None,
             })
@@ -537,11 +549,12 @@ fn shown(response: Response, budget: &RetainedBudget) -> Shown {
 fn short_message(text: &str) -> String {
     let lines: Vec<&str> = text.trim().lines().take(MESSAGE_MAX_LINES).collect();
     let lines = lines.join("\n");
-    let mut short: String = lines.chars().take(MESSAGE_MAX_CHARS).collect();
-    if short.len() < text.trim().len() {
-        short.push('…');
+    let short: String = lines.chars().take(MESSAGE_MAX_CHARS).collect();
+    let (mut fitted, cut) = fit_panel(&short);
+    if short.len() < text.trim().len() && !cut {
+        fitted.push('…');
     }
-    short
+    fitted
 }
 
 #[cfg(test)]

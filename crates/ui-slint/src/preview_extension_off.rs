@@ -24,6 +24,12 @@ impl State {
         false
     }
 
+    pub(super) fn uses_naygo(&self) -> bool {
+        false
+    }
+
+    pub(super) fn keep_naygo(&mut self) {}
+
     pub(super) fn is_final(&self) -> bool {
         false
     }

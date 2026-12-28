@@ -25,40 +25,54 @@ pub(crate) enum ExtensionJob {
 
 pub(crate) struct ExtensionIo {
     jobs: SyncSender<ExtensionJob>,
-    changed: Receiver<Index>,
+    /// Una respuesta por trabajo; `None` si no se pudo guardar.
+    done: Receiver<Option<Index>>,
+    pending: usize,
 }
 
 impl ExtensionIo {
     pub(crate) fn new(store: Arc<Store>, waker: Waker) -> std::io::Result<Self> {
         let (jobs, queue) = mpsc::sync_channel::<ExtensionJob>(QUEUE);
         // Sin tope: el hilo nunca espera a la interfaz, y cada índice viene de un trabajo ya acotado.
-        let (tx, changed) = mpsc::channel();
+        let (tx, done) = mpsc::channel();
         std::thread::Builder::new()
             .name("naygo-extensions".into())
             .spawn(move || {
                 for job in queue {
-                    let Some(index) = run(&store, job) else {
-                        continue;
-                    };
-                    if tx.send(index).is_err() {
+                    if tx.send(run(&store, job)).is_err() {
                         break;
                     }
                     waker();
                 }
             })?;
-        Ok(Self { jobs, changed })
+        Ok(Self {
+            jobs,
+            done,
+            pending: 0,
+        })
     }
 
     /// No espera: con la cola llena se pierde el trabajo y queda en el log.
-    pub(crate) fn submit(&self, job: ExtensionJob) {
-        if self.jobs.try_send(job).is_err() {
-            crate::logging::log_line("[extensión] cola llena: se descartó un cambio");
+    pub(crate) fn submit(&mut self, job: ExtensionJob) {
+        match self.jobs.try_send(job) {
+            Ok(()) => self.pending += 1,
+            Err(_) => crate::logging::log_line("[extensión] cola llena: se descartó un cambio"),
         }
     }
 
+    /// Queda algún cambio que `poll` todavía no entrega.
+    pub(crate) fn has_pending(&self) -> bool {
+        self.pending > 0
+    }
+
     /// El índice más nuevo que haya llegado.
-    pub(crate) fn poll(&self) -> Option<Index> {
-        self.changed.try_iter().last()
+    pub(crate) fn poll(&mut self) -> Option<Index> {
+        let mut newest = None;
+        for index in self.done.try_iter() {
+            self.pending -= 1;
+            newest = index.or(newest);
+        }
+        newest
     }
 }
 

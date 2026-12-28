@@ -168,7 +168,11 @@ export component PreviewPanel inherits Rectangle {
     }
 
     VerticalLayout {
+        x: 0px;
         y: 0px;
+        // Más angosto, el texto de una extensión se ajustaría en más renglones de los que Naygo
+        // calcula al acotarlo (`extensions/text.rs`): se corta a la derecha.
+        width: max(root.width, root.view.mode == 1 && root.view.extension-label != "" ? 280px : 0px);
         height: root.height - root.footer-height;
         padding: 6px;
         spacing: 4px;
@@ -533,7 +537,7 @@ export component PreviewPanel inherits Rectangle {
             }
         }
 
-        if root.view.mode == 3 && !root.view.can-force && !root.view.can-use-naygo: Text {
+        if root.view.mode == 3 && !root.view.can-force && root.view.extension-label == "": Text {
             text: root.view.message;
             color: Theme.text-dim;
             wrap: word-wrap;
@@ -567,23 +571,35 @@ export component PreviewPanel inherits Rectangle {
                 horizontal-alignment: center;
             }
         }
-        // No resultó la extensión y Naygo abre el mismo tipo.
-        if root.view.mode == 3 && root.view.can-use-naygo: VerticalLayout {
+        // Aviso sobre una extensión, o mensaje de su autor: si es largo se desplaza, y el botón queda
+        // siempre a la vista.
+        if root.view.mode == 3 && root.view.extension-label != "": notice := Rectangle {
             vertical-stretch: 1;
-            alignment: center;
-            spacing: 8px;
-            Text {
-                text: root.view.message;
-                color: Theme.text;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-            }
-            HorizontalLayout {
-                alignment: center;
-                NoticeButton {
-                    label: Tr.preview-use-naygo;
-                    clicked => { root.focus-pane(); root.use-naygo(); }
+            property <length> button-space: root.view.can-use-naygo ? 34px : 0px;
+            property <length> text-height: min(notice-text.preferred-height, max(0px, self.height - self.button-space));
+            property <length> top: max(0px, (self.height - self.text-height - self.button-space) / 2);
+            notice-scroll := ScrollView {
+                y: notice.top;
+                width: 100%;
+                height: notice.text-height;
+                viewport-width: max(self.visible-width, 240px);
+                viewport-height: notice-text.preferred-height;
+                notice-text := Text {
+                    // El renderer no puede dibujar más allá de 32.767 px, aunque quede fuera del panel.
+                    visible: self.preferred-height < 24000phx;
+                    width: notice-scroll.viewport-width;
+                    height: self.preferred-height;
+                    text: root.view.message;
+                    color: root.view.can-use-naygo ? Theme.text : Theme.text-dim;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
                 }
+            }
+            if root.view.can-use-naygo: NoticeButton {
+                x: (parent.width - self.width) / 2;
+                y: notice.top + notice.text-height + 8px;
+                label: Tr.preview-use-naygo;
+                clicked => { root.focus-pane(); root.use-naygo(); }
             }
         }
     }

@@ -2,13 +2,104 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 
-//! Se quita lo que permite disfrazar un nombre: caracteres de control y de cambio de dirección.
+//! Se quita lo que permite disfrazar un nombre: caracteres de control y de cambio de dirección. Y se
+//! acota lo que ocupa en pantalla: el renderer cierra la aplicación si un glifo pasa de 32.767 px.
 
-/// Limpia un texto de varias líneas: conserva saltos de línea y tabuladores.
+/// Ancho mínimo del texto en el panel, en em: 240 px con letra de 12.
+const COLUMN: u32 = 20 * EM;
+/// Alto y ancho máximos en em: 24.000 px con la pantalla al 200 %. El resto hasta 32.767 es margen
+/// para letras más altas que las medidas.
+const MAX_SIDE: u32 = 1_000 * EM;
+/// Alto de un renglón, y de uno con escrituras altas como la javanesa o la birmana.
+const ROW: u32 = 140;
+const TALL_ROW: u32 = 280;
+/// El motor de texto cuenta en un byte los caracteres que se dibujan juntos, como una letra con sus
+/// marcas.
+const JOINED_MAX: u32 = 200;
+/// Las medidas van en centésimas de em.
+const EM: u32 = 100;
+
+/// Limpia un texto de varias líneas: conserva tabuladores y saltos de línea, todos como `\n`.
 pub fn clean_block(text: &str) -> String {
     text.chars()
         .filter(|&c| matches!(c, '\n' | '\t') || !is_deceptive(c))
+        .map(|c| if is_separator(c) { '\n' } else { c })
         .collect()
+}
+
+/// Recorta un texto limpio para que se pueda dibujar entero, con o sin ajuste de línea. Indica si
+/// cortó algo.
+pub fn fit_panel(text: &str) -> (String, bool) {
+    let mut fitted = String::new();
+    let mut cut = false;
+    let mut left = MAX_SIDE;
+    for (at, line) in text.split('\n').enumerate() {
+        let (mut width, mut tall, mut end) = (0, 0, line.len());
+        let (mut word, mut longest, mut joined) = (0, 0, 0);
+        for (at, c) in line.char_indices() {
+            let (advance, is_tall) = size(c);
+            joined = if stands_alone(c) { 0 } else { joined + 1 };
+            if width + advance > MAX_SIDE - EM || joined > JOINED_MAX {
+                end = at;
+                break;
+            }
+            width += advance;
+            tall += u32::from(is_tall);
+            word = if c == ' ' { 0 } else { word + advance };
+            longest = longest.max(word);
+        }
+        // Un renglón se corta porque la palabra siguiente no cupo: le falta menos que esa palabra. Y dos
+        // seguidos siempre suman más que la columna; si no, serían uno solo.
+        let rows = 1 + width / (COLUMN - longest.min(COLUMN / 2));
+        let height = rows * ROW + tall.min(rows) * (TALL_ROW - ROW);
+        let Some(rest) = left.checked_sub(height) else {
+            return (fitted, true);
+        };
+        left = rest;
+        if at > 0 {
+            fitted.push('\n');
+        }
+        fitted.push_str(&line[..end]);
+        if end < line.len() {
+            fitted.push('…');
+            cut = true;
+        }
+    }
+    (fitted, cut)
+}
+
+/// Nunca se dibuja pegado al carácter anterior.
+fn stands_alone(c: char) -> bool {
+    match c {
+        '©' | '®' => false,
+        ' '..='~' | '\u{a0}'..='\u{17f}' => true,
+        // Kana, ideogramas y sílabas hangul.
+        'ぁ'..='ゖ' | 'ァ'..='ヺ' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}' => true,
+        _ => false,
+    }
+}
+
+/// Ancho máximo de un carácter y si puede agrandar el renglón. Medido en Windows con Consolas, Segoe UI
+/// y Verdana, y con las letras que el sistema pone cuando a esas les falta el carácter.
+fn size(c: char) -> (u32, bool) {
+    match c {
+        '%' | '@' | 'W' | 'M' | 'm' | '\t' => (110, false),
+        'A'..='Z' | 'w' | '#' | '&' | '+' | '<'..='>' | '^' | '~' => (84, false),
+        ' '..='~' => (68, false),
+        // Latín con acentos, kana, ideogramas y hangul.
+        '\u{a0}'..='\u{17f}'
+        | '\u{3040}'..='\u{318f}'
+        | '\u{3400}'..='\u{9fff}'
+        | '\u{ac00}'..='\u{d7a3}' => (110, false),
+        // Otros alfabetos, puntuación, símbolos y emojis.
+        '\u{180}'..='\u{77f}'
+        | '\u{900}'..='\u{aff}'
+        | '\u{e00}'..='\u{fff}'
+        | '\u{1e00}'..='\u{2bff}'
+        | '\u{2e80}'..='\u{33ff}'
+        | '\u{1f000}'..='\u{1faff}' => (170, false),
+        _ => (610, true),
+    }
 }
 
 /// Indica si un texto de una línea se puede mostrar tal como viene.
@@ -30,7 +121,12 @@ pub(crate) fn clean_line(text: &str, max: usize) -> String {
 }
 
 fn fits_in_line(c: char) -> bool {
-    !is_deceptive(c) && !matches!(c, '\u{2028}' | '\u{2029}')
+    !is_deceptive(c) && !is_separator(c)
+}
+
+/// Saltos de línea que `str::lines` no cuenta y la pantalla sí.
+fn is_separator(c: char) -> bool {
+    matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 fn is_deceptive(c: char) -> bool {
@@ -60,6 +156,45 @@ mod tests {
     #[test]
     fn block_keeps_line_breaks_and_tabs() {
         assert_eq!(clean_block("uno\r\n\tdos\n"), "uno\n\tdos\n");
+        assert_eq!(clean_block("a\u{2028}b\u{2029}c"), "a\nb\nc");
+    }
+
+    #[test]
+    fn ordinary_text_fits_whole() {
+        let code = format!("{}\n", "    let suma = a + b; // año".repeat(2)).repeat(200);
+        for text in [
+            "",
+            "Sin caras.\n\n  fin\n",
+            "漢字かな交じり文\n한국어",
+            &code,
+        ] {
+            assert!(fit_panel(text) == (text.into(), false), "{text:.80}");
+        }
+    }
+
+    #[test]
+    fn tall_and_wide_texts_are_cut() {
+        for (text, most) in [
+            ("a\n".repeat(5_000), 833),
+            (format!("{}\n", "a".repeat(1_000)).repeat(250), 14_000),
+            (format!("{}\n", "漢".repeat(1_000)).repeat(250), 8_000),
+            ("\u{a9c5}\n".repeat(5_000), 417),
+            (format!("{}\n", "\u{fdfd}".repeat(1_000)).repeat(250), 700),
+        ] {
+            let (fitted, cut) = fit_panel(&text);
+            let drawn = fitted.chars().filter(|&c| c != '\n').count();
+            assert!(
+                cut && (most / 2..=most).contains(&drawn),
+                "{drawn} de {most}"
+            );
+        }
+        for joined in ["\u{301}", "👩\u{200d}", "\u{1100}", "©\u{200d}"] {
+            let (line, cut) = fit_panel(&joined.repeat(150));
+            let long = joined.chars().count() > 1;
+            assert!(cut == long && line.chars().count() <= 201, "{joined:?}");
+        }
+        let (line, cut) = fit_panel(&"W".repeat(2_000));
+        assert!(cut && line.ends_with('…') && line.chars().count() < 1_070);
     }
 
     #[test]

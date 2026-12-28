@@ -22,12 +22,17 @@ slint::slint! {
         in property <string> message: "Cancelado";
         in property <string> origin;
         in property <bool> use-naygo;
+        in property <int> mode: root.retry ? 3 : 2;
+        in property <string> text;
+        in property <length> panel-width: 420px;
+        in-out property <bool> fit-image <=> panel.fit-image;
         callback cancel(); callback again(); callback forced(); callback naygo();
         callback animation-toggle();
         callback color-toggle(); callback surface-toggle();
-        PreviewPanel {
-            width: 100%; height: 100%;
-            view: {mode: root.retry ? 3 : 2, path: "model.stl", image: root.poster,
+        panel := PreviewPanel {
+            x: 0px;
+            width: root.panel-width; height: 100%;
+            view: {mode: root.mode, path: "model.stl", image: root.poster, text: root.text, truncated: root.text != "",
                 message: root.message, extension-label: root.origin, can-use-naygo: root.use-naygo, loading: false, can-cancel: !root.retry, can-retry: root.retry && !root.force, can-force: root.force,
                 animation-state: root.animation-state, mesh-interactive: root.mesh};
             cancel-preview => { root.cancel(); }
@@ -108,6 +113,24 @@ fn origin_stays_visible(ui: &PreviewProbe, window: &MinimalSoftwareWindow) {
         &render(window)[FOOTER..] == expected,
         "la imagen tapó el origen"
     );
+    let poster = ui.get_poster();
+    let mut large = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(900, 900);
+    large
+        .make_mut_slice()
+        .fill(slint::Rgba8Pixel::new(240, 3, 240, 255));
+    ui.set_poster(slint::Image::from_rgba8(large));
+    ui.set_fit_image(false);
+    let natural = render(window);
+    save("preview-extension-natural.png", &natural);
+    assert!(&natural[FOOTER..] == expected, "a tamaño natural, tampoco");
+    ui.set_fit_image(true);
+    ui.set_poster(poster);
+    ui.set_mode(1);
+    ui.set_text("Extensión de ISGroth\n".repeat(200).into());
+    let text = render(window);
+    save("preview-extension-text.png", &text);
+    assert!(&text[FOOTER..] == expected, "el texto tapó el origen");
+    ui.set_text("".into());
 
     // «Usar el visor de Naygo», en el cuerpo.
     let uses = Rc::new(Cell::new(0));
@@ -115,8 +138,13 @@ fn origin_stays_visible(ui: &PreviewProbe, window: &MinimalSoftwareWindow) {
         let n = uses.clone();
         move || n.set(n.get() + 1)
     });
-    ui.set_retry(true);
+    ui.set_mode(3);
     ui.set_use_naygo(true);
+    ui.set_message(
+        ["Una línea del autor, larga para que se tenga que ajustar en el panel"; 12]
+            .join("\n")
+            .into(),
+    );
     let pixels = render(window);
     save("preview-use-naygo.png", &pixels);
     let index = pixels[420 * 40..FOOTER]
@@ -285,5 +313,103 @@ fn cancel_is_clickable_over_ready_poster_and_retry_is_explicit() {
     assert_eq!(color_toggles.get(), 1);
     assert_eq!(surface_toggles.get(), 1);
     origin_stays_visible(&ui, &window);
+    ui.hide().unwrap();
+}
+
+/// El renderer cierra la aplicación si un glifo pasa de 32.767 px, aunque quede fuera del panel.
+#[cfg(feature = "extensions")]
+#[test]
+fn no_text_of_an_extension_closes_naygo() {
+    use naygo_core::{
+        extensions::{text::fit_panel, view::clean},
+        preview::truncate_text,
+        preview_wire::Response,
+    };
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+    let ui = PreviewProbe::new().unwrap();
+    ui.set_origin("Extensión externa · J. Pérez".into());
+    ui.show().unwrap();
+    let draw = |scale: f32| {
+        let size = slint::PhysicalSize::new((420. * scale) as u32, (240. * scale) as u32);
+        ui.window().dispatch_event(WindowEvent::ScaleFactorChanged {
+            scale_factor: scale,
+        });
+        window.set_size(size);
+        slint::platform::update_timers_and_animations();
+        window.request_redraw();
+        let mut pixels = vec![slint::Rgb8Pixel::default(); (size.width * size.height) as usize];
+        assert!(window.draw_if_needed(|r| {
+            r.render(&mut pixels, size.width as usize);
+        }));
+        pixels
+    };
+
+    let line = |unit: &str| {
+        let chars = unit.chars().count();
+        unit.repeat(1_000 / chars) + "\n"
+    };
+    let worst = [
+        "x\u{2028}",
+        "x\u{2029}",
+        "x",
+        "W",
+        "palabra ",
+        "mmmmmmmmmmmm ",
+        "xxxxxxxxxxxxxxxxxxxx-",
+        "\t",
+        " ",
+        "漢",
+        "👩‍🚀",
+        "\u{fdfd}",
+        "\u{a9c5}",
+        "\u{a9c5} က ",
+        "\u{1242b}",
+        "\u{301}",
+        "👩\u{200d}",
+        "\u{1100}",
+        "क\u{94d}",
+        "ث",
+    ];
+    for unit in worst {
+        let mut response = Response::Text {
+            text: line(unit).repeat(250),
+            truncated: false,
+            bytes_read: None,
+        };
+        clean(&mut response);
+        let Response::Text { text, .. } = response else {
+            unreachable!()
+        };
+        let text = fit_panel(&truncate_text(text.as_bytes(), false).text).0;
+        assert!(!text.is_empty());
+        ui.set_mode(1);
+        ui.set_text(text.into());
+        for _ in 0..2 {
+            for width in [420., 60.] {
+                println!("{unit:?} a {width} px");
+                ui.set_panel_width(width);
+                draw(2.);
+            }
+            // Cambia el ajuste de línea.
+            ui.set_panel_width(420.);
+            let before = draw(1.);
+            click(&ui, 420. - 51., 16.);
+            assert!(unit != "x" || draw(1.) != before, "cambió el ajuste");
+        }
+        // Un mensaje del autor.
+        let mut response = Response::Message(line(unit).chars().take(600).collect());
+        clean(&mut response);
+        let Response::Message(message) = response else {
+            unreachable!()
+        };
+        ui.set_mode(3);
+        ui.set_message(fit_panel(&message).0.into());
+        for scale in [1., 2., 5.] {
+            println!("mensaje {unit:?} al {scale}");
+            ui.set_panel_width(60.);
+            draw(scale);
+        }
+    }
     ui.hide().unwrap();
 }
