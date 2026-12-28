@@ -8,6 +8,7 @@
 //! orígenes no cambiaron. El motor de ops-A se reutiliza tal cual.
 
 use super::{ConflictPolicy, OpKind, OpPlan, OpStep};
+use crate::cancel::CancellationToken;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -50,13 +51,20 @@ pub struct OpJournal {
 }
 
 impl OpJournal {
-    /// Crea un journal nuevo (done_through=0), calculando la huella de cada origen.
+    /// Crea un journal nuevo (done_through=0), calculando la huella de cada origen. Consulta el
+    /// disco una vez por paso: no llamar desde el hilo de UI (ver [`JournalSeed`]).
     pub fn new(id: String, kind: OpKind, conflict: ConflictPolicy, plan: OpPlan) -> OpJournal {
-        let source_fingerprints = plan
-            .steps
-            .iter()
-            .map(|s| s.from.as_deref().and_then(FileFingerprint::of))
-            .collect();
+        let source_fingerprints = plan.steps.iter().map(source_fingerprint).collect();
+        Self::with_fingerprints(id, kind, conflict, plan, source_fingerprints)
+    }
+
+    fn with_fingerprints(
+        id: String,
+        kind: OpKind,
+        conflict: ConflictPolicy,
+        plan: OpPlan,
+        source_fingerprints: Vec<Option<FileFingerprint>>,
+    ) -> OpJournal {
         OpJournal {
             id,
             kind,
@@ -89,6 +97,47 @@ impl OpJournal {
             OpKind::TrashIfUnchanged { .. } => "Deshacer: mandar a la Papelera",
         };
         format!("{verb} → {dest}")
+    }
+}
+
+fn source_fingerprint(step: &OpStep) -> Option<FileFingerprint> {
+    step.from.as_deref().and_then(FileFingerprint::of)
+}
+
+/// Pedido de journal para una operación que está por lanzarse. Leer la huella de cada origen y
+/// escribir el journal inicial es I/O proporcional al número de archivos: la UI solo entrega este
+/// pedido y el worker del motor lo cumple antes del primer paso.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JournalSeed {
+    pub config_dir: PathBuf,
+    pub id: String,
+}
+
+impl JournalSeed {
+    /// Lee las huellas y deja el journal inicial en disco. `None` si la operación se canceló
+    /// mientras tanto: no hay nada hecho que retomar.
+    pub(super) fn open(
+        self,
+        kind: &OpKind,
+        conflict: ConflictPolicy,
+        plan: &OpPlan,
+        token: &CancellationToken,
+    ) -> Option<JournalWriter> {
+        let mut fingerprints = Vec::with_capacity(plan.steps.len());
+        for step in &plan.steps {
+            if token.is_cancelled() {
+                return None;
+            }
+            fingerprints.push(source_fingerprint(step));
+        }
+        let journal = OpJournal::with_fingerprints(
+            self.id,
+            kind.clone(),
+            conflict,
+            plan.clone(),
+            fingerprints,
+        );
+        Some(JournalWriter::new(&self.config_dir, journal))
     }
 }
 
@@ -136,29 +185,15 @@ pub struct JournalWriter {
 
 impl JournalWriter {
     /// Crea el escritor y persiste el journal inicial inmediatamente. Puede esperar (~0,4 s) a
-    /// que un antivirus suelte el archivo: desde el hilo de UI usar
-    /// [`new_without_wait`](Self::new_without_wait).
+    /// que un antivirus suelte el archivo: no llamar desde el hilo de UI (ver [`JournalSeed`]).
     pub fn new(config_dir: &Path, journal: OpJournal) -> JournalWriter {
-        let w = Self::unwritten(config_dir, journal);
-        w.persist();
-        w
-    }
-
-    /// Como [`new`](Self::new), pero la escritura inicial no espera ni reintenta: para crear el
-    /// escritor en el hilo de UI. Las escrituras siguientes (`record`/`flush`, en el worker del
-    /// motor) sí reintentan. Si esta primera falla, la siguiente la reemplaza.
-    pub fn new_without_wait(config_dir: &Path, journal: OpJournal) -> JournalWriter {
-        let w = Self::unwritten(config_dir, journal);
-        let _ = w.write(crate::fs_util::write_atomic_no_wait);
-        w
-    }
-
-    fn unwritten(config_dir: &Path, journal: OpJournal) -> JournalWriter {
-        JournalWriter {
+        let w = JournalWriter {
             config_dir: config_dir.to_path_buf(),
             journal,
             last_write: None,
-        }
+        };
+        w.persist();
+        w
     }
 
     /// Actualiza `done_through` y persiste si pasó el throttle (o es el primero).
@@ -248,10 +283,6 @@ impl JournalWriter {
     }
 
     fn try_persist(&self) -> std::io::Result<()> {
-        self.write(crate::fs_util::write_atomic)
-    }
-
-    fn write(&self, write_atomic: fn(&Path, &str) -> std::io::Result<()>) -> std::io::Result<()> {
         let path = journal_path(&self.config_dir, &self.journal.id);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -259,7 +290,7 @@ impl JournalWriter {
         let txt = serde_json::to_string(&self.journal).map_err(std::io::Error::other)?;
         // Atómico (tmp + rename): el journal ES la recuperación ante crashes;
         // no puede quedar truncado por un crash a media escritura.
-        write_atomic(&path, &txt)
+        crate::fs_util::write_atomic(&path, &txt)
     }
 }
 
@@ -617,14 +648,77 @@ mod tests {
     }
 
     #[test]
-    fn new_without_wait_persiste_el_journal_inicial() {
+    fn el_pedido_de_journal_deja_en_disco_lo_mismo_que_crearlo_directo() {
         let dir = tempfile::tempdir().unwrap();
         let (plan, _s) = sample_plan(dir.path());
-        let j = OpJournal::new("ui".into(), OpKind::Copy, ConflictPolicy::Skip, plan);
-        let _w = JournalWriter::new_without_wait(dir.path(), j.clone());
+        let expected = OpJournal::new("ui".into(), OpKind::Copy, ConflictPolicy::Skip, plan);
+        assert!(expected.source_fingerprints.iter().any(Option::is_some));
+        let seed = JournalSeed {
+            config_dir: dir.path().to_path_buf(),
+            id: "ui".into(),
+        };
+        let writer = seed.open(
+            &OpKind::Copy,
+            ConflictPolicy::Skip,
+            &expected.plan,
+            &CancellationToken::new(),
+        );
+        assert!(writer.is_some());
         let txt = fs::read_to_string(journal_path(dir.path(), "ui")).unwrap();
         let back: OpJournal = serde_json::from_str(&txt).unwrap();
-        assert_eq!(back, j);
+        assert_eq!(back, expected);
+    }
+
+    #[test]
+    fn una_operacion_cancelada_antes_de_partir_no_deja_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let (plan, _s) = sample_plan(dir.path());
+        let first_destination = plan.steps[0].to.clone();
+        let token = CancellationToken::new();
+        token.cancel();
+        let (_conflict_tx, conflict_rx) = std::sync::mpsc::channel();
+        let (rx, worker) = crate::ops::spawn(
+            plan,
+            OpKind::Copy,
+            ConflictPolicy::Skip,
+            token,
+            conflict_rx,
+            Some(JournalSeed {
+                config_dir: dir.path().to_path_buf(),
+                id: "nada".into(),
+            }),
+        );
+        worker.join().unwrap();
+        assert!(matches!(
+            rx.iter().last(),
+            Some(crate::ops::OpMsg::Cancelled(_))
+        ));
+        assert!(!journal_path(dir.path(), "nada").exists());
+        assert!(!first_destination.exists());
+    }
+
+    #[test]
+    fn el_worker_escribe_el_journal_y_lo_deja_al_dia() {
+        let dir = tempfile::tempdir().unwrap();
+        let (plan, _s) = sample_plan(dir.path());
+        let steps = plan.steps.len();
+        let (_conflict_tx, conflict_rx) = std::sync::mpsc::channel();
+        let (_rx, worker) = crate::ops::spawn(
+            plan,
+            OpKind::Copy,
+            ConflictPolicy::Overwrite,
+            CancellationToken::new(),
+            conflict_rx,
+            Some(JournalSeed {
+                config_dir: dir.path().to_path_buf(),
+                id: "w".into(),
+            }),
+        );
+        worker.join().unwrap();
+        let saved = scan(dir.path());
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].done_through, steps);
+        assert_eq!(saved[0].source_fingerprints.len(), steps);
     }
 
     #[test]

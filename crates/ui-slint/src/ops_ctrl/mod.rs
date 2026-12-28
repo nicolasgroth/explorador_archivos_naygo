@@ -9,7 +9,7 @@
 
 use naygo_core::cancel::CancellationToken;
 use naygo_core::ops::engine;
-use naygo_core::ops::journal::{self, JournalWriter, OpJournal};
+use naygo_core::ops::journal::{self, JournalSeed, OpJournal};
 use naygo_core::ops::undo::{self, UndoAction, UndoEntry};
 use naygo_core::ops::{
     apply_folder_decision, folder_conflicts, ConflictAction, ConflictDecision, ConflictPolicy,
@@ -1092,11 +1092,7 @@ impl OpsCtrl {
         let (journal, journal_id) = if self.wants_journal(id, &kind) {
             let id = format!("op-{}", self.next_journal_seq);
             self.next_journal_seq += 1;
-            let j = OpJournal::new(id.clone(), kind.clone(), conflict, plan.clone());
-            (
-                Some(JournalWriter::new_without_wait(&self.config_dir, j)),
-                Some(id),
-            )
+            (Some(self.journal_seed(id.clone())), Some(id))
         } else {
             (None, None)
         };
@@ -1173,11 +1169,7 @@ impl OpsCtrl {
         let (journal, journal_id) = if self.wants_journal(self.active_ops[idx].id, &kind) {
             let jid = format!("op-{}", self.next_journal_seq);
             self.next_journal_seq += 1;
-            let j = OpJournal::new(jid.clone(), kind.clone(), conflict, plan.clone());
-            (
-                Some(JournalWriter::new_without_wait(&self.config_dir, j)),
-                Some(jid),
-            )
+            (Some(self.journal_seed(jid.clone())), Some(jid))
         } else {
             (None, None)
         };
@@ -1248,6 +1240,14 @@ impl OpsCtrl {
         #[cfg(test)]
         {
             self.last_stamped_verify = Some(plan.verify_after_copy);
+        }
+    }
+
+    /// Pedido de journal `id` para el motor. Lo crea su worker: aquí no se toca el disco.
+    fn journal_seed(&self, id: String) -> JournalSeed {
+        JournalSeed {
+            config_dir: self.config_dir.clone(),
+            id,
         }
     }
 
@@ -3337,6 +3337,7 @@ pub(crate) fn test_active_op(id: u64) -> ActiveOp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use naygo_core::ops::JournalWriter;
 
     fn drain(c: &mut OpsCtrl) {
         for _ in 0..4000 {

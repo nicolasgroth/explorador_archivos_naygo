@@ -7,6 +7,18 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Diagnóstico
+- **El log registra los avisos internos**: una configuración ilegible, un ajuste que no se pudo
+  guardar o una carpeta que no se pudo vigilar no dejaban rastro en `naygo-AAAA-MM-DD.log`. Si un
+  aviso se repite sin parar, se anotan hasta 60 por minuto y cuántos se omitieron. El archivo sigue
+  siendo solo local.
+
+### Operaciones
+- **La ventana ya no se congela al lanzar una operación grande**: antes de copiar, mover o eliminar
+  definitivamente, Naygo consultaba cada archivo desde el hilo de la interfaz. Con 10.000 archivos en
+  un disco local eran unos 2 segundos sin responder, y más en una unidad de red. Ahora esa
+  preparación corre junto con la operación y se puede cancelar.
+
 ## [0.5.10] - 2026-12-27
 
 ### Ventana

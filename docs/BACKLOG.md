@@ -160,9 +160,8 @@ Técnico (sin efecto visible):
 
 - Medir un Mover durable de 5.000 archivos pequeños a un USB (`FlushFileBuffers` +
   `MOVEFILE_WRITE_THROUGH` por archivo) y dejar la cifra en BENCHMARKS.
-- `OpJournal::new` / `JournalWriter::new_without_wait` corren en el hilo de UI (un `stat` por paso
-  y una escritura JSON síncrona al lanzar o retomar una operación; ya sin las esperas por antivirus).
-  Preexistente: viola la regla de "el hilo de UI nunca hace I/O".
+- Retomar una operación interrumpida todavía hace I/O en el hilo de UI: `journal::scan` al arrancar y
+  `resume_plan` (un `stat` por paso) al aceptar. Lanzar una operación ya no (`JournalSeed`).
 
 - Tests inestables bajo carga: `platform::preview_process` (timeout de procesos hijo).
 - Build: medir A/B el tiempo del release (`line-tables-only` contra `debug = true` en el mismo
@@ -204,7 +203,7 @@ Vista previa y discos:
 
 Seguridad de datos y operaciones:
 - Una entrega en ZIP verifica las copias, pero no relee el ZIP ya armado.
-- **`JournalWriter` hace I/O en el hilo de UI** (ver sección 2); además hay dos flushes de más.
+- El motor escribe el journal dos veces de más (dos flushes redundantes).
 - «Reintentar» reconoce los fallos «ya publicado / origen conservado» por prefijos de texto en
   español (`PUBLISHED_TREE_SOURCE_KEPT`, `COPIED_SOURCE_KEPT`); migrarlos a `coded_failure`.
 - Restaurar recibos viejos (sin ruta física) lee el `$I` de cada entrada de la Papelera: con una

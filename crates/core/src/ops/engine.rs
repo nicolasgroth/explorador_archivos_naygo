@@ -8,7 +8,7 @@
 //! Papelera: NO aquí (solo borrado permanente); la papelera la hace `platform`.
 //! Conflictos: la UI los resuelve antes de spawnear (el motor recibe pasos limpios).
 
-use super::journal::JournalWriter;
+use super::journal::{JournalSeed, JournalWriter};
 use super::{
     ConflictAction, ConflictDecision, ConflictPolicy, ConflictPrompt, DestState, OpItem, OpKind,
     OpMsg, OpOutcome, OpPlan, OpProgress, OpStep, OpSummary,
@@ -31,13 +31,16 @@ const BUF_SIZE: usize = 256 * 1024;
 /// `conflict` es la política a aplicar ante un destino ya existente. En el modelo
 /// de ops-A la UI resuelve los conflictos *antes* de spawnear, así que `conflict_rx`
 /// queda sin uso (reservado para ops-B); la política se respeta directamente aquí.
+///
+/// `journal`: si la op debe poder retomarse tras un cierre inesperado. El worker lo crea antes
+/// del primer paso, porque leer la huella de cada origen es I/O.
 pub fn spawn(
     plan: OpPlan,
     kind: OpKind,
     conflict: ConflictPolicy,
     token: CancellationToken,
     conflict_rx: Receiver<ConflictDecision>,
-    journal: Option<JournalWriter>,
+    journal: Option<JournalSeed>,
 ) -> (Receiver<OpMsg>, std::thread::JoinHandle<()>) {
     spawn_with_no_replace_rename(
         plan,
@@ -59,11 +62,12 @@ pub fn spawn_with_no_replace_rename(
     conflict: ConflictPolicy,
     token: CancellationToken,
     conflict_rx: Receiver<ConflictDecision>,
-    mut journal: Option<JournalWriter>,
+    journal: Option<JournalSeed>,
     no_replace_rename: std::sync::Arc<dyn NoReplaceRename>,
 ) -> (Receiver<OpMsg>, std::thread::JoinHandle<()>) {
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = std::thread::spawn(move || {
+        let mut journal = journal.and_then(|seed| seed.open(&kind, conflict, &plan, &token));
         let summary = run_plan_with_no_replace_rename(
             &plan,
             &kind,

@@ -159,6 +159,7 @@ pub fn init(state_dir: PathBuf) {
         "=== Naygo v{} arrancó ===",
         env!("CARGO_PKG_VERSION")
     ));
+    crate::log_bridge::install();
     install_panic_hook();
 }
 

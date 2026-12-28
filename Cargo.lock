@@ -3621,6 +3621,7 @@ dependencies = [
  "tar",
  "tempfile",
  "tiny-skia 0.12.0",
+ "tracing",
  "tray-icon",
  "usvg",
  "winresource",

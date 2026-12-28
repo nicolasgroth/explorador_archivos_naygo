@@ -47,6 +47,7 @@ mod i18n_keys;
 mod icons;
 mod keys;
 mod listing;
+mod log_bridge;
 mod logging;
 mod metrics;
 mod models;
