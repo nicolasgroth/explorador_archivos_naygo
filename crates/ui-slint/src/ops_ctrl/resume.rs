@@ -318,21 +318,29 @@ mod tests {
 
     #[test]
     fn cancelar_mientras_revalida_conserva_la_operacion_para_retomarla_despues() {
-        let (_tmp, cfg, dst, mut c) = pending_copy("op-pendiente");
-        c.scan_resume();
-        wait_resume_scan(&mut c);
-        assert!(c.resume("op-pendiente"));
-        assert!(c.pending_dialog.is_none());
-        assert!(c.active_ops[0].is_planning(), "se ve «Calculando…»");
-        c.cancel_op(c.active_ops[0].id as i32);
-        // El worker pudo terminar antes de la cancelación: en ese caso el motor la respeta.
-        let (tx, rx) = std::sync::mpsc::channel();
-        tx.send(PlanMsg::Cancelled).unwrap();
-        c.active_ops[0].plan_rx = Some(rx);
-        drain_ops(&mut c);
-        assert!(c.resuming.is_empty());
-        assert!(!dst.join("a.txt").exists());
-        assert_eq!(journal::scan(&cfg).len(), 1, "se ofrece otra vez");
+        // También si la revisión ya terminó y su resultado esperaba en el canal.
+        for finished in [false, true] {
+            let (_tmp, cfg, dst, mut c) = pending_copy("op-pendiente");
+            c.scan_resume();
+            wait_resume_scan(&mut c);
+            assert!(c.resume("op-pendiente"));
+            assert!(c.pending_dialog.is_none());
+            assert!(c.active_ops[0].is_planning(), "se ve «Calculando…»");
+            let result = c.active_ops[0].plan_rx.take().unwrap().iter().last();
+            assert!(matches!(result, Some(PlanMsg::Resumed(_))));
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(match finished {
+                true => result.unwrap(),
+                false => PlanMsg::Cancelled,
+            })
+            .unwrap();
+            c.active_ops[0].plan_rx = Some(rx);
+            c.cancel_op(c.active_ops[0].id as i32);
+            drain_ops(&mut c);
+            assert!(c.resuming.is_empty());
+            assert!(!dst.join("a.txt").exists());
+            assert_eq!(journal::scan(&cfg).len(), 1, "se ofrece otra vez");
+        }
     }
 
     #[test]

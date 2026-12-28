@@ -1392,8 +1392,14 @@ impl OpsCtrl {
                 self.active_ops[i].scan_bytes = bytes;
             }
             if let Some(resume) = resumed {
-                self.launch_resumed(i, resume);
-                continue;
+                // Cancelada con el resultado ya en el canal: el motor no haría nada, pero al
+                // terminar borraría el journal. Se cierra como cualquier planificación cancelada.
+                if self.active_ops[i].token.is_cancelled() {
+                    cancelled = true;
+                } else {
+                    self.launch_resumed(i, resume);
+                    continue;
+                }
             }
             if worker_lost || cancelled || failed.is_some() {
                 self.keep_resume_journal(self.active_ops[i].id);

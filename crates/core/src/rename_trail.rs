@@ -6,7 +6,8 @@
 //! todas las filas crece con el producto de ambos; aquí cada fila consulta solo los cambios que
 //! tocan su ruta o alguna de sus carpetas. No toca el disco.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// Destino de una ruta tras aplicar, en orden, todos los renombrados.
@@ -25,13 +26,23 @@ pub struct RenameTrail<'a> {
     moves: &'a [(PathBuf, PathBuf)],
     by_source: HashMap<&'a Path, Vec<usize>>,
     by_destination: HashMap<&'a Path, Vec<usize>>,
+    /// Último componente de cada origen y destino. Casi ninguna carpeta de una fila aparece aquí:
+    /// así se evita buscar su ruta completa, que con un solo renombrado costaba más que comparar.
+    names: HashSet<&'a OsStr>,
 }
 
 impl<'a> RenameTrail<'a> {
     pub fn new(moves: &'a [(PathBuf, PathBuf)]) -> Self {
         let mut by_source: HashMap<&Path, Vec<usize>> = HashMap::with_capacity(moves.len());
         let mut by_destination: HashMap<&Path, Vec<usize>> = HashMap::with_capacity(moves.len());
+        let mut names = HashSet::with_capacity(moves.len());
         for (step, (source, destination)) in moves.iter().enumerate() {
+            names.extend(
+                source
+                    .file_name()
+                    .into_iter()
+                    .chain(destination.file_name()),
+            );
             by_source.entry(source).or_default().push(step);
             by_destination.entry(destination).or_default().push(step);
         }
@@ -39,6 +50,7 @@ impl<'a> RenameTrail<'a> {
             moves,
             by_source,
             by_destination,
+            names,
         }
     }
 
@@ -61,13 +73,12 @@ impl<'a> RenameTrail<'a> {
         let mut next_step = 0;
         loop {
             let path = current.as_deref().unwrap_or(original);
-            let source = first_step(&self.by_source, path, next_step);
+            let (source, destination) = self.next_steps(path, next_step);
             // En un mismo paso manda el origen: es el propio elemento el que se traslada.
-            if drop_replaced {
-                let destination = first_step(&self.by_destination, path, next_step);
-                if destination.is_some_and(|step| source.is_none_or(|source| step < source)) {
-                    return Fate::Replaced;
-                }
+            if drop_replaced
+                && destination.is_some_and(|step| source.is_none_or(|source| step < source))
+            {
+                return Fate::Replaced;
             }
             let Some(step) = source else { break };
             let (from, to) = &self.moves[step];
@@ -83,18 +94,29 @@ impl<'a> RenameTrail<'a> {
             None => Fate::Unchanged,
         }
     }
-}
 
-/// Primer paso, desde `from_step`, indexado por `path` o por alguna de sus carpetas.
-fn first_step(index: &HashMap<&Path, Vec<usize>>, path: &Path, from_step: usize) -> Option<usize> {
-    path.ancestors()
-        .filter_map(|ancestor| {
-            let steps = index.get(ancestor)?;
+    /// Primer paso, desde `from_step`, que tiene como origen (y como destino) a `path` o a alguna
+    /// de sus carpetas.
+    fn next_steps(&self, path: &Path, from_step: usize) -> (Option<usize>, Option<usize>) {
+        let first = |index: &HashMap<&Path, Vec<usize>>, path: &Path| {
+            let steps = index.get(path)?;
             steps
                 .get(steps.partition_point(|step| *step < from_step))
                 .copied()
-        })
-        .min()
+        };
+        let earliest = |a: Option<usize>, b: Option<usize>| a.into_iter().chain(b).min();
+        let mut found = (None, None);
+        for ancestor in path.ancestors() {
+            if ancestor
+                .file_name()
+                .is_some_and(|name| self.names.contains(name))
+            {
+                found.0 = earliest(found.0, first(&self.by_source, ancestor));
+                found.1 = earliest(found.1, first(&self.by_destination, ancestor));
+            }
+        }
+        found
+    }
 }
 
 #[cfg(test)]
@@ -140,14 +162,20 @@ mod tests {
     }
 
     /// Aplica los cambios uno por uno a todas las filas: el resultado de referencia.
-    fn one_by_one(rows: &[PathBuf], list: &[(PathBuf, PathBuf)]) -> Vec<(usize, PathBuf, bool)> {
+    fn one_by_one(
+        rows: &[PathBuf],
+        list: &[(PathBuf, PathBuf)],
+        drop_replaced: bool,
+    ) -> Vec<(usize, PathBuf, bool)> {
         let mut rows: Vec<_> = rows
             .iter()
             .enumerate()
             .map(|(index, path)| (index, path.clone(), false))
             .collect();
         for (source, destination) in list {
-            rows.retain(|(_, path, _)| !path.starts_with(destination) || path.starts_with(source));
+            rows.retain(|(_, path, _)| {
+                !drop_replaced || !path.starts_with(destination) || path.starts_with(source)
+            });
             for (_, path, renamed) in rows.iter_mut() {
                 if let Ok(suffix) = path.strip_prefix(source) {
                     if suffix.as_os_str().is_empty() {
@@ -193,7 +221,16 @@ mod tests {
                     Fate::Replaced => None,
                 })
                 .collect();
-            assert_eq!(actual, one_by_one(&rows, &list), "{rows:?}\n{list:?}");
+            assert_eq!(actual, one_by_one(&rows, &list, true), "{rows:?}\n{list:?}");
+            let marks: Vec<_> = rows
+                .iter()
+                .map(|row| trail.follow_mark(row).unwrap_or_else(|| row.clone()))
+                .collect();
+            let expected: Vec<_> = one_by_one(&rows, &list, false)
+                .into_iter()
+                .map(|(_, path, _)| path)
+                .collect();
+            assert_eq!(marks, expected, "{rows:?}\n{list:?}");
         }
     }
 }

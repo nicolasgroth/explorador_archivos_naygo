@@ -24,7 +24,8 @@ use super::plan::{
     PlanError,
 };
 use super::{
-    folder_conflicts_with, FolderConflict, OpJournal, OpKind, OpPlan, OpRequest, ResumePlan,
+    folder_conflicts_with, ConflictPolicy, FolderConflict, OpJournal, OpKind, OpPlan, OpRequest,
+    ResumePlan,
 };
 use crate::cancel::CancellationToken;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -102,9 +103,12 @@ pub fn spawn_plan(req: OpRequest, token: CancellationToken) -> (Receiver<PlanMsg
             plan_transfer_with(&req, &mut sink, &cancelled)
         };
 
+        // Deshacer (`FailIfOccupied`) nunca pregunta por carpetas: ahorrarle esas consultas.
         let folder_conflicts = match &result {
-            Ok(_) => folder_conflicts_with(&req, &cancelled),
-            Err(_) => Vec::new(),
+            Ok(_) if req.conflict != ConflictPolicy::FailIfOccupied => {
+                folder_conflicts_with(&req, &cancelled)
+            }
+            _ => Vec::new(),
         };
 
         // Si se canceló durante el escaneo, prima el `Cancelled` (el plan parcial se descarta).
@@ -159,7 +163,7 @@ fn progress_sink(tx: &Sender<PlanMsg>) -> impl FnMut(usize, u64) + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ops::{transfer, ConflictPolicy, OpKind, OpRequest};
+    use crate::ops::{transfer, OpKind, OpRequest};
     use std::fs;
     use std::path::PathBuf;
 
