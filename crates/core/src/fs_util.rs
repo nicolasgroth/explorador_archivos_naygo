@@ -44,6 +44,13 @@ pub(crate) fn write_atomic_bytes(path: &Path, contents: &[u8]) -> std::io::Resul
     })
 }
 
+/// Lee un archivo completo; si otro proceso lo retiene un instante, reintenta por ~0,4 s en total.
+/// NO llamar desde el hilo de UI.
+#[cfg(feature = "extensions")]
+pub(crate) fn read_with_retry(path: &Path) -> std::io::Result<Vec<u8>> {
+    retry_while_locked(&RENAME_RETRY_DELAYS_MS, || std::fs::read(path))
+}
+
 /// Como [`write_atomic`] (mismo tmp + rename durable, sin reabrir el archivo publicado), pero
 /// sin esperas: un bloqueo pasajero en el rename falla al primer intento. Para el hilo de UI,
 /// que nunca debe dormir.
@@ -119,10 +126,17 @@ fn rename_with_retry(
     delays: &[u64],
     rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    retry_while_locked(delays, || rename(from, to))
+}
+
+fn retry_while_locked<T>(
+    delays: &[u64],
+    mut operation: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
     let mut delays = delays.iter();
     loop {
-        match rename(from, to) {
-            Ok(()) => return Ok(()),
+        match operation() {
+            Ok(value) => return Ok(value),
             Err(error) if is_transient_lock(&error) => match delays.next() {
                 Some(ms) => std::thread::sleep(std::time::Duration::from_millis(*ms)),
                 None => return Err(error),

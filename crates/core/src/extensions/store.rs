@@ -4,6 +4,7 @@
 
 //! Los paquetes se guardan completos en `extensions/`, junto a `index.json`. Una instalación escribe
 //! el paquete, después el índice y al final borra lo que sobra: si se corta, sigue la versión anterior.
+//! Todo cambio parte del índice que está en disco, nunca de una copia en memoria.
 //!
 //! El índice se puede editar a mano, así que al leerlo se valida como cualquier dato ajeno. Todo aquí
 //! hace I/O: no llamar desde el hilo de UI.
@@ -19,6 +20,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 const SCHEMA: u32 = 1;
 const FAILURES_TO_PAUSE: u8 = 3;
@@ -67,8 +69,11 @@ pub struct Differences {
     pub privacy: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Lo que muestra la ficha antes de aceptar.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
+    /// SHA-256 de lo que se reemplaza. Sin él, un cambio de lo instalado podría pasar inadvertido.
+    pub installed: Option<String>,
     pub change: Change,
     pub differences: Differences,
     pub origin: Origin,
@@ -79,6 +84,8 @@ pub enum StoreError {
     /// El `id` ya está instalado con la clave de otro autor.
     KeyChanged,
     Blocked,
+    /// Lo instalado cambió desde que se mostró la ficha: hay que mostrarla de nuevo.
+    Stale,
     Io(io::Error),
 }
 
@@ -110,6 +117,8 @@ type IsBlocked = fn(&str, &Version) -> bool;
 pub struct Store {
     dir: PathBuf,
     is_blocked: IsBlocked,
+    /// Lo toma quien lee o cambia el índice, de principio a fin.
+    lock: Mutex<()>,
 }
 
 impl Default for Index {
@@ -133,15 +142,15 @@ impl Store {
         Store {
             dir: config_dir.join("extensions"),
             is_blocked: signature::is_blocked,
+            lock: Mutex::new(()),
         }
     }
 
-    /// Lo instalado. No crea ni borra nada; un índice ilegible se aparta como `index.json.bad`.
-    pub fn load(&self) -> Index {
-        self.read_index().unwrap_or_else(|error| {
-            tracing::warn!("extensiones: no se puede usar el índice: {error}");
-            Index::default()
-        })
+    /// Lo instalado. No crea ni borra nada; un índice que no es JSON válido se aparta como
+    /// `index.json.bad`. `Err` significa que no se sabe qué hay instalado, no que no haya nada.
+    pub fn load(&self) -> io::Result<Index> {
+        let _guard = self.guard();
+        self.read_index()
     }
 
     /// Qué pasaría al instalar ese paquete, para mostrarlo antes de aceptar.
@@ -153,6 +162,7 @@ impl Store {
         let origin = signature::origin(&package.public_key);
         let Some(installed) = index.get(&new.id) else {
             return Ok(Plan {
+                installed: None,
                 change: Change::New,
                 differences: Differences::default(),
                 origin,
@@ -178,6 +188,7 @@ impl Store {
                 .iter()
                 .all(|one| new.permissions.contains(one));
         Ok(Plan {
+            installed: Some(installed.sha256.clone()),
             change,
             differences: Differences {
                 permissions: !same_permissions,
@@ -189,20 +200,23 @@ impl Store {
         })
     }
 
-    /// Instala o reemplaza. `bytes` son los mismos que dieron `package`. Entrega el índice nuevo; si
-    /// falla, sigue valiendo el anterior.
+    /// Instala o reemplaza. `bytes` son los mismos que dieron `package`, y `expected` es el plan que el
+    /// usuario aceptó. Entrega el índice nuevo; si falla, sigue valiendo el anterior.
     pub fn install(
         &self,
-        index: &Index,
         bytes: &[u8],
         package: &Package,
+        expected: &Plan,
         naygo_opens: &dyn Fn(&str) -> bool,
     ) -> Result<Index, StoreError> {
-        self.plan(index, package)?;
         if Sha256::digest(bytes)[..] != package.sha256 {
             return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
         }
-        self.read_index()?;
+        let _guard = self.guard();
+        let index = self.read_index()?;
+        if self.plan(&index, package)? != *expected {
+            return Err(StoreError::Stale);
+        }
 
         let manifest = package.manifest.clone();
         let id = manifest.id.clone();
@@ -243,21 +257,50 @@ impl Store {
         Ok(next)
     }
 
-    pub fn uninstall(&self, index: &Index, id: &str) -> Result<Index, StoreError> {
-        let mut next = index.clone();
-        if next.get(id).is_none() {
-            return Ok(next);
+    /// Quita una extensión. Los tipos que abría y que Naygo no abre pasan a otra que sí pueda.
+    pub fn uninstall(
+        &self,
+        id: &str,
+        naygo_opens: &dyn Fn(&str) -> bool,
+    ) -> Result<Index, StoreError> {
+        let _guard = self.guard();
+        let mut index = self.read_index()?;
+        if index.get(id).is_none() {
+            return Ok(index);
         }
-        next.extensions.retain(|one| one.manifest.id != id);
-        next.viewers.retain(|_, owner| owner != id);
-        self.save(&next)?;
-        self.remove_leftovers(&next);
-        Ok(next)
+        index.extensions.retain(|one| one.manifest.id != id);
+        let (orphans, viewers) = std::mem::take(&mut index.viewers)
+            .into_iter()
+            .partition::<BTreeMap<_, _>, _>(|(_, owner)| owner == id);
+        index.viewers = viewers;
+        for ext in orphans.into_keys().filter(|ext| !naygo_opens(ext)) {
+            let heir = index.extensions.iter().find(|one| {
+                let manifest = &one.manifest;
+                let active = one.enabled && !one.paused;
+                active
+                    && viewer_of(manifest, &ext).is_some()
+                    && !(self.is_blocked)(&manifest.id, &manifest.version)
+            });
+            if let Some(heir) = heir {
+                index.viewers.insert(ext, heir.manifest.id.clone());
+            }
+        }
+        self.write_index(&index)?;
+        self.remove_leftovers(&index);
+        Ok(index)
     }
 
-    pub fn save(&self, index: &Index) -> io::Result<()> {
-        self.read_index()?;
-        self.write_index(index)
+    /// Cambia el índice guardado: activar, elegir visor o anotar un uso. Si `change` no cambia nada,
+    /// no escribe.
+    pub fn update(&self, change: impl FnOnce(&mut Index)) -> Result<Index, StoreError> {
+        let _guard = self.guard();
+        let saved = self.read_index()?;
+        let mut index = saved.clone();
+        change(&mut index);
+        if index != saved {
+            self.write_index(&index)?;
+        }
+        Ok(index)
     }
 
     /// Lee el paquete para usarlo. Se revisa entero cada vez: bloqueo, hash, firma y que sea el mismo
@@ -286,13 +329,18 @@ impl Store {
         same.then_some(package).ok_or(LoadError::Changed)
     }
 
+    /// El candado solo ordena los accesos; si otro hilo cayó con él tomado, el disco sigue siendo válido.
+    fn guard(&self) -> MutexGuard<'_, ()> {
+        self.lock.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
     fn index_path(&self) -> PathBuf {
         self.dir.join("index.json")
     }
 
     /// `Err` si hay un índice que no se debe reemplazar: no se pudo leer o es de un Naygo más nuevo.
     fn read_index(&self) -> io::Result<Index> {
-        let bytes = match fs::read(self.index_path()) {
+        let bytes = match fs_util::read_with_retry(&self.index_path()) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Index::default()),
             Err(error) => return Err(error),

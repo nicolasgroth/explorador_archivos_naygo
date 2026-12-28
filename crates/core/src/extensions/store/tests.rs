@@ -56,10 +56,22 @@ impl Setup {
         Self { config, store }
     }
 
-    fn install(&self, index: &Index, (bytes, package): &(Vec<u8>, Package)) -> Index {
-        self.store
-            .install(index, bytes, package, &naygo_opens)
-            .unwrap()
+    fn load(&self) -> Index {
+        self.store.load().unwrap()
+    }
+
+    /// Como lo hace la UI: muestra la ficha según lo que hay en disco y después instala.
+    fn try_install(&self, (bytes, package): &(Vec<u8>, Package)) -> Result<Index, StoreError> {
+        let plan = self.store.plan(&self.load(), package)?;
+        self.store.install(bytes, package, &plan, &naygo_opens)
+    }
+
+    fn install(&self, package: &(Vec<u8>, Package)) -> Index {
+        self.try_install(package).unwrap()
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Index)) -> Index {
+        self.store.update(change).unwrap()
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -87,7 +99,7 @@ impl Setup {
 #[test]
 fn new_type_is_assigned_on_install() {
     let setup = Setup::new();
-    let index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+    let index = setup.install(&package(ID, "1.0.0", &["obj"]));
     assert!(matches!(
         index.viewer_for("obj", false, false),
         Viewer::Extension(installed, viewer) if installed.manifest.id == ID && viewer.id == "obj"
@@ -97,7 +109,7 @@ fn new_type_is_assigned_on_install() {
         index.viewer_for("obj", false, false)
     );
     assert_eq!(index.viewer_for("ply", false, false), Viewer::Naygo);
-    assert_eq!(setup.store.load(), index);
+    assert_eq!(setup.load(), index);
 
     let installed = &index.extensions[0];
     assert_eq!(
@@ -114,7 +126,7 @@ fn new_type_is_assigned_on_install() {
 #[test]
 fn known_type_stays_with_naygo() {
     let setup = Setup::new();
-    let mut index = setup.install(&Index::default(), &package(ID, "1.0.0", &["stl"]));
+    let mut index = setup.install(&package(ID, "1.0.0", &["stl"]));
     assert_eq!(index.viewer_for("stl", false, true), Viewer::Naygo);
     index.set_viewer("STL", Some(ID));
     assert!(matches!(
@@ -128,7 +140,7 @@ fn known_type_stays_with_naygo() {
 #[test]
 fn viewer_must_be_installed_and_open_the_type() {
     let setup = Setup::new();
-    let mut index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+    let mut index = setup.install(&package(ID, "1.0.0", &["obj"]));
     let before = index.clone();
     index.set_viewer("stl", Some(ID));
     index.set_viewer("obj", Some("cl.no.instalada"));
@@ -138,8 +150,8 @@ fn viewer_must_be_installed_and_open_the_type() {
 #[test]
 fn second_extension_does_not_steal_a_type() {
     let setup = Setup::new();
-    let index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
-    let mut index = setup.install(&index, &package(OTHER, "1.0.0", &["obj", "ply"]));
+    setup.install(&package(ID, "1.0.0", &["obj"]));
+    let mut index = setup.install(&package(OTHER, "1.0.0", &["obj", "ply"]));
     assert_eq!(index.viewers["obj"], ID);
     assert_eq!(index.viewers["ply"], OTHER);
     index.set_viewer("obj", Some(OTHER));
@@ -149,7 +161,7 @@ fn second_extension_does_not_steal_a_type() {
 #[test]
 fn disabled_rule_wins() {
     let setup = Setup::new();
-    let mut index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+    let mut index = setup.install(&package(ID, "1.0.0", &["obj"]));
     assert_eq!(index.viewer_for("obj", true, false), Viewer::Naygo);
     index.set_enabled(ID, false);
     assert_eq!(index.viewer_for("obj", true, false), Viewer::Naygo);
@@ -158,7 +170,7 @@ fn disabled_rule_wins() {
 #[test]
 fn disabled_or_paused_falls_back() {
     let setup = Setup::new();
-    let mut index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+    let mut index = setup.install(&package(ID, "1.0.0", &["obj"]));
     let reason = |index: &Index| match index.viewer_for("obj", false, false) {
         Viewer::Unavailable(_, reason) => Some(reason),
         _ => None,
@@ -186,7 +198,7 @@ fn disabled_or_paused_falls_back() {
 #[test]
 fn three_failures_pause() {
     let setup = Setup::new();
-    let mut index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+    let mut index = setup.install(&package(ID, "1.0.0", &["obj"]));
     for ok in [false, false, true, false, false] {
         index.record(ID, ok);
         assert!(!index.extensions[0].paused);
@@ -205,16 +217,15 @@ fn three_failures_pause() {
 #[test]
 fn update_keeps_choices() {
     let setup = Setup::new();
-    let mut index = setup.install(
-        &Index::default(),
-        &package(ID, "1.0.0", &["obj", "stl", "ply"]),
-    );
-    index.set_viewer("stl", Some(ID));
-    index.set_viewer("ply", None);
-    (0..3).for_each(|_| index.record(ID, false));
-    index.set_enabled(ID, false);
+    setup.install(&package(ID, "1.0.0", &["obj", "stl", "ply"]));
+    setup.update(|index| {
+        index.set_viewer("stl", Some(ID));
+        index.set_viewer("ply", None);
+        (0..3).for_each(|_| index.record(ID, false));
+        index.set_enabled(ID, false);
+    });
     let update = package(ID, "1.1.0", &["obj", "stl", "ply", "off"]);
-    let index = setup.install(&index, &update);
+    let index = setup.install(&update);
 
     let installed = &index.extensions[0];
     assert_eq!(index.extensions.len(), 1);
@@ -237,28 +248,34 @@ fn update_keeps_choices() {
 #[test]
 fn update_drops_removed_types() {
     let setup = Setup::new();
-    let index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj", "ply"]));
-    let index = setup.install(&index, &package(ID, "2.0.0", &["ply"]));
+    setup.install(&package(ID, "1.0.0", &["obj", "ply"]));
+    let index = setup.install(&package(ID, "2.0.0", &["ply"]));
     assert_eq!(index.viewers, [("ply".to_owned(), ID.to_owned())].into());
 }
 
 #[test]
 fn other_key_is_rejected() {
     let setup = Setup::new();
-    let index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+    let index = setup.install(&package(ID, "1.0.0", &["obj"]));
     let (bytes, foreign) = signed_by(8, &[("/version", json!("2.0.0"))]);
     assert!(matches!(
         setup.store.plan(&index, &foreign),
         Err(StoreError::KeyChanged)
     ));
-    let result = setup.store.install(&index, &bytes, &foreign, &naygo_opens);
+    // Quien llama cree que no hay nada instalado: manda lo que dice el disco.
+    let unaware = setup.store.plan(&Index::default(), &foreign).unwrap();
+    assert_eq!(unaware.change, Change::New);
+    let result = setup
+        .store
+        .install(&bytes, &foreign, &unaware, &naygo_opens);
     assert!(matches!(result, Err(StoreError::KeyChanged)));
-    assert_eq!(setup.store.load(), index);
+    assert_eq!(setup.load(), index);
+    assert!(setup.store.load_package(&index.extensions[0]).is_ok());
 
-    let index = setup.store.uninstall(&index, ID).unwrap();
+    let index = setup.store.uninstall(ID, &naygo_opens).unwrap();
     assert_eq!(index, Index::default());
     assert_eq!(setup.names(), ["index.json"]);
-    let index = setup.install(&index, &(bytes, foreign));
+    let index = setup.install(&(bytes, foreign));
     assert_eq!(index.extensions[0].manifest.version, version("2.0.0"));
 }
 
@@ -268,7 +285,7 @@ fn older_version_is_a_downgrade() {
     let current = package(ID, "1.5.0", &["obj"]);
     let new = |package: &Package| setup.store.plan(&Index::default(), package).unwrap().change;
     assert_eq!(new(&current.1), Change::New);
-    let index = setup.install(&Index::default(), &current);
+    let index = setup.install(&current);
     let change = |version, types: &[&str]| {
         let (_, package) = package(ID, version, types);
         setup.store.plan(&index, &package).unwrap().change
@@ -283,7 +300,7 @@ fn older_version_is_a_downgrade() {
 #[test]
 fn plan_shows_what_changed() {
     let setup = Setup::new();
-    let index = setup.install(&Index::default(), &signed_by(7, &[]));
+    let index = setup.install(&signed_by(7, &[]));
     let differences = |path: &str, value: Value| {
         let (_, package) = signed_by(7, &[("/version", json!("1.0.1")), (path, value)]);
         setup.store.plan(&index, &package).unwrap().differences
@@ -329,7 +346,8 @@ fn plan_shows_what_changed() {
 fn blocked_is_not_installed_or_loaded() {
     let mut setup = Setup::new();
     let current = package(ID, "1.0.0", &["obj"]);
-    let index = setup.install(&Index::default(), &current);
+    let index = setup.install(&current);
+    let plan = setup.store.plan(&index, &current.1).unwrap();
     setup.store.is_blocked = |id, version| id == ID && *version < Version::parse("1.1.0").unwrap();
     let result = setup.store.load_package(&index.extensions[0]);
     assert!(matches!(result, Err(LoadError::Blocked)));
@@ -339,18 +357,18 @@ fn blocked_is_not_installed_or_loaded() {
     ));
     let result = setup
         .store
-        .install(&index, &current.0, &current.1, &naygo_opens);
+        .install(&current.0, &current.1, &plan, &naygo_opens);
     assert!(matches!(result, Err(StoreError::Blocked)));
     // Sigue en el índice, y la versión corregida se puede instalar.
-    assert_eq!(setup.store.load(), index);
-    let index = setup.install(&index, &package(ID, "1.1.0", &["obj"]));
+    assert_eq!(setup.load(), index);
+    let index = setup.install(&package(ID, "1.1.0", &["obj"]));
     assert!(setup.store.load_package(&index.extensions[0]).is_ok());
 }
 
 #[test]
 fn changed_file_does_not_load() {
     let setup = Setup::new();
-    let index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+    let index = setup.install(&package(ID, "1.0.0", &["obj"]));
     let installed = &index.extensions[0];
     let path = setup.path(&installed.file);
     let load = |installed| setup.store.load_package(installed);
@@ -372,7 +390,7 @@ fn changed_file_does_not_load() {
 #[test]
 fn index_and_package_must_describe_the_same() {
     let setup = Setup::new();
-    let index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+    let index = setup.install(&package(ID, "1.0.0", &["obj"]));
     for (bytes, other) in [
         package(ID, "9.0.0", &["obj"]),
         package(OTHER, "1.0.0", &["obj"]),
@@ -393,7 +411,7 @@ fn index_and_package_must_describe_the_same() {
 #[test]
 fn file_name_is_never_a_path() {
     let setup = Setup::new();
-    let index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+    let index = setup.install(&package(ID, "1.0.0", &["obj"]));
     let good = index.extensions[0].file.clone();
     let outside = setup.config.path().join(&good);
     fs::copy(setup.path(&good), &outside).unwrap();
@@ -410,15 +428,15 @@ fn file_name_is_never_a_path() {
             "{file}"
         );
         setup.edit_index(|index| index["extensions"][0]["file"] = json!(file));
-        assert_eq!(setup.store.load(), Index::default(), "{file}");
+        assert_eq!(setup.load(), Index::default(), "{file}");
     }
 }
 
 #[test]
 fn a_bad_entry_does_not_take_the_others() {
     let setup = Setup::new();
-    let index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
-    let index = setup.install(&index, &package(OTHER, "1.0.0", &["ply"]));
+    setup.install(&package(ID, "1.0.0", &["obj"]));
+    let index = setup.install(&package(OTHER, "1.0.0", &["ply"]));
     let good = fs::read(setup.path("index.json")).unwrap();
     for (path, value) in [
         ("/extensions/0/manifest/api", json!(2)),
@@ -430,7 +448,7 @@ fn a_bad_entry_does_not_take_the_others() {
     ] {
         fs::write(setup.path("index.json"), &good).unwrap();
         setup.edit_index(|index| *index.pointer_mut(path).unwrap() = value);
-        let loaded = setup.store.load();
+        let loaded = setup.load();
         assert_eq!(loaded.extensions, index.extensions[1..], "{path}");
         assert_eq!(
             loaded.viewers,
@@ -445,7 +463,7 @@ fn a_bad_entry_does_not_take_the_others() {
         index["extensions"].as_array_mut().unwrap().push(first);
         index["viewers"] = json!({ "obj": ID, "stl": ID, "ply": "cl.no.instalada" });
     });
-    let loaded = setup.store.load();
+    let loaded = setup.load();
     assert_eq!(loaded.extensions, index.extensions);
     assert_eq!(loaded.viewers, [("obj".to_owned(), ID.to_owned())].into());
 }
@@ -463,13 +481,13 @@ fn unreadable_index_is_set_aside() {
         let setup = Setup::new();
         fs::create_dir(setup.path("")).unwrap();
         fs::write(setup.path("index.json"), text).unwrap();
-        assert_eq!(setup.store.load(), Index::default(), "{text}");
+        assert_eq!(setup.load(), Index::default(), "{text}");
         assert_eq!(setup.names(), ["index.json.bad"], "{text}");
         assert_eq!(
             fs::read_to_string(setup.path("index.json.bad")).unwrap(),
             text
         );
-        setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+        setup.install(&package(ID, "1.0.0", &["obj"]));
     }
 }
 
@@ -477,53 +495,39 @@ fn unreadable_index_is_set_aside() {
 fn index_from_a_newer_naygo_is_untouched() {
     let setup = Setup::new();
     let current = package(ID, "1.0.0", &["obj"]);
-    let index = setup.install(&Index::default(), &current);
+    setup.install(&current);
+    let plan = setup.store.plan(&Index::default(), &current.1).unwrap();
     setup.edit_index(|index| index["schema"] = json!(2));
     let (saved, names) = (fs::read(setup.path("index.json")).unwrap(), setup.names());
 
-    assert_eq!(setup.store.load(), Index::default());
+    assert!(setup.store.load().is_err());
     let result = setup
         .store
-        .install(&Index::default(), &current.0, &current.1, &naygo_opens);
+        .install(&current.0, &current.1, &plan, &naygo_opens);
     assert!(matches!(result, Err(StoreError::Io(_))));
-    assert!(matches!(
-        setup.store.uninstall(&index, ID),
-        Err(StoreError::Io(_))
-    ));
-    assert!(setup.store.save(&Index::default()).is_err());
+    let result = setup.store.uninstall(ID, &naygo_opens);
+    assert!(matches!(result, Err(StoreError::Io(_))));
+    let result = setup.store.update(|index| index.set_enabled(ID, false));
+    assert!(matches!(result, Err(StoreError::Io(_))));
     assert_eq!(fs::read(setup.path("index.json")).unwrap(), saved);
     assert_eq!(setup.names(), names);
-}
-
-/// Si el índice existe pero no se pudo leer, escribir encima borraría lo instalado.
-#[test]
-fn index_that_cannot_be_read_is_not_replaced() {
-    let setup = Setup::new();
-    fs::create_dir_all(setup.path("index.json")).unwrap();
-    assert_eq!(setup.store.load(), Index::default());
-    let (bytes, package) = package(ID, "1.0.0", &["obj"]);
-    let result = setup
-        .store
-        .install(&Index::default(), &bytes, &package, &naygo_opens);
-    assert!(matches!(result, Err(StoreError::Io(_))));
-    assert_eq!(setup.names(), ["index.json"]);
 }
 
 #[test]
 fn interrupted_install_keeps_previous() {
     let setup = Setup::new();
-    let index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+    let index = setup.install(&package(ID, "1.0.0", &["obj"]));
     let (bytes, new) = package(ID, "2.0.0", &["obj"]);
     let new_file = format!("{ID}-{}.naygoext", &signature::to_hex(&new.sha256)[..16]);
     fs::write(setup.path(&new_file), &bytes).unwrap();
     fs::write(setup.path(&format!("{new_file}.tmp")), &bytes[..50]).unwrap();
 
-    let loaded = setup.store.load();
+    let loaded = setup.load();
     assert_eq!(loaded, index);
     assert!(setup.store.load_package(&loaded.extensions[0]).is_ok());
     assert_eq!(setup.names().len(), 4, "cargar no borra nada");
 
-    let index = setup.install(&loaded, &package(OTHER, "1.0.0", &["ply"]));
+    let index = setup.install(&package(OTHER, "1.0.0", &["ply"]));
     let mut expected: Vec<&str> = index
         .extensions
         .iter()
@@ -536,7 +540,7 @@ fn interrupted_install_keeps_previous() {
 #[test]
 fn cleanup_only_touches_its_own_files() {
     let setup = Setup::new();
-    let index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
+    setup.install(&package(ID, "1.0.0", &["obj"]));
     let hex = "0123456789abcdef";
     let foreign = [
         "notas.txt".to_owned(),
@@ -551,38 +555,36 @@ fn cleanup_only_touches_its_own_files() {
     }
     fs::create_dir(setup.path(&format!("cl.carpeta-{hex}.naygoext"))).unwrap();
     fs::write(setup.path(&format!("cl.resto-{hex}.naygoext")), "x").unwrap();
-    setup.store.uninstall(&index, ID).unwrap();
+    setup.store.uninstall(ID, &naygo_opens).unwrap();
     let names = setup.names();
     assert_eq!(names.len(), foreign.len() + 2, "{names:?}");
     assert!(foreign.iter().all(|name| names.contains(name)));
     assert!(names.contains(&format!("cl.carpeta-{hex}.naygoext")));
 }
 
-#[test]
-fn failed_write_reports_and_keeps_index() {
+/// Falla `name` porque una carpeta ocupa su lugar; todo sigue como antes de instalar.
+fn check_failed_install(name: impl FnOnce(&Package) -> String) {
     let setup = Setup::new();
-    // Un archivo ocupa el lugar de la carpeta.
-    fs::write(setup.config.path().join("extensions"), "x").unwrap();
-    let index = Index::default();
-    let (bytes, package) = package(ID, "1.0.0", &["obj"]);
-    let result = setup.store.install(&index, &bytes, &package, &naygo_opens);
-    assert!(matches!(result, Err(StoreError::Io(_))));
-    assert_eq!(index, Index::default());
+    let index = setup.install(&package(ID, "1.0.0", &["obj"]));
+    let new = package(ID, "2.0.0", &["obj", "ply"]);
+    fs::create_dir(setup.path(&name(&new.1))).unwrap();
+    let result = setup.try_install(&new);
+    assert!(matches!(result, Err(StoreError::Io(_))), "{result:?}");
+    assert_eq!(setup.load(), index);
+    assert!(setup.store.load_package(&index.extensions[0]).is_ok());
 }
 
-/// El paquete ya se escribió, pero el índice no: sigue la versión anterior.
+#[test]
+fn failed_write_reports_and_keeps_index() {
+    check_failed_install(|new| {
+        let file = package_file(ID, &signature::to_hex(&new.sha256));
+        format!("{file}.tmp")
+    });
+}
+
 #[test]
 fn failed_index_write_keeps_the_installed_version() {
-    let setup = Setup::new();
-    let index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
-    // Una carpeta donde va el temporal del índice hace fallar su escritura.
-    fs::create_dir(setup.path("index.json.tmp")).unwrap();
-    let (bytes, new) = package(ID, "2.0.0", &["obj"]);
-    let result = setup.store.install(&index, &bytes, &new, &naygo_opens);
-    assert!(matches!(result, Err(StoreError::Io(_))));
-    let loaded = setup.store.load();
-    assert_eq!(loaded, index);
-    assert!(setup.store.load_package(&loaded.extensions[0]).is_ok());
+    check_failed_install(|_| "index.json.tmp".into());
 }
 
 #[test]
@@ -590,9 +592,8 @@ fn bytes_and_package_must_be_the_same() {
     let setup = Setup::new();
     let (_, shown) = package(ID, "1.0.0", &["obj"]);
     let (other, _) = package(ID, "2.0.0", &["obj"]);
-    let result = setup
-        .store
-        .install(&Index::default(), &other, &shown, &naygo_opens);
+    let plan = setup.store.plan(&Index::default(), &shown).unwrap();
+    let result = setup.store.install(&other, &shown, &plan, &naygo_opens);
     assert!(matches!(result, Err(StoreError::Io(_))));
     assert!(!setup.path("").exists());
 }
@@ -600,14 +601,16 @@ fn bytes_and_package_must_be_the_same() {
 #[test]
 fn load_does_not_create_anything() {
     let setup = Setup::new();
-    assert_eq!(setup.store.load(), Index::default());
+    assert_eq!(setup.load(), Index::default());
     assert_eq!(fs::read_dir(setup.config.path()).unwrap().count(), 0);
 }
 
 #[test]
-fn uninstalling_something_absent_writes_nothing() {
+fn changing_something_absent_writes_nothing() {
     let setup = Setup::new();
-    let index = setup.store.uninstall(&Index::default(), ID).unwrap();
+    let index = setup.store.uninstall(ID, &naygo_opens).unwrap();
+    assert_eq!(index, Index::default());
+    let index = setup.update(|index| index.record(ID, false));
     assert_eq!(index, Index::default());
     assert!(!setup.path("").exists());
 }
@@ -615,10 +618,182 @@ fn uninstalling_something_absent_writes_nothing() {
 #[test]
 fn saved_choices_survive() {
     let setup = Setup::new();
-    let mut index = setup.install(&Index::default(), &package(ID, "1.0.0", &["obj"]));
-    index.set_enabled(ID, false);
-    index.set_viewer("obj", None);
-    index.record(ID, false);
-    setup.store.save(&index).unwrap();
-    assert_eq!(setup.store.load(), index);
+    let before = setup.install(&package(ID, "1.0.0", &["obj"]));
+    let index = setup.update(|index| {
+        index.set_enabled(ID, false);
+        index.set_viewer("obj", None);
+        index.record(ID, false);
+    });
+    assert_ne!(index, before);
+    assert_eq!(setup.load(), index);
+}
+
+/// Un antivirus que retiene el índice, sin compartirlo.
+#[cfg(windows)]
+fn hold(path: &Path) -> File {
+    use std::os::windows::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .unwrap()
+}
+
+#[cfg(windows)]
+#[test]
+fn unreadable_is_not_empty_and_nothing_is_lost() {
+    let setup = Setup::new();
+    let before = setup.install(&package(ID, "1.0.0", &["obj"]));
+    let new = package(OTHER, "1.0.0", &["ply"]);
+    let plan = setup.store.plan(&before, &new.1).unwrap();
+    let names = setup.names();
+
+    let held = hold(&setup.path("index.json"));
+    assert!(setup.store.load().is_err());
+    let result = setup.store.install(&new.0, &new.1, &plan, &naygo_opens);
+    assert!(matches!(result, Err(StoreError::Io(_))));
+    let result = setup.store.uninstall(ID, &naygo_opens);
+    assert!(matches!(result, Err(StoreError::Io(_))));
+    let result = setup.store.update(|index| index.set_enabled(ID, false));
+    assert!(matches!(result, Err(StoreError::Io(_))));
+    drop(held);
+
+    assert_eq!(setup.names(), names);
+    assert_eq!(setup.load(), before);
+    let index = setup.install(&new);
+    assert_eq!(index.extensions.len(), 2);
+    for installed in &index.extensions {
+        assert!(setup.store.load_package(installed).is_ok());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_brief_lock_is_waited_out() {
+    let setup = Setup::new();
+    let index = setup.install(&package(ID, "1.0.0", &["obj"]));
+    let held = hold(&setup.path("index.json"));
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(held);
+        });
+        assert_eq!(setup.load(), index);
+    });
+}
+
+#[test]
+fn two_stores_on_the_same_folder_keep_both() {
+    let setup = Setup::new();
+    let other = Store::new(setup.config.path());
+    let first = package(ID, "1.0.0", &["obj"]);
+    let second = package(OTHER, "1.0.0", &["ply"]);
+    let first_plan = setup.store.plan(&setup.load(), &first.1).unwrap();
+    let second_plan = other.plan(&other.load().unwrap(), &second.1).unwrap();
+
+    setup
+        .store
+        .install(&first.0, &first.1, &first_plan, &naygo_opens)
+        .unwrap();
+    let index = other
+        .install(&second.0, &second.1, &second_plan, &naygo_opens)
+        .unwrap();
+    assert_eq!(index.extensions.len(), 2);
+    assert_eq!(setup.load(), index);
+    for installed in &index.extensions {
+        assert!(setup.store.load_package(installed).is_ok());
+    }
+}
+
+#[test]
+fn an_old_plan_is_stale() {
+    let setup = Setup::new();
+    let new = package(ID, "3.0.0", &["obj"]);
+    let install = |plan: &Plan| setup.store.install(&new.0, &new.1, plan, &naygo_opens);
+    let plan = || setup.store.plan(&setup.load(), &new.1).unwrap();
+
+    let as_new = plan();
+    setup.install(&package(ID, "1.0.0", &["obj"]));
+    assert!(matches!(install(&as_new), Err(StoreError::Stale)));
+
+    // Misma versión instalada y mismas diferencias, pero con otro contenido.
+    let over_first = plan();
+    let index = setup.install(&package(ID, "1.0.0", &["obj", "ply"]));
+    let over_second = plan();
+    assert_eq!(over_first.change, over_second.change);
+    assert_eq!(over_first.differences, over_second.differences);
+    assert!(matches!(install(&over_first), Err(StoreError::Stale)));
+    assert_eq!(setup.load(), index);
+
+    // Activar o elegir visor no cambia lo que mostró la ficha.
+    setup.update(|index| index.set_enabled(ID, false));
+    assert!(!install(&over_second).unwrap().extensions[0].enabled);
+}
+
+#[test]
+fn threads_do_not_overwrite_each_other() {
+    let setup = Setup::new();
+    setup.install(&package(ID, "1.0.0", &["obj"]));
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                (0..10).for_each(|_| drop(setup.update(|index| index.record(ID, false))))
+            });
+        }
+    });
+    assert_eq!(setup.load().extensions[0].failures, 20);
+}
+
+#[test]
+fn uninstall_hands_types_to_another_extension() {
+    const THIRD: &str = "cl.tercero.visor";
+    let setup = || {
+        let setup = Setup::new();
+        setup.install(&package(ID, "1.0.0", &["obj", "stl", "off"]));
+        setup.install(&package(OTHER, "1.0.0", &["obj", "stl", "gcode"]));
+        setup.install(&package(THIRD, "1.0.0", &["obj"]));
+        setup.update(|index| index.set_viewer("stl", Some(ID)));
+        setup
+    };
+    let owners = |setup: &Setup| {
+        let index = setup.store.uninstall(ID, &naygo_opens).unwrap();
+        assert_eq!(setup.load(), index);
+        index.viewers
+    };
+    let expected = |obj: Option<&str>| -> BTreeMap<String, String> {
+        let gcode = ("gcode".to_owned(), OTHER.to_owned());
+        obj.map(|id| ("obj".to_owned(), id.to_owned()))
+            .into_iter()
+            .chain([gcode])
+            .collect()
+    };
+    // stl vuelve a Naygo y off queda sin visor.
+    assert_eq!(owners(&setup()), expected(Some(OTHER)));
+
+    let disabled = setup();
+    disabled.update(|index| index.set_enabled(OTHER, false));
+    assert_eq!(owners(&disabled), expected(Some(THIRD)));
+
+    let paused = setup();
+    paused.update(|index| (0..3).for_each(|_| index.record(OTHER, false)));
+    assert_eq!(owners(&paused), expected(Some(THIRD)));
+
+    let mut blocked = setup();
+    blocked.store.is_blocked = |id, _| id == OTHER || id == THIRD;
+    assert_eq!(owners(&blocked), expected(None));
+}
+
+#[test]
+fn same_version_with_other_content_replaces_the_package() {
+    let setup = Setup::new();
+    let before = setup.install(&package(ID, "1.0.0", &["obj"]));
+    let new = package(ID, "1.0.0", &["obj", "ply"]);
+    let plan = setup.store.plan(&before, &new.1).unwrap();
+    assert_eq!(plan.change, Change::SameVersion);
+    let index = setup.install(&new);
+    let installed = &index.extensions[0];
+    assert_ne!(installed.file, before.extensions[0].file);
+    assert_eq!(setup.names(), [installed.file.as_str(), "index.json"]);
+    let loaded = setup.store.load_package(installed).unwrap();
+    assert_eq!(loaded.manifest, new.1.manifest);
 }
