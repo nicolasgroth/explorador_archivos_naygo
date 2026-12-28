@@ -239,9 +239,6 @@ Seguridad de datos y operaciones:
   dar por vuelto el contenido del padre cuando sólo volvió un hijo.
 - `copy_file.rs` devuelve `AlreadyExists` al agotar los 8 nombres temporales: el usuario vería
   «ruta ocupada» en vez del motivo real.
-- Renombrar en lote iniciado por el usuario planifica en el hilo de UI (`plan_batch_rename` hace
-  `exists()` por nombre). El del deshacer ya planifica en un worker. Moverlo cambia la política de
-  conflicto de ese camino (`Overwrite` → la del worker): va con su propio test.
 - Historial: el botón «Deshacer» (86 px) corta el texto en alemán e hindi.
 - Historial: `has_purpose(History)` cuenta también pestañas ocultas; en ese caso se comprueban
   todas las entradas aunque el panel no se vea.

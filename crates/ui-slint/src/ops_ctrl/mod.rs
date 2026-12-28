@@ -718,7 +718,7 @@ impl OpsCtrl {
     // --- Lanzar y drenar operaciones ---
 
     /// Lanza una operación. `record_undo` indica si registrar el deshacer al terminar.
-    /// Copy/Move/Delete NO planifican en línea: recorrer un árbol grande con `read_dir`/`metadata`
+    /// Copy/Move/Delete/BatchRename NO planifican en línea: recorrer un árbol grande con `read_dir`/`metadata`
     /// congelaría el hilo de UI (viola la regla de oro). En su lugar se crea la op en fase
     /// "Calculando…" (`plan_rx`) y un worker (`spawn_plan`) escanea el árbol en segundo plano;
     /// `pump_ops` recoge el plan terminado y recién entonces arranca el motor. El resto de
@@ -753,7 +753,8 @@ impl OpsCtrl {
             return;
         }
 
-        // Copy/Move(As)/Delete: planificar en segundo plano (puede recorrer un árbol enorme). La
+        // Copy/Move(As)/Delete/BatchRename: planificar en segundo plano (puede recorrer un árbol
+        // enorme o consultar miles de nombres). El motor nunca reemplaza al renombrar. La
         // Papelera de Deshacer (`TrashIfUnchanged`) sigue el mismo camino que la Papelera normal.
         if matches!(
             req.kind,
@@ -763,6 +764,7 @@ impl OpsCtrl {
                 | OpKind::MoveAs { .. }
                 | OpKind::Delete { .. }
                 | OpKind::TrashIfUnchanged { .. }
+                | OpKind::BatchRename { .. }
         ) {
             // Modo cola: si ya hay otra op trabajando (escaneando o copiando), encolar el request
             // CRUDO sin planificar todavía (no se corren dos escaneos pesados a la vez). Su
@@ -776,7 +778,7 @@ impl OpsCtrl {
             return;
         }
 
-        // Resto (Rename/Create/BatchRename): plan O(1) síncrono, no congela.
+        // Resto (Rename/Create): plan O(1) síncrono, no congela.
         let plan = match naygo_core::ops::plan(&req) {
             Ok(p) => p,
             Err(error) => {
@@ -787,7 +789,7 @@ impl OpsCtrl {
                 return;
             }
         };
-        // Esta rama sólo incluye Rename/Create/BatchRename; conserva la política previa, ya que
+        // Esta rama sólo incluye Rename/Create; conserva la política previa, ya que
         // La preconsulta sólo aplicaba a Copy/Move (que toman el camino de planificación worker).
         let conflict = ConflictPolicy::Overwrite;
         if self.ops_mode == OpsMode::Queue && self.any_running() {
@@ -3460,6 +3462,57 @@ mod tests {
             c.take_plan_error().is_none(),
             "el aviso se consume una sola vez"
         );
+    }
+
+    #[test]
+    fn renombrar_en_lote_planifica_en_el_worker_y_nunca_reemplaza() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        for name in ["foto1", "foto2"] {
+            std::fs::write(at(name), name).unwrap();
+        }
+        let request = |to: [&str; 2]| {
+            naygo_core::ops::batch_rename(
+                vec![at("foto1"), at("foto2")],
+                to.iter().map(|n| n.to_string()).collect(),
+            )
+        };
+        let mut c = OpsCtrl::new(cfg.path().to_path_buf());
+
+        c.start_op(request(["foto2", "foto3"]), "Lote".into(), true);
+        assert!(
+            c.active_ops[0].is_planning(),
+            "el plan no se calcula en el hilo que lanza"
+        );
+        for _ in 0..4000 {
+            c.pump_ops();
+            if c.active_ops[0].summary.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(c.active_ops[0].summary.as_ref().unwrap().count_done(), 2);
+        assert_eq!(std::fs::read(at("foto2")).unwrap(), b"foto1");
+        assert_eq!(std::fs::read(at("foto3")).unwrap(), b"foto2");
+
+        // Un nombre ocupado por un archivo ajeno al lote: se avisa y no se toca nada.
+        std::fs::write(at("foto1"), b"nuevo").unwrap();
+        std::fs::write(at("ajeno"), b"ajeno").unwrap();
+        c.start_op(request(["ajeno", "libre"]), "Lote".into(), true);
+        let mut error = None;
+        for _ in 0..4000 {
+            c.pump_ops();
+            error = c.take_plan_error();
+            if error.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(matches!(error, Some(PlanError::InvalidName(name)) if name == "ajeno"));
+        assert_eq!(std::fs::read(at("ajeno")).unwrap(), b"ajeno");
+        assert_eq!(std::fs::read(at("foto2")).unwrap(), b"foto1");
+        assert!(!at("libre").exists());
     }
 
     #[test]

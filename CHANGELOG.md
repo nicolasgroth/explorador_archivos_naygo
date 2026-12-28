@@ -18,6 +18,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   definitivamente, Naygo consultaba cada archivo desde el hilo de la interfaz. Con 10.000 archivos en
   un disco local eran unos 2 segundos sin responder, y más en una unidad de red. Ahora esa
   preparación corre junto con la operación y se puede cancelar.
+- **Renombrar en lote ya no congela la ventana**: al renumerar en cadena (`foto1` pasa a `foto2`,
+  `foto2` a `foto3`…), el tiempo de preparación crecía con el cuadrado de la cantidad de archivos:
+  con 1.000 podía ser cerca de un minuto sin responder.
 
 ## [0.5.10] - 2026-12-27
 

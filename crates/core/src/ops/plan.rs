@@ -168,6 +168,69 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
     }
 }
 
+/// Orden de ejecución de los pares `(origen, destino)`, o `Err(índice)` del primero que no puede
+/// correr (ciclo, destino repetido u ocupado por un archivo ajeno al lote).
+///
+/// Consulta el disco UNA vez por destino: un par cuyo destino está ocupado espera a que otro lo
+/// libere, y se agenda en ese momento. Reintentar todos los pendientes en vueltas costaba n²
+/// consultas al renumerar en cadena (`foto1→foto2`, `foto2→foto3`…).
+fn order_batch_rename(
+    pairs: &[(PathBuf, PathBuf)],
+    mut exists: impl FnMut(&Path) -> bool,
+) -> Result<Vec<usize>, usize> {
+    // La clave POSIX conserva bytes/case; Windows mantiene su comparación histórica.
+    let keys: Vec<_> = pairs
+        .iter()
+        .map(|(from, to)| {
+            (
+                crate::path_identity::key(from),
+                crate::path_identity::key(to),
+            )
+        })
+        .collect();
+    let mut order = Vec::with_capacity(pairs.len());
+    let mut scheduled = vec![false; pairs.len()];
+    let mut freed = std::collections::HashSet::new();
+    let mut reserved = std::collections::HashSet::new();
+    // Destino ocupado → pares que lo esperan, en el orden del lote.
+    let mut waiting: std::collections::HashMap<_, std::collections::VecDeque<usize>> =
+        std::collections::HashMap::new();
+    for index in 0..pairs.len() {
+        let (from_key, to_key) = &keys[index];
+        if reserved.contains(to_key) {
+            continue;
+        }
+        // Puede correr si el destino está libre, lo liberó un paso ya agendado, o es el propio
+        // origen (cambio sólo de mayúsculas).
+        let runnable = freed.contains(to_key) || from_key == to_key || !exists(&pairs[index].1);
+        if !runnable {
+            waiting.entry(to_key).or_default().push_back(index);
+            continue;
+        }
+        let mut next = Some(index);
+        while let Some(current) = next {
+            let (from_key, to_key) = &keys[current];
+            order.push(current);
+            scheduled[current] = true;
+            freed.insert(from_key);
+            reserved.insert(to_key);
+            // Agendar `current` libera su origen: puede correr quien lo esperaba, salvo que ese
+            // nombre ya lo haya tomado otro.
+            next = (!reserved.contains(from_key))
+                .then(|| {
+                    waiting
+                        .get_mut(from_key)
+                        .and_then(|queue| queue.pop_front())
+                })
+                .flatten();
+        }
+    }
+    match scheduled.iter().position(|done| !done) {
+        Some(stuck) => Err(stuck),
+        None => Ok(order),
+    }
+}
+
 /// Plan del renombrado en lote: un paso `from → parent(from)/new_name` por ítem,
 /// ORDENADOS por dependencia — un paso cuyo destino está ocupado por el origen de
 /// otro paso pendiente va después (shifts foto1→foto2, foto2→foto3 se resuelven
@@ -194,49 +257,29 @@ fn plan_batch_rename(req: &OpRequest, new_names: &[String]) -> Result<OpPlan, Pl
             .ok_or(PlanError::MissingDest)?;
         pending.push((src.clone(), to));
     }
-    // La clave POSIX conserva bytes/case; Windows mantiene su comparación histórica.
-    let key = crate::path_identity::key;
-    let mut steps: Vec<OpStep> = Vec::with_capacity(pending.len());
-    let mut freed = std::collections::HashSet::new();
-    let mut reserved = std::collections::HashSet::new();
-    loop {
-        let mut progressed = false;
-        pending.retain(|(from, to)| {
-            // Puede correr si el destino está libre, lo liberó un paso ya agendado,
-            // o es el propio origen (cambio solo de mayúsculas).
-            let destination_key = key(to);
-            let runnable = !reserved.contains(&destination_key)
-                && (!to.exists()
-                    || freed.contains(&destination_key)
-                    || key(from) == destination_key);
-            if runnable {
-                freed.insert(key(from));
-                reserved.insert(destination_key);
-                steps.push(OpStep {
-                    from: Some(from.clone()),
-                    to: to.clone(),
-                    bytes: 0,
-                    is_dir: false,
-                    planned_failure: None,
-                });
-                progressed = true;
-                false
-            } else {
-                true
-            }
-        });
-        if !progressed {
-            break;
-        }
-    }
-    if let Some((_, to)) = pending.first() {
-        return Err(PlanError::InvalidName(
-            to.file_name()
+    let order = order_batch_rename(&pending, |path| path.exists()).map_err(|stuck| {
+        PlanError::InvalidName(
+            pending[stuck]
+                .1
+                .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
-        ));
-    }
+        )
+    })?;
+    let steps: Vec<OpStep> = order
+        .into_iter()
+        .map(|index| {
+            let (from, to) = &pending[index];
+            OpStep {
+                from: Some(from.clone()),
+                to: to.clone(),
+                bytes: 0,
+                is_dir: false,
+                planned_failure: None,
+            }
+        })
+        .collect();
     let n = steps.len();
     Ok(OpPlan {
         steps,
@@ -1433,6 +1476,51 @@ mod tests {
             None,
         );
         assert!(matches!(plan(&r), Err(PlanError::InvalidName(_))));
+    }
+
+    #[test]
+    fn batch_rename_en_cadena_larga_consulta_el_disco_una_vez_por_archivo() {
+        // foto0→foto1, foto1→foto2…: sólo el último destino está libre. Con una vuelta por
+        // archivo eran ~2 millones de consultas. Se cuentan, sin depender del reloj.
+        const N: usize = 2_000;
+        let dir = Path::new("base");
+        let pairs: Vec<(PathBuf, PathBuf)> = (0..N)
+            .map(|i| {
+                (
+                    dir.join(format!("foto{i}")),
+                    dir.join(format!("foto{}", i + 1)),
+                )
+            })
+            .collect();
+        let occupied: std::collections::HashSet<PathBuf> =
+            pairs.iter().map(|(from, _)| from.clone()).collect();
+        let mut queries = 0usize;
+        let order = order_batch_rename(&pairs, |path| {
+            queries += 1;
+            occupied.contains(path)
+        });
+        let expected: Vec<usize> = (0..N).rev().collect();
+        assert_eq!(
+            order,
+            Ok(expected),
+            "cada destino queda libre antes de usarse"
+        );
+        assert_eq!(queries, N);
+    }
+
+    #[test]
+    fn batch_rename_un_nombre_liberado_lo_toma_un_solo_archivo() {
+        // `b` queda libre cuando pasa a `c`, pero lo quieren `a` y `d`: el lote no es aplicable.
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        for name in ["a", "b", "d"] {
+            std::fs::write(at(name), name).unwrap();
+        }
+        let req = crate::ops::batch_rename(
+            vec![at("a"), at("b"), at("d")],
+            vec!["b".into(), "c".into(), "b".into()],
+        );
+        assert!(matches!(plan(&req), Err(PlanError::InvalidName(name)) if name == "b"));
     }
 
     #[test]
