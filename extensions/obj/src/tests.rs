@@ -141,6 +141,82 @@ fn lines_split_between_blocks() {
 }
 
 #[test]
+fn lines_joined_with_a_backslash() {
+    let expected = parse(format!("{TRIANGLE}f 1 2 3\n")).unwrap();
+    for contents in [
+        format!("{TRIANGLE}f 1 \\\n2 3\n"),
+        format!("{TRIANGLE}f 1 2\\\n3\n"),
+        format!("{TRIANGLE}f \\\n \\\n1/4/4\\\n2//4 \\\n  3\\\n\n"),
+        format!("{TRIANGLE}f 1 2 3\\"),
+        "v 0 0 0\nv 1 0\\\n0\nv 0 1 \\\n 0 0.5 \\\n0.5\nf 1 2 3\n".into(),
+        // En un comentario no une: se perdería la línea que sigue.
+        format!("# C:\\piezas\\\n{TRIANGLE}f 1 2 3 # cara \\\n"),
+    ] {
+        for contents in [contents.replace('\n', "\r\n"), contents] {
+            for step in 1..contents.len() {
+                let scene = parse_in_steps(&contents, step);
+                assert_eq!(scene.as_ref(), Ok(&expected), "{contents:?} de a {step}");
+            }
+        }
+    }
+    for face in ["f 1 2 3\\4", "f 1 2 \\ 3", "f 1 2 \\\r3"] {
+        let result = parse(format!("{TRIANGLE}{face}\n"));
+        assert_eq!(result, Err(Problem::BadIndex), "{face:?}");
+    }
+}
+
+#[test]
+fn joined_lines_split_between_blocks() {
+    // El bloque termina justo antes o después de cada byte de la unión.
+    for end in [CHUNK - 3, CHUNK - 2, CHUNK - 1, CHUNK, CHUNK + 1] {
+        let mut contents = format!("{TRIANGLE}#");
+        contents.push_str(&"x".repeat(end - contents.len() - 8));
+        contents.push_str("\nf 1 2 \\\r\n3\n");
+        assert_eq!(triangles(&contents), [[0, 1, 2]], "{end}");
+    }
+}
+
+#[test]
+fn joined_lines_count_as_one_for_the_limit() {
+    let joined = |length: usize| {
+        let lines = " 1 2 3\\\n".repeat(length / 8);
+        format!("{TRIANGLE}f{lines}\n")
+    };
+    assert!(parse(joined(LINE_MAX - 2 * CHUNK)).is_ok());
+    assert_eq!(parse(joined(LINE_MAX + 2 * CHUNK)), Err(Problem::NotText));
+}
+
+#[test]
+fn faces_can_come_before_their_vertices() {
+    assert_eq!(triangles(&format!("f 1 2 3\n{TRIANGLE}")), [[0, 1, 2]]);
+    let contents = "v 0 0 0\nf -1 2 3\nv 1 0 0\nv 0 1 0\nf 3 -2 -3\n";
+    assert_eq!(triangles(contents), [[0, 1, 2], [2, 1, 0]]);
+    for contents in [
+        format!("f 1 2 4\n{TRIANGLE}"),
+        // Los negativos cuentan desde lo leído hasta esa cara.
+        format!("f -1 -2 -3\n{TRIANGLE}"),
+        "f 1 2 3\n".into(),
+        format!("f 1 2 4294967297\n{TRIANGLE}"),
+    ] {
+        assert_eq!(parse(&contents), Err(Problem::BadIndex), "{contents}");
+    }
+}
+
+#[test]
+fn utf16_is_not_text() {
+    let contents = format!("{TRIANGLE}f 1 2 3\n");
+    for bom in ["", "\u{feff}"] {
+        let units: Vec<u16> = format!("{bom}{contents}").encode_utf16().collect();
+        let little: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+        let big: Vec<u8> = units.iter().flat_map(|unit| unit.to_be_bytes()).collect();
+        assert_eq!(parse(little), Err(Problem::NotText), "{bom:?}");
+        assert_eq!(parse(big), Err(Problem::NotText), "{bom:?}");
+    }
+    let late = format!("{contents}#{}\0\n", "x".repeat(CHUNK));
+    assert_eq!(parse(late), Err(Problem::NotText));
+}
+
+#[test]
 fn files_without_faces() {
     for contents in ["", "\n\n", "\u{feff}", "# nada", TRIANGLE, "vn 0 0 1\n"] {
         assert_eq!(parse(contents), Err(Problem::NoFaces), "{contents:?}");

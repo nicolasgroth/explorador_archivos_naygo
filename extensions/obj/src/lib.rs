@@ -78,6 +78,8 @@ struct Geometry {
     triangles_start: usize,
     vertex_count: u32,
     triangle_count: u32,
+    /// El mayor índice usado, desde 0. Se revisa al final: una cara puede ir antes que sus vértices.
+    highest_index: u32,
 }
 
 /// Interpreta las líneas `v` y `f`; el resto se ignora. `read` llena un búfer con lo que sigue del
@@ -107,12 +109,20 @@ fn read_geometry(size: u64, mut read: impl FnMut(&mut [u8]) -> usize) -> Result<
         buffer.resize(pending + CHUNK, 0);
         let count = read(&mut buffer[pending..]);
         buffer.truncate(pending + count);
-        if count == 0 {
-            buffer.push(b'\n');
+        // Es UTF-16 o binario: seguir podría mostrar una geometría equivocada.
+        if buffer[pending..].contains(&0) {
+            return Err(Problem::NotText);
         }
-        // Lo pendiente no tiene saltos: basta buscar en lo recién leído.
-        if let Some(last) = buffer[pending..].iter().rposition(|&b| b == b'\n') {
-            let end = pending + last + 1;
+        let end = if count == 0 {
+            buffer.push(b'\n');
+            Some(buffer.len())
+        } else {
+            // Lo pendiente no termina ninguna línea: basta buscar en lo recién leído.
+            (pending..buffer.len())
+                .rfind(|&at| ends_line(&buffer, at))
+                .map(|at| at + 1)
+        };
+        if let Some(end) = end {
             let mut lines = &buffer[..end];
             // Varios editores de Windows anteponen el BOM; pegado a `v`, se perdería el vértice.
             if std::mem::take(&mut first) {
@@ -142,6 +152,7 @@ impl Geometry {
             output,
             vertex_count: 0,
             triangle_count: 0,
+            highest_index: 0,
         }
     }
 
@@ -189,7 +200,12 @@ impl Geometry {
     /// Divide la cara en abanico desde su primer vértice.
     fn face(&mut self, cursor: &mut Cursor) -> Result<(), Problem> {
         let count = self.vertex_count;
-        let mut corner = || cursor.index(count);
+        let mut highest = self.highest_index;
+        let mut corner = || {
+            let index = cursor.index(count)?;
+            highest = highest.max(index.unwrap_or(0));
+            Ok(index)
+        };
         let (Some(first), Some(mut previous), Some(mut current)) =
             (corner()?, corner()?, corner()?)
         else {
@@ -207,14 +223,19 @@ impl Geometry {
             previous = current;
             match corner()? {
                 Some(next) => current = next,
-                None => return Ok(()),
+                None => break,
             }
         }
+        self.highest_index = highest;
+        Ok(())
     }
 
     fn finish(self) -> Result<Vec<u8>, Problem> {
         if self.triangle_count == 0 {
             return Err(Problem::NoFaces);
+        }
+        if self.highest_index >= self.vertex_count {
+            return Err(Problem::BadIndex);
         }
         let mut output = self.output;
         output[0] = SCENE;
@@ -241,17 +262,49 @@ fn is_separator(byte: u8) -> bool {
     byte <= b' '
 }
 
+/// Si en `at` hay un salto que termina la línea: después de `\` la une con la siguiente.
+fn ends_line(bytes: &[u8], at: usize) -> bool {
+    let before = &bytes[..at];
+    bytes[at] == b'\n'
+        && !before
+            .strip_suffix(b"\r")
+            .unwrap_or(before)
+            .ends_with(b"\\")
+}
+
 impl<'a> Cursor<'a> {
     fn peek(&self) -> u8 {
         self.bytes.get(self.at).copied().unwrap_or(b'\n')
     }
 
-    fn skip_blanks(&mut self) {
-        while self.peek() != b'\n' && is_separator(self.peek()) {
-            self.at += 1;
+    /// Lo que mide la unión con la línea siguiente, `\` y su salto, o 0 si aquí no hay una.
+    fn joint(&self) -> usize {
+        match self.bytes[self.at..] {
+            [b'\\', b'\n', ..] => 2,
+            [b'\\', b'\r', b'\n', ..] => 3,
+            _ => 0,
         }
     }
 
+    fn at_word_end(&self) -> bool {
+        is_separator(self.peek()) || self.joint() > 0
+    }
+
+    /// La unión vale como espacio.
+    fn skip_blanks(&mut self) {
+        loop {
+            while self.peek() != b'\n' && is_separator(self.peek()) {
+                self.at += 1;
+            }
+            match self.joint() {
+                0 => return,
+                length => self.at += length,
+            }
+        }
+    }
+
+    /// Hasta el próximo salto, aunque esté unido: lo que sigue de un vértice o una cara ya no
+    /// importa, y en un comentario que termina en `\` se perdería una línea buena.
     fn skip_line(&mut self) {
         while self.peek() != b'\n' {
             self.at += 1;
@@ -266,7 +319,7 @@ impl<'a> Cursor<'a> {
     }
 
     fn end_word(&mut self) {
-        while !is_separator(self.peek()) {
+        while !self.at_word_end() {
             self.at += 1;
         }
     }
@@ -300,7 +353,7 @@ impl<'a> Cursor<'a> {
             decimals = self.digits(&mut digits);
         }
         // Lo habitual. Hasta 15 cifras un `f64` las guarda exactas.
-        if (1..=15).contains(&(whole + decimals)) && is_separator(self.peek()) {
+        if (1..=15).contains(&(whole + decimals)) && self.at_word_end() {
             let value = (digits as f64 / POWERS[decimals as usize]) as f32;
             return Some(if negative { -value } else { value });
         }
@@ -310,7 +363,7 @@ impl<'a> Cursor<'a> {
     }
 
     /// De `a`, `a/b`, `a//c` o `a/b/c` usa `a`: desde 1, o negativo desde el último vértice leído.
-    /// `None` si la cara se acabó.
+    /// Entrega la posición desde 0, o `None` si la cara se acabó. Una positiva puede no existir aún.
     fn index(&mut self, vertex_count: u32) -> Result<Option<u32>, Problem> {
         if !self.next_word() {
             return Ok(None);
@@ -319,9 +372,9 @@ impl<'a> Cursor<'a> {
         self.at += usize::from(negative);
         let mut number = 0;
         let count = self.digits(&mut number);
-        let next = self.peek();
-        let complete = is_separator(next) || next == b'/';
-        if !complete || count > 18 || !(1..=u64::from(vertex_count)).contains(&number) {
+        let complete = self.peek() == b'/' || self.at_word_end();
+        let most = if negative { vertex_count } else { u32::MAX };
+        if !complete || count > 18 || !(1..=u64::from(most)).contains(&number) {
             return Err(Problem::BadIndex);
         }
         self.end_word();
