@@ -39,8 +39,8 @@ pub enum Outcome {
     Timeout,
     /// Con el motivo que ya quedó en el log. No es para mostrarlo.
     Failed(String),
-    /// No se pudo lanzar el proceso aislado, así que la extensión no llegó a ejecutarse. No es culpa
-    /// de ella.
+    /// El proceso aislado no se pudo lanzar, o terminó antes de llegar al módulo, así que la extensión
+    /// no llegó a ejecutarse. No es culpa de ella.
     NotContained,
     Cancelled,
 }

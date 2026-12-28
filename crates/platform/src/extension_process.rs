@@ -30,14 +30,15 @@ pub const PROFILE_NAME: &str = "ISGroth.Naygo.Extensions";
 #[derive(Debug)]
 pub enum Error {
     Cancelled,
+    /// Se acabó el plazo con el módulo ya en marcha.
     Timeout,
-    /// Falló el hijo ya lanzado, o el pedido no se le podía entregar. Con el motivo, para el log: el
+    /// Falló el hijo con el módulo ya en marcha, o el pedido no se le podía entregar. Con el motivo, para el log: el
     /// que dio él, ya limpio, o lo que se vio desde afuera.
     Failed(String),
     /// El sistema no pudo leer el archivo. Con el motivo, para el log.
     Unreadable(String),
-    /// No se pudo lanzar al hijo, o no aislado, así que no se ejecutó nada de la extensión. Con el
-    /// motivo, para el log.
+    /// No se pudo lanzar al hijo, o terminó antes de llegar al módulo, así que no se ejecutó nada de
+    /// la extensión. Con el motivo, para el log.
     NotContained(String),
 }
 
@@ -101,6 +102,10 @@ fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output
         preview_wire::{Response, REQUEST_MAX},
     };
     use preview_process::{Job, MEMORY_LIMIT, WALL_LIMIT};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
 
     /// Lo que se espera a que termine de morir un hijo que cortó su salida.
     const EXIT_WAIT_MS: u32 = 250;
@@ -128,9 +133,15 @@ fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output
     let watch = || child.process.exit_watch().ok();
     let (exit, exit_after) = (watch(), watch());
     let (broken, reason) = std::sync::mpsc::channel();
+    let ready = Arc::new(AtomicBool::new(false));
+    let saw_ready = ready.clone();
     let exchange = move || {
-        let result = extension_wire::write(&mut input, &frame).and_then(|()| {
-            drop((input, frame));
+        let sent = extension_wire::write(&mut input, &frame);
+        drop((input, frame));
+        // Se busca el aviso aunque el envío haya fallado: solo él dice si el módulo pudo ejecutarse.
+        let result = extension_wire::read_ready(&mut output).and_then(|()| {
+            saw_ready.store(true, Ordering::Release);
+            sent?;
             let answer = extension_wire::read_answer(&mut output)?;
             preview_process::expect_end(&mut output)?;
             Ok(answer)
@@ -155,6 +166,15 @@ fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output
             peak_committed_bytes,
         }),
         Err(preview_process::Error::Cancelled) => Err(Error::Cancelled),
+        // Le faltó una DLL, un antivirus lo detuvo o `receive` se negó. Con el módulo en marcha no se
+        // llega aquí, termine como termine.
+        Err(_) if !ready.load(Ordering::Acquire) => {
+            let reason = reason.try_recv();
+            let reason = reason.unwrap_or_else(|_| "no contestó a tiempo".into());
+            Err(Error::NotContained(format!(
+                "el proceso aislado no llegó al módulo: {reason}"
+            )))
+        }
         Err(preview_process::Error::Timeout) => Err(Error::Timeout),
         // Con varios hilos, el tiempo de CPU se agota antes que el plazo.
         Err(preview_process::Error::Failed) if job.cpu_time_exhausted() => Err(Error::Timeout),
@@ -207,16 +227,19 @@ pub fn is_contained() -> bool {
     }
 }
 
-/// Desde el hijo: recibe el pedido. Sin aislamiento falla antes de leerlo.
+/// Desde el hijo: recibe el pedido y avisa que lo tiene. Sin aislamiento falla antes de leerlo.
 pub fn receive() -> io::Result<Received> {
     if !is_contained() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     #[cfg(windows)]
     {
-        let frame = naygo_core::extension_wire::read(&mut io::stdin().lock())?;
+        use naygo_core::extension_wire;
+        let frame = extension_wire::read(&mut io::stdin().lock())?;
+        let file = container::received_file(frame.file_handle)?;
+        extension_wire::write_ready(&mut io::stdout().lock())?;
         Ok(Received {
-            file: container::received_file(frame.file_handle)?,
+            file,
             request: frame.request,
             module: frame.module,
         })

@@ -5,6 +5,9 @@
 //! Cabecera `NGX1`, handle del archivo (`u64`), largo del pedido y del módulo (`u32`), y después
 //! ambos bloques. Todo en little-endian. La respuesta usa [`crate::preview_wire`].
 //!
+//! Al tener el pedido completo, y antes de tocar el módulo, el hijo escribe `NGXR`. Sin ese aviso se
+//! sabe que el módulo no alcanzó a ejecutarse; el módulo no puede evitarlo ni retirarlo.
+//!
 //! Si no hay respuesta, el hijo dice por qué con otra cabecera: `NGXF`, de quién es la falla (`u8`),
 //! largo (`u32`) y el motivo en UTF-8. El módulo no elige la cabecera, así que no puede fabricar una
 //! falla.
@@ -15,6 +18,7 @@ use std::io::{self, Read, Write};
 
 pub const MODULE_MAX: usize = 8 * 1024 * 1024;
 const MAGIC: &[u8; 4] = b"NGX1";
+const READY_MAGIC: &[u8; 4] = b"NGXR";
 const FAILURE_MAGIC: &[u8; 4] = b"NGXF";
 const FAILURE_MAX: usize = 4 * 1024;
 /// Caracteres que se conservan de un motivo.
@@ -64,6 +68,21 @@ pub fn read(reader: &mut impl Read) -> io::Result<Frame> {
         request: read_bytes(reader, request)?,
         module: read_bytes(reader, module)?,
     })
+}
+
+/// El aviso de que el pedido llegó completo. Va antes que cualquier respuesta.
+pub fn write_ready(writer: &mut impl Write) -> io::Result<()> {
+    writer.write_all(READY_MAGIC)?;
+    writer.flush()
+}
+
+pub fn read_ready(reader: &mut impl Read) -> io::Result<()> {
+    let mut magic = [0; 4];
+    reader.read_exact(&mut magic)?;
+    if &magic != READY_MAGIC {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 /// Lo que contesta el hijo.
@@ -204,6 +223,21 @@ mod tests {
         bytes.extend((reason.len() as u32).to_le_bytes());
         bytes.extend(reason);
         bytes
+    }
+
+    #[test]
+    fn only_the_exact_notice_means_ready() {
+        let mut bytes = Vec::new();
+        write_ready(&mut bytes).unwrap();
+        read_ready(&mut bytes.as_slice()).unwrap();
+        for end in 0..bytes.len() {
+            let error = read_ready(&mut &bytes[..end]).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof, "hasta {end}");
+        }
+        for other in [MAGIC, FAILURE_MAGIC, b"NGP1"] {
+            let error = read_ready(&mut other.as_slice()).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
     }
 
     #[test]

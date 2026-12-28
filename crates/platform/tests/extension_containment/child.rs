@@ -48,6 +48,9 @@ pub const SUPERVISE: &str = "--supervise";
 pub const READ_HANDLE: &str = "--read-handle";
 /// Si su nombre empieza así, el ejecutable aislado nunca lee su entrada.
 pub const DEAF: &str = "naygo-deaf-";
+/// Y si empieza así, termina sin recibir nada, con el código de una DLL que falta.
+pub const STILLBORN: &str = "naygo-stillborn-";
+const DLL_NOT_FOUND: u32 = 0xc000_0135;
 /// Cuánto vive un lector normal que no contesta.
 pub const READER_SLEEP: Duration = Duration::from_secs(3);
 
@@ -69,13 +72,11 @@ pub fn dispatch(arguments: &[String]) -> Option<ExitCode> {
 
 fn contained() -> ExitCode {
     let executable = std::env::current_exe().unwrap();
-    if executable
-        .file_name()
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .starts_with(DEAF)
-    {
+    let name = executable.file_name().unwrap().to_str().unwrap();
+    if name.starts_with(STILLBORN) {
+        std::process::exit(DLL_NOT_FOUND as i32);
+    }
+    if name.starts_with(DEAF) {
         std::thread::sleep(Duration::from_secs(60));
         return ExitCode::FAILURE;
     }
@@ -103,6 +104,7 @@ fn contained() -> ExitCode {
             return ExitCode::FAILURE;
         }
         "exit-silently" => return 7.into(),
+        "exit-like-the-loader" => std::process::exit(DLL_NOT_FOUND as i32),
         "abort" => std::process::abort(),
         "garbage" => raw_and_wait(b"NGP1\x63 basura de sobra"),
         "huge-reason" => raw_and_wait(b"NGXF\x01\xff\xff\xff\xff"),

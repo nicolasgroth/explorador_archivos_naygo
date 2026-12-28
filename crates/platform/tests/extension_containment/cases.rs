@@ -53,6 +53,8 @@ pub fn run_all(arguments: &[String]) -> ExitCode {
         large_image_arrives_complete,
         unexpected_answers_fail_with_a_reason,
         silent_death_reports_the_exit_code,
+        child_that_dies_before_the_module_is_not_a_failure,
+        child_that_never_gets_ready_is_not_a_timeout,
         reasons_from_the_child_arrive_clean,
         unreadable_file_is_not_a_failure,
         message_that_imitates_a_reason_is_a_message,
@@ -548,6 +550,47 @@ fn silent_death_reports_the_exit_code() {
         failure("abort"),
         "sin respuesta; el proceso terminó con código 0xc0000409"
     );
+}
+
+fn not_contained(result: Result<Output, Error>) -> String {
+    match result {
+        Err(Error::NotContained(reason)) => reason,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Como cuando a Windows le falta una DLL, o si `receive` se niega.
+fn child_that_dies_before_the_module_is_not_a_failure() {
+    let scratch = Scratch::new("x");
+    let executable = scratch.executable_named(child::STILLBORN);
+    // El segundo no cabe en la tubería: también falla el envío.
+    for size in [1, naygo_core::extension_wire::MODULE_MAX] {
+        let launch = Launch {
+            executable: &executable,
+            request: b"read".to_vec(),
+            module: vec![1; size],
+            file: scratch.open(),
+        };
+        let reason = not_contained(extension_process::run(launch, &CancellationToken::new()));
+        assert!(reason.ends_with("código 0xc0000135"), "{size}: {reason}");
+    }
+    // `receive` rechaza lo que no es un archivo en disco.
+    let reason = not_contained(ask("read", File::open(r"\\.\NUL").unwrap()));
+    assert!(reason.ends_with("código 0x1"), "{reason}");
+
+    // Con el módulo ya en marcha, el mismo código es una falla suya.
+    assert_eq!(
+        failure("exit-like-the-loader"),
+        "sin respuesta; el proceso terminó con código 0xc0000135"
+    );
+}
+
+fn child_that_never_gets_ready_is_not_a_timeout() {
+    let scratch = Scratch::new("x");
+    let executable = scratch.executable_named(child::DEAF);
+    let token = CancellationToken::new();
+    not_contained(launch(&executable, "read", scratch.open(), &token));
+    assert!(!is_running(&executable));
 }
 
 fn reasons_from_the_child_arrive_clean() {
