@@ -50,7 +50,7 @@
   "recipes.steps": "Reunir → filtrar → proponer nombres → nueva entrega. Revisa las rutas antes de ejecutar.",
   "recipes.examined": "Candidatos evaluados",
   "recipes.matched": "Archivos incluidos",
-  "recipes.rows_limit": "Vista limitada a los primeros 500 nombres; el manifiesto de la entrega incluirá todos.",
+  "recipes.rows_limit": "Esta vista no muestra todos los nombres; el manifiesto de la entrega incluirá todos.",
   "recipes.partial": "La consulta quedó incompleta o alcanzó el límite. Acota los criterios y revisa los permisos antes de preparar.",
   "recipes.empty": "Ningún archivo cumple los criterios.",
   "recipes.files_only": "El modo selección admite archivos normales, no carpetas ni enlaces. Usa una consulta para reunir subcarpetas.",

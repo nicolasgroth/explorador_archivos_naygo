@@ -28,31 +28,44 @@ impl Platform for Headless {
     }
 }
 
-/// Dibuja `body` y devuelve cuántos píxeles del área de texto llevan el color del texto.
-fn text_pixels(
-    window: &MinimalSoftwareWindow,
-    ui: &TallTextProbe,
-    body: &str,
-    width: u32,
-    scale: f32,
-) -> usize {
-    let height = 300 * scale as u32;
-    let width = width * scale as u32;
-    ui.window().dispatch_event(WindowEvent::ScaleFactorChanged {
-        scale_factor: scale,
-    });
-    window.set_size(slint::PhysicalSize::new(width, height));
-    ui.set_body(body.into());
-    slint::platform::update_timers_and_animations();
-    window.request_redraw();
-    let mut pixels = vec![slint::Rgb8Pixel::default(); (width * height) as usize];
-    window.draw_if_needed(|renderer| {
-        renderer.render(&mut pixels, width as usize);
-    });
-    pixels[(width * 60 * scale as u32) as usize..]
-        .iter()
-        .filter(|p| p.r > 200 && p.g < 60 && p.b > 200)
-        .count()
+/// Píxeles del área de contenido con el color del texto del archivo y con el del aviso.
+struct Drawn {
+    text: usize,
+    notice: usize,
+}
+
+struct Probe {
+    window: Rc<MinimalSoftwareWindow>,
+    ui: TallTextProbe,
+}
+impl Probe {
+    fn draw(&self, body: &str, width: u32, scale: u32) -> Drawn {
+        self.ui
+            .window()
+            .dispatch_event(WindowEvent::ScaleFactorChanged {
+                scale_factor: scale as f32,
+            });
+        self.window
+            .set_size(slint::PhysicalSize::new(width * scale, 300 * scale));
+        self.ui.set_body(body.into());
+        slint::platform::update_timers_and_animations();
+        self.paint()
+    }
+
+    fn paint(&self) -> Drawn {
+        let size = self.ui.window().size();
+        self.window.request_redraw();
+        let mut pixels = vec![slint::Rgb8Pixel::default(); (size.width * size.height) as usize];
+        self.window.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, size.width as usize);
+        });
+        let content = &pixels[(size.width * size.height / 5) as usize..];
+        let count = |is: fn(&slint::Rgb8Pixel) -> bool| content.iter().filter(|p| is(p)).count();
+        Drawn {
+            text: count(|p| p.r > 200 && p.g < 60 && p.b > 200),
+            notice: count(|p| p.r < 60 && p.g > 200 && p.b > 200),
+        }
+    }
 }
 
 #[test]
@@ -62,26 +75,44 @@ fn texto_largo_se_dibuja_sin_salir_del_rango_del_renderizador() {
     let ui = TallTextProbe::new().unwrap();
     ui.global::<Theme>()
         .set_text(slint::Color::from_rgb_u8(255, 0, 255));
+    ui.global::<Theme>()
+        .set_text_dim(slint::Color::from_rgb_u8(0, 255, 255));
     ui.show().unwrap();
+    let probe = Probe { window, ui };
 
     let normal = "una línea normal\n".repeat(40);
-    // Los topes de `core`: 250 líneas de 1000 caracteres. Ajustadas en un panel angosto superan
-    // por mucho los 32.767 px que admite el renderizador.
-    let tall = format!("{}\n", "palabra ".repeat(120)).repeat(250);
-    for (width, scale) in [(180, 1.0), (420, 1.0), (1000, 1.0), (180, 3.0)] {
+    // `core` admite 250 líneas de 1000 caracteres; con la mitad de las líneas, ajustadas en un
+    // panel angosto, ya se superan por mucho los 32.767 px que admite el renderizador.
+    let tall = format!("{}\n", "palabra ".repeat(120)).repeat(120);
+    for (width, scale) in [(180, 1), (1000, 1), (180, 3)] {
         for body in [&normal, &tall, &normal] {
+            let drawn = probe.draw(body, width, scale);
             assert!(
-                text_pixels(&window, &ui, body, width, scale) > 50,
+                drawn.text > 50,
                 "el texto se ve con ancho {width} y escala {scale}"
             );
         }
     }
 
-    // Una línea ancha sin ajuste posible en alto, y un texto que no cabe de ninguna forma: el
-    // segundo no se dibuja, pero la ventana sigue viva y el archivo siguiente se ve.
-    let wide = "漢".repeat(1000);
-    assert!(text_pixels(&window, &ui, &wide, 420, 4.0) > 50);
-    let hopeless = "x\n".repeat(20_000);
-    text_pixels(&window, &ui, &hopeless, 420, 1.0);
-    assert!(text_pixels(&window, &ui, &normal, 420, 1.0) > 50);
+    // Panel casi cerrado: cabe una letra por línea y la medida no puede quedarse corta.
+    let narrow = "palabra ".repeat(400);
+    for width in [20, 30, 40, 50, 60] {
+        probe.draw(&narrow, width, 1);
+    }
+
+    // Demasiado alto ajustado y demasiado ancho sin ajustar: se explica en vez de dibujarlo.
+    let wide = format!("{}\n", "漢".repeat(1000)).repeat(60);
+    let hopeless = "x\n".repeat(3_000);
+    for (body, scale) in [(&wide, 3), (&hopeless, 1)] {
+        let drawn = probe.draw(body, 420, scale);
+        assert_eq!(drawn.text, 0);
+        assert!(drawn.notice > 50, "aparece el aviso");
+        assert!(probe.draw(&normal, 420, 1).text > 50);
+    }
+
+    // De un texto enorme a uno corto, pintando antes de que el editor reciba el nuevo.
+    probe.draw(&tall, 180, 1);
+    probe.ui.set_body(normal.as_str().into());
+    probe.paint();
+    assert!(probe.draw(&normal, 180, 1).text > 50);
 }

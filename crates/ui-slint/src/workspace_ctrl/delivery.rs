@@ -42,15 +42,19 @@ impl WorkspaceCtrl {
         self.delivery.group_names =
             naygo_core::delivery::suggested_group_names(&self.delivery.sources).join("\n");
         self.delivery.staging = self.basket_staging.clone();
-        self.delivery.report = self
-            .delivery
-            .sources
-            .iter()
-            .take(500)
-            .enumerate()
-            .map(|(i, p)| format!("{}: {}\n", i + 1, p.display()))
-            .collect();
+        self.delivery.report = self.delivery_sources_report();
         true
+    }
+
+    fn delivery_sources_report(&self) -> String {
+        let sources = &self.delivery.sources;
+        self.report_rows(
+            sources
+                .iter()
+                .enumerate()
+                .map(|(i, p)| format!("{}: {}\n", i + 1, p.display())),
+            sources.len(),
+        )
     }
 
     pub fn delivery_invalidate(&mut self) {
@@ -60,14 +64,7 @@ impl WorkspaceCtrl {
         self.delivery.rx = None;
         self.delivery.plan = None;
         self.delivery.error.clear();
-        self.delivery.report = self
-            .delivery
-            .sources
-            .iter()
-            .take(500)
-            .enumerate()
-            .map(|(i, p)| format!("{}: {}\n", i + 1, p.display()))
-            .collect();
+        self.delivery.report = self.delivery_sources_report();
     }
 
     pub fn delivery_close(&mut self) {
@@ -134,43 +131,37 @@ impl WorkspaceCtrl {
         match result {
             Ok(plan) => {
                 self.delivery.report = format!(
-                    "{}\n{} · {}\n\n{}{}",
+                    "{}\n{} · {}\n\n{}",
                     plan.destination.display(),
                     plan.entries.len(),
                     naygo_core::format::human_size(plan.total_bytes),
-                    plan.entries
-                        .iter()
-                        .take(500)
-                        .map(|e| format!(
+                    self.report_rows(
+                        plan.entries.iter().map(|e| format!(
                             "{} → {}\t{}\n",
                             e.source().display(),
                             e.relative.display(),
                             naygo_core::format::human_size(e.size())
-                        ))
-                        .collect::<String>(),
-                    if plan.entries.len() > 500 { "…" } else { "" }
+                        )),
+                        plan.entries.len(),
+                    )
                 );
                 self.delivery.plan = Some(plan);
             }
             Err(DeliveryError::Conflicts(conflicts)) => {
                 self.delivery.report = format!(
-                    "{} ({})\n\n{}{}",
+                    "{} ({})\n\n{}",
                     self.config.t("delivery.conflicts"),
                     conflicts.len(),
-                    conflicts
-                        .iter()
-                        .flat_map(|conflict| conflict.sources.iter().map(move |p| format!(
-                            "{} → {}\n",
-                            p.display(),
-                            conflict.relative.display()
-                        )))
-                        .take(500)
-                        .collect::<String>(),
-                    if conflicts.iter().map(|c| c.sources.len()).sum::<usize>() > 500 {
-                        "…"
-                    } else {
-                        ""
-                    }
+                    self.report_rows(
+                        conflicts
+                            .iter()
+                            .flat_map(|conflict| conflict.sources.iter().map(move |p| format!(
+                                "{} → {}\n",
+                                p.display(),
+                                conflict.relative.display()
+                            ))),
+                        conflicts.iter().map(|c| c.sources.len()).sum(),
+                    )
                 );
                 self.delivery.error = self.config.t("delivery.conflicts");
             }

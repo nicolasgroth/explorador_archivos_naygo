@@ -13,6 +13,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   cabe ajustado se muestra sin ajustar, y si no cabe de ninguna forma aparece un aviso.
 - **Todos los saltos de línea cuentan para el tope de líneas**, incluidos los de archivos antiguos de
   Mac y los separadores Unicode.
+- **Reintentar, Entrega y Recetas muestran hasta 200 archivos y cuántos faltan**: con cientos de rutas
+  largas, la lista podía detener la ventana por la misma causa. La operación sigue usando todos.
 
 ### Idiomas
 - **Los errores al importar o exportar salen en el idioma elegido**: con un paquete dañado de idioma,

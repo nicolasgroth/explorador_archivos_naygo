@@ -274,6 +274,13 @@ impl WorkspaceCtrl {
                 self.recipes.report = self.config.t("recipes.loaded");
             }
             Ok(JobResult::Prepared(prepared)) => {
+                let (rows, hidden) =
+                    super::report_rows::bounded_rows(
+                        prepared.plan.entries.iter().map(|e| {
+                            format!("{} → {}\n", e.source().display(), e.relative.display())
+                        }),
+                        prepared.plan.entries.len(),
+                    );
                 self.recipes.report = format!(
                     "{}\n{}: {} → {}: {}\n{}\n{} · {}\n\n{}{}",
                     self.config.t("recipes.steps"),
@@ -284,14 +291,8 @@ impl WorkspaceCtrl {
                     prepared.plan.destination.display(),
                     prepared.plan.entries.len(),
                     naygo_core::format::human_size(prepared.plan.total_bytes),
-                    prepared
-                        .plan
-                        .entries
-                        .iter()
-                        .take(500)
-                        .map(|e| format!("{} → {}\n", e.source().display(), e.relative.display()))
-                        .collect::<String>(),
-                    if prepared.plan.entries.len() > 500 {
+                    rows,
+                    if hidden > 0 {
                         self.config.t("recipes.rows_limit")
                     } else {
                         String::new()

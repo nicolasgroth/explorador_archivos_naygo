@@ -853,6 +853,7 @@ mod meta;
 mod navigation;
 mod ops;
 mod recipes;
+mod report_rows;
 mod retry;
 mod saved_queries;
 mod session;

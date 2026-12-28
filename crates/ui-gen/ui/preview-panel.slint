@@ -127,7 +127,8 @@ export component PreviewPanel inherits Rectangle {
     // El renderizador por software ubica cada letra en 16 bits con signo y se detiene con un panic
     // si pasa de 32.767 px físicos, también fuera de la vista. El tamaño real depende del ancho del
     // panel, la fuente y la escala, así que se mide antes de dibujar y se usa el modo que cabe.
-    property <length> max-text-extent: 30000 * 1phx;
+    // El margen cubre la posición del panel en la ventana, que el renderizador suma al final.
+    property <length> max-text-extent: 24000 * 1phx;
     property <bool> wrapped-fits: wrapped-measure.preferred-height <= root.max-text-extent;
     property <bool> unwrapped-fits: unwrapped-measure.preferred-height <= root.max-text-extent
         && unwrapped-measure.preferred-width <= root.max-text-extent;
@@ -153,7 +154,7 @@ export component PreviewPanel inherits Rectangle {
     // si se equivoca, es hacia un texto más alto que el real.
     wrapped-measure := Text {
         visible: false;
-        width: max(16px, root.width - 48px);
+        width: max(1px, root.width - 48px);
         text: root.view.mode == 1 ? root.view.text : "";
         font-family: Theme.preview-font;
         wrap: word-wrap;
@@ -417,7 +418,9 @@ export component PreviewPanel inherits Rectangle {
                 sv := ScrollView {
                     width: 100%;
                     height: 100%;
-                    visible: root.text-fits;
+                    // El editor recibe el texto nuevo un paso después que las medidas: mientras tenga
+                    // el anterior no se dibuja, porque las medidas ya no le corresponden.
+                    visible: root.text-fits && text-editor.text == root.view.text;
                     // Cada entrega de texto es una vista NUEVA: tanto el path como el contenido
                     // participan en la clave. Antes sólo se observaba la ruta; el ScrollView podía
                     // conservar su offset al llegar el payload y mostrar un texto recién abierto por
