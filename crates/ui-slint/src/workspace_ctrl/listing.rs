@@ -2002,9 +2002,7 @@ impl WorkspaceCtrl {
                 self.watchers.unwatch(id.0);
                 if let Some(f) = self.ws.pane_mut(id).and_then(|p| p.files.as_mut()) {
                     f.preserve_context_for_listing();
-                    for (source, destination) in moves {
-                        f.rename_entry(source, destination);
-                    }
+                    f.rename_entries(moves);
                     f.entries_changed();
                     f.apply_pending_nav_context();
                 }
