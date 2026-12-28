@@ -15,7 +15,7 @@ use naygo_core::{
         package::{Package, PackageError},
         signature::{self, Origin},
         store::{Change, Differences, Index, Installed, Plan, StoreError},
-        text::fit_panel,
+        text::{fit_panel, visible_key},
     },
     i18n::fill_placeholders,
     preview::PreviewRule,
@@ -527,18 +527,18 @@ impl Texts<'_> {
         types.into_iter().map(row).collect()
     }
 
-    /// El nombre de cada extensión en las listas de visores. Uno repetido, o igual a lo que ahí dice
-    /// Naygo, lleva su `id`: si no, no se sabría cuál se elige.
+    /// El nombre de cada extensión en las listas de visores. Uno que se ve igual a otro, o a lo que ahí
+    /// dice Naygo, lleva su `id`: si no, no se sabría cuál se elige.
     fn labels<'a>(&self, index: &'a Index) -> BTreeMap<&'a str, String> {
         let plain = |one: &Installed| foreign(&one.manifest.name);
         let mut times: BTreeMap<String, usize> = BTreeMap::new();
         let own = ["Naygo".to_owned(), self.t("types.none")];
         for name in own.into_iter().chain(index.extensions.iter().map(plain)) {
-            *times.entry(name.to_lowercase()).or_default() += 1;
+            *times.entry(visible_key(&name)).or_default() += 1;
         }
         let label = |one: &'a Installed| {
             let (id, name) = (one.manifest.id.as_str(), plain(one));
-            let unique = times[&name.to_lowercase()] == 1;
+            let unique = times[&visible_key(&name)] == 1;
             (
                 id,
                 if unique {

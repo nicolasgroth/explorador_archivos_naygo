@@ -153,7 +153,51 @@ pub(crate) fn clean_line(text: &str, max: usize) -> String {
 }
 
 fn fits_in_line(c: char) -> bool {
-    !is_deceptive(c) && !is_separator(c)
+    !is_deceptive(c) && !is_separator(c) && (!is_invisible(c) || is_writing_aid(c))
+}
+
+/// Con qué comparar dos textos de una línea que se ven iguales: en minúsculas y sin lo que no se dibuja.
+pub fn visible_key(text: &str) -> String {
+    text.chars()
+        .filter(|&c| !is_invisible(c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// No se dibuja: los `Default_Ignorable_Code_Point` de Unicode, y el patrón braille en blanco. Los rellenos
+/// hangul cuentan además como letras, así que un nombre hecho de ellos no parecería vacío.
+fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{ad}'
+        | '\u{34f}'
+        | '\u{61c}'
+        | '\u{115f}'..='\u{1160}'
+        | '\u{17b4}'..='\u{17b5}'
+        | '\u{180b}'..='\u{180f}'
+        | '\u{200b}'..='\u{200f}'
+        | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}'
+        | '\u{2800}'
+        | '\u{3164}'
+        | '\u{fe00}'..='\u{fe0f}'
+        | '\u{feff}'
+        | '\u{ffa0}'
+        | '\u{fff0}'..='\u{fff8}'
+        | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}'
+        | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// De los que no se dibujan, los que hacen falta para escribir bien: unión de letras (persa, idiomas de la
+/// India, emojis), variantes de un carácter, y las letras de las banderas regionales.
+fn is_writing_aid(c: char) -> bool {
+    matches!(c,
+        '\u{200c}'..='\u{200d}'
+        | '\u{180b}'..='\u{180d}'
+        | '\u{180f}'
+        | '\u{fe00}'..='\u{fe0f}'
+        | '\u{e0020}'..='\u{e007f}'
+        | '\u{e0100}'..='\u{e01ef}')
 }
 
 /// Saltos de línea que `str::lines` no cuenta y la pantalla sí.
@@ -261,6 +305,24 @@ mod tests {
         ] {
             assert_eq!(clean_block(text), text);
             assert!(is_clean_line(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn invisible_characters_do_not_make_a_text_different() {
+        for text in [
+            "Nay\u{200d}go",
+            "naygo\u{fe0f}",
+            "\u{200c}NAYGO",
+            "Na\u{e0061}ygo",
+        ] {
+            assert!(is_clean_line(text), "{text:?}");
+            assert_eq!(visible_key(text), "naygo", "{text:?}");
+        }
+        assert_ne!(visible_key("Naygo"), visible_key("Nay go"));
+        // Ninguno de los que se aceptan puede hacer pasar por escrito un texto en blanco.
+        for c in ('\0'..=char::MAX).filter(|&c| is_invisible(c) && fits_in_line(c)) {
+            assert!(!c.is_alphanumeric(), "{c:?}");
         }
     }
 

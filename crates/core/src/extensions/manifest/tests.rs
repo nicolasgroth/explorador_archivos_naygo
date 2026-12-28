@@ -183,6 +183,40 @@ fn texts_have_limits_and_no_tricks() {
 }
 
 #[test]
+fn what_cannot_be_seen_is_refused() {
+    // El primero se ve igual a «Naygo»; los de relleno hangul se ven en blanco y cuentan como letras.
+    for hidden in [
+        '\u{200b}',
+        '\u{2060}',
+        '\u{feff}',
+        '\u{ad}',
+        '\u{3164}',
+        '\u{115f}',
+        '\u{1160}',
+        '\u{ffa0}',
+        '\u{180e}',
+        '\u{2800}',
+        '\u{e0001}',
+    ] {
+        for text in [format!("Nay{hidden}go"), hidden.to_string()] {
+            assert_eq!(with("/name", json!(text)), bad("name"), "{text:?}");
+        }
+    }
+    // Estos hacen falta para escribir bien, pero por sí solos no se ven.
+    for text in [
+        "می\u{200c}خواهم",
+        "👩\u{200d}🚀 a",
+        "a ❤\u{fe0f}",
+        "葛\u{e0100}城",
+    ] {
+        assert!(with("/name", json!(text)).is_ok(), "{text:?}");
+    }
+    for text in ["\u{200c}", "\u{200d}", "\u{fe0f}", "\u{e0100}"] {
+        assert_eq!(with("/name", json!(text)), bad("name"), "{text:?}");
+    }
+}
+
+#[test]
 fn permissions_are_known_and_available() {
     assert_eq!(
         with("/permissions", json!(["selected-file", "internet\u{202e}"])),

@@ -502,6 +502,31 @@ fn types_say_who_opens_them() {
     assert_eq!(shown(&index)[2].3, "En pausa");
 }
 
+/// Un carácter que no se dibuja no basta para que dos nombres sean distintos.
+#[test]
+fn names_that_look_the_same_carry_their_id() {
+    let shelf = Shelf::new();
+    let named = |id: &str, name: &str| {
+        let (id, name) = (json!(id), json!(name));
+        manifest(|one| {
+            one["id"] = id;
+            one["name"] = name;
+            one["viewers"][0]["extensions"] = json!(["obj"]);
+        })
+    };
+    shelf.install(&SEED, &named("cl.a.a", "Nay\u{200d}go"));
+    shelf.install(&SEED, &named("cl.b.b", "Sin\u{200c} visor"));
+    shelf.install(&SEED, &named("cl.c.c", "Mallas"));
+    let index = shelf.install(&SEED, &named("cl.d.d", "Mallas\u{fe0f}"));
+    let translate = catalog("es");
+    let rows = Texts(&translate).type_rows(&index, &[], &naygo_opens);
+    let options: Vec<_> = rows[0].vm.options.iter().skip(1).collect();
+    assert_eq!(options.len(), 4);
+    for (option, id) in options.iter().zip(["cl.a.a", "cl.b.b", "cl.c.c", "cl.d.d"]) {
+        assert!(option.ends_with(&format!("({id})")), "{option:?}");
+    }
+}
+
 #[test]
 fn long_rows_give_the_author_its_own_line() {
     let shelf = Shelf::new();
