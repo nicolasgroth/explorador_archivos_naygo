@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 
-//! Funciones puras que usan tanto la UI (`theme_apply`, para calcular `control-border`) como
-//! los tests de contraste de los temas de fábrica.
+//! Funciones puras que usan tanto la UI (`theme_apply`, para calcular `control-border` y los
+//! colores de texto sobre acento y error) como los tests de contraste de los temas de fábrica.
 
 use super::{Theme, ThemeColor};
 
@@ -64,6 +64,58 @@ pub fn control_border(text_dim: ThemeColor, text: ThemeColor, row_bg: ThemeColor
         .unwrap_or(text)
 }
 
+/// Color de texto para un fondo SÓLIDO cualquiera (acento, error): blanco o negro, el que más
+/// contraste. Uno de los dos supera siempre 4,5:1 (el peor caso posible es 4,58:1), así que sirve
+/// también para temas importados.
+pub fn text_on(bg: ThemeColor) -> ThemeColor {
+    let white = ThemeColor::new(255, 255, 255);
+    let black = ThemeColor::new(0, 0, 0);
+    if contrast_ratio(white, bg) >= contrast_ratio(black, bg) {
+        white
+    } else {
+        black
+    }
+}
+
+/// Opacidades del tinte rojo de los botones destructivos (`DlgBtn` de `op-dialogs.slint`), en
+/// reposo y con el cursor encima. El rótulo rojo debe leerse sobre ambas.
+const DANGER_TINTS: [f64; 2] = [0.18, 0.28];
+
+/// Objetivo al ajustar un color de texto: un margen sobre 4,5:1 que absorbe el redondeo a u8.
+const TEXT_SEARCH_TARGET: f64 = 4.6;
+
+/// `color` acercado a `text` lo MÍNIMO para leerse sobre todos los `backgrounds`; si ya se lee,
+/// vuelve intacto. Conserva el tono (rojo, acento) mientras sea posible.
+fn readable_tint(color: ThemeColor, text: ThemeColor, backgrounds: &[ThemeColor]) -> ThemeColor {
+    (0..=100)
+        .map(|step| mix(color, text, f64::from(step) / 100.0))
+        .find(|c| {
+            backgrounds
+                .iter()
+                .all(|bg| contrast_ratio(*c, *bg) >= TEXT_SEARCH_TARGET)
+        })
+        .unwrap_or(text)
+}
+
+/// Rojo de error para TEXTO: legible sobre el panel, las filas y el tinte de los botones
+/// destructivos. `theme.error` queda para fondos, franjas y bordes.
+pub fn error_text_of(theme: &Theme) -> ThemeColor {
+    let tinted = DANGER_TINTS.map(|a| mix(theme.panel_bg, theme.error, a));
+    let backgrounds = [theme.panel_bg, theme.row_bg, tinted[0], tinted[1]];
+    readable_tint(theme.error, theme.text, &backgrounds)
+}
+
+/// Acento para TEXTO sobre el panel o las filas. `theme.accent` queda para fondos y bordes.
+pub fn accent_text_of(theme: &Theme) -> ThemeColor {
+    readable_tint(theme.accent, theme.text, &[theme.panel_bg, theme.row_bg])
+}
+
+/// ¿Las superficies del tema son oscuras? Decide el modo de los controles estándar de Slint. Se
+/// mide en el fondo de fila y no en `base`, que un tema importado puede traer equivocado.
+pub fn is_dark(theme: &Theme) -> bool {
+    text_on(theme.row_bg) == ThemeColor::new(255, 255, 255)
+}
+
 /// Borde de control del tema `theme` (atajo de `control_border` para la UI).
 pub fn control_border_of(theme: &Theme) -> ThemeColor {
     control_border(theme.text_dim, theme.text, theme.row_bg)
@@ -72,7 +124,7 @@ pub fn control_border_of(theme: &Theme) -> ThemeColor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::{ThemeCatalog, ThemeId, BUILTIN_THEME_IDS};
+    use crate::theme::{ThemeBase, ThemeCatalog, ThemeId, BUILTIN_THEME_IDS};
 
     #[test]
     fn contraste_blanco_negro_es_21() {
@@ -118,6 +170,83 @@ mod tests {
                 r >= CONTROL_MIN_CONTRAST,
                 "{id}: control-border/header = {r:.2}"
             );
+        }
+    }
+
+    #[test]
+    fn texto_sobre_fondo_solido_siempre_se_lee() {
+        for r in (0..=255).step_by(15) {
+            for g in (0..=255).step_by(15) {
+                for b in (0..=255).step_by(15) {
+                    let bg = ThemeColor::new(r as u8, g as u8, b as u8);
+                    let ratio = contrast_ratio(text_on(bg), bg);
+                    assert!(ratio >= TEXT_MIN_CONTRAST, "{bg:?} = {ratio:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tinte_legible_no_toca_un_color_que_ya_se_lee() {
+        let (black, white) = (ThemeColor::new(0, 0, 0), ThemeColor::new(255, 255, 255));
+        let red = ThemeColor::new(170, 0, 0);
+        assert_eq!(readable_tint(red, black, &[white]), red);
+        // Sin mezcla posible cae al texto del tema.
+        assert_eq!(readable_tint(white, white, &[white]), white);
+    }
+
+    /// Cada par texto/fondo que dibujan los diálogos, con los mismos tokens que usa la UI.
+    #[test]
+    fn textos_de_dialogos_se_leen_en_todos_los_temas_de_fabrica() {
+        // `darker(10%)` de Slint divide el valor HSV por 1,1: equivale a escalar los canales.
+        let darker = |c: ThemeColor| {
+            let ch = |v: u8| (f64::from(v) / 1.1).round() as u8;
+            ThemeColor::new(ch(c.r), ch(c.g), ch(c.b))
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let cat = ThemeCatalog::load(dir.path(), &ThemeId::new("dark-blue"));
+        let mut bad = Vec::new();
+        for id in BUILTIN_THEME_IDS {
+            let t = cat.get(&ThemeId::new(id));
+            let danger = |alpha| mix(t.panel_bg, t.error, alpha);
+            let (error_text, accent_text) = (error_text_of(t), accent_text_of(t));
+            let (on_accent, on_error) = (text_on(t.accent), text_on(t.error));
+            for (label, fg, bg) in [
+                ("text/row_bg", t.text, t.row_bg),
+                ("text/panel_bg", t.text, t.panel_bg),
+                ("text/selection_bg", t.text, t.selection_bg),
+                ("text_dim/panel_bg", t.text_dim, t.panel_bg),
+                ("text_dim/selection_bg", t.text_dim, t.selection_bg),
+                // Botón destructivo con foco: 22 % en reposo, 32 % con el cursor encima.
+                ("text/peligro 22", t.text, danger(0.22)),
+                ("text/peligro 32", t.text, danger(0.32)),
+                ("error_text/peligro 18", error_text, danger(0.18)),
+                ("error_text/peligro 28", error_text, danger(0.28)),
+                ("error_text/panel_bg", error_text, t.panel_bg),
+                ("error_text/row_bg", error_text, t.row_bg),
+                ("accent_text/panel_bg", accent_text, t.panel_bg),
+                ("accent_text/row_bg", accent_text, t.row_bg),
+                ("on_accent/accent", on_accent, t.accent),
+                ("on_accent/accent oscuro", on_accent, darker(t.accent)),
+                ("on_error/error", on_error, t.error),
+                ("on_error/error oscuro", on_error, darker(t.error)),
+            ] {
+                let r = contrast_ratio(fg, bg);
+                if r < TEXT_MIN_CONTRAST {
+                    bad.push(format!("{id}: {label} = {r:.2}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn el_modo_oscuro_coincide_con_la_base_de_los_temas_de_fabrica() {
+        let dir = tempfile::tempdir().unwrap();
+        let cat = ThemeCatalog::load(dir.path(), &ThemeId::new("dark-blue"));
+        for id in BUILTIN_THEME_IDS {
+            let t = cat.get(&ThemeId::new(id));
+            assert_eq!(is_dark(t), t.base == ThemeBase::Dark, "{id}");
         }
     }
 }

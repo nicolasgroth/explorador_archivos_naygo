@@ -67,7 +67,7 @@ export component Help inherits Rectangle {
                     border-radius: 4px;
                     Text {
                         text: "✕";
-                        color: close-touch.has-hover ? white : Theme.text-dim;
+                        color: close-touch.has-hover ? Theme.on-error : Theme.text-dim;
                         font-size: 15px;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -155,7 +155,7 @@ export component Help inherits Rectangle {
                     width: 120px; height: 30px;
                     background: ok-touch.has-hover ? Theme.accent.darker(10%) : Theme.accent;
                     border-radius: 4px;
-                    Text { text: Tr.help-close; color: white; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { text: Tr.help-close; color: Theme.on-accent; horizontal-alignment: center; vertical-alignment: center; }
                     ok-touch := TouchArea { clicked => { root.close(); } }
                 }
             }

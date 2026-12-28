@@ -306,6 +306,11 @@ export global Tr {
     in property <string> col-modified: "Modificado";
 
     // Diálogos de operaciones (op-dialogs).
+    // Confirmación de borrado: la cantidad va entre pre y suf (Slint no tiene replace).
+    in property <string> dlg-delete-permanent-pre: "¿Eliminar permanentemente ";
+    in property <string> dlg-delete-permanent-suf: " elemento(s)?";
+    in property <string> dlg-delete-trash-pre: "¿Enviar ";
+    in property <string> dlg-delete-trash-suf: " elemento(s) a la papelera?";
     in property <string> dlg-no-undo: "Esta acción no se puede deshacer.";
     in property <string> dlg-cancel: "Cancelar";
     in property <string> dlg-clipboard-history: "Historial del portapapeles";

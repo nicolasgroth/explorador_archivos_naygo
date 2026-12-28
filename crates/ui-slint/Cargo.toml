@@ -57,6 +57,9 @@ winresource = "0.1"
 # Fixture encoders only; these exact versions already belong to the runtime dependency graph.
 png = "0.18.1"
 gif = "0.14.2"
+# Solo pruebas: simula el modo claro/oscuro de Windows en ventanas en memoria. Ya está en el grafo
+# (lo usa slint); es API interna, como i-slint-backend-winit: subirla junto con slint.
+i-slint-core = "1.16"
 
 # La implementación de Windows usa tray-icon. Linux carga Ayatana AppIndicator GLib en tiempo
 # de ejecución para no enlazar el backend GTK obsoleto ni exigir sus bindings al compilar.

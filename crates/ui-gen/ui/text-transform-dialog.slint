@@ -16,7 +16,7 @@ component Choice inherits Rectangle {
     border-width: 1px;
     border-color: root.chosen ? Theme.accent : Theme.divider;
     background: root.chosen ? Theme.selection-bg : (touch.has-hover ? Theme.hover-bg : Theme.row-bg);
-    Text { text: root.label; color: root.chosen ? white : Theme.text; horizontal-alignment: center; vertical-alignment: center; font-size: 11px; }
+    Text { text: root.label; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; font-size: 11px; }
     touch := TouchArea { clicked => { root.clicked(); } }
 }
 

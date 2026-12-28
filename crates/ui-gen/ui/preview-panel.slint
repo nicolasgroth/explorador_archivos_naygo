@@ -197,9 +197,9 @@ export component PreviewPanel inherits Rectangle {
                 accessible-role: button;
                 accessible-label: Tr.preview-cancel;
                 accessible-action-default => { root.cancel-preview(); }
-                background: cancel-touch.has-hover ? Theme.error.brighter(12%) : Theme.error;
+                background: cancel-touch.has-hover ? Theme.error.darker(10%) : Theme.error;
                 border-radius: Theme.radius-sm;
-                Text { text: Tr.preview-cancel; color: #ffffff; font-size: Theme.font-xs; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: Tr.preview-cancel; color: Theme.on-error; font-size: Theme.font-xs; horizontal-alignment: center; vertical-alignment: center; }
                 cancel-touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.cancel-preview(); }

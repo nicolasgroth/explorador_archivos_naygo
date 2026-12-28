@@ -243,7 +243,7 @@ component CheckMenuItem inherits Rectangle {
                 height: 12px;
                 x: 2px;
                 y: 2px;
-                stroke: white;
+                stroke: Theme.text;
                 stroke-width: 1.6px;
                 fill: transparent;
                 viewbox-width: 12;
@@ -1527,7 +1527,7 @@ export component AppWindow inherits Window {
                             width: 9px; height: 9px;
                             x: (parent.width - self.width) / 2;
                             y: (parent.height - self.height) / 2;
-                            stroke: closex-touch.has-hover ? white : ((p.active || p.drag-over) ? Theme.text : Theme.text-dim);
+                            stroke: closex-touch.has-hover ? Theme.on-error : ((p.active || p.drag-over) ? Theme.text : Theme.text-dim);
                             stroke-width: 1.5px;
                             viewbox-width: 10; viewbox-height: 10;
                             MoveTo { x: 1; y: 1; }
@@ -2009,7 +2009,7 @@ export component AppWindow inherits Window {
                     border-color: Theme.accent;
                     tab-label := Text {
                         text: "+ " + Tr.drop-as-tab;
-                        color: white;
+                        color: Theme.text;
                         font-size: 12px;
                         font-weight: 700;
                         horizontal-alignment: center;
@@ -2067,7 +2067,7 @@ export component AppWindow inherits Window {
         opacity: 0.95;
         toast-label := Text {
             text: root.toast-text;
-            color: white;
+            color: Theme.on-accent;
             font-size: 12px;
             font-weight: 700;
             horizontal-alignment: center;
@@ -2496,7 +2496,7 @@ export component AppWindow inherits Window {
                         width: 22px;
                         background: del-touch.has-hover ? Theme.error : transparent;
                         border-radius: 3px;
-                        Text { text: "✕"; color: Theme.text-dim; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: "✕"; color: del-touch.has-hover ? Theme.on-error : Theme.text-dim; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                         del-touch := TouchArea {
                             clicked => { root.delete-layout(row.name); }
                         }
@@ -2651,7 +2651,7 @@ export component AppWindow inherits Window {
                         width: 90px; height: 28px;
                         background: save-t.has-hover ? Theme.accent.darker(10%) : Theme.accent;
                         border-radius: 4px;
-                        Text { text: Tr.dlg-accept; color: white; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: Tr.dlg-accept; color: Theme.on-accent; horizontal-alignment: center; vertical-alignment: center; }
                         save-t := TouchArea {
                             clicked => {
                                 root.save-layout(name-edit.text);
@@ -2789,7 +2789,7 @@ export component AppWindow inherits Window {
         border-radius: 4px;
         Text {
             text: p.number;
-            color: white;
+            color: white; // color fijo: el fondo es un velo casi negro
             font-size: 48px;
             font-weight: 800;
             horizontal-alignment: center;

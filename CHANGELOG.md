@@ -7,6 +7,18 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Temas
+- **Los diálogos se leen en los temas claros**: el título, la pregunta y los botones de la confirmación
+  de borrado, los conflictos, «Nueva carpeta», los avisos y otros diálogos salían en blanco sobre fondo
+  casi blanco. Ahora usan los colores del tema, con contraste suficiente en los 15 temas de fábrica. En
+  los temas oscuros, el texto sobre botones de color de acento o rojos pasa a negro cuando se lee mejor.
+- **Los campos de texto y las casillas siguen al tema de Naygo**: seguían el modo claro u oscuro de
+  Windows, y con Windows en oscuro y un tema claro lo escrito no se veía (por ejemplo, en el buscador
+  de Configuración).
+
+### Idiomas
+- La pregunta de la confirmación de borrado estaba siempre en español; ahora sale en el idioma elegido.
+
 ## [0.5.13] - 2026-12-29
 
 ### Operaciones

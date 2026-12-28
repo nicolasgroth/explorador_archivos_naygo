@@ -116,7 +116,7 @@ component CfgIconBtn inherits Rectangle {
         if root.kind == "cancel": CloseIcon { width: 14px; height: 26px; tint: Theme.text; }
         Text {
             text: root.label;
-            color: Theme.text;
+            color: root.danger && touch.has-hover ? Theme.on-error : Theme.text;
             font-size: 12px;
             vertical-alignment: center;
         }
@@ -244,7 +244,8 @@ component Switch inherits Rectangle {
         width: 14px;
         height: 14px;
         border-radius: 7px;
-        background: white;
+        // Contrasta con el riel: acento si está activo, fondo de fila si no.
+        background: root.checked ? Theme.on-accent : Theme.text-dim;
         x: root.checked ? parent.width - self.width - 3px : 3px;
         y: (parent.height - self.height) / 2;
     }
@@ -275,7 +276,7 @@ component CfgBtn inherits Rectangle {
     border-color: Theme.border;
     lbl := Text {
         text: root.label;
-        color: Theme.text;
+        color: root.danger && touch.has-hover ? Theme.on-error : Theme.text;
         font-size: 12px;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -987,7 +988,7 @@ export component ConfigWindow inherits Window {
                                                 border-color: Theme.border;
                                                 Text {
                                                     text: Tr.theme-customize;
-                                                    color: custom-touch.has-hover ? white : Theme.text;
+                                                    color: custom-touch.has-hover ? Theme.on-accent : Theme.text;
                                                     font-size: 11px;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
@@ -1007,7 +1008,7 @@ export component ConfigWindow inherits Window {
                                                 border-color: Theme.border;
                                                 Text {
                                                     text: Tr.theme-edit;
-                                                    color: edit-touch.has-hover ? white : Theme.text;
+                                                    color: edit-touch.has-hover ? Theme.on-accent : Theme.text;
                                                     font-size: 11px;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
@@ -1026,7 +1027,7 @@ export component ConfigWindow inherits Window {
                                                 border-color: Theme.border;
                                                 Text {
                                                     text: "🗑";
-                                                    color: del-touch.has-hover ? white : Theme.text-dim;
+                                                    color: del-touch.has-hover ? Theme.on-error : Theme.text-dim;
                                                     font-size: 11px;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
@@ -1801,7 +1802,7 @@ export component ConfigWindow inherits Window {
                                                         width: 100%;
                                                         height: 100%;
                                                         size: 11px;
-                                                        tint: rm-touch.has-hover ? white : Theme.text-dim;
+                                                        tint: rm-touch.has-hover ? Theme.on-error : Theme.text-dim;
                                                     }
                                                     rm-touch := TouchArea {
                                                         mouse-cursor: pointer;
