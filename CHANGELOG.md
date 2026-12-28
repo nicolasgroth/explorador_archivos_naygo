@@ -7,6 +7,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.5.12] - 2026-12-28
+
 ### Operaciones
 - **Retomar una operación interrumpida ya no congela la ventana**: la búsqueda al abrir Naygo y la
   revisión de cada archivo pendiente corren aparte. Mientras revisa se ve «Calculando…» y se puede
