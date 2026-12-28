@@ -161,8 +161,9 @@ Técnico (sin efecto visible):
 - Retomar una operación interrumpida todavía hace I/O en el hilo de UI: `journal::scan` al arrancar y
   `resume_plan` (un `stat` por paso) al aceptar. Lanzar una operación ya no (`JournalSeed`), salvo
   `folder_conflicts` al terminar de planificar un Copiar o Mover (un `stat` por origen).
-- Al terminar un renombrado en lote, `FilePane::rename_entry` recorre todas las entradas del panel por
-  cada archivo renombrado, en el hilo de UI. Sin medir.
+- Renombrar en lote desde la vista recursiva recorre todas las filas (dos veces) y la selección por
+  cada archivo renombrado, en el hilo de UI (`deep_renames` en `listing.rs`). El panel normal ya no.
+  Sin medir.
 
 - Tests inestables bajo carga: `platform::preview_process` (timeout de procesos hijo).
 - Build: medir A/B el tiempo del release (`line-tables-only` contra `debug = true` en el mismo

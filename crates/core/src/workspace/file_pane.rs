@@ -464,7 +464,6 @@ impl FilePaneState {
         let Some(index) = self.entries.iter().position(|entry| entry.path == from) else {
             return false;
         };
-        let original = self.entries[index].clone();
         // Un Created adelantado o un reemplazo pueden haber publicado el destino primero.
         let mut index = index;
         if let Some(duplicate) = self.entries.iter().position(|entry| entry.path == to) {
@@ -473,18 +472,7 @@ impl FilePaneState {
                 index -= 1;
             }
         }
-        let sort_key = self.renamed_sort_keys.remove(from).unwrap_or(original);
-        self.forget_display_path(to);
-        self.renamed_sort_keys.insert(to.to_owned(), sort_key);
-        if let Some(rank) = self.arrival_order.remove(from) {
-            self.arrival_order.insert(to.to_owned(), rank);
-        }
-        self.highlighted.remove(from);
-        self.entries[index].path = to.to_owned();
-        self.entries[index].name = to
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        self.rename_entry_at(index, from, to);
         if let Some(context) = self.pending_nav_context.as_mut() {
             for path in context
                 .selected_paths
@@ -499,6 +487,82 @@ impl FilePaneState {
             }
         }
         true
+    }
+
+    /// Mismo resultado que llamar a `rename_entry` por cada par, en orden, pero con un índice por
+    /// ruta: con miles de archivos, buscar cada uno en el panel detenía la ventana.
+    pub fn rename_entries(&mut self, moves: &[(PathBuf, PathBuf)]) {
+        // Un solo archivo (F2) no justifica copiar todas las rutas del panel.
+        if let [(from, to)] = moves {
+            self.rename_entry(from, to);
+            return;
+        }
+        let mut index_by_path = HashMap::with_capacity(self.entries.len());
+        for (index, entry) in self.entries.iter().enumerate() {
+            index_by_path.entry(entry.path.clone()).or_insert(index);
+        }
+        // Las filas reemplazadas se quitan al final, para que los índices sigan valiendo.
+        let mut replaced = std::collections::HashSet::new();
+        let mut steps_by_source: HashMap<&Path, Vec<usize>> = HashMap::new();
+        for (step, (from, to)) in moves.iter().enumerate() {
+            if from == to {
+                continue;
+            }
+            let Some(index) = index_by_path.remove(from) else {
+                continue;
+            };
+            if let Some(duplicate) = index_by_path.insert(to.clone(), index) {
+                replaced.insert(duplicate);
+            }
+            self.rename_entry_at(index, from, to);
+            steps_by_source.entry(from).or_default().push(step);
+        }
+        if !replaced.is_empty() {
+            let mut index = 0;
+            self.entries.retain(|_| {
+                let keep = !replaced.contains(&index);
+                index += 1;
+                keep
+            });
+        }
+        if let Some(context) = self.pending_nav_context.as_mut() {
+            for path in context
+                .selected_paths
+                .iter_mut()
+                .chain(context.focused_path.iter_mut())
+                .chain(context.selection_anchor_path.iter_mut())
+                .chain(context.scroll_anchor_path.iter_mut())
+            {
+                // En una cadena, el destino de un paso puede ser el origen de otro posterior.
+                let mut next_step = 0;
+                while let Some(step) = steps_by_source
+                    .get(path.as_path())
+                    .and_then(|steps| steps.iter().copied().find(|step| *step >= next_step))
+                {
+                    *path = moves[step].1.clone();
+                    next_step = step + 1;
+                }
+            }
+        }
+    }
+
+    /// Cambia la identidad de una fila y traslada su clave de orden y su lugar de llegada.
+    fn rename_entry_at(&mut self, index: usize, from: &Path, to: &Path) {
+        let sort_key = self
+            .renamed_sort_keys
+            .remove(from)
+            .unwrap_or_else(|| self.entries[index].clone());
+        self.forget_display_path(to);
+        self.renamed_sort_keys.insert(to.to_owned(), sort_key);
+        if let Some(rank) = self.arrival_order.remove(from) {
+            self.arrival_order.insert(to.to_owned(), rank);
+        }
+        self.highlighted.remove(from);
+        self.entries[index].path = to.to_owned();
+        self.entries[index].name = to
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
     }
 
     /// Publica un snapshot automático en un paso. Retiene el orden de las llegadas conocidas
@@ -1227,6 +1291,84 @@ mod tests {
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
+    }
+
+    /// Panel con todos los estados que un renombrado traslada: orden, llegada, marca y selección.
+    fn pane_for_renames(names: &[String]) -> FilePaneState {
+        let mut pane = FilePaneState::new(p("C:/a"));
+        for (index, name) in names.iter().enumerate() {
+            let path = p(&format!("C:/a/{name}"));
+            pane.entries.push(Entry {
+                name: name.clone(),
+                path: path.clone(),
+                kind: crate::fs_model::EntryKind::File,
+                size: Some(index as u64),
+                modified: None,
+                created: None,
+                hidden: false,
+                system: false,
+            });
+            if index % 2 == 0 {
+                pane.arrival_order.insert(path.clone(), index);
+            }
+            if index % 3 == 0 {
+                pane.highlighted.insert(path);
+            }
+        }
+        let paths: Vec<_> = pane.entries.iter().map(|e| e.path.clone()).collect();
+        pane.pending_nav_context = Some(NavContext {
+            focused_path: paths.first().cloned(),
+            selection_anchor_path: paths.last().cloned(),
+            scroll_anchor_path: paths.get(1).cloned(),
+            selected_paths: paths,
+            table: None,
+            visual_filter: None,
+        });
+        pane
+    }
+
+    #[test]
+    fn renombrar_un_lote_equivale_a_renombrar_uno_por_uno() {
+        // Pocos nombres, para que abunden las cadenas, los intercambios y los reemplazos.
+        let mut seed = 0x2545_F491_u32;
+        let mut random = |limit: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % limit
+        };
+        for round in 0..3_000 {
+            let names: Vec<_> = (0..6).map(|i| format!("{i}")).collect();
+            let moves: Vec<_> = (0..random(14))
+                .map(|_| {
+                    let from = p(&format!("C:/a/{}", random(8)));
+                    (from, p(&format!("C:/a/{}", random(8))))
+                })
+                .collect();
+            let mut one_by_one = pane_for_renames(&names);
+            for (from, to) in &moves {
+                one_by_one.rename_entry(from, to);
+            }
+            // Dos lotes seguidos: el segundo parte con las claves de orden que dejó el primero.
+            let mut batch = pane_for_renames(&names);
+            let (first, second) = moves.split_at(moves.len() / 2);
+            batch.rename_entries(first);
+            batch.rename_entries(second);
+
+            assert_eq!(batch.entries, one_by_one.entries, "{round}: {moves:?}");
+            assert_eq!(batch.renamed_sort_keys, one_by_one.renamed_sort_keys);
+            assert_eq!(batch.arrival_order, one_by_one.arrival_order);
+            assert_eq!(batch.highlighted, one_by_one.highlighted);
+            let batch = batch.pending_nav_context.unwrap();
+            let one_by_one = one_by_one.pending_nav_context.unwrap();
+            assert_eq!(batch.selected_paths, one_by_one.selected_paths);
+            assert_eq!(batch.focused_path, one_by_one.focused_path);
+            assert_eq!(batch.scroll_anchor_path, one_by_one.scroll_anchor_path);
+            assert_eq!(
+                batch.selection_anchor_path,
+                one_by_one.selection_anchor_path
+            );
+        }
     }
 
     #[test]

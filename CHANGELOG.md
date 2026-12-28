@@ -27,6 +27,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   `foto2` a `foto3`…), la vista previa y la preparación crecían con el cuadrado de la cantidad de
   archivos: con 1.000 podía ser cerca de un minuto sin responder. La preparación ahora se puede
   cancelar, y un lote que no se puede preparar queda en el historial, igual que al copiar o mover.
+  Al terminar, el panel tampoco se detiene a buscar cada archivo renombrado; en la vista recursiva
+  todavía puede haber una pausa con miles de archivos.
 - **Una operación nueva ya no borra una pendiente de retomar**: si cerrabas el aviso de «Retomar» sin
   decidir, la siguiente operación usaba el mismo archivo de recuperación y la pendiente se perdía.
 
