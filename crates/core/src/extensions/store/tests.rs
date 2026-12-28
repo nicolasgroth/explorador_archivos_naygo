@@ -784,6 +784,22 @@ fn uninstall_hands_types_to_another_extension() {
 }
 
 #[test]
+fn types_lost_are_the_ones_nobody_else_opens() {
+    let setup = Setup::new();
+    setup.install(&package(ID, "1.0.0", &["obj", "stl", "off"]));
+    let index = setup.install(&package(OTHER, "1.0.0", &["obj", "gcode"]));
+    let lost = |index: &Index, id: &str| {
+        let lost = index.types_lost_without(id, &naygo_opens);
+        lost.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(lost(&index, ID), ["off"]);
+    // `obj` es de la otra: no se pierde nada suyo.
+    assert_eq!(lost(&index, OTHER), ["gcode"]);
+    let index = setup.update(|index| index.set_enabled(OTHER, false));
+    assert_eq!(lost(&index, ID), ["obj", "off"]);
+}
+
+#[test]
 fn same_version_with_other_content_replaces_the_package() {
     let setup = Setup::new();
     let before = setup.install(&package(ID, "1.0.0", &["obj"]));

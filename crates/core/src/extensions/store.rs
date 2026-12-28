@@ -283,15 +283,9 @@ impl Store {
             .partition::<BTreeMap<_, _>, _>(|(_, owner)| owner == id);
         index.viewers = viewers;
         for ext in orphans.into_keys().filter(|ext| !naygo_opens(ext)) {
-            let heir = index.extensions.iter().find(|one| {
-                let manifest = &one.manifest;
-                let active = one.enabled && !one.paused;
-                active
-                    && viewer_of(manifest, &ext).is_some()
-                    && !(self.is_blocked)(&manifest.id, &manifest.version)
-            });
-            if let Some(heir) = heir {
-                index.viewers.insert(ext, heir.manifest.id.clone());
+            if let Some(heir) = index.heir(&ext, id, self.is_blocked) {
+                let heir = heir.manifest.id.clone();
+                index.viewers.insert(ext, heir);
             }
         }
         self.write_index(&index)?;
@@ -398,8 +392,16 @@ impl Store {
     }
 }
 
+impl Installed {
+    /// De quién es, según la clave que firmó el paquete.
+    pub fn origin(&self) -> Origin {
+        signature::from_hex(&self.public_key)
+            .map_or(Origin::External, |key| signature::origin(&key))
+    }
+}
+
 impl Index {
-    fn get(&self, id: &str) -> Option<&Installed> {
+    pub fn get(&self, id: &str) -> Option<&Installed> {
         self.extensions.iter().find(|one| one.manifest.id == id)
     }
 
@@ -479,6 +481,31 @@ impl Index {
         } else {
             Viewer::Unavailable(installed, reason)
         }
+    }
+
+    /// Los tipos que hoy abre esa extensión y que nadie más abriría al desinstalarla.
+    pub fn types_lost_without(&self, id: &str, naygo_opens: &dyn Fn(&str) -> bool) -> Vec<&str> {
+        self.viewers
+            .iter()
+            .filter(|(ext, owner)| {
+                *owner == id
+                    && !naygo_opens(ext)
+                    && self.heir(ext, id, signature::is_blocked).is_none()
+            })
+            .map(|(ext, _)| ext.as_str())
+            .collect()
+    }
+
+    /// Otra extensión en uso que puede abrir el tipo que deja `leaving`.
+    fn heir(&self, ext: &str, leaving: &str, is_blocked: IsBlocked) -> Option<&Installed> {
+        self.extensions.iter().find(|one| {
+            let manifest = &one.manifest;
+            manifest.id != leaving
+                && one.enabled
+                && !one.paused
+                && viewer_of(manifest, ext).is_some()
+                && !is_blocked(&manifest.id, &manifest.version)
+        })
     }
 
     fn opens(&self, id: &str, ext: &str) -> bool {
