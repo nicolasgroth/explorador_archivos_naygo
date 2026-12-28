@@ -227,7 +227,8 @@ supervisa el modo interno del mismo EXE para imágenes, SVG, PDF y comprimidos. 
 `ui-slint/preview_isolated.rs` corre antes de logging, UI, preferencias e instancia única.
 Por eso el hijo no tiene suscriptor de `tracing`: su stdout es el canal de respuesta y nada más
 debe escribir ahí. En el proceso principal, `logging::init` instala `ui-slint/log_bridge.rs`, que
-pasa al log los eventos `tracing` INFO o más graves de los crates `naygo*` (máximo 60 por minuto).
+pasa al log los eventos `tracing` INFO o más graves de los crates `naygo*` (máximo 60 por
+minuto, con un tope aparte para los errores).
 El padre asigna un Job Object antes de enviar la petición y el hijo comprueba sus límites
 antes de leer archivos. El Job no se hereda y admite un solo proceso: 192 MiB comprometidos,
 5 s de CPU; el supervisor impone 5 s de tiempo de pared. Cancelación fuera de la cola IPC,
