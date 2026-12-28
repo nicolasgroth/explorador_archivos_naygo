@@ -991,6 +991,7 @@
   "slint.preview.image_fit_tip": "이미지를 미리 보기에 맞춤",
   "slint.preview.image_natural_tip": "이미지를 원본 크기로 보기",
   "slint.preview.wrap_on_tip": "줄 바꿈 사용",
+  "slint.preview.text_too_tall": "텍스트가 너무 길어 여기에 표시할 수 없습니다. 해당 프로그램으로 여세요.",
   "slint.preview.wrap_off_tip": "줄 바꿈 사용 안 함",
   "slint.preview.mesh_color": "3D 색상 변경",
   "slint.preview.mesh_source": "파일 색상",

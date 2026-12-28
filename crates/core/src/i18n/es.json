@@ -991,6 +991,7 @@
   "slint.preview.image_fit_tip": "Ajustar imagen al panel",
   "slint.preview.image_natural_tip": "Ver imagen a tamaño natural",
   "slint.preview.wrap_on_tip": "Activar ajuste de línea",
+  "slint.preview.text_too_tall": "El texto es demasiado extenso para mostrarlo aquí. Ábrelo con su programa.",
   "slint.preview.wrap_off_tip": "Desactivar ajuste de línea",
   "slint.preview.mesh_color": "Cambiar color 3D",
   "slint.preview.mesh_source": "Color del archivo",

@@ -991,6 +991,7 @@
   "slint.preview.image_fit_tip": "Bild an Vorschau anpassen",
   "slint.preview.image_natural_tip": "Bild in Originalgröße anzeigen",
   "slint.preview.wrap_on_tip": "Zeilenumbruch aktivieren",
+  "slint.preview.text_too_tall": "Dieser Text ist zu lang, um ihn hier anzuzeigen. Öffne ihn mit seinem Programm.",
   "slint.preview.wrap_off_tip": "Zeilenumbruch deaktivieren",
   "slint.preview.mesh_color": "3D-Farbe ändern",
   "slint.preview.mesh_source": "Dateifarbe",

@@ -991,6 +991,7 @@
   "slint.preview.image_fit_tip": "Adatta l’immagine all’anteprima",
   "slint.preview.image_natural_tip": "Visualizza l’immagine a dimensioni reali",
   "slint.preview.wrap_on_tip": "Attiva a capo automatico",
+  "slint.preview.text_too_tall": "Il testo è troppo lungo per essere mostrato qui. Aprilo con il suo programma.",
   "slint.preview.wrap_off_tip": "Disattiva a capo automatico",
   "slint.preview.mesh_color": "Cambia colore 3D",
   "slint.preview.mesh_source": "Colore del file",

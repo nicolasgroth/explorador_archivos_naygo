@@ -7,6 +7,13 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Vista previa
+- **Un texto con muchas líneas largas ya no deja la ventana pegada**: al ajustarlas al ancho del panel,
+  el texto podía superar el alto que admite el dibujo y Naygo se detenía. Ahora se mide antes: si no
+  cabe ajustado se muestra sin ajustar, y si no cabe de ninguna forma aparece un aviso.
+- **Todos los saltos de línea cuentan para el tope de líneas**, incluidos los de archivos antiguos de
+  Mac y los separadores Unicode.
+
 ### Idiomas
 - **Los errores al importar o exportar salen en el idioma elegido**: con un paquete dañado de idioma,
   tema, set de íconos o configuración, el motivo se mostraba siempre en español. También se traducen

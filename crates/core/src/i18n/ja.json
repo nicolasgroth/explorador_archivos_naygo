@@ -991,6 +991,7 @@
   "slint.preview.image_fit_tip": "画像をプレビューに合わせる",
   "slint.preview.image_natural_tip": "画像を原寸で表示",
   "slint.preview.wrap_on_tip": "折り返しを有効化",
+  "slint.preview.text_too_tall": "このテキストは長すぎるため、ここには表示できません。対応するプログラムで開いてください。",
   "slint.preview.wrap_off_tip": "折り返しを無効化",
   "slint.preview.mesh_color": "3D色を変更",
   "slint.preview.mesh_source": "ファイルの色",

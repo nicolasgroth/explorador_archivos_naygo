@@ -488,11 +488,23 @@ fn windows_1252_char(byte: u8) -> char {
     }
 }
 
+/// Deja `\n` como único salto de línea. `str::lines` solo conoce `\n` y `\r\n`, pero la vista previa
+/// también corta en estos otros: sin normalizarlos, un archivo pasaba el tope de líneas sin contar.
+fn normalize_line_breaks(s: &str) -> std::borrow::Cow<'_, str> {
+    const OTHER_BREAKS: [char; 6] = ['\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
+    if s.contains(OTHER_BREAKS) {
+        s.replace("\r\n", "\n").replace(OTHER_BREAKS, "\n").into()
+    } else {
+        s.into()
+    }
+}
+
 /// Recorta cada línea de `s` a `TEXT_MAX_LINE_CHARS` caracteres (añadiendo `…` a las
 /// recortadas). Devuelve el texto resultante y si recortó alguna línea. Defensa contra el
 /// desborde i16 del renderizador por software de Slint con líneas larguísimas. Útil para
 /// textos que NO pasan por `truncate_text` (p. ej. el texto extraído de un PDF).
 pub fn clip_long_lines(s: &str) -> (String, bool) {
+    let s = normalize_line_breaks(s);
     let mut out = String::with_capacity(s.len());
     let mut clipped = false;
     for (i, line) in s.lines().enumerate() {
@@ -523,6 +535,7 @@ pub fn truncate_text(bytes: &[u8], hit_byte_cap: bool) -> TruncatedText {
         bytes
     };
     let s = decode_text_bytes(bytes);
+    let s = normalize_line_breaks(&s);
     let mut out = String::new();
     let mut more_lines = false;
     let mut clipped_line = false;
@@ -583,6 +596,20 @@ fn utf16_prefix_at_boundary<'a>(bytes: &'a [u8], rest: &[u8], little_endian: boo
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn todos_los_saltos_de_linea_cuentan_para_el_tope() {
+        for salto in [
+            "\n", "\r\n", "\r", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}",
+        ] {
+            let src = format!("á{salto}").repeat(TEXT_MAX_LINES + 50);
+            let t = truncate_text(src.as_bytes(), false);
+            assert_eq!(t.text.split('\n').count(), TEXT_MAX_LINES, "{salto:?}");
+            assert!(t.truncated, "{salto:?}");
+            assert!(t.text.chars().all(|c| c == 'á' || c == '\n'), "{salto:?}");
+        }
+        assert_eq!(clip_long_lines("uno\u{2028}dos").0, "uno\ndos");
+    }
 
     #[test]
     fn clasifica_imagen_texto_y_nada() {

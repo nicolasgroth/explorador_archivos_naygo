@@ -991,6 +991,7 @@
   "slint.preview.image_fit_tip": "Fit image to preview",
   "slint.preview.image_natural_tip": "View image at natural size",
   "slint.preview.wrap_on_tip": "Enable word wrap",
+  "slint.preview.text_too_tall": "This text is too long to show here. Open it with its program.",
   "slint.preview.wrap_off_tip": "Disable word wrap",
   "slint.preview.mesh_color": "Change 3D color",
   "slint.preview.mesh_source": "File color",

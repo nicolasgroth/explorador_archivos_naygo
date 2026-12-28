@@ -991,6 +991,7 @@
   "slint.preview.image_fit_tip": "Ajuster l’image à l’aperçu",
   "slint.preview.image_natural_tip": "Afficher l’image à sa taille réelle",
   "slint.preview.wrap_on_tip": "Activer le retour à la ligne",
+  "slint.preview.text_too_tall": "Ce texte est trop long pour être affiché ici. Ouvrez-le avec son programme.",
   "slint.preview.wrap_off_tip": "Désactiver le retour à la ligne",
   "slint.preview.mesh_color": "Changer la couleur 3D",
   "slint.preview.mesh_source": "Couleur du fichier",

@@ -991,6 +991,7 @@
   "slint.preview.image_fit_tip": "छवि को पूर्वावलोकन में समायोजित करें",
   "slint.preview.image_natural_tip": "छवि को वास्तविक आकार में देखें",
   "slint.preview.wrap_on_tip": "लाइन रैप सक्षम करें",
+  "slint.preview.text_too_tall": "यह पाठ यहाँ दिखाने के लिए बहुत लंबा है। इसे इसके प्रोग्राम से खोलें।",
   "slint.preview.wrap_off_tip": "लाइन रैप अक्षम करें",
   "slint.preview.mesh_color": "3D रंग बदलें",
   "slint.preview.mesh_source": "फ़ाइल का रंग",

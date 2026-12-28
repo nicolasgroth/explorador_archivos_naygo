@@ -991,6 +991,7 @@
   "slint.preview.image_fit_tip": "使图像适合预览区域",
   "slint.preview.image_natural_tip": "以原始大小查看图像",
   "slint.preview.wrap_on_tip": "启用自动换行",
+  "slint.preview.text_too_tall": "文本过长，无法在此显示。请用相应的程序打开。",
   "slint.preview.wrap_off_tip": "禁用自动换行",
   "slint.preview.mesh_color": "更改3D颜色",
   "slint.preview.mesh_source": "文件颜色",
