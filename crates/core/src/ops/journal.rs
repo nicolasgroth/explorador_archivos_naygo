@@ -295,6 +295,7 @@ impl JournalWriter {
 }
 
 /// Resultado de planificar un retomar: el plan podado a pendientes + los saltados.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ResumePlan {
     /// Solo los pasos pendientes que revalidaron OK.
     pub plan: OpPlan,
@@ -313,7 +314,19 @@ pub struct ResumePlan {
 /// destino completo del usuario. Esa raíz se quita de `pre_delete` y se descartan todos los pasos
 /// que escriben dentro de ella (sus orígenes van a `skipped_changed`): el destino previo queda
 /// tal cual. Las demás raíces, completas, se reemplazan normalmente.
+///
+/// Consulta el disco una vez por paso: la UI usa [`super::spawn_resume_plan`].
 pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
+    resume_plan_with(journal, &mut |_, _| {}, &|| false).expect("sin cancelación siempre hay plan")
+}
+
+/// Como [`resume_plan`], informando los pasos revalidados y sus bytes. `None` si se canceló: con
+/// orígenes sin revalidar no se puede decidir qué entra.
+pub(super) fn resume_plan_with(
+    journal: &OpJournal,
+    progress: &mut dyn FnMut(usize, u64),
+    cancelled: &dyn Fn() -> bool,
+) -> Option<ResumePlan> {
     let mut steps: Vec<OpStep> = Vec::new();
     let mut skipped_changed: Vec<PathBuf> = Vec::new();
     let mut total_bytes = 0u64;
@@ -333,23 +346,23 @@ pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
 
     // Revalidar cada paso pendiente UNA vez: `true` si entra (sin origen, o su origen coincide
     // con la huella del journal).
-    let still_valid: Vec<bool> = journal
-        .plan
-        .steps
-        .iter()
-        .enumerate()
-        .map(|(idx, step)| {
-            idx < resume_from
-                || match &step.from {
-                    None => true,
-                    Some(from) => {
-                        let recorded = journal.source_fingerprints.get(idx).and_then(|f| f.clone());
-                        let current = FileFingerprint::of(from);
-                        current.is_some() && current == recorded
-                    }
-                }
-        })
-        .collect();
+    let mut still_valid = vec![true; journal.plan.steps.len()];
+    let mut checked = (0usize, 0u64);
+    for (idx, step) in journal.plan.steps.iter().enumerate().skip(resume_from) {
+        if cancelled() {
+            return None;
+        }
+        if let Some(from) = &step.from {
+            let recorded = journal.source_fingerprints.get(idx).and_then(|f| f.clone());
+            let current = FileFingerprint::of(from);
+            still_valid[idx] = current.is_some() && current == recorded;
+        }
+        if !step.is_dir {
+            checked.0 += 1;
+            checked.1 += step.bytes;
+            progress(checked.0, checked.1);
+        }
+    }
     // Raíces de reemplazo con algún paso inválido dentro: no se pueden publicar completas.
     let blocked_roots: Vec<PathBuf> = if restart_replacement {
         journal
@@ -396,7 +409,7 @@ pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
         }
     }
 
-    ResumePlan {
+    Some(ResumePlan {
         plan: OpPlan {
             steps,
             total_bytes,
@@ -418,7 +431,7 @@ pub fn resume_plan(journal: &OpJournal) -> ResumePlan {
             guards: journal.plan.guards.clone(),
         },
         skipped_changed,
-    }
+    })
 }
 
 #[cfg(test)]

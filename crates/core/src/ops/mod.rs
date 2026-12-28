@@ -32,7 +32,7 @@ pub use journal::{
 };
 pub use names::{dedup_name, is_valid_name};
 pub use plan::{plan, PlanError};
-pub use plan_async::{spawn_plan, PlanMsg};
+pub use plan_async::{spawn_plan, spawn_resume_plan, PlanMsg};
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -802,8 +802,14 @@ pub struct FolderConflict {
 /// destino `dest_dir.join(nombre)` ya existe como directorio. Un origen archivo cuyo destino
 /// existe NO es un conflicto de carpeta (lo maneja el conflicto por archivo). Solo aplica a
 /// Copy/Move; para otros tipos devuelve vacío. Es puro salvo por consultar el FS (igual que
-/// `first_collision` en la UI).
+/// `first_collision` en la UI). La UI recibe este resultado junto con el plan ([`PlanMsg::Done`]).
 pub fn folder_conflicts(req: &OpRequest) -> Vec<FolderConflict> {
+    folder_conflicts_with(req, &|| false)
+}
+
+/// Como [`folder_conflicts`], cancelable: con un destino en red, cada origen es una consulta lenta.
+/// Al cancelar devuelve lo encontrado hasta ahí; el llamador descarta el resultado.
+fn folder_conflicts_with(req: &OpRequest, cancelled: &dyn Fn() -> bool) -> Vec<FolderConflict> {
     let Some(dest) = req.dest_dir.as_ref() else {
         return Vec::new();
     };
@@ -812,6 +818,9 @@ pub fn folder_conflicts(req: &OpRequest) -> Vec<FolderConflict> {
     }
     let mut out = Vec::new();
     for src in &req.sources {
+        if cancelled() {
+            break;
+        }
         if !src.is_dir() {
             continue;
         }
