@@ -215,38 +215,47 @@ fn run_with_limit(
     let job = Job::attach(&process.0).map_err(|_| Error::Failed)?;
     let mut input = process.0.stdin.take().ok_or(Error::Failed)?;
     // Geometry uses small scalar fields: buffer the pipe, not a second whole scene.
-    let output =
+    let mut output =
         io::BufReader::with_capacity(64 * 1024, process.0.stdout.take().ok_or(Error::Failed)?);
-    let send = move || preview_wire::write_request(&mut input, &request);
-    supervise(process, &job, send, output, token, started, limit)
+    let exchange = move || {
+        preview_wire::write_request(&mut input, &request)?;
+        drop(input);
+        let response = preview_wire::read_response(&mut output)?;
+        expect_end(&mut output)?;
+        Ok(response)
+    };
+    let (response, peak_committed_bytes) =
+        supervise(process, &job, exchange, token, started, limit)?;
+    Ok(Output {
+        response,
+        peak_committed_bytes,
+    })
 }
 
-/// Envía el pedido, espera una única respuesta con salida limpia y termina al hijo en todos los
-/// casos. `send` es dueño de la entrada del hijo: al terminar, la cierra.
-pub(crate) fn supervise(
+/// Exactly one response and EOF. Truncated/extra output is not accepted as success.
+pub(crate) fn expect_end(output: &mut impl io::Read) -> io::Result<()> {
+    if output.read(&mut [0])? != 0 {
+        return Err(io::Error::other("extra preview output"));
+    }
+    Ok(())
+}
+
+/// Corre `exchange` en un hilo aparte, exige una salida limpia y termina al hijo en todos los casos.
+/// `exchange` es dueño de las tuberías del hijo: le envía el pedido y lee su única respuesta. Entrega
+/// lo leído y la memoria máxima que comprometió el hijo.
+pub(crate) fn supervise<T: Send + 'static>(
     mut process: impl Supervised,
     job: &Job,
-    send: impl FnOnce() -> io::Result<()> + Send + 'static,
-    mut output: impl io::Read + Send + 'static,
+    exchange: impl FnOnce() -> io::Result<T> + Send + 'static,
     token: &CancellationToken,
     started: Instant,
     limit: Duration,
-) -> Result<Output, Error> {
+) -> Result<(T, usize), Error> {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let pipe = std::thread::Builder::new()
         .name("naygo-preview-pipe".into())
         .spawn(move || {
-            let result = (|| {
-                send()?;
-                let response = preview_wire::read_response(&mut output)?;
-                // Exactly one response and EOF. Truncated/extra output is not accepted as success.
-                let mut extra = [0];
-                if output.read(&mut extra)? != 0 {
-                    return Err(io::Error::other("extra preview output"));
-                }
-                Ok(response)
-            })();
-            let _ = tx.send(result);
+            let _ = tx.send(exchange());
         })
         .map_err(|_| Error::Failed)?;
     let result = loop {
@@ -276,10 +285,7 @@ pub(crate) fn supervise(
                     break Err(Error::Timeout);
                 }
                 break match process.exited() {
-                    Ok(Some(true)) => Ok(Output {
-                        response,
-                        peak_committed_bytes: job.peak(),
-                    }),
+                    Ok(Some(true)) => Ok((response, job.peak())),
                     _ => Err(Error::Failed),
                 };
             }
@@ -468,29 +474,22 @@ mod tests {
                 false
             }
         }
-        struct Blocked(std::sync::mpsc::Receiver<()>);
-        impl io::Read for Blocked {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                // Con tope, para que un error se vea como falla y no como una prueba colgada.
-                let _ = self.0.recv_timeout(Duration::from_secs(10));
-                Ok(0)
-            }
-        }
         for cancel in [true, false] {
             let token = CancellationToken::new();
             let (release, blocked) = std::sync::mpsc::channel();
             let canceller = token.clone();
-            let send = move || {
+            let exchange = move || {
                 if cancel {
                     canceller.cancel();
                 }
-                Ok(())
+                // Con tope, para que un error se vea como falla y no como una prueba colgada.
+                let _ = blocked.recv_timeout(Duration::from_secs(10));
+                Err::<(), _>(io::ErrorKind::UnexpectedEof.into())
             };
             let job = Job::create(false, MEMORY_LIMIT).unwrap();
             let started = Instant::now();
             let limit = Duration::from_millis(if cancel { 5000 } else { 200 });
-            let output = Blocked(blocked);
-            let result = supervise(Immortal, &job, send, output, &token, started, limit);
+            let result = supervise(Immortal, &job, exchange, &token, started, limit);
             let elapsed = started.elapsed();
             // El hilo suelto sigue leyendo, y termina cuando la salida se cierra.
             assert!(release.send(()).is_ok());

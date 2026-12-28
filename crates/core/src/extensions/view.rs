@@ -82,7 +82,14 @@ pub fn decode(output: &[u8]) -> io::Result<Response> {
     if wire.read(&mut [0])? != 0 {
         return Err(preview_wire::invalid());
     }
-    match &mut response {
+    clean(&mut response);
+    Ok(response)
+}
+
+/// Limpia los textos del autor. Lo repite quien recibe del proceso aislado: esa barrera no debe
+/// depender de que el proceso esté sano.
+pub fn clean(response: &mut Response) {
+    match response {
         Response::Text { text, .. } | Response::Message(text) => *text = clean_block(text),
         Response::Scene(scene) => {
             let unit = excerpt(&scene.info.unit);
@@ -90,7 +97,6 @@ pub fn decode(output: &[u8]) -> io::Result<Response> {
         }
         Response::Image { .. } | Response::StyledText { .. } => {}
     }
-    Ok(response)
 }
 
 #[cfg(test)]

@@ -31,7 +31,8 @@ pub const PROFILE_NAME: &str = "ISGroth.Naygo.Extensions";
 pub enum Error {
     Cancelled,
     Timeout,
-    Failed,
+    /// Con el motivo, para el log: el que dio el hijo, ya limpio, o lo que se vio desde afuera.
+    Failed(String),
     /// No se pudo aislar al hijo, así que no se ejecutó.
     NotContained,
 }
@@ -92,17 +93,20 @@ pub fn run(launch: Launch<'_>, token: &CancellationToken) -> Result<Output, Erro
 #[cfg(windows)]
 fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output, Error> {
     use naygo_core::{
-        extension_wire::{self, Frame, MODULE_MAX},
+        extension_wire::{self, Answer, Frame, MODULE_MAX},
         preview_wire::{Response, REQUEST_MAX},
     };
     use preview_process::{Job, MEMORY_LIMIT, WALL_LIMIT};
+
+    /// Lo que se espera a que termine de morir un hijo que cortó su salida.
+    const EXIT_WAIT_MS: u32 = 250;
 
     if token.is_cancelled() {
         return Err(Error::Cancelled);
     }
     let fits = |bytes: &[u8], max| !bytes.is_empty() && bytes.len() <= max;
     if !fits(&launch.request, REQUEST_MAX) || !fits(&launch.module, MODULE_MAX) {
-        return Err(Error::Failed);
+        return Err(Error::Failed("el pedido o el módulo no caben".into()));
     }
     let started = std::time::Instant::now();
     let job = Job::create(false, MEMORY_LIMIT).map_err(|error| {
@@ -116,29 +120,60 @@ fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output
         module: launch.module,
     };
     let mut input = child.input;
-    let send = move || extension_wire::write(&mut input, &frame);
-    let output = io::BufReader::with_capacity(64 * 1024, child.output);
-    match preview_process::supervise(
-        child.process,
-        &job,
-        send,
-        output,
-        token,
-        started,
-        WALL_LIMIT,
-    ) {
-        Ok(output) => match output.response {
-            Response::Text { .. }
-            | Response::Image { .. }
-            | Response::Scene(_)
-            | Response::Message(_) => Ok(output),
-            Response::StyledText { .. } => Err(Error::Failed),
-        },
+    let mut output = io::BufReader::with_capacity(64 * 1024, child.output);
+    let watch = || child.process.exit_watch().ok();
+    let (exit, exit_after) = (watch(), watch());
+    let (broken, reason) = std::sync::mpsc::channel();
+    let exchange = move || {
+        let result = extension_wire::write(&mut input, &frame).and_then(|()| {
+            drop((input, frame));
+            let answer = extension_wire::read_answer(&mut output)?;
+            preview_process::expect_end(&mut output)?;
+            Ok(answer)
+        });
+        if let Err(error) = &result {
+            // Antes de avisar: después el supervisor lo termina, y el código sería el suyo.
+            let code = exit.and_then(|exit| exit.code(EXIT_WAIT_MS).ok()).flatten();
+            let _ = broken.send(broken_answer(error, code));
+        }
+        result
+    };
+    let supervised =
+        preview_process::supervise(child.process, &job, exchange, token, started, WALL_LIMIT);
+    match supervised {
+        Ok((Answer::Failure(reason), _)) => Err(Error::Failed(reason)),
+        Ok((Answer::Response(Response::StyledText { .. }), _)) => {
+            Err(Error::Failed("respuesta de un tipo no permitido".into()))
+        }
+        Ok((Answer::Response(response), peak_committed_bytes)) => Ok(Output {
+            response,
+            peak_committed_bytes,
+        }),
         Err(preview_process::Error::Cancelled) => Err(Error::Cancelled),
         Err(preview_process::Error::Timeout) => Err(Error::Timeout),
         // Con varios hilos, el tiempo de CPU se agota antes que el plazo.
         Err(preview_process::Error::Failed) if job.cpu_time_exhausted() => Err(Error::Timeout),
-        Err(preview_process::Error::Failed) => Err(Error::Failed),
+        Err(preview_process::Error::Failed) => {
+            Err(Error::Failed(reason.try_recv().unwrap_or_else(|_| {
+                match exit_after.map(|exit| exit.code(0)) {
+                    Some(Ok(Some(code))) => format!("respondió, pero terminó con código {code:#x}"),
+                    _ => "respondió, pero no terminó bien".into(),
+                }
+            })))
+        }
+    }
+}
+
+/// Motivo cuando el hijo no dijo nada que se pueda aceptar.
+#[cfg(windows)]
+fn broken_answer(error: &io::Error, exit_code: Option<u32>) -> String {
+    let what = match error.kind() {
+        io::ErrorKind::UnexpectedEof | io::ErrorKind::BrokenPipe => "sin respuesta",
+        _ => "respuesta inválida",
+    };
+    match exit_code {
+        Some(code) => format!("{what}; el proceso terminó con código {code:#x}"),
+        None => format!("{what}; el proceso seguía en marcha"),
     }
 }
 
@@ -209,7 +244,7 @@ mod tests {
         ));
         for (request, module) in [(0, 1), (1, 0), (REQUEST_MAX + 1, 1), (1, MODULE_MAX + 1)] {
             let result = run(launch(request, module), &CancellationToken::new());
-            assert!(matches!(result, Err(Error::Failed)), "{result:?}");
+            assert!(matches!(result, Err(Error::Failed(_))), "{result:?}");
         }
     }
 

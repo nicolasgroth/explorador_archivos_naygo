@@ -10,9 +10,10 @@
 //! Job acota la memoria, y nunca dentro de `naygo.exe`.
 //!
 //! No se mide el tiempo: un ciclo infinito lo corta el supervisor del proceso aislado.
-//! Los mensajes de [`EngineError`] son para el log, nunca para el usuario.
+//! Los textos de [`EngineError`] son para el log, nunca para el usuario. Pueden venir del módulo, así
+//! que salen limpios y recortados.
 
-use std::fmt::Display;
+use std::fmt::{self, Display};
 use std::io;
 use std::ops::Range;
 
@@ -51,10 +52,21 @@ pub trait Host {
 
 #[derive(Debug)]
 pub enum EngineError {
-    Invalid,
+    Invalid(String),
     MissingImport(String),
     Trap(String),
     BadOutput,
+}
+
+impl Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(reason) => write!(f, "módulo inválido: {reason}"),
+            Self::MissingImport(name) => write!(f, "el módulo pide algo no concedido: {name}"),
+            Self::Trap(reason) => write!(f, "el módulo se detuvo: {reason}"),
+            Self::BadOutput => f.write_str("la salida del módulo no es un rango válido"),
+        }
+    }
 }
 
 struct State {
@@ -141,16 +153,15 @@ fn register(
     linker: &mut Linker<State>,
     granted: &[Permission],
 ) -> Result<Vec<&'static str>, EngineError> {
-    let failed = |e: wasmi::errors::LinkerError| EngineError::Trap(e.to_string());
     if !granted.contains(&Permission::SelectedFile) {
         return Ok(Vec::new());
     }
     linker
         .func_wrap(IMPORT_MODULE, "file_size", file_size)
-        .map_err(failed)?;
+        .map_err(trapped)?;
     linker
         .func_wrap(IMPORT_MODULE, "file_read", file_read)
-        .map_err(failed)?;
+        .map_err(trapped)?;
     Ok(vec!["file_size", "file_read"])
 }
 
@@ -193,14 +204,12 @@ fn export<P: wasmi::WasmParams, R: wasmi::WasmResults>(
     instance.get_typed_func(store, name).map_err(invalid)
 }
 
-/// El motivo va solo al log y puede traer texto del autor.
 fn invalid(reason: impl Display) -> EngineError {
-    tracing::debug!(reason = %excerpt(&reason.to_string()), "módulo de extensión inválido");
-    EngineError::Invalid
+    EngineError::Invalid(excerpt(&reason.to_string()))
 }
 
-fn trapped(error: wasmi::Error) -> EngineError {
-    EngineError::Trap(error.to_string())
+fn trapped(error: impl Display) -> EngineError {
+    EngineError::Trap(excerpt(&error.to_string()))
 }
 
 #[cfg(test)]

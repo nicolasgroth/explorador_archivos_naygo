@@ -51,7 +51,10 @@ pub fn run_all(arguments: &[String]) -> ExitCode {
         parallel_launches_share_the_profile,
         readers_do_not_retain_the_pipes,
         large_image_arrives_complete,
-        unexpected_answers_fail,
+        unexpected_answers_fail_with_a_reason,
+        silent_death_reports_the_exit_code,
+        reasons_from_the_child_arrive_clean,
+        message_that_imitates_a_reason_is_a_message,
         missing_executable_fails,
         profile_can_be_removed_twice,
     ];
@@ -508,21 +511,65 @@ fn large_image_arrives_complete() {
     assert!(rgba.len() == 2048 * 2048 * 4 && rgba.iter().all(|&byte| byte == 7));
 }
 
-fn unexpected_answers_fail() {
-    for request in ["styled", "exit-after-answer", "caso-que-no-existe"] {
-        let result = ask(request, Scratch::new("x").open());
-        assert!(
-            matches!(result, Err(Error::Failed)),
-            "{request}: {result:?}"
+fn failure(request: &str) -> String {
+    match ask(request, Scratch::new("x").open()) {
+        Err(Error::Failed(reason)) => reason,
+        other => panic!("{request}: {other:?}"),
+    }
+}
+
+fn unexpected_answers_fail_with_a_reason() {
+    for (request, reason) in [
+        ("styled", "respuesta de un tipo no permitido"),
+        (
+            "exit-after-answer",
+            "respondió, pero terminó con código 0x1",
+        ),
+        ("garbage", "respuesta inválida; el proceso seguía en marcha"),
+        (
+            "huge-reason",
+            "respuesta inválida; el proceso seguía en marcha",
+        ),
+    ] {
+        assert_eq!(failure(request), reason, "{request}");
+    }
+}
+
+fn silent_death_reports_the_exit_code() {
+    // Varias veces: el código no puede ser a ratos el de quien lo termina.
+    for _ in 0..10 {
+        assert_eq!(
+            failure("exit-silently"),
+            "sin respuesta; el proceso terminó con código 0x7"
         );
     }
+    assert_eq!(
+        failure("abort"),
+        "sin respuesta; el proceso terminó con código 0xc0000409"
+    );
+}
+
+fn reasons_from_the_child_arrive_clean() {
+    assert_eq!(failure("reason"), "módulo inválido: ñ");
+    // Escrito sin pasar por la limpieza del hijo.
+    let reason = failure("hostile-reason");
+    assert!(reason.starts_with("ab"), "{reason}");
+    assert_eq!(reason.chars().count(), 200, "{reason}");
+}
+
+fn message_that_imitates_a_reason_is_a_message() {
+    let output = ask("imitation", Scratch::new("x").open()).unwrap();
+    assert_eq!(
+        output.response,
+        Response::Message("NGXF\u{4}\0\0\0hola".into())
+    );
 }
 
 fn missing_executable_fails() {
     let scratch = Scratch::new("x");
     let missing = scratch.dir.path().join("no-existe.exe");
     let result = launch(&missing, "read", scratch.open(), &CancellationToken::new());
-    assert!(matches!(result, Err(Error::Failed)), "{result:?}");
+    assert!(matches!(result, Err(Error::Failed(_))), "{result:?}");
 }
 
 fn profile_can_be_removed_twice() {

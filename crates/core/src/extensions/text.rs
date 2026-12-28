@@ -18,7 +18,15 @@ pub fn is_clean_line(text: &str) -> bool {
 
 /// Recorte limpio de un texto ajeno, para nombrarlo en un error.
 pub(super) fn excerpt(text: &str) -> String {
-    text.chars().filter(|&c| fits_in_line(c)).take(80).collect()
+    clean_line(text, 80)
+}
+
+/// Lo que cabe en una línea de un texto ajeno, hasta `max` caracteres.
+pub(crate) fn clean_line(text: &str, max: usize) -> String {
+    text.chars()
+        .filter(|&c| fits_in_line(c))
+        .take(max)
+        .collect()
 }
 
 fn fits_in_line(c: char) -> bool {

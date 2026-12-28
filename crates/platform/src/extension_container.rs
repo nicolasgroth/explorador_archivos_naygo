@@ -66,18 +66,38 @@ pub(super) struct Child {
 
 pub(super) struct Process(OwnedHandle);
 
+impl Process {
+    /// Para consultar cómo terminó aunque otro sea dueño del proceso.
+    pub fn exit_watch(&self) -> io::Result<ExitWatch> {
+        self.0.try_clone().map(ExitWatch)
+    }
+}
+
+pub(super) struct ExitWatch(OwnedHandle);
+
+impl ExitWatch {
+    /// El código de salida, o `None` si sigue corriendo al cabo de `wait_ms`.
+    pub fn code(&self, wait_ms: u32) -> io::Result<Option<u32>> {
+        exit_code(&self.0, wait_ms)
+    }
+}
+
+fn exit_code(process: &OwnedHandle, wait_ms: u32) -> io::Result<Option<u32>> {
+    let mut code = 0;
+    // SAFETY: handle propio del hijo, con permiso para esperar y consultar.
+    unsafe {
+        match WaitForSingleObject(raw(process), wait_ms) {
+            WAIT_TIMEOUT => return Ok(None),
+            WAIT_OBJECT_0 => GetExitCodeProcess(raw(process), &mut code)?,
+            _ => return Err(io::Error::last_os_error()),
+        }
+    }
+    Ok(Some(code))
+}
+
 impl Supervised for Process {
     fn exited(&mut self) -> io::Result<Option<bool>> {
-        let mut code = 0;
-        // SAFETY: handle propio del hijo, con permiso para esperar y consultar.
-        unsafe {
-            match WaitForSingleObject(raw(&self.0), 0) {
-                WAIT_TIMEOUT => return Ok(None),
-                WAIT_OBJECT_0 => GetExitCodeProcess(raw(&self.0), &mut code)?,
-                _ => return Err(io::Error::last_os_error()),
-            }
-        }
-        Ok(Some(code == 0))
+        Ok(exit_code(&self.0, 0)?.map(|code| code == 0))
     }
 
     fn stop(self) -> bool {
@@ -390,8 +410,9 @@ fn wide(text: &OsStr) -> Vec<u16> {
 }
 
 fn failed(error: impl Into<io::Error>) -> Error {
-    tracing::warn!(error = %error.into(), "extensión: no se pudo lanzar el proceso");
-    Error::Failed
+    let error = error.into();
+    tracing::warn!(%error, "extensión: no se pudo lanzar el proceso");
+    Error::Failed(format!("no se pudo lanzar el proceso: {error}"))
 }
 
 fn not_contained(error: WinError) -> Error {

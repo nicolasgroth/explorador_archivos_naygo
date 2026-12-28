@@ -89,11 +89,23 @@ fn module_memory_is_128_mib() {
 }
 
 #[test]
-fn invalid_module() {
-    assert!(matches!(
-        run_plain(b"no soy wasm"),
-        Err(EngineError::Invalid)
-    ));
+fn invalid_module_says_why() {
+    let out = run_plain(b"no soy wasm");
+    let Err(EngineError::Invalid(reason)) = out else {
+        panic!("{out:?}");
+    };
+    assert!(reason.contains("magic"), "{reason}");
+    // El nombre que se repite lo elige el autor.
+    let name = format!("a\\n{}", "x".repeat(5_000));
+    let twice = format!(r#"(module (func (export "{name}")) (func (export "{name}")))"#);
+    let out = run_plain(&wasm(&twice));
+    let Err(EngineError::Invalid(reason)) = out else {
+        panic!("{out:?}");
+    };
+    assert!(
+        reason.chars().count() <= 80 && !reason.contains('\n'),
+        "{reason}"
+    );
 }
 
 #[test]
@@ -110,7 +122,10 @@ fn missing_exports_are_invalid() {
         (func (export "run") (param i32) (result i32) i32.const 0))"#;
     for text in ["(module)", no_memory, no_alloc, no_run, wrong_type] {
         let out = run_plain(&wasm(text));
-        assert!(matches!(out, Err(EngineError::Invalid)), "{text}: {out:?}");
+        assert!(
+            matches!(out, Err(EngineError::Invalid(_))),
+            "{text}: {out:?}"
+        );
     }
 }
 
@@ -118,7 +133,7 @@ fn missing_exports_are_invalid() {
 fn initial_memory_over_the_limit_is_rejected() {
     let pages = (MODULE_MEMORY >> 16) as u32 + 1;
     let out = run_plain(&module("", pages, ECHO));
-    assert!(matches!(out, Err(EngineError::Invalid)), "{out:?}");
+    assert!(matches!(out, Err(EngineError::Invalid(_))), "{out:?}");
 }
 
 #[test]
@@ -140,7 +155,7 @@ fn huge_table_is_rejected() {
         (func (export "alloc") (param i32) (result i32) i32.const 0)
         (func (export "run") (param i32 i32) (result i64) i64.const 0))"#;
     let out = run_plain(&wasm(text));
-    assert!(matches!(out, Err(EngineError::Invalid)), "{out:?}");
+    assert!(matches!(out, Err(EngineError::Invalid(_))), "{out:?}");
 }
 
 #[test]
@@ -267,7 +282,7 @@ fn unknown_imports_are_missing() {
 fn import_with_another_signature_is_invalid() {
     let wasm = module(r#"(import "naygo" "file_size" (func))"#, 1, ECHO);
     let out = run_with(&wasm, &[Permission::SelectedFile], FakeHost::default());
-    assert!(matches!(out, Err(EngineError::Invalid)), "{out:?}");
+    assert!(matches!(out, Err(EngineError::Invalid(_))), "{out:?}");
 }
 
 #[test]
@@ -284,7 +299,7 @@ fn missing_import_name_is_short_and_clean() {
 fn global_with_a_function_name_is_rejected() {
     let wasm = module(r#"(import "naygo" "file_size" (global i64))"#, 1, ECHO);
     let out = run_with(&wasm, &[Permission::SelectedFile], FakeHost::default());
-    assert!(matches!(out, Err(EngineError::Invalid)), "{out:?}");
+    assert!(matches!(out, Err(EngineError::Invalid(_))), "{out:?}");
 }
 
 #[test]
@@ -324,12 +339,12 @@ fn oversized_signatures_are_rejected_before_compiling() {
     assert!(run_plain(&with_signature(32, 32)).is_ok());
     for (params, results) in [(33, 0), (0, 33)] {
         let out = run_plain(&with_signature(params, results));
-        assert!(matches!(out, Err(EngineError::Invalid)), "{out:?}");
+        assert!(matches!(out, Err(EngineError::Invalid(_))), "{out:?}");
     }
 }
 
 #[test]
 fn swarm_of_tiny_functions_is_rejected_before_compiling() {
     let out = run_plain(&module(&"(func)".repeat(500), 1, ECHO));
-    assert!(matches!(out, Err(EngineError::Invalid)), "{out:?}");
+    assert!(matches!(out, Err(EngineError::Invalid(_))), "{out:?}");
 }

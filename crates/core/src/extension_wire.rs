@@ -4,12 +4,20 @@
 
 //! Cabecera `NGX1`, handle del archivo (`u64`), largo del pedido y del módulo (`u32`), y después
 //! ambos bloques. Todo en little-endian. La respuesta usa [`crate::preview_wire`].
+//!
+//! Si no hay respuesta, el hijo dice por qué con otra cabecera: `NGXF`, largo (`u32`) y el motivo en
+//! UTF-8. El módulo no elige la cabecera, así que no puede fabricar un motivo.
 
-use crate::preview_wire::{invalid, read_bytes, read_u32, REQUEST_MAX};
+use crate::extensions::text::clean_line;
+use crate::preview_wire::{self, invalid, read_bytes, read_u32, Response, REQUEST_MAX};
 use std::io::{self, Read, Write};
 
 pub const MODULE_MAX: usize = 8 * 1024 * 1024;
 const MAGIC: &[u8; 4] = b"NGX1";
+const FAILURE_MAGIC: &[u8; 4] = b"NGXF";
+const FAILURE_MAX: usize = 4 * 1024;
+/// Caracteres que se conservan de un motivo.
+const REASON_CHARS: usize = 200;
 
 #[derive(Debug, PartialEq)]
 pub struct Frame {
@@ -53,6 +61,41 @@ pub fn read(reader: &mut impl Read) -> io::Result<Frame> {
         request: read_bytes(reader, request)?,
         module: read_bytes(reader, module)?,
     })
+}
+
+/// Lo que contesta el hijo.
+#[derive(Debug, PartialEq)]
+pub enum Answer {
+    Response(Response),
+    /// Motivo de la falla, para el log. Ya limpio y recortado.
+    Failure(String),
+}
+
+/// El reverso de [`read_answer`] cuando no hay respuesta que escribir con
+/// [`preview_wire::write_response`].
+pub fn write_failure(writer: &mut impl Write, reason: &str) -> io::Result<()> {
+    let reason = clean_line(reason, REASON_CHARS);
+    writer.write_all(FAILURE_MAGIC)?;
+    writer.write_all(&(reason.len() as u32).to_le_bytes())?;
+    writer.write_all(reason.as_bytes())?;
+    writer.flush()
+}
+
+/// No confía en quien escribe: revisa el largo antes de reservar y vuelve a limpiar el motivo.
+pub fn read_answer(reader: &mut impl Read) -> io::Result<Answer> {
+    let mut magic = [0; 4];
+    reader.read_exact(&mut magic)?;
+    if &magic != FAILURE_MAGIC {
+        let response = preview_wire::read_response(&mut magic.as_slice().chain(reader))?;
+        return Ok(Answer::Response(response));
+    }
+    let length = read_u32(reader)? as usize;
+    if length > FAILURE_MAX {
+        return Err(invalid());
+    }
+    let reason = read_bytes(reader, length)?;
+    let reason = String::from_utf8_lossy(&reason);
+    Ok(Answer::Failure(clean_line(&reason, REASON_CHARS)))
 }
 
 #[cfg(test)]
@@ -129,6 +172,59 @@ mod tests {
             (1, u32::MAX),
         ] {
             rejected_by_header(&header(MAGIC, request, module));
+        }
+    }
+
+    fn raw_failure(reason: &[u8]) -> Vec<u8> {
+        let mut bytes = FAILURE_MAGIC.to_vec();
+        bytes.extend((reason.len() as u32).to_le_bytes());
+        bytes.extend(reason);
+        bytes
+    }
+
+    #[test]
+    fn answers_and_failures_are_told_apart() {
+        let mut bytes = Vec::new();
+        write_failure(&mut bytes, "módulo inválido").unwrap();
+        let failure = Answer::Failure("módulo inválido".into());
+        assert_eq!(read_answer(&mut bytes.as_slice()).unwrap(), failure);
+        for end in 0..bytes.len() {
+            assert!(read_answer(&mut &bytes[..end]).is_err(), "hasta {end}");
+        }
+
+        // Un mensaje con la forma exacta de una falla sigue siendo un mensaje.
+        let imitation = String::from_utf8(bytes).unwrap();
+        let response = Response::Message(imitation);
+        let mut bytes = Vec::new();
+        preview_wire::write_response(&mut bytes, &response).unwrap();
+        let answer = read_answer(&mut bytes.as_slice()).unwrap();
+        assert_eq!(answer, Answer::Response(response));
+    }
+
+    #[test]
+    fn reasons_are_cleaned_and_shortened_on_both_sides() {
+        let hostile = format!("a\n\r\u{202e}b{}", "ñ".repeat(REASON_CHARS));
+        let expected = format!("ab{}", "ñ".repeat(REASON_CHARS - 2));
+        let mut written = Vec::new();
+        write_failure(&mut written, &hostile).unwrap();
+        assert_eq!(written, raw_failure(expected.as_bytes()));
+        // Escrito por un hijo que se salta la limpieza.
+        for (raw, expected) in [
+            (hostile.as_bytes(), expected.as_str()),
+            (&b"\xffmal\0o"[..], "\u{fffd}malo"),
+        ] {
+            let answer = read_answer(&mut raw_failure(raw).as_slice()).unwrap();
+            assert_eq!(answer, Answer::Failure(expected.into()));
+        }
+    }
+
+    #[test]
+    fn oversized_reason_is_rejected_from_the_header() {
+        for length in [FAILURE_MAX as u32 + 1, u32::MAX] {
+            let mut bytes = FAILURE_MAGIC.to_vec();
+            bytes.extend(length.to_le_bytes());
+            let error = read_answer(&mut bytes.as_slice()).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         }
     }
 
