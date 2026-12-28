@@ -30,15 +30,16 @@ pub const PROFILE_NAME: &str = "ISGroth.Naygo.Extensions";
 #[derive(Debug)]
 pub enum Error {
     Cancelled,
-    /// Se acabó el plazo con el módulo ya en marcha.
+    /// El módulo tuvo [`preview_process::WALL_LIMIT`] completos y no terminó. Lo que tarda en partir
+    /// el proceso no se le descuenta.
     Timeout,
     /// Falló el hijo con el módulo ya en marcha, o el pedido no se le podía entregar. Con el motivo, para el log: el
     /// que dio él, ya limpio, o lo que se vio desde afuera.
     Failed(String),
     /// El sistema no pudo leer el archivo. Con el motivo, para el log.
     Unreadable(String),
-    /// No se pudo lanzar al hijo, o terminó antes de llegar al módulo, así que no se ejecutó nada de
-    /// la extensión. Con el motivo, para el log.
+    /// No se pudo lanzar al hijo, o no llegó al módulo a tiempo, así que no se ejecutó nada de la
+    /// extensión. Con el motivo, para el log.
     NotContained(String),
 }
 
@@ -102,9 +103,9 @@ fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output
         preview_wire::{Response, REQUEST_MAX},
     };
     use preview_process::{Job, MEMORY_LIMIT, WALL_LIMIT};
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
+    use std::{
+        sync::{Arc, OnceLock},
+        time::Instant,
     };
 
     /// Lo que se espera a que termine de morir un hijo que cortó su salida.
@@ -117,7 +118,7 @@ fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output
     if !fits(&launch.request, REQUEST_MAX) || !fits(&launch.module, MODULE_MAX) {
         return Err(Error::Failed("el pedido o el módulo no caben".into()));
     }
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let job = Job::create(false, MEMORY_LIMIT).map_err(|error| {
         tracing::warn!(%error, "extensión: no se pudo crear el Job");
         Error::NotContained(format!("no se pudo crear el Job: {error}"))
@@ -133,14 +134,15 @@ fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output
     let watch = || child.process.exit_watch().ok();
     let (exit, exit_after) = (watch(), watch());
     let (broken, reason) = std::sync::mpsc::channel();
-    let ready = Arc::new(AtomicBool::new(false));
+    // Cuándo avisó el hijo que iba a ejecutar el módulo.
+    let ready = Arc::new(OnceLock::new());
     let saw_ready = ready.clone();
     let exchange = move || {
         let sent = extension_wire::write(&mut input, &frame);
         drop((input, frame));
         // Se busca el aviso aunque el envío haya fallado: solo él dice si el módulo pudo ejecutarse.
         let result = extension_wire::read_ready(&mut output).and_then(|()| {
-            saw_ready.store(true, Ordering::Release);
+            let _ = saw_ready.set(Instant::now());
             sent?;
             let answer = extension_wire::read_answer(&mut output)?;
             preview_process::expect_end(&mut output)?;
@@ -153,8 +155,11 @@ fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output
         }
         result
     };
-    let supervised =
-        preview_process::supervise(child.process, &job, exchange, token, started, WALL_LIMIT);
+    // Un plazo para partir y otro igual para el módulo: un equipo ocupado o un antivirus que revisa el
+    // ejecutable no le quitan tiempo a la extensión, y el total sigue teniendo un máximo.
+    let module_started = ready.clone();
+    let deadline = move || *module_started.get().unwrap_or(&started) + WALL_LIMIT;
+    let supervised = preview_process::supervise(child.process, &job, exchange, token, deadline);
     match supervised {
         Ok((Answer::Failure(Failure::Extension(reason)), _)) => Err(Error::Failed(reason)),
         Ok((Answer::Failure(Failure::Unreadable(reason)), _)) => Err(Error::Unreadable(reason)),
@@ -168,12 +173,20 @@ fn run_contained(launch: Launch<'_>, token: &CancellationToken) -> Result<Output
         Err(preview_process::Error::Cancelled) => Err(Error::Cancelled),
         // Le faltó una DLL, un antivirus lo detuvo o `receive` se negó. Con el módulo en marcha no se
         // llega aquí, termine como termine.
-        Err(_) if !ready.load(Ordering::Acquire) => {
+        Err(_) if ready.get().is_none() => {
             let reason = reason.try_recv();
             let reason = reason.unwrap_or_else(|_| "no contestó a tiempo".into());
             Err(Error::NotContained(format!(
                 "el proceso aislado no llegó al módulo: {reason}"
             )))
+        }
+        // Avisó justo cuando se vencía el plazo para partir.
+        Err(preview_process::Error::Timeout)
+            if ready.get().is_some_and(|at| at.elapsed() < WALL_LIMIT) =>
+        {
+            Err(Error::NotContained(
+                "el proceso aislado partió muy tarde".into(),
+            ))
         }
         Err(preview_process::Error::Timeout) => Err(Error::Timeout),
         // Con varios hilos, el tiempo de CPU se agota antes que el plazo.

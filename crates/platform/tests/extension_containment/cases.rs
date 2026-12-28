@@ -55,6 +55,7 @@ pub fn run_all(arguments: &[String]) -> ExitCode {
         silent_death_reports_the_exit_code,
         child_that_dies_before_the_module_is_not_a_failure,
         child_that_never_gets_ready_is_not_a_timeout,
+        a_slow_start_does_not_use_up_the_time_of_the_module,
         reasons_from_the_child_arrive_clean,
         unreadable_file_is_not_a_failure,
         message_that_imitates_a_reason_is_a_message,
@@ -590,6 +591,30 @@ fn child_that_never_gets_ready_is_not_a_timeout() {
     let executable = scratch.executable_named(child::DEAF);
     let token = CancellationToken::new();
     not_contained(launch(&executable, "read", scratch.open(), &token));
+    assert!(!is_running(&executable));
+}
+
+fn a_slow_start_does_not_use_up_the_time_of_the_module() {
+    let scratch = Scratch::new("x");
+    let executable = scratch.executable_named(child::SLOW);
+    let token = CancellationToken::new();
+    let result = launch(&executable, "nap", scratch.open(), &token);
+    assert_eq!(text(result.unwrap().response), "despertó");
+
+    // Sigue habiendo un máximo: lo que tardó en partir y los 5 s del módulo.
+    let started = Instant::now();
+    let result = launch(&executable, "sleep", scratch.open(), &token);
+    let elapsed = started.elapsed();
+    println!(
+        "  partida lenta y módulo sin fin: {} ms",
+        elapsed.as_millis()
+    );
+    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+    let expected = child::NAP + preview_process::WALL_LIMIT;
+    assert!(
+        elapsed >= expected && elapsed < expected + Duration::from_secs(2),
+        "{elapsed:?}"
+    );
     assert!(!is_running(&executable));
 }
 

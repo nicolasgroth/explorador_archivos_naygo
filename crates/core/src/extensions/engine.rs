@@ -7,7 +7,8 @@
 //! Los topes de [`Limits`] rigen al instanciar y ejecutar. Compilar no tiene un tope de memoria
 //! propio: los de `EnforcedLimits::strict` cortan algunas formas de inflarla, pero no todas (por
 //! ejemplo, millones de bloques anidados). Por eso [`run`] solo se llama en el proceso aislado, cuyo
-//! Job acota la memoria, y nunca dentro de `naygo.exe`.
+//! Job acota la memoria, y [`check`] en `naygo-ext`, con el módulo de su autor. Nunca dentro de
+//! `naygo.exe`.
 //!
 //! No se mide el tiempo: un ciclo infinito lo corta el supervisor del proceso aislado.
 //! Los textos de [`EngineError`] son para el log, nunca para el usuario. Pueden venir del módulo, así
@@ -91,6 +92,19 @@ struct State {
     limits: StoreLimits,
 }
 
+fn compile(wasm: &[u8]) -> Result<Module, EngineError> {
+    let mut config = Config::default();
+    config
+        .enforced_limits(EnforcedLimits::strict())
+        .ignore_custom_sections(true);
+    Module::new(&Engine::new(&config), wasm).map_err(invalid)
+}
+
+/// Si el módulo cumple los topes que rigen al compilarlo. Los de memoria se ven recién al ejecutarlo.
+pub fn check(wasm: &[u8]) -> Result<(), EngineError> {
+    compile(wasm).map(|_| ())
+}
+
 /// Instancia el módulo, le entrega `input` y copia su salida.
 pub fn run(
     wasm: &[u8],
@@ -99,14 +113,9 @@ pub fn run(
     input: &[u8],
     limits: Limits,
 ) -> Result<Vec<u8>, EngineError> {
-    let mut config = Config::default();
-    config
-        .enforced_limits(EnforcedLimits::strict())
-        .ignore_custom_sections(true);
-    let engine = Engine::new(&config);
-    let module = Module::new(&engine, wasm).map_err(invalid)?;
+    let module = compile(wasm)?;
 
-    let mut linker = Linker::new(&engine);
+    let mut linker = Linker::new(module.engine());
     let registered = register(&mut linker, granted)?;
     if let Some(missing) = module
         .imports()
@@ -129,7 +138,7 @@ pub fn run(
             .tables(1)
             .build(),
     };
-    let mut store = Store::new(&engine, state);
+    let mut store = Store::new(module.engine(), state);
     store.limiter(|state| &mut state.limits);
 
     let instance = linker

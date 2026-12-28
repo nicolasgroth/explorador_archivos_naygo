@@ -5,6 +5,7 @@
 //! Herramienta interna: sus textos van en español y sin traducir. Los errores del paquete se
 //! muestran como dato (`BadManifest("license")`).
 
+use naygo_core::extensions::engine;
 use naygo_core::extensions::package::{self, Package, PACKED_MAX};
 use naygo_core::extensions::signature::{self, Origin};
 use std::collections::BTreeMap;
@@ -94,7 +95,15 @@ fn pack(folder: &Path, output: &Path, seed: &[u8; 32]) -> Result<String, String>
     if output.extension().is_none_or(|kind| kind != "naygoext") {
         return Err("la salida debe terminar en .naygoext".into());
     }
-    let bytes = package::build(&read_folder(folder)?, seed)
+    let files = read_folder(folder)?;
+    let module = files.get("module.wasm").map(|wasm| engine::check(wasm));
+    if let Some(Err(error)) = module {
+        return Err(format!(
+            "Naygo no podría cargar module.wasm: {error}\n\
+             Los máximos están en docs/EXTENSIONES.md."
+        ));
+    }
+    let bytes = package::build(&files, seed)
         .map_err(|error| format!("no se puede empaquetar: {error:?}"))?;
     let invalid = |error| format!("el paquete generado no es válido: {error:?}");
     package::read(&bytes).map_err(invalid)?;
@@ -272,6 +281,43 @@ mod tests {
             .run(&["pack", "@ext", "@a.naygoext", "--dev"])
             .unwrap_err();
         assert!(error.contains("LICENSE"), "{error}");
+        assert!(!setup.path("a.naygoext").exists());
+    }
+
+    /// `functions` funciones vacías.
+    fn module(functions: u32) -> Vec<u8> {
+        let leb = |mut value: u32| {
+            let mut bytes = Vec::new();
+            while value >= 0x80 {
+                bytes.push(value as u8 | 0x80);
+                value >>= 7;
+            }
+            bytes.push(value as u8);
+            bytes
+        };
+        let section = |id, body: Vec<u8>| [vec![id], leb(body.len() as u32), body].concat();
+        let many = |item: &[u8]| [leb(functions), item.repeat(functions as usize)].concat();
+        [
+            b"\0asm\x01\0\0\0".to_vec(),
+            section(1, vec![1, 0x60, 0, 0]),
+            section(3, many(&[0])),
+            section(10, many(&[2, 0, 0x0b])),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_module_that_naygo_cannot_load_is_not_packed() {
+        let setup = Setup::new();
+        let pack = ["pack", "@ext", "@a.naygoext", "--dev"];
+        fs::write(setup.path("ext/module.wasm"), module(100)).unwrap();
+        setup.run(&pack).unwrap();
+        fs::remove_file(setup.path("a.naygoext")).unwrap();
+
+        // Uno más de lo que acepta el motor.
+        fs::write(setup.path("ext/module.wasm"), module(10_001)).unwrap();
+        let error = setup.run(&pack).unwrap_err();
+        assert!(error.contains("docs/EXTENSIONES.md"), "{error}");
         assert!(!setup.path("a.naygoext").exists());
     }
 

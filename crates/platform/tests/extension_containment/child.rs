@@ -50,6 +50,10 @@ pub const READ_HANDLE: &str = "--read-handle";
 pub const DEAF: &str = "naygo-deaf-";
 /// Y si empieza así, termina sin recibir nada, con el código de una DLL que falta.
 pub const STILLBORN: &str = "naygo-stillborn-";
+/// Y si empieza así, tarda en recibir el pedido, como con un antivirus que revisa el ejecutable.
+pub const SLOW: &str = "naygo-slow-";
+/// Lo que tarda ese, y lo que tarda el módulo de «nap»: juntos no caben en el plazo de uno.
+pub const NAP: Duration = Duration::from_millis(3500);
 const DLL_NOT_FOUND: u32 = 0xc000_0135;
 /// Cuánto vive un lector normal que no contesta.
 pub const READER_SLEEP: Duration = Duration::from_secs(3);
@@ -79,6 +83,9 @@ fn contained() -> ExitCode {
     if name.starts_with(DEAF) {
         std::thread::sleep(Duration::from_secs(60));
         return ExitCode::FAILURE;
+    }
+    if name.starts_with(SLOW) {
+        std::thread::sleep(NAP);
     }
     let received = match extension_process::receive() {
         Ok(received) => received,
@@ -164,6 +171,10 @@ fn attempt(case: &str, value: &str, mut file: File, module: &[u8]) -> String {
                 std::thread::spawn(|| -> String { burn() });
             }
             burn()
+        }
+        "nap" => {
+            std::thread::sleep(NAP);
+            "despertó".into()
         }
         "sleep" => {
             std::thread::sleep(Duration::from_secs(60));

@@ -224,8 +224,8 @@ fn run_with_limit(
         expect_end(&mut output)?;
         Ok(response)
     };
-    let (response, peak_committed_bytes) =
-        supervise(process, &job, exchange, token, started, limit)?;
+    let deadline = move || started + limit;
+    let (response, peak_committed_bytes) = supervise(process, &job, exchange, token, deadline)?;
     Ok(Output {
         response,
         peak_committed_bytes,
@@ -242,15 +242,16 @@ pub(crate) fn expect_end(output: &mut impl io::Read) -> io::Result<()> {
 
 /// Corre `exchange` en un hilo aparte, exige una salida limpia y termina al hijo en todos los casos.
 /// `exchange` es dueño de las tuberías del hijo: le envía el pedido y lee su única respuesta. Entrega
-/// lo leído y la memoria máxima que comprometió el hijo.
+/// lo leído y la memoria máxima que comprometió el hijo. `deadline` se consulta en cada vuelta, porque
+/// puede correrse mientras se espera.
 pub(crate) fn supervise<T: Send + 'static>(
     mut process: impl Supervised,
     job: &Job,
     exchange: impl FnOnce() -> io::Result<T> + Send + 'static,
     token: &CancellationToken,
-    started: Instant,
-    limit: Duration,
+    deadline: impl Fn() -> Instant,
 ) -> Result<(T, usize), Error> {
+    let expired = || Instant::now() >= deadline();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let pipe = std::thread::Builder::new()
         .name("naygo-preview-pipe".into())
@@ -262,7 +263,7 @@ pub(crate) fn supervise<T: Send + 'static>(
         if token.is_cancelled() {
             break Err(Error::Cancelled);
         }
-        if started.elapsed() >= limit {
+        if expired() {
             break Err(Error::Timeout);
         }
         match rx.recv_timeout(Duration::from_millis(25)) {
@@ -271,7 +272,7 @@ pub(crate) fn supervise<T: Send + 'static>(
                 loop {
                     match process.exited() {
                         Ok(Some(_)) => break,
-                        Ok(None) if !token.is_cancelled() && started.elapsed() < limit => {
+                        Ok(None) if !token.is_cancelled() && !expired() => {
                             std::thread::sleep(Duration::from_millis(5));
                             continue;
                         }
@@ -281,7 +282,7 @@ pub(crate) fn supervise<T: Send + 'static>(
                 if token.is_cancelled() {
                     break Err(Error::Cancelled);
                 }
-                if started.elapsed() >= limit {
+                if expired() {
                     break Err(Error::Timeout);
                 }
                 break match process.exited() {
@@ -489,7 +490,7 @@ mod tests {
             let job = Job::create(false, MEMORY_LIMIT).unwrap();
             let started = Instant::now();
             let limit = Duration::from_millis(if cancel { 5000 } else { 200 });
-            let result = supervise(Immortal, &job, exchange, &token, started, limit);
+            let result = supervise(Immortal, &job, exchange, &token, || started + limit);
             let elapsed = started.elapsed();
             // El hilo suelto sigue leyendo, y termina cuando la salida se cierra.
             assert!(release.send(()).is_ok());
