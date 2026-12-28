@@ -53,6 +53,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let refresh_icons = refresh_toolbar_icons.clone();
         let refresh_drives = refresh_drives.clone();
+        let sync_layout = sync_layout.clone();
         *pack_result.borrow_mut() = Some(Rc::new(move |outcome| match outcome {
             crate::packs::PackOutcome::CatalogsLoaded {
                 result: Ok((themes, icon_sets)),
@@ -110,6 +111,8 @@ pub(crate) fn wire_config(
             }
             crate::packs::PackOutcome::ImportTopic(Ok(imported)) => {
                 apply_topic_import(&ctrl, &ui_weak, &cfg_weak, &refresh, imported);
+                // Los rótulos de las pestañas se calculan aquí, y pudo cambiar el idioma.
+                sync_layout();
             }
             crate::packs::PackOutcome::ImportTopic(Err(error))
             | crate::packs::PackOutcome::ExportTopic(Err(error)) => {
@@ -615,12 +618,8 @@ pub(crate) fn wire_config(
             if let Some(cfg) = cfg_weak.upgrade() {
                 i18n_keys::apply(&cfg, &c.config);
             }
-            // Actualizar las etiquetas y mensajes de error del preview al nuevo idioma.
-            let labels = archive_labels_from_config(&c.config);
-            let msgs = preview_msgs_from_config(&c.config);
             drop(c);
-            ctrl.borrow_mut().preview.set_archive_labels(labels);
-            ctrl.borrow_mut().preview.set_preview_msgs(msgs);
+            refresh_preview_texts(&ctrl);
             refresh();
             // Reconstruir las pestañas de los paneles: sus rótulos (Árbol/Operaciones/Vista
             // previa/…) los calcula `pane_label` en Rust, no son claves Tr, así que `refresh()`
@@ -1353,6 +1352,8 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
+        let sync_layout = sync_layout.clone();
+        let start = ctx.start_timer.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
         cfg_win.on_factory_reset(move || {
@@ -1367,7 +1368,11 @@ pub(crate) fn wire_config(
                 theme_apply::apply(&cfg, c.config.active_theme());
             }
             drop(c);
+            refresh_preview_texts(&ctrl);
             refresh();
+            // También cambia el idioma: ver `on_set_language`.
+            sync_layout();
+            start();
         });
     }
     // C4: guardar la tabla del panel activo como plantilla por defecto.

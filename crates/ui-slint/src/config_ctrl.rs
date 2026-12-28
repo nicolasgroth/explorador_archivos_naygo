@@ -1196,6 +1196,8 @@ impl ConfigCtrl {
     /// El llamador debe reaplicar i18n/tema tras esto (cambian idioma/tema activos).
     pub fn factory_reset(&mut self) {
         self.settings = naygo_core::config::Settings::default();
+        // El idioma por defecto siempre está: viene dentro del programa.
+        self.i18n.set_language(&self.settings.language);
         self.save();
     }
 

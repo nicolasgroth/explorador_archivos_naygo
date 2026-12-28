@@ -368,12 +368,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Volcar los textos del idioma activo al global Tr (la UI arranca traducida).
     i18n_keys::apply(&ui, &ctrl.borrow().config);
     // Inicializar las etiquetas y mensajes de error del preview con el idioma activo al arranque.
-    {
-        let labels = archive_labels_from_config(&ctrl.borrow().config);
-        let msgs = preview_msgs_from_config(&ctrl.borrow().config);
-        ctrl.borrow_mut().preview.set_archive_labels(labels);
-        ctrl.borrow_mut().preview.set_preview_msgs(msgs);
-    }
+    refresh_preview_texts(&ctrl);
     // Volcar los colores del tema activo al global Theme (la UI arranca con el tema guardado).
     theme_apply::apply(&ui, ctrl.borrow().config.active_theme());
 

@@ -114,6 +114,15 @@ pub(crate) fn extension_msgs_from_config(
     }
 }
 
+/// Deja los textos propios de la Vista previa en el idioma activo.
+pub(crate) fn refresh_preview_texts(ctrl: &Rc<RefCell<WorkspaceCtrl>>) {
+    let mut c = ctrl.borrow_mut();
+    let labels = archive_labels_from_config(&c.config);
+    let messages = preview_msgs_from_config(&c.config);
+    c.preview.set_archive_labels(labels);
+    c.preview.set_preview_msgs(messages);
+}
+
 pub(crate) fn int_to_purpose(p: i32) -> PanePurpose {
     match p {
         1 => PanePurpose::Tree,
@@ -217,6 +226,7 @@ pub(crate) fn apply_topic_import(
         theme_apply::apply(&cfg, c.config.active_theme());
     }
     drop(c);
+    refresh_preview_texts(ctrl);
     refresh();
 
     if !skipped_platform_settings.is_empty() {

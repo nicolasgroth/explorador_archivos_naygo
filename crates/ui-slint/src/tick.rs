@@ -929,6 +929,8 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             // Importar/exportar/comprimir corre en el worker serial; aquí sólo se aplican
             // los resultados ya listos y se actualizan los modelos/catálogos.
             let pack_outcomes = pack_io.borrow().drain();
+            // Una configuración importada puede traer otro idioma, y las extensiones ya se atendieron.
+            let packs_done = pack_outcomes.is_empty();
             for outcome in pack_outcomes {
                 if let Some(apply) = pack_result.borrow().as_ref() {
                     apply(outcome);
@@ -1143,6 +1145,7 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 && !ac_busy
                 && !search_ac_busy
                 && missing_done
+                && packs_done
                 && paste_done
                 && basket_clipboard_done
                 && ops_done
