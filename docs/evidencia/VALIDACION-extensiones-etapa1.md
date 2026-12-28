@@ -95,6 +95,9 @@ Las 10 fallas fueron de plazo agotado al lanzar procesos de Vista previa, con el
 afectados se repitieron completos y pasaron: 169 y 10 pruebas sin features, 176 y 10 con ellas. No hubo una
 corrida completa sin fallas sobre ese commit; sí sobre `54dd1526`, anterior a la unión con `main`.
 
+Después, ya unida con la 0.5.12, la suite completa pasó en una sola corrida: 2.493 pruebas con
+`extensions-dev`, 2.255 sin features y 31 en `extensions/`, sin fallas y con clippy limpio en las tres.
+
 ## Sin probar
 
 - Equipo lento o máquina virtual, y Windows 11.
@@ -102,7 +105,6 @@ corrida completa sin fallas sobre ese commit; sí sobre `54dd1526`, anterior a l
 - Importar, desactivar y desinstalar a mano en la ventana real: lo cubren pruebas automáticas.
 - `.obj` reales de distintos programas: los medidos son generados.
 - Una red que se cae durante la lectura, un archivo de OneDrive solo en línea y exFAT.
-- El CI de GitHub, porque la rama no se ha subido.
 
 # Proceso aislado por ubicación
 

@@ -9,7 +9,7 @@ Solo lo vigente. El historial de entregas, gates y hashes anteriores está en el
 
 ## Versión
 
-- **Publicada:** 0.5.11 (tag `v0.5.11`, 2026-12-28), en GitHub Releases. Las versiones 0.4.0 a 0.5.6
+- **Publicada:** 0.5.12 (tag `v0.5.12`, 2026-12-28), en GitHub Releases. Las versiones 0.4.0 a 0.5.6
   fueron builds locales; sus novedades están en el [CHANGELOG](../CHANGELOG.md).
 - **En desarrollo:** lo nuevo va a `## [Sin publicar]` del CHANGELOG. La versión siguiente se crea
   con `scripts\bump.ps1 -Level patch` (sin `-Level`, el script infiere el nivel desde el último
