@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::extension_view::{self, Outcome};
+use crate::extensions_vm::foreign;
 use naygo_core::{
     extensions::{
         manifest::ViewerDecl,
@@ -33,6 +34,8 @@ pub struct ExtensionSet {
 /// Textos de Naygo sobre una extensión, ya traducidos. `{name}`, `{max}` y `{author}` se reemplazan.
 #[derive(Clone, Debug)]
 pub struct ExtensionMessages {
+    /// Cómo se cita un texto del autor, en `{text}`.
+    pub quote: String,
     pub from_isgroth: String,
     pub from_other: String,
     pub too_big: String,
@@ -48,6 +51,7 @@ pub struct ExtensionMessages {
 impl Default for ExtensionMessages {
     fn default() -> Self {
         Self {
+            quote: "«{text}»".into(),
             from_isgroth: "Extensión de ISGroth".into(),
             from_other: "Extensión externa · {author}".into(),
             too_big: "El archivo supera los {max} MB que acepta «{name}».".into(),
@@ -402,12 +406,13 @@ impl PreviewState {
     fn with_name(&self, text: &str) -> String {
         let assigned = self.extension.assigned.as_ref();
         let name = assigned.map_or("", |one| one.installed.manifest.name.as_str());
-        text.replace("{name}", name)
+        // Los textos ya traen comillas en torno al nombre.
+        text.replace("{name}", &foreign(name))
     }
 
     /// De quién es lo que se ve; vacío si es de Naygo. Lo escribe Naygo a partir de la clave que firmó
-    /// el paquete, que `load_package` exige que sea la del índice. El manifiesto ya trae el nombre del
-    /// autor limpio y corto.
+    /// el paquete, que `load_package` exige que sea la del índice. El nombre del autor va citado, como en la
+    /// página de extensiones: así no se confunde con lo que dice Naygo.
     pub fn extension_label(&self) -> String {
         let (Some(assigned), true) = (&self.extension.assigned, self.last.is_some()) else {
             return String::new();
@@ -416,9 +421,11 @@ impl PreviewState {
         let installed = &assigned.installed;
         match installed.origin() {
             Origin::Isgroth => messages.from_isgroth.clone(),
-            Origin::External => messages
-                .from_other
-                .replace("{author}", &installed.manifest.author.name),
+            Origin::External => {
+                let author = foreign(&installed.manifest.author.name);
+                let quoted = messages.quote.replace("{text}", &author);
+                messages.from_other.replace("{author}", &quoted)
+            }
         }
     }
 

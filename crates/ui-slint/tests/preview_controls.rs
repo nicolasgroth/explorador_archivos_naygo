@@ -419,8 +419,14 @@ fn no_text_of_an_extension_closes_naygo() {
                 println!("{unit:?} a {width} px y escala {scale}");
                 ui.set_panel_width(width);
                 let pixels = draw(scale);
-                // Hasta el 200 %, lo que `fit_panel` acepta se ve; no lo reemplaza un aviso.
-                if ["x", "palabra ", "漢"].contains(&unit) && width == 420. && scale <= 2. {
+                // Hasta el 200 %, lo que `fit_panel` acepta se ve; no lo reemplaza un aviso. Con más
+                // escala, al menos el texto de líneas cortas.
+                let visible = match unit {
+                    "x" => true,
+                    "palabra " | "漢" => scale <= 2.,
+                    _ => false,
+                };
+                if visible && width == 420. {
                     assert!(shows_text(&pixels), "se ve el texto");
                 }
             }

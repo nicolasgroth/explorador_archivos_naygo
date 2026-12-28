@@ -37,15 +37,17 @@ pub fn fit_panel(text: &str) -> (String, bool) {
     for (at, line) in text.split('\n').enumerate() {
         let (mut width, mut tall, mut end) = (0, 0, line.len());
         let (mut word, mut longest) = (0, 0);
-        // Los que se unen al último carácter que empieza grupo, por delante y por detrás.
-        let (mut before, mut joined) = (0, 0);
+        // Los que se unen al último carácter que empieza grupo, por delante y por detrás, y los que se
+        // unirían al que venga.
+        let (mut before, mut joined, mut ahead) = (0, 0, 0);
         for (at, c) in line.char_indices() {
             let (advance, is_tall) = size(c);
             if stands_alone(c) {
-                (before, joined) = (joined, 0);
+                (before, joined) = (ahead, 0);
             } else {
                 joined += 1;
             }
+            ahead = if joins_next(c) { ahead + 1 } else { 0 };
             if width + advance > MAX_SIDE - EM || before + joined > JOINED_MAX {
                 end = at;
                 break;
@@ -75,8 +77,30 @@ pub fn fit_panel(text: &str) -> (String, bool) {
     (fitted, cut)
 }
 
-/// No es una marca del carácter anterior. Igual se le unen los de delante si son letras hangul sueltas
-/// («ᄀ» y «가») o signos que preceden a un número o una letra (U+0600).
+/// Se une al carácter que sigue: las letras hangul con que parte una sílaba («ᄀ» y «가») y los signos que
+/// preceden a un número o una letra (`Prepend` en Unicode 17).
+fn joins_next(c: char) -> bool {
+    matches!(c,
+        '\u{1100}'..='\u{115f}'
+        | '\u{a960}'..='\u{a97c}'
+        | '\u{600}'..='\u{605}'
+        | '\u{6dd}'
+        | '\u{70f}'
+        | '\u{890}'..='\u{891}'
+        | '\u{8e2}'
+        | '\u{d4e}'
+        | '\u{110bd}'
+        | '\u{110cd}'
+        | '\u{111c2}'..='\u{111c3}'
+        | '\u{113d1}'
+        | '\u{1193f}'
+        | '\u{11941}'
+        | '\u{11a84}'..='\u{11a89}'
+        | '\u{11d46}'
+        | '\u{11f02}')
+}
+
+/// No es una marca del carácter anterior. Igual se le unen los de delante que [`joins_next`].
 fn stands_alone(c: char) -> bool {
     match c {
         '©' | '®' => false,
@@ -170,11 +194,14 @@ mod tests {
     #[test]
     fn ordinary_text_fits_whole() {
         let code = format!("{}\n", "    let suma = a + b; // año".repeat(2)).repeat(200);
+        // El tailandés no separa las palabras: solo deja un espacio entre frases.
+        let thai = ["ก".repeat(120), "ข".repeat(120)].join(" ");
         for text in [
             "",
             "Sin caras.\n\n  fin\n",
             "漢字かな交じり文\n한국어",
             &code,
+            &thai,
         ] {
             assert!(fit_panel(text) == (text.into(), false), "{text:.80}");
         }
@@ -209,6 +236,9 @@ mod tests {
         let syllable = "\u{1100}".repeat(200) + "가" + &"\u{11a8}".repeat(200);
         let (line, cut) = fit_panel(&syllable);
         assert!(cut && line.chars().count() <= 202);
+        // Entre medio, uno que no se une hacia adelante separa los grupos.
+        let apart = "\u{600}".repeat(150) + "\u{301}1" + &"\u{301}".repeat(150);
+        assert!(fit_panel(&apart) == (apart.clone(), false));
         let (line, cut) = fit_panel(&"W".repeat(2_000));
         assert!(cut && line.ends_with('…') && line.chars().count() < 1_070);
     }

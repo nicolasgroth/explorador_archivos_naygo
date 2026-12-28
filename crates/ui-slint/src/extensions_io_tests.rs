@@ -361,6 +361,38 @@ fn a_read_that_stops_advancing_gives_up() {
     GATE.release();
 }
 
+/// Una red lenta entrega de a poco, y el sistema puede interrumpir una lectura.
+struct Slow(Vec<u8>, bool);
+
+impl Read for Slow {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        self.1 = !self.1;
+        if self.1 {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let size = 3.min(self.0.len()).min(out.len());
+        out[..size].copy_from_slice(&self.0[..size]);
+        self.0.drain(..size);
+        Ok(size)
+    }
+}
+
+#[test]
+fn a_slow_read_that_advances_is_not_rejected() {
+    let content: Vec<u8> = (0..40).collect();
+    let stall = Duration::from_millis(700);
+    let started = Instant::now();
+    let read = read_all(
+        Box::new(Slow(content.clone(), false)),
+        &CancellationToken::new(),
+        Arc::default(),
+        stall,
+    );
+    assert_eq!(read.unwrap(), content);
+    assert!(started.elapsed() > stall, "tardó más que el plazo");
+}
+
 #[test]
 fn a_read_that_crashes_is_answered() {
     let mut setup = Setup::new(nothing);

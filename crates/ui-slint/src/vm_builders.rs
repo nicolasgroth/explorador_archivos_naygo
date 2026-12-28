@@ -101,6 +101,7 @@ pub(crate) fn extension_msgs_from_config(
     cfg: &crate::config_ctrl::ConfigCtrl,
 ) -> crate::preview::ExtensionMessages {
     crate::preview::ExtensionMessages {
+        quote: cfg.t("extensions.quote"),
         from_isgroth: cfg.t("preview.ext.from_isgroth"),
         from_other: cfg.t("preview.ext.from_other"),
         too_big: cfg.t("preview.ext.too_big"),

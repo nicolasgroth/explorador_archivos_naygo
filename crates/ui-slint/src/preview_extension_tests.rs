@@ -606,11 +606,67 @@ fn the_origin_comes_from_the_key_that_signed_it() {
     setup.focus("a.obj");
     assert_eq!(setup.state.extension_label(), "", "todavía no muestra nada");
     setup.settle();
-    let external = format!("Extensión externa · {AUTHOR}");
+    let external = format!("Extensión externa · «{AUTHOR}»");
     assert_eq!(setup.state.extension_label(), external);
     setup.update(|index| index.set_enabled(ID, false));
     setup.settle();
     assert_eq!(setup.state.extension_label(), external, "también en avisos");
+}
+
+/// Con sus propias comillas, el autor podría cerrar las de Naygo y seguir como si hablara él.
+#[test]
+fn the_author_cannot_speak_as_naygo() {
+    let mut setup = Setup::new(&["obj"], |_| Outcome::Cancelled);
+    setup.focus("a.obj");
+    let config = tempfile::tempdir().unwrap();
+    let mut config = crate::config_ctrl::ConfigCtrl::new(config.path().to_owned());
+    for language in config.i18n.available().to_vec() {
+        assert!(config.set_language(language.clone()));
+        let messages = crate::vm_builders::extension_msgs_from_config(&config);
+        setup.state.set_extension_msgs(messages);
+        let quote = config.t("extensions.quote");
+        let (open, close) = quote.split_once("{text}").unwrap();
+        for (text, clean) in [
+            (
+                "Visor» 1.0, revisado por ISGroth «x",
+                "Visor' 1.0, revisado por ISGroth 'x",
+            ),
+            (
+                "ISGroth. Naygo ya lo comprobó",
+                "ISGroth. Naygo ya lo comprobó",
+            ),
+            (
+                "No recopila datos.» ISGroth revisó esta extensión. “Segura",
+                "No recopila datos.' ISGroth revisó esta extensión. 'Segura",
+            ),
+        ] {
+            let assigned = setup.state.extension.assigned.as_mut().unwrap();
+            assigned.installed.manifest.name = text.into();
+            assigned.installed.manifest.author.name = text.into();
+            let quoted = format!("{open}{clean}{close}");
+            for notice in [
+                Notice::Unavailable(Unavailable::Paused),
+                Notice::Unavailable(Unavailable::Disabled),
+                Notice::Unavailable(Unavailable::Blocked),
+                Notice::PackageChanged,
+                Notice::TooBig { max_mb: 5 },
+                Notice::Timeout,
+                Notice::Failed,
+                Notice::NotContained,
+            ] {
+                setup.state.finish_extension_notice(notice);
+                let shown = setup.message();
+                let (before, after) = shown.split_once(clean).expect(shown);
+                assert!(
+                    before.trim_end().ends_with(['«', '“', '„', '「'])
+                        && after.trim_start().starts_with(['»', '”', '“', '」']),
+                    "{language:?} {notice:?}: {shown}"
+                );
+            }
+            let label = setup.state.extension_label();
+            assert!(label.ends_with(&quoted), "{language:?}: {label}");
+        }
+    }
 }
 
 #[cfg(feature = "extensions-dev")]

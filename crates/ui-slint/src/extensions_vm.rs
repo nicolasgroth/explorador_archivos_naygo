@@ -606,7 +606,7 @@ const QUOTES: &str = "\"«»‹›“”„‟‘’‚‛「」『』｢｣《�
 
 /// Un texto del autor para mostrarlo entre textos de Naygo. Sin comillas propias: no puede cerrar las que
 /// le ponen y seguir como si hablara Naygo.
-fn foreign(text: &str) -> String {
+pub(crate) fn foreign(text: &str) -> String {
     paragraph(&text.replace(|c| QUOTES.contains(c), "'"))
 }
 

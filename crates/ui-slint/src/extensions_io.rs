@@ -30,13 +30,13 @@ use std::{
 };
 
 const QUEUE: usize = 16;
-/// Lo que se lee de una vez.
-const CHUNK: u64 = 256 * 1024;
+/// Lo más que se pide en una lectura.
+const CHUNK: usize = 256 * 1024;
 /// Cada cuánto se consulta si cancelaron.
 const POLL: Duration = Duration::from_millis(20);
 /// Lo que se insiste en abrir el archivo elegido.
 const OPEN_WAIT: Duration = Duration::from_secs(5);
-/// Lo que se espera a que llegue más del archivo.
+/// Lo que se espera a que llegue más del archivo, aunque sea un byte.
 const READ_STALL: Duration = Duration::from_secs(10);
 /// Lecturas a la vez, contando las que quedaron trabadas: el sistema puede tardar minutos en soltarlas.
 const READERS: usize = 2;
@@ -423,11 +423,15 @@ fn read_all(
         .spawn(move || {
             let _place = place;
             let mut file = file.take(PACKED_MAX as u64 + 1);
+            let mut buffer = vec![0; CHUNK];
             loop {
-                let mut chunk = Vec::new();
-                let read = (&mut file).take(CHUNK).read_to_end(&mut chunk);
+                // Lo que entregue cada lectura se avisa enseguida: así, una red lenta que avanza no parece trabada.
+                let read = match file.read(&mut buffer) {
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    read => read,
+                };
                 let last = !matches!(read, Ok(size) if size > 0);
-                if tx.send(read.map(|_| chunk)).is_err() || last {
+                if tx.send(read.map(|size| buffer[..size].to_vec())).is_err() || last {
                     break;
                 }
             }
