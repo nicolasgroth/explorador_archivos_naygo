@@ -60,7 +60,6 @@ fn built_package_is_read_back() {
     let package = read(&bytes).unwrap();
     assert_eq!(package.manifest.id, "cl.isgroth.visor-obj");
     assert_eq!(package.module, files[MODULE]);
-    assert_eq!(package.license_text, "MIT License\n\nTexto[31m");
     assert_eq!(Some(package.public_key), signature::public_key(&SEED));
     assert_eq!(package.sha256[..], Sha256::digest(&bytes)[..]);
     assert_eq!(
@@ -414,7 +413,6 @@ fn damaged_packages_never_panic_or_change_content() {
             if let Ok(package) = read(&damaged) {
                 assert_eq!(package.manifest, original.manifest);
                 assert_eq!(package.module, original.module);
-                assert_eq!(package.license_text, original.license_text);
                 assert_eq!(package.public_key, original.public_key);
             }
         }

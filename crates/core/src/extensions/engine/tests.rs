@@ -129,6 +129,53 @@ fn missing_exports_are_invalid() {
     }
 }
 
+/// `check` acepta lo que `run` puede partir y rechaza lo demás, sin ejecutar nada.
+#[test]
+fn check_agrees_with_run_without_running() {
+    let memory = r#"(memory (export "memory") 1)"#;
+    let alloc = r#"(func (export "alloc") (param i32) (result i32) i32.const 0)"#;
+    let entry = r#"(func (export "run") (param i32 i32) (result i64) i64.const 0)"#;
+    let wasi = r#"(import "wasi_snapshot_preview1" "fd_write"
+        (func (param i32 i32 i32 i32) (result i32)))"#;
+    let other_size = r#"(import "naygo" "file_size" (func))"#;
+    let other_entry = r#"(func (export "run"))"#;
+    let as_function = r#"(func (export "memory"))"#;
+    for (parts, fault) in [
+        ([FILE_IMPORTS, memory, alloc, entry], None),
+        (["", memory, alloc, entry], None),
+        ([wasi, memory, alloc, entry], Some("fd_write")),
+        ([other_size, memory, alloc, entry], Some("file_size")),
+        (["", "", alloc, entry], Some("memory")),
+        (["", as_function, alloc, entry], Some("memory")),
+        (["", memory, "", entry], Some("alloc")),
+        (["", memory, alloc, ""], Some("run")),
+        (["", memory, alloc, other_entry], Some("run")),
+    ] {
+        let wasm = wasm(&format!("(module {})", parts.concat()));
+        let granted = [Permission::SelectedFile];
+        let checked = check(&wasm, &granted);
+        let ran = run_with(&wasm, &granted, FakeHost::default());
+        assert_eq!(
+            checked.is_ok(),
+            ran.is_ok(),
+            "{parts:?}: {checked:?} {ran:?}"
+        );
+        match (checked, fault) {
+            (Ok(()), None) => {}
+            (Err(error), Some(name)) => assert!(error.to_string().contains(name), "{error}"),
+            (checked, _) => panic!("{parts:?}: {checked:?}"),
+        }
+    }
+    // Lo que no se concede tampoco pasa, y `start` no llega a correr.
+    let with_file = module(FILE_IMPORTS, 1, ECHO);
+    assert!(matches!(
+        check(&with_file, &[]),
+        Err(EngineError::MissingImport(_))
+    ));
+    let start = module("(func $boom unreachable) (start $boom)", 1, ECHO);
+    assert!(check(&start, &[]).is_ok());
+}
+
 #[test]
 fn initial_memory_over_the_limit_is_rejected() {
     let pages = (MODULE_MEMORY >> 16) as u32 + 1;

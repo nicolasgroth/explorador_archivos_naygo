@@ -8,7 +8,7 @@
 use super::json::Fields;
 use super::manifest::{self, Manifest};
 use super::signature::{self, PublicKey};
-use super::text::{clean_block, excerpt};
+use super::text::excerpt;
 use crate::extension_wire::MODULE_MAX;
 use flate2::{Crc, Decompress, FlushDecompress, Status};
 use sha2::{Digest, Sha256};
@@ -37,8 +37,6 @@ const ALGORITHM: &str = "ed25519";
 pub struct Package {
     pub manifest: Manifest,
     pub module: Vec<u8>,
-    /// Ya limpio para mostrarse.
-    pub license_text: String,
     pub public_key: PublicKey,
     /// Del paquete completo, tal como se leyó.
     pub sha256: [u8; 32],
@@ -88,7 +86,6 @@ pub fn read(bytes: &[u8]) -> Result<Package, PackageError> {
 
     Ok(Package {
         manifest: manifest::parse(&files[MANIFEST])?,
-        license_text: clean_block(&String::from_utf8_lossy(&files[LICENSE])),
         module: files.remove(MODULE).unwrap_or_default(),
         public_key,
         sha256: Sha256::digest(bytes).into(),

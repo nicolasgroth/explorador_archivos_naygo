@@ -5,6 +5,8 @@
 //! Único lugar que usa la biblioteca de firma, para poder cambiarla.
 
 use super::manifest::Version;
+#[cfg(feature = "extensions-dev")]
+use std::sync::LazyLock;
 
 pub type PublicKey = [u8; 32];
 pub type Signature = [u8; 64];
@@ -24,6 +26,10 @@ struct Blocked {
 
 const ISGROTH_KEYS: &[PublicKey] = &[];
 const BLOCKED: &[Blocked] = &[];
+
+/// Derivarla cuesta, y `origin` también se llama al dibujar.
+#[cfg(feature = "extensions-dev")]
+static DEV_KEY: LazyLock<Option<PublicKey>> = LazyLock::new(|| public_key(&dev_seed()));
 
 /// Clave pública de una semilla. `None` si la semilla es toda ceros.
 pub fn public_key(seed: &[u8; 32]) -> Option<PublicKey> {
@@ -48,7 +54,7 @@ fn key_pair(seed: &[u8; 32]) -> Option<ed25519_compact::KeyPair> {
 
 pub fn origin(key: &PublicKey) -> Origin {
     #[cfg(feature = "extensions-dev")]
-    if public_key(&dev_seed()).as_ref() == Some(key) {
+    if DEV_KEY.as_ref() == Some(key) {
         return Origin::Isgroth;
     }
     origin_among(key, ISGROTH_KEYS)

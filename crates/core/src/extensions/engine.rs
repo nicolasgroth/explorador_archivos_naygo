@@ -20,8 +20,8 @@ use std::ops::Range;
 
 use wasmi::errors::ErrorKind;
 use wasmi::{
-    Caller, Config, EnforcedLimits, Engine, Extern, Instance, Linker, Module, Store, StoreLimits,
-    StoreLimitsBuilder, TypedFunc,
+    Caller, Config, EnforcedLimits, Engine, Extern, ExternType, FuncType, Instance, Linker, Module,
+    Store, StoreLimits, StoreLimitsBuilder, TypedFunc, ValType,
 };
 
 use super::manifest::Permission;
@@ -100,9 +100,27 @@ fn compile(wasm: &[u8]) -> Result<Module, EngineError> {
     Module::new(&Engine::new(&config), wasm).map_err(invalid)
 }
 
-/// Si el módulo cumple los topes que rigen al compilarlo. Los de memoria se ven recién al ejecutarlo.
-pub fn check(wasm: &[u8]) -> Result<(), EngineError> {
-    compile(wasm).map(|_| ())
+/// Si [`run`] podría partir: el módulo compila, importa solo lo concedido y exporta lo que pide el
+/// contrato. No lo ejecuta, así que los topes de memoria y de tiempo no se ven aquí.
+pub fn check(wasm: &[u8], granted: &[Permission]) -> Result<(), EngineError> {
+    use ValType::{I32, I64};
+    let module = compile(wasm)?;
+    check_imports(&module, granted)?;
+    if !matches!(module.get_export("memory"), Some(ExternType::Memory(_))) {
+        return Err(invalid("no exporta la memoria `memory`"));
+    }
+    for (name, expected) in [
+        ("alloc", FuncType::new([I32], [I32])),
+        ("run", FuncType::new([I32, I32], [I64])),
+    ] {
+        let found = module.get_export(name);
+        if found.as_ref().and_then(ExternType::func) != Some(&expected) {
+            return Err(invalid(format!(
+                "no exporta la función `{name}` con la firma del contrato"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Instancia el módulo, le entrega `input` y copia su salida.
@@ -115,18 +133,9 @@ pub fn run(
 ) -> Result<Vec<u8>, EngineError> {
     let module = compile(wasm)?;
 
+    check_imports(&module, granted)?;
     let mut linker = Linker::new(module.engine());
-    let registered = register(&mut linker, granted)?;
-    if let Some(missing) = module
-        .imports()
-        .find(|i| i.module() != IMPORT_MODULE || !registered.contains(&i.name()))
-    {
-        let name = match missing.module() {
-            IMPORT_MODULE => excerpt(missing.name()),
-            from => excerpt(&format!("{from}.{}", missing.name())),
-        };
-        return Err(EngineError::MissingImport(name));
-    }
+    register(&mut linker, granted)?;
 
     let state = State {
         host,
@@ -173,14 +182,42 @@ pub fn run(
     Ok(copy)
 }
 
-/// Registra solo lo que los permisos conceden y devuelve los nombres registrados.
-/// `NetworkConnections` todavía no concede ninguna función.
-fn register(
-    linker: &mut Linker<State>,
-    granted: &[Permission],
-) -> Result<Vec<&'static str>, EngineError> {
+/// Las funciones que conceden los permisos: las mismas que [`register`]. `NetworkConnections` todavía no
+/// concede ninguna.
+fn granted_functions(granted: &[Permission]) -> Vec<(&'static str, FuncType)> {
+    use ValType::{I32, I64};
     if !granted.contains(&Permission::SelectedFile) {
-        return Ok(Vec::new());
+        return Vec::new();
+    }
+    vec![
+        ("file_size", FuncType::new([], [I64])),
+        ("file_read", FuncType::new([I64, I32, I32], [I32])),
+    ]
+}
+
+fn check_imports(module: &Module, granted: &[Permission]) -> Result<(), EngineError> {
+    let functions = granted_functions(granted);
+    for import in module.imports() {
+        let name = import.name();
+        let known = functions
+            .iter()
+            .find(|(own, _)| import.module() == IMPORT_MODULE && *own == name);
+        let Some((name, expected)) = known else {
+            return Err(EngineError::MissingImport(match import.module() {
+                IMPORT_MODULE => excerpt(name),
+                from => excerpt(&format!("{from}.{name}")),
+            }));
+        };
+        if import.ty().func() != Some(expected) {
+            return Err(invalid(format!("importa `{name}` con otra firma")));
+        }
+    }
+    Ok(())
+}
+
+fn register(linker: &mut Linker<State>, granted: &[Permission]) -> Result<(), EngineError> {
+    if !granted.contains(&Permission::SelectedFile) {
+        return Ok(());
     }
     linker
         .func_wrap(IMPORT_MODULE, "file_size", file_size)
@@ -188,7 +225,7 @@ fn register(
     linker
         .func_wrap(IMPORT_MODULE, "file_read", file_read)
         .map_err(trapped)?;
-    Ok(vec!["file_size", "file_read"])
+    Ok(())
 }
 
 fn file_size(mut caller: Caller<'_, State>) -> u64 {

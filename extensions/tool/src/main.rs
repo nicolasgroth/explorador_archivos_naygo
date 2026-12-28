@@ -96,17 +96,16 @@ fn pack(folder: &Path, output: &Path, seed: &[u8; 32]) -> Result<String, String>
         return Err("la salida debe terminar en .naygoext".into());
     }
     let files = read_folder(folder)?;
-    let module = files.get("module.wasm").map(|wasm| engine::check(wasm));
-    if let Some(Err(error)) = module {
-        return Err(format!(
-            "Naygo no podría cargar module.wasm: {error}\n\
-             Los máximos están en docs/EXTENSIONES.md."
-        ));
-    }
     let bytes = package::build(&files, seed)
         .map_err(|error| format!("no se puede empaquetar: {error:?}"))?;
     let invalid = |error| format!("el paquete generado no es válido: {error:?}");
-    package::read(&bytes).map_err(invalid)?;
+    let package = package::read(&bytes).map_err(invalid)?;
+    engine::check(&package.module, &package.manifest.permissions).map_err(|error| {
+        format!(
+            "Naygo no podría usar module.wasm: {error}\n\
+             El contrato y los máximos están en docs/EXTENSIONES.md."
+        )
+    })?;
 
     // Se publica recién después de releerlo del disco: si algo falla, sigue el paquete anterior.
     let parent = output
@@ -198,7 +197,7 @@ mod tests {
             };
             fs::create_dir(setup.path("ext")).unwrap();
             setup.write("ext/manifest.json", MANIFEST);
-            setup.write("ext/module.wasm", "\0asm\x01\0\0\0");
+            fs::write(setup.path("ext/module.wasm"), module(0)).unwrap();
             setup.write("ext/LICENSE", "MIT License");
             setup
         }
@@ -284,8 +283,8 @@ mod tests {
         assert!(!setup.path("a.naygoext").exists());
     }
 
-    /// `functions` funciones vacías.
-    fn module(functions: u32) -> Vec<u8> {
+    /// Un módulo que cumple el contrato, con `extra` funciones vacías además de `alloc` y `run`.
+    fn module(extra: u32) -> Vec<u8> {
         let leb = |mut value: u32| {
             let mut bytes = Vec::new();
             while value >= 0x80 {
@@ -296,12 +295,29 @@ mod tests {
             bytes
         };
         let section = |id, body: Vec<u8>| [vec![id], leb(body.len() as u32), body].concat();
-        let many = |item: &[u8]| [leb(functions), item.repeat(functions as usize)].concat();
+        let functions = |own: &[u8], item: &[u8]| {
+            let extra_items = item.repeat(extra as usize);
+            [&leb(extra + 2), own, &extra_items].concat()
+        };
+        // Tipos: `(i32) -> i32`, `(i32, i32) -> i64` y `() -> ()`.
+        let types = [
+            3, 0x60, 1, 0x7f, 1, 0x7f, 0x60, 2, 0x7f, 0x7f, 1, 0x7e, 0x60, 0, 0,
+        ];
+        let exports = [
+            b"\x03\x06memory\x02\0",
+            &b"\x05alloc\0\0"[..],
+            b"\x03run\0\x01",
+        ];
         [
             b"\0asm\x01\0\0\0".to_vec(),
-            section(1, vec![1, 0x60, 0, 0]),
-            section(3, many(&[0])),
-            section(10, many(&[2, 0, 0x0b])),
+            section(1, types.to_vec()),
+            section(3, functions(&[0, 1], &[2])),
+            section(5, vec![1, 0, 1]),
+            section(7, exports.concat()),
+            section(
+                10,
+                functions(&[4, 0, 0x41, 0, 0x0b, 4, 0, 0x42, 0, 0x0b], &[2, 0, 0x0b]),
+            ),
         ]
         .concat()
     }
@@ -314,10 +330,21 @@ mod tests {
         setup.run(&pack).unwrap();
         fs::remove_file(setup.path("a.naygoext")).unwrap();
 
-        // Uno más de lo que acepta el motor.
+        // Más de las que acepta el motor.
         fs::write(setup.path("ext/module.wasm"), module(10_001)).unwrap();
         let error = setup.run(&pack).unwrap_err();
         assert!(error.contains("docs/EXTENSIONES.md"), "{error}");
+        assert!(!setup.path("a.naygoext").exists());
+    }
+
+    #[test]
+    fn a_module_that_naygo_would_not_run_is_not_packed() {
+        let setup = Setup::new();
+        // Válido, pero sin nada de lo que pide el contrato.
+        setup.write("ext/module.wasm", "\0asm\x01\0\0\0");
+        let result = setup.run(&["pack", "@ext", "@a.naygoext", "--dev"]);
+        let error = result.unwrap_err();
+        assert!(error.contains("`memory`"), "{error}");
         assert!(!setup.path("a.naygoext").exists());
     }
 
