@@ -270,6 +270,16 @@ fn directory_sources_of(plan: &OpPlan) -> std::collections::HashSet<PathBuf> {
         .collect()
 }
 
+/// Prefijo único por sesión: milisegundos de arranque (con ancho fijo, para que `journal::scan`
+/// ordene por antigüedad) y proceso.
+fn new_journal_session() -> String {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or_default();
+    format!("{millis:013}-{}", std::process::id())
+}
+
 impl ActiveOp {
     /// `true` si la op está en fase de planificación ("Calculando…"): el árbol se está
     /// recorriendo en segundo plano y aún no arrancó el motor de copia.
@@ -307,7 +317,11 @@ pub struct OpsCtrl {
     clipboard_history: Vec<ClipboardHistoryEntry>,
     pub ops_mode: OpsMode,
     pub config_dir: PathBuf,
-    /// Secuencia para ids de journal únicos en la sesión (`op-N`).
+    /// Prefijo de los ids de journal de esta sesión. Un journal pendiente de otra sesión sigue en
+    /// disco hasta que el usuario decide: si se repitiera el id, una operación nueva lo pisaría y
+    /// lo borraría al terminar.
+    journal_session: String,
+    /// Secuencia para ids de journal únicos en la sesión.
     next_journal_seq: u64,
     /// Secuencia para ids ESTABLES de operación (campo `ActiveOp::id`). A diferencia de la
     /// posición en `active_ops`, este id no cambia al reordenar el vector, así que es la clave
@@ -406,6 +420,7 @@ impl OpsCtrl {
             clipboard_history: Vec::new(),
             ops_mode: OpsMode::Parallel,
             config_dir,
+            journal_session: new_journal_session(),
             next_journal_seq: 1,
             next_op_id: 1,
             pending_plan_error: None,
@@ -718,7 +733,7 @@ impl OpsCtrl {
     // --- Lanzar y drenar operaciones ---
 
     /// Lanza una operación. `record_undo` indica si registrar el deshacer al terminar.
-    /// Copy/Move/Delete NO planifican en línea: recorrer un árbol grande con `read_dir`/`metadata`
+    /// Copy/Move/Delete/BatchRename NO planifican en línea: recorrer un árbol grande con `read_dir`/`metadata`
     /// congelaría el hilo de UI (viola la regla de oro). En su lugar se crea la op en fase
     /// "Calculando…" (`plan_rx`) y un worker (`spawn_plan`) escanea el árbol en segundo plano;
     /// `pump_ops` recoge el plan terminado y recién entonces arranca el motor. El resto de
@@ -753,7 +768,8 @@ impl OpsCtrl {
             return;
         }
 
-        // Copy/Move(As)/Delete: planificar en segundo plano (puede recorrer un árbol enorme). La
+        // Copy/Move(As)/Delete/BatchRename: planificar en segundo plano (puede recorrer un árbol
+        // enorme o consultar miles de nombres). El motor nunca reemplaza al renombrar. La
         // Papelera de Deshacer (`TrashIfUnchanged`) sigue el mismo camino que la Papelera normal.
         if matches!(
             req.kind,
@@ -763,6 +779,7 @@ impl OpsCtrl {
                 | OpKind::MoveAs { .. }
                 | OpKind::Delete { .. }
                 | OpKind::TrashIfUnchanged { .. }
+                | OpKind::BatchRename { .. }
         ) {
             // Modo cola: si ya hay otra op trabajando (escaneando o copiando), encolar el request
             // CRUDO sin planificar todavía (no se corren dos escaneos pesados a la vez). Su
@@ -776,7 +793,7 @@ impl OpsCtrl {
             return;
         }
 
-        // Resto (Rename/Create/BatchRename): plan O(1) síncrono, no congela.
+        // Resto (Rename/Create): plan O(1) síncrono, no congela.
         let plan = match naygo_core::ops::plan(&req) {
             Ok(p) => p,
             Err(error) => {
@@ -787,7 +804,7 @@ impl OpsCtrl {
                 return;
             }
         };
-        // Esta rama sólo incluye Rename/Create/BatchRename; conserva la política previa, ya que
+        // Esta rama sólo incluye Rename/Create; conserva la política previa, ya que
         // La preconsulta sólo aplicaba a Copy/Move (que toman el camino de planificación worker).
         let conflict = ConflictPolicy::Overwrite;
         if self.ops_mode == OpsMode::Queue && self.any_running() {
@@ -1090,8 +1107,7 @@ impl OpsCtrl {
         let directory_sources = directory_sources_of(&plan);
         // Journal solo para operaciones largas y deshacibles-por-retomar.
         let (journal, journal_id) = if self.wants_journal(id, &kind) {
-            let id = format!("op-{}", self.next_journal_seq);
-            self.next_journal_seq += 1;
+            let id = self.alloc_journal_id();
             (Some(self.journal_seed(id.clone())), Some(id))
         } else {
             (None, None)
@@ -1167,8 +1183,7 @@ impl OpsCtrl {
         self.undo.note_plan(self.active_ops[idx].id, &plan);
         let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
         let (journal, journal_id) = if self.wants_journal(self.active_ops[idx].id, &kind) {
-            let jid = format!("op-{}", self.next_journal_seq);
-            self.next_journal_seq += 1;
+            let jid = self.alloc_journal_id();
             (Some(self.journal_seed(jid.clone())), Some(jid))
         } else {
             (None, None)
@@ -1241,6 +1256,13 @@ impl OpsCtrl {
         {
             self.last_stamped_verify = Some(plan.verify_after_copy);
         }
+    }
+
+    /// Id de journal que no se repite entre sesiones ni entre ventanas de Naygo abiertas a la vez.
+    fn alloc_journal_id(&mut self) -> String {
+        let id = format!("op-{}-{:06}", self.journal_session, self.next_journal_seq);
+        self.next_journal_seq += 1;
+        id
     }
 
     /// Pedido de journal `id` para el motor. Lo crea su worker: aquí no se toca el disco.
@@ -3463,6 +3485,57 @@ mod tests {
     }
 
     #[test]
+    fn renombrar_en_lote_planifica_en_el_worker_y_nunca_reemplaza() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        for name in ["foto1", "foto2"] {
+            std::fs::write(at(name), name).unwrap();
+        }
+        let request = |to: [&str; 2]| {
+            naygo_core::ops::batch_rename(
+                vec![at("foto1"), at("foto2")],
+                to.iter().map(|n| n.to_string()).collect(),
+            )
+        };
+        let mut c = OpsCtrl::new(cfg.path().to_path_buf());
+
+        c.start_op(request(["foto2", "foto3"]), "Lote".into(), true);
+        assert!(
+            c.active_ops[0].is_planning(),
+            "el plan no se calcula en el hilo que lanza"
+        );
+        for _ in 0..4000 {
+            c.pump_ops();
+            if c.active_ops[0].summary.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(c.active_ops[0].summary.as_ref().unwrap().count_done(), 2);
+        assert_eq!(std::fs::read(at("foto2")).unwrap(), b"foto1");
+        assert_eq!(std::fs::read(at("foto3")).unwrap(), b"foto2");
+
+        // Un nombre ocupado por un archivo ajeno al lote: se avisa y no se toca nada.
+        std::fs::write(at("foto1"), b"nuevo").unwrap();
+        std::fs::write(at("ajeno"), b"ajeno").unwrap();
+        c.start_op(request(["ajeno", "libre"]), "Lote".into(), true);
+        let mut error = None;
+        for _ in 0..4000 {
+            c.pump_ops();
+            error = c.take_plan_error();
+            if error.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(matches!(error, Some(PlanError::InvalidName(name)) if name == "ajeno"));
+        assert_eq!(std::fs::read(at("ajeno")).unwrap(), b"ajeno");
+        assert_eq!(std::fs::read(at("foto2")).unwrap(), b"foto1");
+        assert!(!at("libre").exists());
+    }
+
+    #[test]
     fn map_action_to_extract_colapsa_las_acciones() {
         use naygo_core::archive_ops::ExtractConflict;
         assert_eq!(
@@ -4559,6 +4632,34 @@ mod tests {
             1,
             "el journal ajeno se conserva"
         );
+    }
+
+    #[test]
+    fn operacion_nueva_no_pisa_el_journal_pendiente_de_otra_sesion() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        let (src, dst) = (tmp.path().join("a.txt"), tmp.path().join("dst"));
+        std::fs::write(&src, b"x").unwrap();
+        std::fs::create_dir(&dst).unwrap();
+        let req = naygo_core::ops::transfer(false, vec![src], dst.clone());
+        let plan = naygo_core::ops::plan(&req).unwrap();
+        // El id que usaba siempre la primera operación de una sesión.
+        let pending = OpJournal::new("op-1".into(), req.kind.clone(), req.conflict, plan);
+        drop(JournalWriter::new(&cfg, pending));
+
+        let mut c = OpsCtrl::new(cfg.clone());
+        c.start_op(req, "Copiar".into(), false);
+        for _ in 0..4000 {
+            c.pump_ops();
+            if c.active_ops[0].summary.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(c.active_ops[0].summary.as_ref().unwrap().count_done(), 1);
+        assert!(dst.join("a.txt").exists());
+        let left: Vec<String> = journal::scan(&cfg).into_iter().map(|j| j.id).collect();
+        assert_eq!(left, ["op-1"], "el pendiente sigue y el propio se borró");
     }
 
     #[test]

@@ -155,13 +155,15 @@ Técnico (sin efecto visible):
   opcional de Linux por `dead_code`; el test `shell_execute_ex_pide_noasync_y_sin_ui` compara una
   constante consigo misma; el comentario "Las cuatro claves" de `vm_builders.rs` quedó corto;
   mover con «Sobrescribir» sobre un destino de solo lectura en el mismo volumen funciona como
-  copia + borrado y no tiene test propio; en modo multi-instancia los journals comparten nombre
-  (`op-N.json`) con la instancia normal si usan la misma carpeta de configuración.
+  copia + borrado y no tiene test propio.
 
 - Medir un Mover durable de 5.000 archivos pequeños a un USB (`FlushFileBuffers` +
   `MOVEFILE_WRITE_THROUGH` por archivo) y dejar la cifra en BENCHMARKS.
 - Retomar una operación interrumpida todavía hace I/O en el hilo de UI: `journal::scan` al arrancar y
-  `resume_plan` (un `stat` por paso) al aceptar. Lanzar una operación ya no (`JournalSeed`).
+  `resume_plan` (un `stat` por paso) al aceptar. Lanzar una operación ya no (`JournalSeed`), salvo
+  `folder_conflicts` al terminar de planificar un Copiar o Mover (un `stat` por origen).
+- Al terminar un renombrado en lote, `FilePane::rename_entry` recorre todas las entradas del panel por
+  cada archivo renombrado, en el hilo de UI. Sin medir.
 
 - Tests inestables bajo carga: `platform::preview_process` (timeout de procesos hijo).
 - Build: medir A/B el tiempo del release (`line-tables-only` contra `debug = true` en el mismo
@@ -239,9 +241,6 @@ Seguridad de datos y operaciones:
   dar por vuelto el contenido del padre cuando sólo volvió un hijo.
 - `copy_file.rs` devuelve `AlreadyExists` al agotar los 8 nombres temporales: el usuario vería
   «ruta ocupada» en vez del motivo real.
-- Renombrar en lote iniciado por el usuario planifica en el hilo de UI (`plan_batch_rename` hace
-  `exists()` por nombre). El del deshacer ya planifica en un worker. Moverlo cambia la política de
-  conflicto de ese camino (`Overwrite` → la del worker): va con su propio test.
 - Historial: el botón «Deshacer» (86 px) corta el texto en alemán e hindi.
 - Historial: `has_purpose(History)` cuenta también pestañas ocultas; en ese caso se comprueban
   todas las entradas aunque el panel no se vea.

@@ -435,41 +435,82 @@ fn occupied_from(
     occ
 }
 
-/// Simula la ejecución: en cada pasada renombra las filas cuyo destino está libre
-/// (o lo libera su propio nombre viejo: cambio solo de mayúsculas). Devuelve el
-/// orden logrado y los índices que quedaron atascados (duplicado interno, destino
-/// ocupado por algo que no se libera, o ciclo).
+/// Orden en que se puede renombrar cada par `(origen, destino)` sin pisar nada, y los índices que
+/// no pueden correr (ciclo, destino repetido u ocupado por algo que no se libera). `occupied(i)`
+/// dice si el destino del par `i` existe antes de empezar.
+///
+/// Consulta cada destino UNA vez: un par con el destino ocupado espera a que otro lo libere y se
+/// agenda en ese momento. Reintentar todos los pendientes en vueltas costaba n² al renumerar en
+/// cadena (`foto1→foto2`, `foto2→foto3`…).
+pub(crate) fn rename_order(
+    pairs: &[(
+        crate::path_identity::PathIdentityKey,
+        crate::path_identity::PathIdentityKey,
+    )],
+    mut occupied: impl FnMut(usize) -> bool,
+) -> (Vec<usize>, Vec<usize>) {
+    use std::collections::{HashMap, HashSet, VecDeque};
+    let mut order = Vec::with_capacity(pairs.len());
+    let mut scheduled = vec![false; pairs.len()];
+    let mut freed = HashSet::new();
+    let mut reserved = HashSet::new();
+    // Destino ocupado → pares que lo esperan, en el orden del lote.
+    let mut waiting: HashMap<_, VecDeque<usize>> = HashMap::new();
+    for (index, (from, to)) in pairs.iter().enumerate() {
+        if reserved.contains(to) {
+            continue;
+        }
+        // Puede correr si el destino está libre, lo liberó un par ya agendado, o es el propio
+        // origen (cambio sólo de mayúsculas).
+        let runnable = freed.contains(to) || from == to || !occupied(index);
+        if !runnable {
+            waiting.entry(to).or_default().push_back(index);
+            continue;
+        }
+        let mut next = Some(index);
+        while let Some(current) = next {
+            let (from, to) = &pairs[current];
+            order.push(current);
+            scheduled[current] = true;
+            freed.insert(from);
+            reserved.insert(to);
+            // Agendar `current` libera su origen: corre quien lo esperaba, salvo que ese nombre
+            // ya lo haya tomado otro.
+            next = if reserved.contains(from) {
+                None
+            } else {
+                waiting.get_mut(from).and_then(VecDeque::pop_front)
+            };
+        }
+    }
+    let stuck = (0..pairs.len()).filter(|&i| !scheduled[i]).collect();
+    (order, stuck)
+}
+
+/// Simula la ejecución de las filas `changed`. Devuelve el orden logrado y los índices de fila que
+/// quedaron atascados (ver [`rename_order`]).
 fn simulate(
     rows: &[PreviewRow],
     changed: &[usize],
     occupied: &std::collections::HashSet<crate::path_identity::PathIdentityKey>,
 ) -> (Vec<usize>, Vec<usize>) {
-    let mut occ = occupied.clone();
-    let mut pending: Vec<usize> = changed.to_vec();
-    let mut order = Vec::with_capacity(pending.len());
-    loop {
-        let mut progressed = false;
-        pending.retain(|&i| {
-            let old_k = crate::path_identity::key(&rows[i].path);
-            let Some(parent) = rows[i].path.parent() else {
-                return true;
-            };
-            let new_k = crate::path_identity::key(&parent.join(&rows[i].new_name));
-            if !occ.contains(&new_k) || new_k == old_k {
-                occ.remove(&old_k);
-                occ.insert(new_k);
-                order.push(i);
-                progressed = true;
-                false
-            } else {
-                true
-            }
-        });
-        if !progressed {
-            break;
-        }
-    }
-    (order, pending)
+    // Una ruta sin carpeta padre no se puede renombrar: queda atascada.
+    let (runnable, mut stuck): (Vec<usize>, Vec<usize>) = changed
+        .iter()
+        .partition(|&&i| rows[i].path.parent().is_some());
+    let pairs: Vec<_> = runnable
+        .iter()
+        .map(|&i| {
+            let path = &rows[i].path;
+            (
+                crate::path_identity::key(path),
+                crate::path_identity::key(&path.with_file_name(&rows[i].new_name)),
+            )
+        })
+        .collect();
+    let (order, blocked) = rename_order(&pairs, |i| occupied.contains(&pairs[i].1));
+    stuck.extend(blocked.into_iter().map(|i| runnable[i]));
+    (order.into_iter().map(|i| runnable[i]).collect(), stuck)
 }
 
 /// Marca `Collision` en las filas que la simulación no pudo ejecutar.
@@ -514,6 +555,63 @@ mod tests {
 
     fn names(rows: &[PreviewRow]) -> Vec<&str> {
         rows.iter().map(|r| r.new_name.as_str()).collect()
+    }
+
+    #[test]
+    fn rename_order_en_cadena_consulta_cada_destino_una_vez() {
+        // foto0→foto1, foto1→foto2…: sólo el último destino está libre. Con una vuelta por
+        // archivo eran ~2 millones de consultas. Se cuentan, sin depender del reloj.
+        const N: usize = 2_000;
+        let key = |i: usize| crate::path_identity::key(&PathBuf::from(format!("base/foto{i}")));
+        let pairs: Vec<_> = (0..N).map(|i| (key(i), key(i + 1))).collect();
+        let mut queries = 0usize;
+        let (order, stuck) = rename_order(&pairs, |i| {
+            queries += 1;
+            i + 1 < N
+        });
+        let expected: Vec<usize> = (0..N).rev().collect();
+        assert_eq!(order, expected, "cada destino queda libre antes de usarse");
+        assert!(stuck.is_empty());
+        assert_eq!(queries, N);
+    }
+
+    #[test]
+    fn rename_order_coincide_con_la_simulacion_por_vueltas() {
+        // Referencia: el algoritmo simple (reintentar todos en vueltas) sobre todos los lotes de
+        // 4 archivos con destinos entre 6 nombres. Un lote es aplicable en uno si y sólo si lo es
+        // en el otro, y el orden nunca pisa un nombre ocupado.
+        let key = |i: usize| crate::path_identity::key(&PathBuf::from(format!("base/n{i}")));
+        for code in 0..6usize.pow(4) {
+            let to: Vec<usize> = (0..4).map(|d| code / 6usize.pow(d) % 6).collect();
+            let pairs: Vec<_> = to
+                .iter()
+                .enumerate()
+                .map(|(i, &t)| (key(i), key(t)))
+                .collect();
+            let mut occ: std::collections::HashSet<usize> = (0..5).collect(); // n4 es ajeno
+            let mut pending: Vec<usize> = (0..4).collect();
+            loop {
+                let before = pending.len();
+                pending.retain(|&i| {
+                    let run = to[i] == i || !occ.contains(&to[i]);
+                    if run {
+                        occ.remove(&i);
+                        occ.insert(to[i]);
+                    }
+                    !run
+                });
+                if pending.len() == before {
+                    break;
+                }
+            }
+            let (order, stuck) = rename_order(&pairs, |i| to[i] < 5);
+            assert_eq!(stuck.is_empty(), pending.is_empty(), "lote {to:?}");
+            let mut occ: std::collections::HashSet<usize> = (0..5).collect();
+            for i in order {
+                assert!(occ.remove(&i), "lote {to:?}");
+                assert!(occ.insert(to[i]), "lote {to:?} pisa n{}", to[i]);
+            }
+        }
     }
 
     #[test]

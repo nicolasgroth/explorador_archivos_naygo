@@ -409,7 +409,7 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
             // por su ruta esperada `parent(source)/new_name`; el inverso se emite
             // en ORDEN INVERSO de ejecución (deshacer un shift exige desandar al
             // revés: el último renombrado vuelve primero).
-            let expected: Vec<(PathBuf, &PathBuf)> = req
+            let expected: std::collections::HashMap<PathBuf, &PathBuf> = req
                 .sources
                 .iter()
                 .zip(new_names)
@@ -419,7 +419,7 @@ pub fn build_undo(req: &OpRequest, summary: &OpSummary) -> Option<Vec<UndoAction
                 .iter()
                 .filter_map(|item| {
                     let dest = &item.dest;
-                    let back = expected.iter().find(|(d, _)| d == dest).map(|(_, s)| *s)?;
+                    let back = *expected.get(dest)?;
                     Some(if item.fingerprint_unreadable {
                         UndoAction::Unverifiable { path: dest.clone() }
                     } else {
