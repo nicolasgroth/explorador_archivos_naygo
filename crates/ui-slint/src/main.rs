@@ -1179,6 +1179,7 @@ fn main() -> Result<(), slint::PlatformError> {
         logging::log_line("modo multi-instancia: no se ofrecen operaciones interrumpidas");
     }
     ctrl.borrow_mut().ops.scan_resume();
+    start_timer(); // el tick recoge la búsqueda cuando termina
     sync_layout();
     // Línea de entorno para el log (versión/OS/ventana). Se fija aquí, tras sync_layout(),
     // cuando la ventana ya tiene tamaño real. Una sola vez.

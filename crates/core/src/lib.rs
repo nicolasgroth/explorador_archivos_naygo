@@ -65,6 +65,7 @@ pub mod recent_dirs;
 pub mod recipe;
 pub mod recycle_index;
 pub mod rename;
+pub mod rename_trail;
 pub mod render_hint;
 pub mod saved_search;
 pub mod search;

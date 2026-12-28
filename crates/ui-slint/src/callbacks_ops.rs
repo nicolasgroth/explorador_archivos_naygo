@@ -647,18 +647,26 @@ pub(crate) fn wire_ops(ui: &AppWindow, ctx: &WireCtx) {
         let start_timer = start_timer.clone();
         ui.on_resume_decide(move |id, action| {
             let id = id.to_string();
-            let mut c = ctrl.borrow_mut();
-            if action == 0 {
-                if c.ops.resume(&id) {
+            // `sync_rows` vuelve a pedir el controlador: el préstamo termina con este bloque.
+            let resumed = {
+                let mut c = ctrl.borrow_mut();
+                let resumed = action == 0 && c.ops.resume(&id);
+                if resumed {
                     // Retomar arranca una transferencia larga: mostrar el panel de Operaciones.
                     c.ensure_ops_pane();
-                    drop(c);
-                    start_timer();
+                } else if action != 0 {
+                    c.ops.discard(&id);
                 }
-            } else {
-                c.ops.discard(&id);
+                resumed
+            };
+            if resumed {
+                start_timer();
             }
             sync_rows();
         });
     }
 }
+
+#[cfg(test)]
+#[path = "callbacks_ops_tests.rs"]
+mod tests;

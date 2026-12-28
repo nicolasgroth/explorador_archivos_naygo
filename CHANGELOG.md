@@ -7,6 +7,24 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Operaciones
+- **Retomar una operación interrumpida ya no congela la ventana**: la búsqueda al abrir Naygo y la
+  revisión de cada archivo pendiente corren aparte. Mientras revisa se ve «Calculando…» y se puede
+  cancelar; en ese caso la operación se conserva y se vuelve a ofrecer al abrir Naygo.
+- **«Descartar» en el diálogo de Retomar ya no cierra Naygo**: la operación se descartaba, pero la
+  ventana se cerraba enseguida.
+- **Copiar o mover muchas carpetas a la vez ya no detiene la ventana al buscar cuáles existen en el
+  destino**, algo que se notaba sobre todo en unidades de red.
+- **Renombrar en lote desde la vista recursiva ya no congela la ventana al terminar**: buscaba cada
+  archivo renombrado entre todas las filas.
+
+### Idiomas
+- **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
+  los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de
+  la Vista previa y los nombres de las pestañas.
+
+## [0.5.11] - 2026-12-28
+
 ### Vista previa
 - **Un texto con muchas líneas largas ya no deja la ventana pegada**: al ajustarlas al ancho del panel,
   el texto podía superar el alto que admite el dibujo y Naygo se detenía. Ahora se mide antes: si no
@@ -21,9 +39,6 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - **Los errores al importar o exportar salen en el idioma elegido**: con un paquete dañado de idioma,
   tema, set de íconos o configuración, el motivo se mostraba siempre en español. También se traducen
   los avisos de `--theme`, `--layout` y de una carpeta de inicio que no existe.
-- **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
-  los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de
-  la Vista previa y los nombres de las pestañas.
 
 ### Diagnóstico
 - **El log registra los avisos internos**: una configuración ilegible, un ajuste que no se pudo
