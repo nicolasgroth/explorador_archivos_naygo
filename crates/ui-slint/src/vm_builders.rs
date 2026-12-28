@@ -129,6 +129,16 @@ pub(crate) fn report<T>(ui: &slint::Weak<AppWindow>, r: Result<T, String>) {
     }
 }
 
+/// Texto de un error de paquete en el idioma activo. El log recibe el código con todos sus datos.
+pub(crate) fn pack_error_text(
+    ctrl: &RefCell<WorkspaceCtrl>,
+    error: &naygo_core::pack_error::PackError,
+) -> String {
+    crate::logging::log_line(&format!("paquetes: {error}"));
+    let c = ctrl.borrow();
+    packs::localize_error(error, |key| c.config.t(key))
+}
+
 /// Importa un archivo de pack (idioma/tema/config — cualquier extensión .naygo*, todas son un
 /// .zip por dentro) y recarga el catálogo según el tipo que detecte el backend por su CONTENIDO.
 /// Lógica común a los tres handlers de import por tópico: el filtro de extensión solo guía el
@@ -153,7 +163,7 @@ pub(crate) fn import_topic(
         input: path.to_path_buf(),
         active_language,
     }) {
-        report(ui_weak, Err::<(), String>(error));
+        report(ui_weak, Err::<(), String>(pack_error_text(ctrl, &error)));
     }
 }
 

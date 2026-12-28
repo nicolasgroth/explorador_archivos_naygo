@@ -102,11 +102,10 @@ Primero lo que nota el usuario:
   consumidores fuera de Windows: las entregas ya usan el copiador de plataforma) aplica todos los
   bits de atributo del origen (incluidos OFFLINE/PINNED de OneDrive); conviene limitarla a solo
   lectura, oculto, sistema y archivo. La creación no se conserva igual en todos los caminos.
-- **Textos sin clave i18n:** unos 20 errores de importar/exportar packs, los detalles técnicos de
-  `TrashError::Failed`, "worker de listado desconectado" (`listing.rs`), el aviso "La plantilla …
-  no existe" y el diálogo de `--theme`. Los demás `Failed` del motor siguen en español (deuda
-  previa); los de enlace, publicación e identidad ya tienen código y clave. En una entrega
-  fallida esos motivos todavía salen en español aunque la interfaz esté en otro idioma.
+- **Textos sin clave i18n:** los detalles técnicos de `TrashError::Failed` y "worker de listado
+  desconectado" (`listing.rs`). Los demás `Failed` del motor siguen en español (deuda previa); los
+  de enlace, publicación e identidad ya tienen código y clave. En una entrega fallida esos motivos
+  todavía salen en español aunque la interfaz esté en otro idioma.
 - **Progreso de una operación con un fallo planificado de archivo:** el total de archivos lo
   cuenta pero el contador de hechos nunca lo suma, así que la barra no llega al total.
 - **«Saltar» el archivo en curso.** El botón se ocultó del panel de operaciones (V8) porque

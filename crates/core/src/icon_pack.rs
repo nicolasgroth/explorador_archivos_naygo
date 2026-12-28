@@ -8,13 +8,21 @@
 //! corruptos: una entrada inválida no aborta la importación.
 
 use crate::icon_source::IconSource;
+use crate::pack_error::PackError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::Path;
 
-/// Error de empaquetado (string simple; se muestra al usuario vía MessageModal).
-pub type PackResult<T> = Result<T, String>;
+/// Resultado de empaquetado; la UI traduce el error al mostrarlo.
+pub type PackResult<T> = Result<T, PackError>;
+
+/// Fallo al escribir o cerrar el archivo exportado.
+fn write_zip_error(error: impl std::fmt::Display) -> PackError {
+    PackError::WriteZip {
+        error: error.to_string(),
+    }
+}
 
 /// Una entrada del manifest: qué objeto y de dónde sale su ícono.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,15 +91,17 @@ pub fn export_pack_with_legacy(
             })
             .collect(),
     };
-    let file = std::fs::File::create(out).map_err(|e| format!("crear {}: {e}", out.display()))?;
+    let file = std::fs::File::create(out).map_err(|e| PackError::CreateZip {
+        error: format!("{}: {e}", out.display()),
+    })?;
     let mut zip = zip::ZipWriter::new(file);
     let opts: zip::write::FileOptions<()> =
         zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
-    let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    let json = serde_json::to_vec_pretty(&manifest).map_err(write_zip_error)?;
     zip.start_file("manifest.json", opts)
-        .map_err(|e| e.to_string())?;
-    zip.write_all(&json).map_err(|e| e.to_string())?;
+        .map_err(write_zip_error)?;
+    zip.write_all(&json).map_err(write_zip_error)?;
 
     for src in overrides.values() {
         if let IconSource::UserPng { rel_path } = src {
@@ -100,12 +110,12 @@ pub fn export_pack_with_legacy(
                 .or_else(|_| std::fs::read(legacy_config_dir.join(relative)));
             if let Ok(bytes) = bytes {
                 zip.start_file(format!("icons/_user/{rel_path}"), opts)
-                    .map_err(|e| e.to_string())?;
-                zip.write_all(&bytes).map_err(|e| e.to_string())?;
+                    .map_err(write_zip_error)?;
+                zip.write_all(&bytes).map_err(write_zip_error)?;
             }
         }
     }
-    zip.finish().map_err(|e| e.to_string())?;
+    zip.finish().map_err(write_zip_error)?;
     Ok(())
 }
 
@@ -114,22 +124,33 @@ pub fn export_pack_with_legacy(
 /// Tolerante: una entrada PNG corrupta no aborta la importación. Solo el zip
 /// inválido o el manifest ilegible son errores fatales.
 pub fn import_pack(path: &Path, data_dir: &Path) -> PackResult<PackManifest> {
-    let file = std::fs::File::open(path).map_err(|e| format!("abrir {}: {e}", path.display()))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("zip inválido: {e}"))?;
+    let file = std::fs::File::open(path).map_err(|e| PackError::OpenZip {
+        error: format!("{}: {e}", path.display()),
+    })?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| PackError::InvalidZip {
+        error: e.to_string(),
+    })?;
 
     let manifest: PackManifest = {
         let mf = archive
             .by_name("manifest.json")
-            .map_err(|_| "falta manifest.json".to_string())?;
+            .map_err(|_| PackError::MissingManifest)?;
         let mut s = String::new();
         // Cap el manifest a 1 MiB: defensa anti-bomba (un manifest legítimo es minúsculo).
         mf.take(1 << 20)
             .read_to_string(&mut s)
-            .map_err(|e| e.to_string())?;
-        serde_json::from_str(&s).map_err(|e| format!("manifest inválido: {e}"))?
+            .map_err(|e| PackError::ReadEntry {
+                name: "manifest.json".to_string(),
+                error: e.to_string(),
+            })?;
+        serde_json::from_str(&s).map_err(|e| PackError::InvalidManifest {
+            error: e.to_string(),
+        })?
     };
     if manifest.schema != 1 {
-        return Err(format!("schema no soportado: {}", manifest.schema));
+        return Err(PackError::UnsupportedSchema {
+            schema: manifest.schema.to_string(),
+        });
     }
 
     // El nombre viene del manifest (controlado por quien creó el .naygoset): sanear.
@@ -145,10 +166,15 @@ pub fn import_pack(path: &Path, data_dir: &Path) -> PackResult<PackManifest> {
         })
         .collect();
     if safe_name.is_empty() || safe_name == "." || safe_name.contains("..") {
-        return Err(format!("nombre de pack inválido: {:?}", manifest.name));
+        return Err(PackError::InvalidName {
+            name: manifest.name.escape_debug().to_string(),
+        });
     }
     let dest = data_dir.join("icons").join(&safe_name);
-    std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dest).map_err(|e| PackError::CreateFolder {
+        path: dest.display().to_string(),
+        error: e.to_string(),
+    })?;
     for i in 0..archive.len() {
         let entry = match archive.by_index(i) {
             Ok(e) => e,
@@ -239,7 +265,10 @@ mod tests {
         let cfg = tempfile::tempdir().unwrap();
         let bad = cfg.path().join("malo.naygoset");
         std::fs::write(&bad, b"esto no es un zip").unwrap();
-        assert!(import_pack(&bad, cfg.path()).is_err());
+        assert!(matches!(
+            import_pack(&bad, cfg.path()),
+            Err(PackError::InvalidZip { .. })
+        ));
     }
 
     #[test]
@@ -275,6 +304,11 @@ mod tests {
             .unwrap();
         zip.finish().unwrap();
         let cfg2 = tempfile::tempdir().unwrap();
-        assert!(import_pack(&out, cfg2.path()).is_err());
+        assert_eq!(
+            import_pack(&out, cfg2.path()),
+            Err(PackError::InvalidName {
+                name: "../../evil".into()
+            })
+        );
     }
 }

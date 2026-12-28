@@ -62,12 +62,13 @@ pub(crate) fn wire_config(
                             .config
                             .set_theme_ephemeral(naygo_core::theme::ThemeId::new(&theme))
                         {
-                            let message =
-                                format!("El tema \"{theme}\" no existe; se usó el predeterminado.");
+                            let message = c
+                                .config
+                                .t_with("cli.warn.theme_missing", &[("name", &theme)]);
                             crate::logging::log_line(&format!("CLI: {message}"));
                             rfd::MessageDialog::new()
                                 .set_level(rfd::MessageLevel::Warning)
-                                .set_title("Naygo — argumentos")
+                                .set_title(c.config.t("cli.warn.title"))
                                 .set_description(message)
                                 .set_buttons(rfd::MessageButtons::Ok)
                                 .show();
@@ -102,7 +103,7 @@ pub(crate) fn wire_config(
             }
             crate::packs::PackOutcome::ImportTopic(Err(error))
             | crate::packs::PackOutcome::ExportTopic(Err(error)) => {
-                let text = crate::packs::localize_error(&error, |key| ctrl.borrow().config.t(key));
+                let text = pack_error_text(&ctrl, &error);
                 report(&ui_weak, Err::<(), String>(text));
             }
             crate::packs::PackOutcome::ExportTopic(Ok(())) => {}
@@ -121,7 +122,7 @@ pub(crate) fn wire_config(
                 refresh();
             }
             crate::packs::PackOutcome::SaveTheme(Err(error)) => {
-                let text = crate::packs::localize_error(&error, |key| ctrl.borrow().config.t(key));
+                let text = pack_error_text(&ctrl, &error);
                 report(&ui_weak, Err::<(), String>(text));
             }
             crate::packs::PackOutcome::DeleteTheme { id, result } => match result {
@@ -140,8 +141,7 @@ pub(crate) fn wire_config(
                     refresh();
                 }
                 Err(error) => {
-                    let text =
-                        crate::packs::localize_error(&error, |key| ctrl.borrow().config.t(key));
+                    let text = pack_error_text(&ctrl, &error);
                     report(&ui_weak, Err::<(), String>(text));
                 }
             },
@@ -177,7 +177,8 @@ pub(crate) fn wire_config(
             crate::packs::PackOutcome::ImportIcon(Err(error)) => {
                 if let Some(ui) = ui_weak.upgrade() {
                     let base = ctrl.borrow().config.t("settings.icons.import_err");
-                    ui.invoke_show_toast(format!("{base}: {error}").into());
+                    let detail = pack_error_text(&ctrl, &error);
+                    ui.invoke_show_toast(format!("{base}: {detail}").into());
                 }
             }
             crate::packs::PackOutcome::ExportIcon(Ok(())) => {
@@ -189,7 +190,8 @@ pub(crate) fn wire_config(
             crate::packs::PackOutcome::ExportIcon(Err(error)) => {
                 if let Some(ui) = ui_weak.upgrade() {
                     let base = ctrl.borrow().config.t("settings.icons.export_err");
-                    ui.invoke_show_toast(format!("{base}: {error}").into());
+                    let detail = pack_error_text(&ctrl, &error);
+                    ui.invoke_show_toast(format!("{base}: {detail}").into());
                 }
             }
             crate::packs::PackOutcome::CopyUserPng { icon_key, result } => match result {
@@ -211,7 +213,8 @@ pub(crate) fn wire_config(
                 Err(error) => {
                     if let Some(ui) = ui_weak.upgrade() {
                         let base = ctrl.borrow().config.t("settings.icons.png_copy_err");
-                        ui.invoke_show_toast(format!("{base}: {error}").into());
+                        let detail = pack_error_text(&ctrl, &error);
+                        ui.invoke_show_toast(format!("{base}: {detail}").into());
                     }
                 }
             },
@@ -705,7 +708,7 @@ pub(crate) fn wire_config(
                 config_dir,
                 id: id.to_string(),
             }) {
-                report(&ui_weak, Err::<(), String>(error));
+                report(&ui_weak, Err::<(), String>(pack_error_text(&ctrl, &error)));
             }
         });
     }
@@ -778,7 +781,7 @@ pub(crate) fn wire_config(
                 Ok(Some(prepared)) => prepared,
                 Ok(None) => return,
                 Err(error) => {
-                    report(&ui_weak, Err::<(), String>(error));
+                    report(&ui_weak, Err::<(), String>(pack_error_text(&ctrl, &error)));
                     return;
                 }
             };
@@ -789,7 +792,7 @@ pub(crate) fn wire_config(
                 old_id: prepared.old_id,
                 json: prepared.json,
             }) {
-                report(&ui_weak, Err::<(), String>(error));
+                report(&ui_weak, Err::<(), String>(pack_error_text(&ctrl, &error)));
             }
         });
     }
@@ -999,7 +1002,8 @@ pub(crate) fn wire_config(
             }) {
                 if let Some(ui) = ui_weak.upgrade() {
                     let base = ctrl.borrow().config.t("settings.icons.png_copy_err");
-                    ui.invoke_show_toast(format!("{base}: {error}").into());
+                    let detail = pack_error_text(&ctrl, &error);
+                    ui.invoke_show_toast(format!("{base}: {detail}").into());
                 }
             }
         });
@@ -1064,7 +1068,8 @@ pub(crate) fn wire_config(
             }) {
                 if let Some(ui) = ui_weak.upgrade() {
                     let base = ctrl.borrow().config.t("settings.icons.import_err");
-                    ui.invoke_show_toast(format!("{base}: {error}").into());
+                    let detail = pack_error_text(&ctrl, &error);
+                    ui.invoke_show_toast(format!("{base}: {detail}").into());
                 }
             }
         });
@@ -1102,7 +1107,8 @@ pub(crate) fn wire_config(
             }) {
                 if let Some(ui) = ui_weak.upgrade() {
                     let base = ctrl.borrow().config.t("settings.icons.export_err");
-                    ui.invoke_show_toast(format!("{base}: {error}").into());
+                    let detail = pack_error_text(&ctrl, &error);
+                    ui.invoke_show_toast(format!("{base}: {detail}").into());
                 }
             }
         });
@@ -1228,7 +1234,7 @@ pub(crate) fn wire_config(
                     code,
                     output: path,
                 }) {
-                    report(&ui_weak, Err::<(), String>(error));
+                    report(&ui_weak, Err::<(), String>(pack_error_text(&ctrl, &error)));
                 }
             }
         });
@@ -1258,7 +1264,7 @@ pub(crate) fn wire_config(
                     id,
                     output: path,
                 }) {
-                    report(&ui_weak, Err::<(), String>(error));
+                    report(&ui_weak, Err::<(), String>(pack_error_text(&ctrl, &error)));
                 }
             }
         });
@@ -1279,7 +1285,7 @@ pub(crate) fn wire_config(
                     config_dir,
                     output: path,
                 }) {
-                    report(&ui_weak, Err::<(), String>(error));
+                    report(&ui_weak, Err::<(), String>(pack_error_text(&ctrl, &error)));
                 }
             }
         });

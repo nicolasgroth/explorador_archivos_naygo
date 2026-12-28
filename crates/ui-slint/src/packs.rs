@@ -8,6 +8,7 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 
+use naygo_core::pack_error::PackError;
 use naygo_platform::dir_watch::Waker;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -90,15 +91,15 @@ pub(crate) enum PackOutcome {
                 naygo_core::theme::ThemeCatalog,
                 naygo_core::icon_set::IconSetCatalog,
             ),
-            String,
+            PackError,
         >,
     },
-    ImportTopic(Result<ImportedTopic, String>),
-    ExportTopic(Result<(), String>),
-    SaveTheme(Result<(String, naygo_core::theme::ThemeCatalog), String>),
+    ImportTopic(Result<ImportedTopic, PackError>),
+    ExportTopic(Result<(), PackError>),
+    SaveTheme(Result<(String, naygo_core::theme::ThemeCatalog), PackError>),
     DeleteTheme {
         id: String,
-        result: Result<(bool, naygo_core::theme::ThemeCatalog), String>,
+        result: Result<(bool, naygo_core::theme::ThemeCatalog), PackError>,
     },
     ImportIcon(
         Result<
@@ -106,14 +107,14 @@ pub(crate) enum PackOutcome {
                 naygo_core::icon_pack::PackManifest,
                 naygo_core::icon_set::IconSetCatalog,
             ),
-            String,
+            PackError,
         >,
     ),
     CopyUserPng {
         icon_key: String,
-        result: Result<String, String>,
+        result: Result<String, PackError>,
     },
-    ExportIcon(Result<(), String>),
+    ExportIcon(Result<(), PackError>),
 }
 
 pub(crate) type PackOutcomeCallback =
@@ -279,7 +280,9 @@ impl PackIo {
                                         &json,
                                     )
                                 })
-                                .map_err(|error| keyed_error("packs.err.save_theme", error))
+                                .map_err(|error| PackError::SaveTheme {
+                                    error: error.to_string(),
+                                })
                                 .map(|()| {
                                     if let Some(old_id) = old_id {
                                         let _ = std::fs::remove_file(
@@ -313,7 +316,9 @@ impl PackIo {
                                     );
                                     (removed, catalog)
                                 })
-                                .map_err(|error| keyed_error("packs.err.delete_theme", error));
+                                .map_err(|error| PackError::DeleteTheme {
+                                    error: error.to_string(),
+                                });
                             PackOutcome::DeleteTheme { id, result }
                         }
                         PackJob::ImportIcon {
@@ -378,7 +383,7 @@ impl PackIo {
     }
 
     /// Encola sin bloquear la UI; el usuario puede volver a intentarlo si la cola está llena.
-    pub(crate) fn submit(&self, job: PackJob) -> Result<(), String> {
+    pub(crate) fn submit(&self, job: PackJob) -> Result<(), PackError> {
         crate::metrics::job_submitted(crate::metrics::JobKind::Pack);
         let queued = QueuedPackJob {
             job,
@@ -386,10 +391,10 @@ impl PackIo {
         };
         let result = match self.tx.as_ref() {
             Some(tx) => tx.try_send(queued).map_err(|error| match error {
-                TrySendError::Full(_) => "ya hay packs pendientes; espera a que terminen".into(),
-                TrySendError::Disconnected(_) => "el worker de packs no está disponible".into(),
+                TrySendError::Full(_) => PackError::Busy,
+                TrySendError::Disconnected(_) => PackError::Unavailable,
             }),
-            None => Err("no se pudo iniciar el worker de packs".into()),
+            None => Err(PackError::Unavailable),
         };
         if result.is_err() {
             crate::metrics::job_rejected(crate::metrics::JobKind::Pack);
@@ -419,11 +424,16 @@ fn copy_user_png(
     data_dir: &Path,
     legacy_config_dir: &Path,
     source: &Path,
-) -> Result<String, String> {
+) -> Result<String, PackError> {
     let dest_dir = data_dir.join("icons").join("_user");
     let legacy_dir = legacy_config_dir.join("icons").join("_user");
-    std::fs::create_dir_all(&dest_dir)
-        .map_err(|error| format!("no se pudo crear el directorio de íconos: {error}"))?;
+    let check_error = |error: std::io::Error| PackError::CheckIconName {
+        error: error.to_string(),
+    };
+    std::fs::create_dir_all(&dest_dir).map_err(|error| PackError::CreateFolder {
+        path: dest_dir.display().to_string(),
+        error: error.to_string(),
+    })?;
     let stem = source
         .file_stem()
         .and_then(|s| s.to_str())
@@ -441,55 +451,33 @@ fn copy_user_png(
         .collect();
     let mut rel = format!("{stem}.png");
     for i in 1u32.. {
-        let data_exists = dest_dir
-            .join(&rel)
-            .try_exists()
-            .map_err(|error| format!("no se pudo comprobar el nombre del ícono: {error}"))?;
-        let legacy_exists = legacy_dir
-            .join(&rel)
-            .try_exists()
-            .map_err(|error| format!("no se pudo comprobar el nombre del ícono: {error}"))?;
+        let data_exists = dest_dir.join(&rel).try_exists().map_err(check_error)?;
+        let legacy_exists = legacy_dir.join(&rel).try_exists().map_err(check_error)?;
         if !data_exists && !legacy_exists {
             break;
         }
         rel = format!("{stem}_{i}.png");
         if i > 9999 {
-            return Err("hay demasiados íconos con el mismo nombre".into());
+            return Err(PackError::TooManyIcons);
         }
     }
-    std::fs::copy(source, dest_dir.join(&rel))
-        .map_err(|error| format!("no se pudo copiar el PNG: {error}"))?;
+    std::fs::copy(source, dest_dir.join(&rel)).map_err(|error| PackError::CopyPng {
+        error: error.to_string(),
+    })?;
     Ok(rel)
 }
 
-/// Marca de un error de pack cuyo texto se traduce en la UI (los workers no conocen el idioma).
-/// Formato: `MARCA<US>clave<US>detalle`, con `<US>` = U+001F. Un error sin la marca se muestra tal cual.
-const KEYED_ERROR_MARK: &str = "naygo:i18n-error";
-const KEYED_ERROR_SEPARATOR: char = '\u{1f}';
-
-/// Error de un worker de packs con una clave i18n; el `{error}` de la plantilla recibe `detail`.
-fn keyed_error(key: &str, detail: impl std::fmt::Display) -> String {
-    format!("{KEYED_ERROR_MARK}{KEYED_ERROR_SEPARATOR}{key}{KEYED_ERROR_SEPARATOR}{detail}")
-}
-
-/// Traduce un error producido por [`keyed_error`] con `translate` (clave → plantilla). Un texto
-/// sin la marca (otros errores de packs) se devuelve sin cambios.
-pub(crate) fn localize_error(raw: &str, translate: impl Fn(&str) -> String) -> String {
-    let mut parts = raw.splitn(3, KEYED_ERROR_SEPARATOR);
-    if parts.next() != Some(KEYED_ERROR_MARK) {
-        return raw.to_string();
-    }
-    match (parts.next(), parts.next()) {
-        (Some(key), Some(detail)) => translate(key).replace("{error}", detail),
-        _ => raw.to_string(),
-    }
+/// Texto de un error de paquete con `translate` (clave → plantilla del idioma activo).
+pub(crate) fn localize_error(error: &PackError, translate: impl Fn(&str) -> String) -> String {
+    naygo_core::i18n::fill_placeholders(&translate(error.key()), &error.params())
 }
 
 /// Escribe un .zip en `out_zip` con cada (nombre-en-zip, ruta-en-disco). Omite las que no
 /// existen. Error si no se puede crear el zip o no había nada que empaquetar.
-fn zip_files(out_zip: &Path, entries: &[(String, std::path::PathBuf)]) -> Result<(), String> {
-    let file =
-        std::fs::File::create(out_zip).map_err(|e| keyed_error("packs.err.create_zip", e))?;
+fn zip_files(out_zip: &Path, entries: &[(String, std::path::PathBuf)]) -> Result<(), PackError> {
+    let file = std::fs::File::create(out_zip).map_err(|e| PackError::CreateZip {
+        error: e.to_string(),
+    })?;
     let mut zw = zip::ZipWriter::new(file);
     let mut wrote = 0;
     for (name, path) in entries {
@@ -497,22 +485,26 @@ fn zip_files(out_zip: &Path, entries: &[(String, std::path::PathBuf)]) -> Result
             continue;
         };
         zw.start_file(name.clone(), opts())
-            .map_err(|e| format!("error al escribir el zip: {e}"))?;
-        zw.write_all(&bytes)
-            .map_err(|e| format!("error al escribir {name}: {e}"))?;
+            .map_err(|e| PackError::WriteZip {
+                error: format!("{name}: {e}"),
+            })?;
+        zw.write_all(&bytes).map_err(|e| PackError::WriteZip {
+            error: format!("{name}: {e}"),
+        })?;
         wrote += 1;
     }
-    zw.finish()
-        .map_err(|e| format!("error al cerrar el zip: {e}"))?;
+    zw.finish().map_err(|e| PackError::WriteZip {
+        error: e.to_string(),
+    })?;
     if wrote == 0 {
         let _ = std::fs::remove_file(out_zip);
-        return Err("no había archivos para exportar".to_string());
+        return Err(PackError::NothingToExport);
     }
     Ok(())
 }
 
 /// Exporta el idioma `code` (lang/<code>.json) a `out_zip`.
-pub fn export_lang(config_dir: &Path, code: &str, out_zip: &Path) -> Result<(), String> {
+pub fn export_lang(config_dir: &Path, code: &str, out_zip: &Path) -> Result<(), PackError> {
     let rel = format!("lang/{code}.json");
     zip_files(out_zip, &[(rel.clone(), config_dir.join(&rel))])
 }
@@ -522,7 +514,7 @@ pub fn export_lang(config_dir: &Path, code: &str, out_zip: &Path) -> Result<(), 
 /// temas que viven como archivo en su carpeta de config). Si el tema tiene un set de íconos
 /// propio en `<config_dir>/icons/<id>/`, sus PNGs se incluyen como `icons/<id>/<name>.png` (6E).
 #[cfg(test)]
-pub fn export_theme(config_dir: &Path, id: &str, out_zip: &Path) -> Result<(), String> {
+pub fn export_theme(config_dir: &Path, id: &str, out_zip: &Path) -> Result<(), PackError> {
     export_theme_with_data(config_dir, config_dir, id, out_zip)
 }
 
@@ -533,13 +525,11 @@ pub fn export_theme_with_data(
     data_dir: &Path,
     id: &str,
     out_zip: &Path,
-) -> Result<(), String> {
+) -> Result<(), PackError> {
     let rel = format!("themes/{id}.json");
     let src = config_dir.join(&rel);
     if !src.exists() {
-        return Err(format!(
-            "el tema «{id}» es embebido (no hay archivo que exportar)"
-        ));
+        return Err(PackError::BuiltinTheme { id: id.to_string() });
     }
     let mut entries = vec![(rel, src)];
     // Adjuntar PNGs; insertar legacy primero y data después para que el zip use data al duplicar.
@@ -569,7 +559,7 @@ pub fn export_theme_with_data(
 }
 
 /// Exporta la configuración (settings.json + keybindings.json si existe) a `out_zip`.
-pub fn export_config(config_dir: &Path, out_zip: &Path) -> Result<(), String> {
+pub fn export_config(config_dir: &Path, out_zip: &Path) -> Result<(), PackError> {
     zip_files(
         out_zip,
         &[
@@ -589,7 +579,7 @@ pub fn export_config(config_dir: &Path, out_zip: &Path) -> Result<(), String> {
 /// subcarpeta correcta de `config_dir`. Valida que cada JSON parsee (no escribe basura).
 /// Devuelve qué tipo se importó para que la UI recargue el catálogo.
 #[cfg(test)]
-pub fn import_zip(config_dir: &Path, in_zip: &Path) -> Result<ImportKind, String> {
+pub fn import_zip(config_dir: &Path, in_zip: &Path) -> Result<ImportKind, PackError> {
     import_zip_with_data(config_dir, config_dir, in_zip)
 }
 
@@ -599,9 +589,23 @@ fn import_zip_with_data(
     config_dir: &Path,
     data_dir: &Path,
     in_zip: &Path,
-) -> Result<ImportKind, String> {
+) -> Result<ImportKind, PackError> {
     import_zip_with_data_report(config_dir, data_dir, in_zip, ConfigTarget::current())
         .map(|report| report.kind)
+}
+
+fn read_entry_error(name: &str, error: std::io::Error) -> PackError {
+    PackError::ReadEntry {
+        name: name.to_string(),
+        error: error.to_string(),
+    }
+}
+
+fn invalid_json_error(name: &str, error: serde_json::Error) -> PackError {
+    PackError::InvalidJson {
+        name: name.to_string(),
+        error: error.to_string(),
+    }
 }
 
 fn import_zip_with_data_report(
@@ -609,23 +613,28 @@ fn import_zip_with_data_report(
     data_dir: &Path,
     in_zip: &Path,
     target: ConfigTarget,
-) -> Result<ImportReport, String> {
-    let file = std::fs::File::open(in_zip).map_err(|e| format!("no se pudo abrir el zip: {e}"))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("zip inválido: {e}"))?;
+) -> Result<ImportReport, PackError> {
+    let file = std::fs::File::open(in_zip).map_err(|e| PackError::OpenZip {
+        error: e.to_string(),
+    })?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| PackError::InvalidZip {
+        error: e.to_string(),
+    })?;
 
     let mut kind: Option<ImportKind> = None;
     let mut skipped_platform_settings = Vec::new();
     for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|e| format!("entrada {i} ilegible: {e}"))?;
+        let mut entry = archive.by_index(i).map_err(|e| PackError::ReadEntry {
+            name: format!("#{}", i + 1),
+            error: e.to_string(),
+        })?;
         if entry.is_dir() {
             continue;
         }
         let name = entry.name().replace('\\', "/");
         // Solo aceptamos rutas conocidas y sin escapes (../).
         if name.contains("..") {
-            return Err(format!("ruta sospechosa en el pack: {name}"));
+            return Err(PackError::SuspiciousPath { name });
         }
         let (subdir, this_kind) = classify(&name)?;
         // Los PNGs (íconos de un tema) son binarios: se validan por la firma, no como JSON.
@@ -634,25 +643,24 @@ fn import_zip_with_data_report(
             let mut bytes = Vec::new();
             entry
                 .read_to_end(&mut bytes)
-                .map_err(|e| format!("no se pudo leer {name}: {e}"))?;
+                .map_err(|e| read_entry_error(&name, e))?;
             if !is_png(&bytes) {
-                return Err(format!("{name} no es un PNG válido"));
+                return Err(PackError::InvalidPng { name });
             }
             write_entry(data_dir, subdir, &name, &bytes)?;
         } else {
             let mut contents = String::new();
             entry
                 .read_to_string(&mut contents)
-                .map_err(|e| format!("no se pudo leer {name}: {e}"))?;
+                .map_err(|e| read_entry_error(&name, e))?;
             let bytes = if name == "settings.json" {
                 let mut settings = serde_json::from_str::<serde_json::Value>(&contents)
-                    .map_err(|_| format!("{name} no es JSON válido"))?;
+                    .map_err(|e| invalid_json_error(&name, e))?;
                 skipped_platform_settings.extend(sanitize_imported_settings(&mut settings, target));
-                serde_json::to_vec(&settings)
-                    .map_err(|error| format!("no se pudo preparar {name}: {error}"))?
+                serde_json::to_vec(&settings).map_err(|e| invalid_json_error(&name, e))?
             } else {
                 serde_json::from_str::<serde_json::Value>(&contents)
-                    .map_err(|_| format!("{name} no es JSON válido"))?;
+                    .map_err(|e| invalid_json_error(&name, e))?;
                 contents.into_bytes()
             };
             write_entry(config_dir, subdir, &name, &bytes)?;
@@ -664,8 +672,7 @@ fn import_zip_with_data_report(
         }
     }
     Ok(ImportReport {
-        kind: kind
-            .ok_or_else(|| "el pack está vacío o no tiene archivos reconocidos".to_string())?,
+        kind: kind.ok_or(PackError::Empty)?,
         skipped_platform_settings,
     })
 }
@@ -933,7 +940,7 @@ mod worker_tests {
 /// Mapea el nombre de una entrada del zip a (subcarpeta destino relativa, tipo). La subcarpeta
 /// se deriva del nombre (puede tener un nivel intermedio como `icons/<id>`). Error si no se
 /// reconoce.
-fn classify(name: &str) -> Result<(String, ImportKind), String> {
+fn classify(name: &str) -> Result<(String, ImportKind), PackError> {
     if let Some(rest) = name.strip_prefix("lang/") {
         if let Some(code) = rest.strip_suffix(".json") {
             return Ok(("lang".to_string(), ImportKind::Lang(code.to_string())));
@@ -958,16 +965,28 @@ fn classify(name: &str) -> Result<(String, ImportKind), String> {
     if name == "settings.json" || name == "keybindings.json" {
         return Ok((String::new(), ImportKind::Config));
     }
-    Err(format!("entrada no reconocida en el pack: {name}"))
+    Err(PackError::UnknownEntry {
+        name: name.to_string(),
+    })
 }
 
 /// Crea la subcarpeta destino y escribe los bytes de una entrada del pack en `config_dir/name`.
-fn write_entry(config_dir: &Path, subdir: String, name: &str, bytes: &[u8]) -> Result<(), String> {
+fn write_entry(
+    config_dir: &Path,
+    subdir: String,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), PackError> {
     let dest_dir = config_dir.join(&subdir);
-    std::fs::create_dir_all(&dest_dir)
-        .map_err(|e| format!("no se pudo crear {}: {e}", dest_dir.display()))?;
+    std::fs::create_dir_all(&dest_dir).map_err(|e| PackError::CreateFolder {
+        path: dest_dir.display().to_string(),
+        error: e.to_string(),
+    })?;
     let dest = config_dir.join(name);
-    std::fs::write(&dest, bytes).map_err(|e| format!("no se pudo escribir {}: {e}", dest.display()))
+    std::fs::write(&dest, bytes).map_err(|e| PackError::WriteFile {
+        path: dest.display().to_string(),
+        error: e.to_string(),
+    })
 }
 
 /// ¿Los bytes empiezan con la firma PNG (\x89PNG\r\n\x1a\n)? Validación barata anti-basura.
@@ -979,33 +998,83 @@ fn is_png(bytes: &[u8]) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn los_errores_con_clave_se_traducen_y_los_demas_pasan_sin_cambios() {
-        let raw = keyed_error("packs.err.create_zip", "disco lleno");
-        let text = localize_error(&raw, |key| {
-            assert_eq!(key, "packs.err.create_zip");
-            "ZIP: {error}".to_string()
-        });
-        assert_eq!(text, "ZIP: disco lleno");
-        assert_eq!(
-            localize_error("zip inválido: x", |_| unreachable!()),
-            "zip inválido: x"
-        );
+    /// Importa `job` en el worker y devuelve su error, tal como lo recibe la interfaz.
+    fn import_error(job: PackJob) -> PackError {
+        let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
+        let worker = PackIo::new(std::sync::Arc::new(move || {
+            let _ = wake_tx.try_send(());
+        }));
+        worker.submit(job).unwrap();
+        wake_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("el worker avisa al terminar");
+        match worker.drain().pop() {
+            Some(PackOutcome::ImportTopic(Err(error)) | PackOutcome::ImportIcon(Err(error))) => {
+                error
+            }
+            _ => panic!("se esperaba un error de importación"),
+        }
     }
 
     #[test]
-    fn las_claves_de_error_de_packs_existen_en_el_catalogo() {
+    fn un_paquete_danado_se_informa_en_ingles_con_la_interfaz_en_ingles() {
         let dir = tempfile::tempdir().unwrap();
-        let config = crate::config_ctrl::ConfigCtrl::new(dir.path().to_path_buf());
-        for key in [
-            "packs.err.save_theme",
-            "packs.err.delete_theme",
-            "packs.err.create_zip",
+        let mut config = crate::config_ctrl::ConfigCtrl::new(dir.path().to_path_buf());
+        config
+            .i18n
+            .set_language(&naygo_core::i18n::LangId::new("en"));
+        let spanish = naygo_core::i18n::I18n::embedded(&naygo_core::i18n::LangId::new("es"));
+
+        // Zip truncado, y zip sano con un JSON cortado a la mitad.
+        let truncated = dir.path().join("truncated.naygotheme");
+        std::fs::write(&truncated, b"PK\x03\x04 not a zip").unwrap();
+        let broken_json = dir.path().join("broken.naygotheme");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&broken_json).unwrap());
+        zip.start_file("themes/x.json", opts()).unwrap();
+        zip.write_all(b"{\"name\":").unwrap();
+        zip.finish().unwrap();
+
+        let import_topic = |input: &Path| PackJob::ImportTopic {
+            config_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            input: input.to_path_buf(),
+            active_language: "en".into(),
+        };
+        let import_icons = |input: &Path| PackJob::ImportIcon {
+            data_dir: dir.path().to_path_buf(),
+            legacy_config_dir: dir.path().to_path_buf(),
+            input: input.to_path_buf(),
+        };
+        for (job, key) in [
+            (import_topic(&truncated), "packs.err.invalid_zip"),
+            (import_topic(&broken_json), "packs.err.invalid_json"),
+            (import_icons(&truncated), "packs.err.invalid_zip"),
+            (import_icons(&broken_json), "packs.err.missing_manifest"),
         ] {
-            let template = config.t(key);
-            assert_ne!(template, key, "falta la clave {key}");
-            assert!(template.contains("{error}"), "{key} sin marcador {{error}}");
+            let error = import_error(job);
+            assert_eq!(error.key(), key);
+            let text = localize_error(&error, |key| config.t(key));
+            assert!(!text.contains('{'), "marcador sin rellenar: {text}");
+            for (_, value) in error.params() {
+                assert!(text.contains(value), "se perdió el detalle: {text}");
+            }
+            // Ningún tramo fijo de la plantilla española aparece.
+            for piece in spanish.t(key).split(['{', '}']) {
+                if piece.trim().chars().count() > 3 {
+                    assert!(!text.contains(piece), "texto en español: {text}");
+                }
+            }
         }
+    }
+
+    #[test]
+    fn un_dato_del_paquete_con_llaves_no_altera_la_plantilla() {
+        let error = PackError::ReadEntry {
+            name: "{error}".into(),
+            error: "crc".into(),
+        };
+        let text = localize_error(&error, |_| "{name} | {error}".to_string());
+        assert_eq!(text, "{error} | crc");
     }
 
     #[test]
@@ -1051,7 +1120,12 @@ mod tests {
         let zip_path = dir.path().join("t.zip");
         // dark-blue es embebido (no hay archivo) → debe fallar limpio.
         let err = export_theme(dir.path(), "dark-blue", &zip_path).unwrap_err();
-        assert!(err.contains("embebido"));
+        assert_eq!(
+            err,
+            PackError::BuiltinTheme {
+                id: "dark-blue".into()
+            }
+        );
         assert!(!zip_path.exists());
     }
 
