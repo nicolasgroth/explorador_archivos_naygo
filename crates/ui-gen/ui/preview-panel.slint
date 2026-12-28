@@ -150,6 +150,18 @@ export component PreviewPanel inherits Rectangle {
     // El wrap parte activado para que los textos siempre sean legibles en paneles angostos. El
     // usuario puede apagarlo temporalmente si necesita respetar columnas/indentación exacta.
     property <bool> wrap-text: true;
+    // El renderizador por software ubica cada letra en 16 bits con signo y se detiene con un panic
+    // si pasa de 32.767 px físicos, también fuera de la vista. El tamaño real depende del ancho del
+    // panel, la fuente y la escala, así que se mide antes de dibujar y se usa el modo que cabe.
+    // El margen cubre la posición del panel en la ventana, que el renderizador suma al final.
+    property <length> max-text-extent: 24000 * 1phx;
+    property <bool> wrapped-fits: wrapped-measure.preferred-height <= root.max-text-extent;
+    property <bool> unwrapped-fits: unwrapped-measure.preferred-height <= root.max-text-extent
+        && unwrapped-measure.preferred-width <= root.max-text-extent;
+    property <bool> wrap-shown: root.wrap-text
+        ? root.wrapped-fits || !root.unwrapped-fits
+        : !root.unwrapped-fits && root.wrapped-fits;
+    property <bool> text-fits: root.wrap-shown ? root.wrapped-fits : root.unwrapped-fits;
     // Las imágenes parten ajustadas, como hasta ahora. El segundo modo mantiene exactamente sus
     // píxeles rasterizados y deja que ScrollView aparezca solo si no caben en el panel.
     in-out property <bool> fit-image: true;
@@ -165,6 +177,22 @@ export component PreviewPanel inherits Rectangle {
     // recibiendo sus propios gestos por encima.
     bg-touch := TouchArea {
         clicked => { root.focus-pane(); }
+    }
+
+    // Medidas del texto (no se dibujan). El ancho descuenta márgenes y barra de desplazamiento:
+    // si se equivoca, es hacia un texto más alto que el real.
+    wrapped-measure := Text {
+        visible: false;
+        width: max(1px, root.width - 48px);
+        text: root.view.mode == 1 ? root.view.text : "";
+        font-family: Theme.preview-font;
+        wrap: word-wrap;
+    }
+    unwrapped-measure := Text {
+        visible: false;
+        text: root.view.mode == 1 ? root.view.text : "";
+        font-family: Theme.preview-font;
+        wrap: no-wrap;
     }
 
     VerticalLayout {
@@ -270,18 +298,21 @@ export component PreviewPanel inherits Rectangle {
             // El botón de wrap es un control de lectura, no modifica el archivo ni la configuración.
             if root.view.mode == 1: Rectangle {
                 width: 26px; height: 20px;
-                property <string> action-label: root.wrap-text ? Tr.preview-wrap-off-tip : Tr.preview-wrap-on-tip;
+                property <string> action-label: root.wrap-shown ? Tr.preview-wrap-off-tip : Tr.preview-wrap-on-tip;
                 accessible-role: button;
                 accessible-label: self.action-label;
-                accessible-checked: root.wrap-text;
+                accessible-checked: root.wrap-shown;
                 accessible-action-default => { root.wrap-text = !root.wrap-text; }
                 background: wrap-touch.has-hover ? Theme.hover-bg : transparent;
                 border-radius: Theme.radius-sm;
-                Text { text: root.wrap-text ? "↵" : "→"; color: wrap-touch.has-hover ? Theme.text : Theme.text-dim; horizontal-alignment: center; vertical-alignment: center; }
+                // Dos símbolos fijos en vez de un texto que cambia: el tamaño de la cabecera no
+                // puede depender de `wrap-shown`, que a su vez depende del ancho del panel.
+                Text { visible: root.wrap-shown; text: "↵"; color: wrap-touch.has-hover ? Theme.text : Theme.text-dim; horizontal-alignment: center; vertical-alignment: center; }
+                Text { visible: !root.wrap-shown; text: "→"; color: wrap-touch.has-hover ? Theme.text : Theme.text-dim; horizontal-alignment: center; vertical-alignment: center; }
                 wrap-touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.wrap-text = !root.wrap-text; }
-                    changed has-hover => { root.hover-tip(self.has-hover ? (root.wrap-text ? Tr.preview-wrap-off-tip : Tr.preview-wrap-on-tip) : "", self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
+                    changed has-hover => { root.hover-tip(self.has-hover ? (root.wrap-shown ? Tr.preview-wrap-off-tip : Tr.preview-wrap-on-tip) : "", self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
                 }
             }
             // Escala de imágenes estáticas. Las mallas siguen teniendo sus propios gestos de
@@ -405,59 +436,78 @@ export component PreviewPanel inherits Rectangle {
         if root.view.mode == 1: VerticalLayout {
             vertical-stretch: 1;
             spacing: 2px;
-            sv := ScrollView {
+            Rectangle {
                 vertical-stretch: 1;
-                // Cada entrega de texto es una vista NUEVA: tanto el path como el contenido
-                // participan en la clave. Antes sólo se observaba la ruta; el ScrollView podía
-                // conservar su offset al llegar el payload y mostrar un texto recién abierto por
-                // el medio. La misma señal reinicia selección/caret del editor de sólo lectura.
-                property <string> content-key: root.view.path + "\u{0}" + root.view.text;
-                changed content-key => { self.viewport-y = 0; }
-                // El viewport se define explícitamente con el tamaño real del editor. Sin esta
-                // pareja de propiedades Slint no conoce el alto total y no habilita scroll al
-                // seleccionar un bloque largo. El mismo editor se usa también para XML/código:
-                // mantener selección parcial y Ctrl+C es más útil que colorear un texto que no
-                // se puede copiar por fragmento.
-                viewport-width: root.wrap-text ? self.visible-width : max(self.visible-width, text-editor.preferred-width + 16px);
-                viewport-height: max(self.visible-height, text-editor.preferred-height);
-                // `TextInput` no expone `scroll-event`. Se vuelve hijo de esta TouchArea: los
-                // clicks y arrastres que usa para seleccionar se consumen en el editor, mientras
-                // que la rueda que el editor no maneja burbujea al contenedor y mueve el viewport.
-                // Así se conserva selección parcial y Ctrl+C sin cargar todo el archivo.
-                text-wheel := TouchArea {
-                    x: 8px;
-                    width: root.wrap-text ? parent.width - 16px : max(parent.width - 16px, text-editor.preferred-width);
-                    height: text-editor.preferred-height;
-                    scroll-event(ev) => {
-                        sv.viewport-y = clamp(
-                            sv.viewport-y + ev.delta-y,
-                            -(max(0px, sv.viewport-height - sv.visible-height)),
-                            0px);
-                        accept;
-                    }
-                    text-editor := TextInput {
-                        text: root.view.text;
-                        read-only: true;
-                        accessible-label: Tr.preview-content;
-                        single-line: false;
-                        color: Theme.text;
-                        font-family: Theme.preview-font;
-                        wrap: root.wrap-text ? word-wrap : no-wrap;
-                        selection-background-color: Theme.accent.with-alpha(0.75);
-                        selection-foreground-color: Theme.text;
-                        width: parent.width;
-                        height: self.preferred-height;
-                        page-height: sv.visible-height;
-                        // `TextInput` conserva selección y caret cuando su propiedad `text` cambia.
-                        // Al navegar, eso podía dejar seleccionada una posición del archivo anterior
-                        // —fuera del viewport y aparentemente inexistente. Reasignar tras vaciarlo
-                        // reinicia ese estado interno, manteniendo la selección normal sólo dentro
-                        // del archivo actualmente mostrado.
-                        property <string> content-key: root.view.path + "\u{0}" + root.view.text;
-                        changed content-key => {
-                            self.text = "";
-                            self.text = root.view.text;
-                            sv.viewport-y = 0;
+                min-width: 0px;
+                min-height: 0px;
+                Text {
+                    visible: !root.text-fits;
+                    width: 100%;
+                    height: 100%;
+                    text: Tr.preview-text-too-tall;
+                    color: Theme.text-dim;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+                sv := ScrollView {
+                    width: 100%;
+                    height: 100%;
+                    // El editor recibe el texto nuevo un paso después que las medidas: mientras tenga
+                    // el anterior no se dibuja, porque las medidas ya no le corresponden.
+                    visible: root.text-fits && text-editor.text == root.view.text;
+                    // Cada entrega de texto es una vista NUEVA: tanto el path como el contenido
+                    // participan en la clave. Antes sólo se observaba la ruta; el ScrollView podía
+                    // conservar su offset al llegar el payload y mostrar un texto recién abierto por
+                    // el medio. La misma señal reinicia selección/caret del editor de sólo lectura.
+                    property <string> content-key: root.view.path + "\u{0}" + root.view.text;
+                    changed content-key => { self.viewport-y = 0; }
+                    // El viewport se define explícitamente con el tamaño real del editor. Sin esta
+                    // pareja de propiedades Slint no conoce el alto total y no habilita scroll al
+                    // seleccionar un bloque largo. El mismo editor se usa también para XML/código:
+                    // mantener selección parcial y Ctrl+C es más útil que colorear un texto que no
+                    // se puede copiar por fragmento.
+                    viewport-width: root.wrap-shown ? self.visible-width : max(self.visible-width, text-editor.preferred-width + 16px);
+                    viewport-height: max(self.visible-height, text-editor.preferred-height);
+                    // `TextInput` no expone `scroll-event`. Se vuelve hijo de esta TouchArea: los
+                    // clicks y arrastres que usa para seleccionar se consumen en el editor, mientras
+                    // que la rueda que el editor no maneja burbujea al contenedor y mueve el viewport.
+                    // Así se conserva selección parcial y Ctrl+C sin cargar todo el archivo.
+                    text-wheel := TouchArea {
+                        x: 8px;
+                        width: root.wrap-shown ? parent.width - 16px : max(parent.width - 16px, text-editor.preferred-width);
+                        height: text-editor.preferred-height;
+                        scroll-event(ev) => {
+                            sv.viewport-y = clamp(
+                                sv.viewport-y + ev.delta-y,
+                                -(max(0px, sv.viewport-height - sv.visible-height)),
+                                0px);
+                            accept;
+                        }
+                        text-editor := TextInput {
+                            text: root.view.text;
+                            read-only: true;
+                            accessible-label: Tr.preview-content;
+                            single-line: false;
+                            color: Theme.text;
+                            font-family: Theme.preview-font;
+                            wrap: root.wrap-shown ? word-wrap : no-wrap;
+                            selection-background-color: Theme.accent.with-alpha(0.75);
+                            selection-foreground-color: Theme.text;
+                            width: parent.width;
+                            height: self.preferred-height;
+                            page-height: sv.visible-height;
+                            // `TextInput` conserva selección y caret cuando su propiedad `text` cambia.
+                            // Al navegar, eso podía dejar seleccionada una posición del archivo anterior
+                            // —fuera del viewport y aparentemente inexistente. Reasignar tras vaciarlo
+                            // reinicia ese estado interno, manteniendo la selección normal sólo dentro
+                            // del archivo actualmente mostrado.
+                            property <string> content-key: root.view.path + "\u{0}" + root.view.text;
+                            changed content-key => {
+                                self.text = "";
+                                self.text = root.view.text;
+                                sv.viewport-y = 0;
+                            }
                         }
                     }
                 }

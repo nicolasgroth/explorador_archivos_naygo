@@ -102,11 +102,10 @@ Primero lo que nota el usuario:
   consumidores fuera de Windows: las entregas ya usan el copiador de plataforma) aplica todos los
   bits de atributo del origen (incluidos OFFLINE/PINNED de OneDrive); conviene limitarla a solo
   lectura, oculto, sistema y archivo. La creación no se conserva igual en todos los caminos.
-- **Textos sin clave i18n:** unos 20 errores de importar/exportar packs, los detalles técnicos de
-  `TrashError::Failed`, "worker de listado desconectado" (`listing.rs`), el aviso "La plantilla …
-  no existe" y el diálogo de `--theme`. Los demás `Failed` del motor siguen en español (deuda
-  previa); los de enlace, publicación e identidad ya tienen código y clave. En una entrega
-  fallida esos motivos todavía salen en español aunque la interfaz esté en otro idioma.
+- **Textos sin clave i18n:** los detalles técnicos de `TrashError::Failed` y "worker de listado
+  desconectado" (`listing.rs`). Los demás `Failed` del motor siguen en español (deuda previa); los
+  de enlace, publicación e identidad ya tienen código y clave. En una entrega fallida esos motivos
+  todavía salen en español aunque la interfaz esté en otro idioma.
 - **Progreso de una operación con un fallo planificado de archivo:** el total de archivos lo
   cuenta pero el contador de hechos nunca lo suma, así que la barra no llega al total.
 - **«Saltar» el archivo en curso.** El botón se ocultó del panel de operaciones (V8) porque
@@ -155,14 +154,16 @@ Técnico (sin efecto visible):
   opcional de Linux por `dead_code`; el test `shell_execute_ex_pide_noasync_y_sin_ui` compara una
   constante consigo misma; el comentario "Las cuatro claves" de `vm_builders.rs` quedó corto;
   mover con «Sobrescribir» sobre un destino de solo lectura en el mismo volumen funciona como
-  copia + borrado y no tiene test propio; en modo multi-instancia los journals comparten nombre
-  (`op-N.json`) con la instancia normal si usan la misma carpeta de configuración.
+  copia + borrado y no tiene test propio.
 
 - Medir un Mover durable de 5.000 archivos pequeños a un USB (`FlushFileBuffers` +
   `MOVEFILE_WRITE_THROUGH` por archivo) y dejar la cifra en BENCHMARKS.
-- `OpJournal::new` / `JournalWriter::new_without_wait` corren en el hilo de UI (un `stat` por paso
-  y una escritura JSON síncrona al lanzar o retomar una operación; ya sin las esperas por antivirus).
-  Preexistente: viola la regla de "el hilo de UI nunca hace I/O".
+- Retomar una operación interrumpida todavía hace I/O en el hilo de UI: `journal::scan` al arrancar y
+  `resume_plan` (un `stat` por paso) al aceptar. Lanzar una operación ya no (`JournalSeed`), salvo
+  `folder_conflicts` al terminar de planificar un Copiar o Mover (un `stat` por origen).
+- Renombrar en lote desde la vista recursiva recorre todas las filas (dos veces) y la selección por
+  cada archivo renombrado, en el hilo de UI (`deep_renames` en `listing.rs`). El panel normal ya no.
+  Sin medir.
 
 - Tests inestables bajo carga: `platform::preview_process` (timeout de procesos hijo).
 - Build: medir A/B el tiempo del release (`line-tables-only` contra `debug = true` en el mismo
@@ -204,7 +205,7 @@ Vista previa y discos:
 
 Seguridad de datos y operaciones:
 - Una entrega en ZIP verifica las copias, pero no relee el ZIP ya armado.
-- **`JournalWriter` hace I/O en el hilo de UI** (ver sección 2); además hay dos flushes de más.
+- El motor escribe el journal dos veces de más (dos flushes redundantes).
 - «Reintentar» reconoce los fallos «ya publicado / origen conservado» por prefijos de texto en
   español (`PUBLISHED_TREE_SOURCE_KEPT`, `COPIED_SOURCE_KEPT`); migrarlos a `coded_failure`.
 - Restaurar recibos viejos (sin ruta física) lee el `$I` de cada entrada de la Papelera: con una
@@ -240,9 +241,6 @@ Seguridad de datos y operaciones:
   dar por vuelto el contenido del padre cuando sólo volvió un hijo.
 - `copy_file.rs` devuelve `AlreadyExists` al agotar los 8 nombres temporales: el usuario vería
   «ruta ocupada» en vez del motivo real.
-- Renombrar en lote iniciado por el usuario planifica en el hilo de UI (`plan_batch_rename` hace
-  `exists()` por nombre). El del deshacer ya planifica en un worker. Moverlo cambia la política de
-  conflicto de ese camino (`Overwrite` → la del worker): va con su propio test.
 - Historial: el botón «Deshacer» (86 px) corta el texto en alemán e hindi.
 - Historial: `has_purpose(History)` cuenta también pestañas ocultas; en ese caso se comprueban
   todas las entradas aunque el panel no se vea.

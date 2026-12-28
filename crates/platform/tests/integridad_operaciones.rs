@@ -208,7 +208,7 @@ fn resume_never_publishes_incomplete_replacement() {
     let pending = journal::resume_plan(&saved);
     if !pending.plan.steps.is_empty() {
         let next = OpJournal::new(saved.id, saved.kind, saved.conflict, pending.plan.clone());
-        let mut writer = JournalWriter::new_without_wait(dir.path(), next);
+        let mut writer = JournalWriter::new(dir.path(), next);
         execute_in_fixture(&req, &pending.plan, Some(&mut writer));
     }
     assert_eq!(fs::read(&changed).unwrap(), b"different size");

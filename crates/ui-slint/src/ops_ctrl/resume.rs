@@ -59,15 +59,7 @@ impl OpsCtrl {
         let label = journal.label();
         let token = CancellationToken::new();
         let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
-        let writer = JournalWriter::new_without_wait(
-            &self.config_dir,
-            OpJournal::new(
-                journal.id.clone(),
-                journal.kind.clone(),
-                journal.conflict,
-                resume.plan.clone(),
-            ),
-        );
+        let seed = self.journal_seed(journal.id.clone());
         let size_map = size_map_of(&resume.plan);
         let directory_sources = directory_sources_of(&resume.plan);
         let (rx, _h) = engine::spawn_with_no_replace_rename(
@@ -76,7 +68,7 @@ impl OpsCtrl {
             journal.conflict,
             token.clone(),
             conflict_rx,
-            Some(writer),
+            Some(seed),
             std::sync::Arc::new(naygo_platform::move_rename::PlatformNoReplaceRename),
         );
         let op_id = self.alloc_op_id();
@@ -180,7 +172,7 @@ impl OpsCtrl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use naygo_core::ops::{apply_folder_decision, FolderDecision};
+    use naygo_core::ops::{apply_folder_decision, FolderDecision, JournalWriter};
 
     /// Copia o mueve con «Reemplazar» la carpeta `items`, interrumpida antes de publicar; luego
     /// cambia un origen y retoma. Devuelve el TempDir, la carpeta de config, la carpeta destino

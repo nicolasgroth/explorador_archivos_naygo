@@ -1466,7 +1466,7 @@ pub(crate) fn build_sync(
                         counter_start: SharedString::from(b.spec.counter_start.to_string()),
                         counter_step: SharedString::from(b.spec.counter_step.to_string()),
                         count: b.items.len() as i32,
-                        can_apply: c.batch_can_apply(),
+                        can_apply: naygo_core::batch_rename::can_apply(&rows_src),
                         rows: {
                             update_rows(&wm.batch_rows, rows);
                             model_rc(&wm.batch_rows)

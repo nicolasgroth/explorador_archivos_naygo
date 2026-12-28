@@ -76,7 +76,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 guards: Vec::new(),
             })
         }
-        OpKind::BatchRename { new_names } => plan_batch_rename(req, new_names),
+        OpKind::BatchRename { .. } => plan_batch_rename_with(req, &|| false),
         OpKind::CreateDir { name } | OpKind::CreateFile { name } => {
             let dest = req.dest_dir.clone().ok_or(PlanError::MissingDest)?;
             let is_dir = matches!(req.kind, OpKind::CreateDir { .. });
@@ -174,7 +174,16 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
 /// solos). Si no hay progreso (ciclo a↔b, no soportado en v1) → `InvalidName` del
 /// destino atascado. El preview del diálogo ya bloquea estos casos; esto es la red
 /// de seguridad para llamadas directas al motor.
-fn plan_batch_rename(req: &OpRequest, new_names: &[String]) -> Result<OpPlan, PlanError> {
+///
+/// `cancelled()` se consulta por archivo. Si devuelve `true`, el resultado no vale (puede ser un
+/// error o un plan incompleto): el worker debe emitir `Cancelled`.
+pub(super) fn plan_batch_rename_with(
+    req: &OpRequest,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<OpPlan, PlanError> {
+    let OpKind::BatchRename { new_names } = &req.kind else {
+        return Err(PlanError::MissingDest);
+    };
     if new_names.len() != req.sources.len() {
         return Err(PlanError::MissingDest);
     }
@@ -185,6 +194,9 @@ fn plan_batch_rename(req: &OpRequest, new_names: &[String]) -> Result<OpPlan, Pl
     }
     let mut pending: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(req.sources.len());
     for (src, name) in req.sources.iter().zip(new_names) {
+        if cancelled() {
+            break;
+        }
         if !src.exists() {
             return Err(PlanError::SourceUnreadable(src.clone()));
         }
@@ -194,49 +206,41 @@ fn plan_batch_rename(req: &OpRequest, new_names: &[String]) -> Result<OpPlan, Pl
             .ok_or(PlanError::MissingDest)?;
         pending.push((src.clone(), to));
     }
-    // La clave POSIX conserva bytes/case; Windows mantiene su comparación histórica.
-    let key = crate::path_identity::key;
-    let mut steps: Vec<OpStep> = Vec::with_capacity(pending.len());
-    let mut freed = std::collections::HashSet::new();
-    let mut reserved = std::collections::HashSet::new();
-    loop {
-        let mut progressed = false;
-        pending.retain(|(from, to)| {
-            // Puede correr si el destino está libre, lo liberó un paso ya agendado,
-            // o es el propio origen (cambio solo de mayúsculas).
-            let destination_key = key(to);
-            let runnable = !reserved.contains(&destination_key)
-                && (!to.exists()
-                    || freed.contains(&destination_key)
-                    || key(from) == destination_key);
-            if runnable {
-                freed.insert(key(from));
-                reserved.insert(destination_key);
-                steps.push(OpStep {
-                    from: Some(from.clone()),
-                    to: to.clone(),
-                    bytes: 0,
-                    is_dir: false,
-                    planned_failure: None,
-                });
-                progressed = true;
-                false
-            } else {
-                true
-            }
-        });
-        if !progressed {
-            break;
-        }
-    }
-    if let Some((_, to)) = pending.first() {
+    let keys: Vec<_> = pending
+        .iter()
+        .map(|(from, to)| {
+            (
+                crate::path_identity::key(from),
+                crate::path_identity::key(to),
+            )
+        })
+        .collect();
+    // Al cancelar, el resto se da por ocupado sin tocar el disco: el worker descarta el resultado.
+    let (order, stuck) =
+        crate::batch_rename::rename_order(&keys, |i| cancelled() || pending[i].1.exists());
+    if let Some(&stuck) = stuck.first() {
         return Err(PlanError::InvalidName(
-            to.file_name()
+            pending[stuck]
+                .1
+                .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned(),
         ));
     }
+    let steps: Vec<OpStep> = order
+        .into_iter()
+        .map(|index| {
+            let (from, to) = &pending[index];
+            OpStep {
+                from: Some(from.clone()),
+                to: to.clone(),
+                bytes: 0,
+                is_dir: false,
+                planned_failure: None,
+            }
+        })
+        .collect();
     let n = steps.len();
     Ok(OpPlan {
         steps,
@@ -1433,6 +1437,21 @@ mod tests {
             None,
         );
         assert!(matches!(plan(&r), Err(PlanError::InvalidName(_))));
+    }
+
+    #[test]
+    fn batch_rename_un_nombre_liberado_lo_toma_un_solo_archivo() {
+        // `b` queda libre cuando pasa a `c`, pero lo quieren `a` y `d`: el lote no es aplicable.
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        for name in ["a", "b", "d"] {
+            std::fs::write(at(name), name).unwrap();
+        }
+        let req = crate::ops::batch_rename(
+            vec![at("a"), at("b"), at("d")],
+            vec!["b".into(), "c".into(), "b".into()],
+        );
+        assert!(matches!(plan(&req), Err(PlanError::InvalidName(name)) if name == "b"));
     }
 
     #[test]

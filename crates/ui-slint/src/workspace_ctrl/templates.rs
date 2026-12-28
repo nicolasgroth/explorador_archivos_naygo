@@ -267,15 +267,17 @@ impl WorkspaceCtrl {
             t.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs())
         };
+        // Fecha por ruta: buscar cada objetivo recorriendo el panel costaba n² con miles de archivos.
+        let modified_by_path: std::collections::HashMap<&std::path::Path, _> = f
+            .entries
+            .iter()
+            .map(|entry| (entry.path.as_path(), entry.modified))
+            .collect();
         // Ítems: por cada ruta objetivo, su entry (para la fecha). Conserva el orden de la vista.
         let items: Vec<naygo_core::batch_rename::BatchItem> = targets
             .iter()
             .map(|p| {
-                let modified = f
-                    .entries
-                    .iter()
-                    .find(|e| &e.path == p)
-                    .and_then(|e| to_epoch(e.modified));
+                let modified = to_epoch(modified_by_path.get(p.as_path()).copied().flatten());
                 naygo_core::batch_rename::BatchItem {
                     path: p.clone(),
                     modified_epoch_secs: modified,
@@ -361,6 +363,7 @@ impl WorkspaceCtrl {
     }
 
     /// `true` si el preview actual se puede aplicar (≥1 cambio, sin inválidos ni colisiones).
+    #[cfg(test)]
     pub fn batch_can_apply(&self) -> bool {
         naygo_core::batch_rename::can_apply(&self.batch_preview())
     }

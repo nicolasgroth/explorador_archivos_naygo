@@ -173,6 +173,11 @@ impl ConfigCtrl {
         self.i18n.t(key).to_string()
     }
 
+    /// Como [`Self::t`], con los `{nombre}` de la plantilla ya rellenos.
+    pub fn t_with(&self, key: &str, values: &[(&str, &str)]) -> String {
+        naygo_core::i18n::fill_placeholders(self.i18n.t(key), values)
+    }
+
     /// El tema activo, resuelto del catálogo por el id de los settings (cae al default si el
     /// id no existe).
     // Lo consume `theme_apply` (volcar colores al global Theme) en la tarea de temas.
@@ -602,7 +607,9 @@ impl ConfigCtrl {
 
     /// Prepara el guardado del tema en edición sin I/O. Conserva el editor hasta que el worker
     /// confirme el commit, así un fallo no descarta los cambios del usuario.
-    pub(crate) fn prepare_theme_save(&self) -> Result<Option<ThemeSaveRequest>, String> {
+    pub(crate) fn prepare_theme_save(
+        &self,
+    ) -> Result<Option<ThemeSaveRequest>, naygo_core::pack_error::PackError> {
         let Some(state) = self.editing.as_ref() else {
             return Ok(None);
         };
@@ -616,8 +623,11 @@ impl ConfigCtrl {
             ),
             None => (self.unique_slug(&theme.name), None),
         };
-        let json = serde_json::to_string_pretty(theme)
-            .map_err(|error| format!("no se pudo serializar el tema: {error}"))?;
+        let json = serde_json::to_string_pretty(theme).map_err(|error| {
+            naygo_core::pack_error::PackError::SaveTheme {
+                error: error.to_string(),
+            }
+        })?;
         Ok(Some(ThemeSaveRequest { id, old_id, json }))
     }
 
@@ -1300,6 +1310,26 @@ impl ConfigCtrl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn los_avisos_de_argumentos_nombran_el_valor_en_todos_los_idiomas() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = ConfigCtrl::new(dir.path().to_path_buf());
+        for lang in c.i18n.available().to_vec() {
+            c.i18n.set_language(&lang);
+            for (key, name) in [
+                ("cli.warn.layout_missing", "name"),
+                ("cli.warn.theme_missing", "name"),
+                ("cli.warn.not_a_folder", "path"),
+            ] {
+                let text = c.t_with(key, &[(name, "VALOR")]);
+                assert!(text.contains("VALOR"), "{}: {key}: {text}", lang.as_str());
+            }
+            for key in ["cli.warn.title", "cli.warn.args_skipped"] {
+                assert_ne!(c.t(key), key, "{}: falta {key}", lang.as_str());
+            }
+        }
+    }
 
     /// Guarda el tema en edición por el MISMO camino que la UI: `prepare_theme_save` → worker
     /// `PackIo` (escritura atómica en disco) → `finish_theme_save`. Devuelve el id guardado.

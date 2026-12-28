@@ -829,6 +829,46 @@ fn entrega_fallida_conserva_error_y_no_habilita_abrir_destino() {
 }
 
 #[test]
+fn entrega_con_muchos_origenes_usa_los_nombres_sugeridos() {
+    let config = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let mut c = WorkspaceCtrl::new_in(work.path().to_path_buf(), config.path().to_path_buf());
+    for i in 0..201 {
+        let file = work.path().join(format!("{i:03}.txt"));
+        std::fs::write(&file, "x").unwrap();
+        c.basket.add([file]);
+    }
+    c.basket_select_all();
+    assert!(c.delivery_open());
+    assert_eq!(c.delivery.group_names, "", "sin editor de 201 líneas");
+    assert_eq!(
+        c.delivery.report.lines().count(),
+        201,
+        "200 filas y el aviso"
+    );
+    c.delivery_prepare(
+        work.path().join("entrega"),
+        0,
+        PathBuf::new(),
+        false,
+        false,
+        naygo_core::delivery::ReviewOptions {
+            // Lo que envía el diálogo cuando no hay editor.
+            group_names: vec![String::new()],
+            ..Default::default()
+        },
+    );
+    for _ in 0..3000 {
+        if c.pump_delivery() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let plan = c.delivery.plan.as_ref().expect("el plan se arma igual");
+    assert_eq!(plan.entries.len(), 201);
+}
+
+#[test]
 fn entrega_conflictos_bloquean_publicar_hasta_revisar_la_resolucion() {
     let config = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
@@ -3607,12 +3647,25 @@ fn batch_rename_abre_edita_y_aplica() {
     let work = tempfile::tempdir().unwrap();
     std::fs::write(work.path().join("a.txt"), b"x").unwrap();
     std::fs::write(work.path().join("b.txt"), b"x").unwrap();
+    for (name, epoch) in [("a.txt", 1_600_000_000), ("b.txt", 1_700_000_000)] {
+        std::fs::File::options()
+            .write(true)
+            .open(work.path().join(name))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(epoch))
+            .unwrap();
+    }
     let mut c = WorkspaceCtrl::new_in(work.path().to_path_buf(), cfg.path().to_path_buf());
     assert!(drain(&mut c));
     // Seleccionar todo y abrir el batch-rename.
     c.ws.active_files_mut().unwrap().select_all();
     c.batch_open();
     assert!(c.batch.is_some(), "se abrió la ventana");
+    // Cada archivo lleva su propia fecha (la usan los comodines de fecha de la plantilla).
+    let mut dates: Vec<_> = c.batch.as_ref().unwrap().items.iter().collect();
+    dates.sort_by(|x, y| x.path.cmp(&y.path));
+    let dates: Vec<_> = dates.iter().map(|item| item.modified_epoch_secs).collect();
+    assert_eq!(dates, [Some(1_600_000_000), Some(1_700_000_000)]);
 
     // Plantilla "foto{n}" con contador desde 1 → foto1.txt, foto2.txt.
     c.batch_set_template("foto{n}");

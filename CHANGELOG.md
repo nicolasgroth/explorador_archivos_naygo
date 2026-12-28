@@ -7,6 +7,43 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Vista previa
+- **Un texto con muchas líneas largas ya no deja la ventana pegada**: al ajustarlas al ancho del panel,
+  el texto podía superar el alto que admite el dibujo y Naygo se detenía. Ahora se mide antes: si no
+  cabe ajustado se muestra sin ajustar, y si no cabe de ninguna forma aparece un aviso.
+- **Todos los saltos de línea cuentan para el tope de líneas**, incluidos los de archivos antiguos de
+  Mac y los separadores Unicode.
+- **Reintentar, Entrega y Recetas muestran hasta 200 archivos y cuántos faltan**: con cientos de rutas
+  largas, la lista podía detener la ventana por la misma causa. La operación sigue usando todos.
+  Con más de 200 orígenes, Entrega usa los nombres sugeridos en vez de abrir un editor para cada uno.
+
+### Idiomas
+- **Los errores al importar o exportar salen en el idioma elegido**: con un paquete dañado de idioma,
+  tema, set de íconos o configuración, el motivo se mostraba siempre en español. También se traducen
+  los avisos de `--theme`, `--layout` y de una carpeta de inicio que no existe.
+
+### Diagnóstico
+- **El log registra los avisos internos**: una configuración ilegible, un ajuste que no se pudo
+  guardar o una carpeta que no se pudo vigilar no dejaban rastro en `naygo-AAAA-MM-DD.log`. Si un
+  aviso se repite sin parar, se anotan hasta 60 por minuto y queda constancia de que se omitieron
+  los demás; los errores se cuentan aparte. El archivo sigue siendo solo local.
+
+### Operaciones
+- **La ventana ya no se congela al lanzar una operación grande**: antes de copiar, mover o eliminar
+  definitivamente, Naygo consultaba cada archivo desde el hilo de la interfaz. Con 10.000 archivos en
+  un disco local eran unos 2 segundos sin responder, y más en una unidad de red. Ahora esa
+  preparación corre junto con la operación y se puede cancelar.
+- **Renombrar en lote ya no congela la ventana**: al renumerar en cadena (`foto1` pasa a `foto2`,
+  `foto2` a `foto3`…), la vista previa y la preparación crecían con el cuadrado de la cantidad de
+  archivos: con 1.000 podía ser cerca de un minuto sin responder. La preparación ahora se puede
+  cancelar, y un lote que no se puede preparar queda en el historial, igual que al copiar o mover.
+  Al terminar, el panel tampoco se detiene a buscar cada archivo renombrado; en la vista recursiva
+  todavía puede haber una pausa con miles de archivos.
+- **Una operación nueva ya no borra una pendiente de retomar**: si cerrabas el aviso de «Retomar» sin
+  decidir, la siguiente operación usaba el mismo archivo de recuperación y la pendiente se perdía.
+
+## [0.5.10] - 2026-12-27
+
 ### Ventana
 - **Naygo vuelve dibujado de inmediato**: al traerlo de la bandeja, la ventana podía quedar en blanco
   y los paneles aparecían de a uno, a medida que cada uno cambiaba. Ahora se repinta entera cuando

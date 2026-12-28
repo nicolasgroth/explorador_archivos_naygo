@@ -49,6 +49,7 @@ pub mod mesh_preview;
 pub mod metadata;
 pub mod naygolist;
 pub mod ops;
+pub mod pack_error;
 pub mod palette;
 pub mod path_display;
 pub mod path_identity;
