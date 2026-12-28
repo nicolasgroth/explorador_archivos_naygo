@@ -65,7 +65,7 @@ gente le saque provecho dando a conocer el nombre de Nicolás Groth y de ISGroth
   sin lógica de negocio. `main` (arranque + modelos estables), `bridge` (puente
   core↔Slint), `workspace_ctrl` / `listing` / `ops_ctrl` / `config_ctrl`
   (controladores), `packs`, `preview`, `devices`, `keys` (atajos), `icons`,
-  `theme_apply`, `tray`, `watch`, `i18n_keys`, `logging`, `persistent_models`
+  `theme_apply`, `tray`, `watch`, `i18n_keys`, `logging`, `log_bridge`, `persistent_models`
   (modelos de ventana que no se recrean por tick), `rows_model` (`RowsModel`, filas
   por tramos y claves), `shell_exec` (hilo único STA para las acciones del Shell).
 

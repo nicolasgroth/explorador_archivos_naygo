@@ -28,6 +28,8 @@ raw-window-handle = "0.6"
 # Para serializar el nombre de una Action como clave estable en el editor de atajos.
 serde_json.workspace = true
 serde.workspace = true
+# Recoge los avisos de core y platform y los pasa al log de archivo (log_bridge).
+tracing = { workspace = true }
 # Import/export de packs (idiomas/temas/config) como .zip + selector de archivo nativo.
 zip.workspace = true
 tar = "0.4"

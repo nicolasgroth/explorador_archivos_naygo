@@ -7,6 +7,12 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Diagnóstico
+- **El log registra los avisos internos**: una configuración ilegible, un ajuste que no se pudo
+  guardar o una carpeta que no se pudo vigilar no dejaban rastro en `naygo-AAAA-MM-DD.log`. Si un
+  aviso se repite sin parar, se anotan hasta 60 por minuto y cuántos se omitieron. El archivo sigue
+  siendo solo local.
+
 ## [0.5.10] - 2026-12-27
 
 ### Ventana
