@@ -13,10 +13,14 @@
 //! recién entonces arranca el motor de copia. El recorrido REUSA `plan::plan_transfer_with`
 //! (no se duplica el walk); solo se le inyecta un sink de progreso y el predicado de cancelación.
 //!
-//! Copy/Move/Delete pasan por aquí porque recorren el árbol. Rename/Create/BatchRename siguen
-//! usando la planificación O(1), también dentro del worker para conservar un único contrato.
+//! Copy/Move/Delete pasan por aquí porque recorren el árbol, y BatchRename porque consulta el disco
+//! dos veces por archivo. Rename/Create usan la planificación O(1), también dentro del worker para
+//! conservar un único contrato.
 
-use super::plan::{plan, plan_delete_with, plan_duplicate_with, plan_transfer_with, PlanError};
+use super::plan::{
+    plan, plan_batch_rename_with, plan_delete_with, plan_duplicate_with, plan_transfer_with,
+    PlanError,
+};
 use super::{OpKind, OpPlan, OpRequest};
 use crate::cancel::CancellationToken;
 use std::sync::mpsc::{channel, Receiver};
@@ -50,16 +54,18 @@ pub enum PlanMsg {
 pub fn spawn_plan(req: OpRequest, token: CancellationToken) -> (Receiver<PlanMsg>, JoinHandle<()>) {
     let (tx, rx) = channel();
     let handle = thread::spawn(move || {
-        // Copy/Move (también MoveAs) y Delete recorren árbol; el resto planifica en O(1).
-        let scans_tree = matches!(
+        // Copy/Move (también MoveAs) y Delete recorren árbol, y BatchRename consulta cada archivo; el
+        // resto planifica en O(1).
+        let scans_disk = matches!(
             req.kind,
             OpKind::Copy
                 | OpKind::Duplicate
                 | OpKind::Move
                 | OpKind::MoveAs { .. }
                 | OpKind::Delete { .. }
+                | OpKind::BatchRename { .. }
         );
-        if !scans_tree {
+        if !scans_disk {
             let msg = match plan(&req) {
                 Ok(p) => PlanMsg::Done(p),
                 Err(e) => PlanMsg::Failed(e),
@@ -90,6 +96,8 @@ pub fn spawn_plan(req: OpRequest, token: CancellationToken) -> (Receiver<PlanMsg
             plan_delete_with(&req, &mut sink, &cancelled)
         } else if matches!(req.kind, OpKind::Duplicate) {
             plan_duplicate_with(&req, &mut sink, &cancelled)
+        } else if matches!(req.kind, OpKind::BatchRename { .. }) {
+            plan_batch_rename_with(&req, &cancelled)
         } else {
             plan_transfer_with(&req, &mut sink, &cancelled)
         };
@@ -117,6 +125,26 @@ mod tests {
 
     fn drain(rx: Receiver<PlanMsg>) -> Vec<PlanMsg> {
         rx.into_iter().collect()
+    }
+
+    #[test]
+    fn cancelar_un_lote_de_renombrado_informa_cancelado_y_no_un_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        fs::write(at("a"), b"a").unwrap();
+        fs::write(at("b"), b"b").unwrap();
+        // Sin cancelar, este lote falla: `b` está ocupado por un archivo ajeno.
+        let req = crate::ops::batch_rename(vec![at("a")], vec!["b".into()]);
+        let (rx, _h) = spawn_plan(req.clone(), CancellationToken::new());
+        assert!(matches!(
+            drain(rx)[..],
+            [PlanMsg::Failed(PlanError::InvalidName(_))]
+        ));
+
+        let token = CancellationToken::new();
+        token.cancel();
+        let (rx, _h) = spawn_plan(req, token);
+        assert_eq!(drain(rx), [PlanMsg::Cancelled]);
     }
 
     /// Árbol temporal con varios archivos y subcarpetas; devuelve (tempdir, src, dest).

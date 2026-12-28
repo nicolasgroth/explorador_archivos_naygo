@@ -17,21 +17,24 @@ use tracing::span;
 use tracing::{Event, Level, Metadata, Subscriber};
 
 /// Tope de líneas por ventana. El log solo se recorta al arrancar y Naygo puede pasar días en la
-/// bandeja: un aviso que se repite en bucle no debe hacer crecer el archivo sin límite.
+/// bandeja: un aviso que se repite en bucle no debe hacer crecer el archivo sin límite. Los errores
+/// tienen su propio tope, para que una ráfaga de avisos no esconda uno.
 const MAX_LINES_PER_WINDOW: u32 = 60;
 const WINDOW: Duration = Duration::from_secs(60);
 
 /// Suscriptor que entrega cada aviso ya formateado a `sink`.
 pub struct LogBridge<F> {
     sink: F,
-    limit: Mutex<RateLimit>,
+    errors: Mutex<RateLimit>,
+    notices: Mutex<RateLimit>,
 }
 
 impl<F: Fn(&str) + Send + Sync + 'static> LogBridge<F> {
     pub fn new(sink: F) -> Self {
         Self {
             sink,
-            limit: Mutex::new(RateLimit::default()),
+            errors: Mutex::new(RateLimit::default()),
+            notices: Mutex::new(RateLimit::default()),
         }
     }
 }
@@ -60,12 +63,25 @@ impl<F: Fn(&str) + Send + Sync + 'static> Subscriber for LogBridge<F> {
     }
 
     fn event(&self, event: &Event<'_>) {
-        let admission = match self.limit.lock() {
+        let limit = if *event.metadata().level() == Level::ERROR {
+            &self.errors
+        } else {
+            &self.notices
+        };
+        let admission = match limit.lock() {
             Ok(mut limit) => limit.admit(Instant::now()),
             Err(poisoned) => poisoned.into_inner().admit(Instant::now()),
         };
-        let Admission::Write { omitted } = admission else {
-            return;
+        let omitted = match admission {
+            Admission::Write { omitted } => omitted,
+            // Se anota al empezar a omitir: el total sólo se sabe si después llega otro aviso.
+            Admission::DropFirst => {
+                (self.sink)(
+                    "[aviso] demasiados avisos internos: se omiten los que siguen en este minuto",
+                );
+                return;
+            }
+            Admission::Drop => return,
         };
         if omitted > 0 {
             (self.sink)(&format!(
@@ -143,6 +159,8 @@ enum Admission {
     Write {
         omitted: u64,
     },
+    /// Primer descarte de la ventana.
+    DropFirst,
     Drop,
 }
 
@@ -171,7 +189,11 @@ impl RateLimit {
             return Admission::Write { omitted: 0 };
         }
         self.omitted += 1;
-        Admission::Drop
+        if self.omitted == 1 {
+            Admission::DropFirst
+        } else {
+            Admission::Drop
+        }
     }
 }
 
@@ -246,13 +268,27 @@ mod tests {
     }
 
     #[test]
+    fn una_rafaga_de_avisos_no_esconde_un_error_y_deja_constancia() {
+        let lines = captured(|| {
+            for _ in 0..MAX_LINES_PER_WINDOW + 20 {
+                tracing::warn!(target: "naygo_core::x", "repetido");
+            }
+            tracing::error!(target: "naygo_core::x", "grave");
+        });
+        assert_eq!(lines.len(), MAX_LINES_PER_WINDOW as usize + 2);
+        assert!(lines[lines.len() - 2].contains("se omiten los que siguen"));
+        assert_eq!(lines[lines.len() - 1], "[error] naygo_core::x: grave");
+    }
+
+    #[test]
     fn un_aviso_en_bucle_no_llena_el_log() {
         let start = Instant::now();
         let mut limit = RateLimit::default();
         for _ in 0..MAX_LINES_PER_WINDOW {
             assert_eq!(limit.admit(start), Admission::Write { omitted: 0 });
         }
-        for _ in 0..500 {
+        assert_eq!(limit.admit(start), Admission::DropFirst);
+        for _ in 1..500 {
             assert_eq!(limit.admit(start), Admission::Drop);
         }
         let later = start + WINDOW;

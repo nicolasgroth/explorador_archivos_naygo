@@ -10,8 +10,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 ### Diagnóstico
 - **El log registra los avisos internos**: una configuración ilegible, un ajuste que no se pudo
   guardar o una carpeta que no se pudo vigilar no dejaban rastro en `naygo-AAAA-MM-DD.log`. Si un
-  aviso se repite sin parar, se anotan hasta 60 por minuto y cuántos se omitieron. El archivo sigue
-  siendo solo local.
+  aviso se repite sin parar, se anotan hasta 60 por minuto y queda constancia de que se omitieron
+  los demás; los errores se cuentan aparte. El archivo sigue siendo solo local.
 
 ### Operaciones
 - **La ventana ya no se congela al lanzar una operación grande**: antes de copiar, mover o eliminar
@@ -19,8 +19,11 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   un disco local eran unos 2 segundos sin responder, y más en una unidad de red. Ahora esa
   preparación corre junto con la operación y se puede cancelar.
 - **Renombrar en lote ya no congela la ventana**: al renumerar en cadena (`foto1` pasa a `foto2`,
-  `foto2` a `foto3`…), el tiempo de preparación crecía con el cuadrado de la cantidad de archivos:
-  con 1.000 podía ser cerca de un minuto sin responder.
+  `foto2` a `foto3`…), la vista previa y la preparación crecían con el cuadrado de la cantidad de
+  archivos: con 1.000 podía ser cerca de un minuto sin responder. La preparación ahora se puede
+  cancelar, y un lote que no se puede preparar queda en el historial, igual que al copiar o mover.
+- **Una operación nueva ya no borra una pendiente de retomar**: si cerrabas el aviso de «Retomar» sin
+  decidir, la siguiente operación usaba el mismo archivo de recuperación y la pendiente se perdía.
 
 ## [0.5.10] - 2026-12-27
 

@@ -270,6 +270,16 @@ fn directory_sources_of(plan: &OpPlan) -> std::collections::HashSet<PathBuf> {
         .collect()
 }
 
+/// Prefijo único por sesión: milisegundos de arranque (con ancho fijo, para que `journal::scan`
+/// ordene por antigüedad) y proceso.
+fn new_journal_session() -> String {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or_default();
+    format!("{millis:013}-{}", std::process::id())
+}
+
 impl ActiveOp {
     /// `true` si la op está en fase de planificación ("Calculando…"): el árbol se está
     /// recorriendo en segundo plano y aún no arrancó el motor de copia.
@@ -307,7 +317,11 @@ pub struct OpsCtrl {
     clipboard_history: Vec<ClipboardHistoryEntry>,
     pub ops_mode: OpsMode,
     pub config_dir: PathBuf,
-    /// Secuencia para ids de journal únicos en la sesión (`op-N`).
+    /// Prefijo de los ids de journal de esta sesión. Un journal pendiente de otra sesión sigue en
+    /// disco hasta que el usuario decide: si se repitiera el id, una operación nueva lo pisaría y
+    /// lo borraría al terminar.
+    journal_session: String,
+    /// Secuencia para ids de journal únicos en la sesión.
     next_journal_seq: u64,
     /// Secuencia para ids ESTABLES de operación (campo `ActiveOp::id`). A diferencia de la
     /// posición en `active_ops`, este id no cambia al reordenar el vector, así que es la clave
@@ -406,6 +420,7 @@ impl OpsCtrl {
             clipboard_history: Vec::new(),
             ops_mode: OpsMode::Parallel,
             config_dir,
+            journal_session: new_journal_session(),
             next_journal_seq: 1,
             next_op_id: 1,
             pending_plan_error: None,
@@ -1092,8 +1107,7 @@ impl OpsCtrl {
         let directory_sources = directory_sources_of(&plan);
         // Journal solo para operaciones largas y deshacibles-por-retomar.
         let (journal, journal_id) = if self.wants_journal(id, &kind) {
-            let id = format!("op-{}", self.next_journal_seq);
-            self.next_journal_seq += 1;
+            let id = self.alloc_journal_id();
             (Some(self.journal_seed(id.clone())), Some(id))
         } else {
             (None, None)
@@ -1169,8 +1183,7 @@ impl OpsCtrl {
         self.undo.note_plan(self.active_ops[idx].id, &plan);
         let (conflict_tx, conflict_rx) = std::sync::mpsc::channel::<ConflictDecision>();
         let (journal, journal_id) = if self.wants_journal(self.active_ops[idx].id, &kind) {
-            let jid = format!("op-{}", self.next_journal_seq);
-            self.next_journal_seq += 1;
+            let jid = self.alloc_journal_id();
             (Some(self.journal_seed(jid.clone())), Some(jid))
         } else {
             (None, None)
@@ -1243,6 +1256,13 @@ impl OpsCtrl {
         {
             self.last_stamped_verify = Some(plan.verify_after_copy);
         }
+    }
+
+    /// Id de journal que no se repite entre sesiones ni entre ventanas de Naygo abiertas a la vez.
+    fn alloc_journal_id(&mut self) -> String {
+        let id = format!("op-{}-{:06}", self.journal_session, self.next_journal_seq);
+        self.next_journal_seq += 1;
+        id
     }
 
     /// Pedido de journal `id` para el motor. Lo crea su worker: aquí no se toca el disco.
@@ -4612,6 +4632,34 @@ mod tests {
             1,
             "el journal ajeno se conserva"
         );
+    }
+
+    #[test]
+    fn operacion_nueva_no_pisa_el_journal_pendiente_de_otra_sesion() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        let (src, dst) = (tmp.path().join("a.txt"), tmp.path().join("dst"));
+        std::fs::write(&src, b"x").unwrap();
+        std::fs::create_dir(&dst).unwrap();
+        let req = naygo_core::ops::transfer(false, vec![src], dst.clone());
+        let plan = naygo_core::ops::plan(&req).unwrap();
+        // El id que usaba siempre la primera operación de una sesión.
+        let pending = OpJournal::new("op-1".into(), req.kind.clone(), req.conflict, plan);
+        drop(JournalWriter::new(&cfg, pending));
+
+        let mut c = OpsCtrl::new(cfg.clone());
+        c.start_op(req, "Copiar".into(), false);
+        for _ in 0..4000 {
+            c.pump_ops();
+            if c.active_ops[0].summary.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(c.active_ops[0].summary.as_ref().unwrap().count_done(), 1);
+        assert!(dst.join("a.txt").exists());
+        let left: Vec<String> = journal::scan(&cfg).into_iter().map(|j| j.id).collect();
+        assert_eq!(left, ["op-1"], "el pendiente sigue y el propio se borró");
     }
 
     #[test]
