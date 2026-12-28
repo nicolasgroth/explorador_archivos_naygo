@@ -14,7 +14,16 @@ const LONG_PATH_MANIFEST: &str = r#"<assembly xmlns="urn:schemas-microsoft-com:a
 "#;
 
 fn main() {
-    emit_build_id();
+    let build_id = emit_build_id();
+    let extensions = cfg!(feature = "extensions");
+    println!("cargo:rerun-if-env-changed=NAYGO_INTERNAL_BUILD");
+    let internal = std::env::var("NAYGO_INTERNAL_BUILD").is_ok_and(|value| value == "1");
+    // Las versiones públicas no llevan el sistema de extensiones, y menos la clave de desarrollo.
+    assert!(
+        !extensions || internal || build_id == "dev",
+        "una compilación para distribuir no puede llevar `extensions` ni `extensions-dev`; la \
+         interna se hace con `build-release.ps1 -InternalExtensions`"
+    );
 
     // Las versiones del .exe salen de Cargo.toml. Cargo ya rastrea `src/` y las dependencias;
     // declarar esas rutas aquí obligaba a re-ejecutar el build script (y recompilar toda la UI)
@@ -33,8 +42,20 @@ fn main() {
         // Manifest mínimo: solo declara longPathAware (rutas > MAX_PATH en APIs que lo respetan,
         // si el sistema tiene LongPathsEnabled). No toca DPI, comctl ni trustInfo.
         res.set_manifest(LONG_PATH_MANIFEST);
-        res.set("ProductName", "Naygo");
-        res.set("FileDescription", "Naygo — explorador de archivos");
+        // El empaquetador mira el nombre del producto para no confundir una versión con la otra.
+        let (product, description) = match (cfg!(feature = "extensions-dev"), extensions) {
+            (true, _) => (
+                "Naygo (interna)",
+                "Naygo, versión interna — explorador de archivos",
+            ),
+            (_, true) => (
+                "Naygo (extensiones)",
+                "Naygo con extensiones — explorador de archivos",
+            ),
+            _ => ("Naygo", "Naygo — explorador de archivos"),
+        };
+        res.set("ProductName", product);
+        res.set("FileDescription", description);
         res.set("CompanyName", "ISGroth — Nicolás Groth <ngroth@gmail.com>");
         res.set(
             "LegalCopyright",
@@ -52,11 +73,12 @@ fn main() {
 /// queda `X.Y.Z+build.YYYYMMDDHHMM` (metadato de build de semver). Fuera del empaquetado (o si el
 /// valor no son exactamente 12 dígitos) vale `dev`: así un build de desarrollo no se re-ejecuta
 /// por reloj y nunca se confunde con uno distribuido.
-fn emit_build_id() {
+fn emit_build_id() -> String {
     println!("cargo:rerun-if-env-changed=NAYGO_BUILD_ID");
     let build_id = std::env::var("NAYGO_BUILD_ID")
         .ok()
         .filter(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_digit()))
         .unwrap_or_else(|| "dev".to_string());
     println!("cargo:rustc-env=NAYGO_BUILD_ID={build_id}");
+    build_id
 }

@@ -8,6 +8,8 @@ license.workspace = true
 [features]
 # Sistema de extensiones, en construcción: apagado en las versiones que se distribuyen.
 extensions = ["naygo-core/extensions", "windows/Win32_Security_Isolation"]
+# Versión interna: no comparte el inicio con Windows de la normal. Nunca se distribuye.
+extensions-dev = ["extensions"]
 
 # Se ejecuta a sí mismo como el hijo aislado, así que necesita su propio `main`.
 [[test]]

@@ -11,6 +11,8 @@ param(
     [switch]$W07ReleaseMeasurement,
     [switch]$W07InputMeasurement,
     [switch]$W07MeshPreviewMeasurement,
+    # Empaqueta la version interna: ver build-release.ps1.
+    [switch]$InternalExtensions,
     # Modo interno: espera permiso antes de lanzar cualquier compilador.
     [switch]$Child,
     [string]$GateName
@@ -26,6 +28,9 @@ if (
     ($W07InputMeasurement -and $W07MeshPreviewMeasurement)
 ) {
     throw 'Probe, Verify y modos de medición W-07 son excluyentes.'
+}
+if ($InternalExtensions -and ($Probe -or $Verify -or $W07ReleaseMeasurement -or $W07InputMeasurement -or $W07MeshPreviewMeasurement)) {
+    throw 'InternalExtensions solo sirve para empaquetar.'
 }
 if ($Child) {
     $childGate = [Threading.EventWaitHandle]::OpenExisting($GateName)
@@ -72,7 +77,7 @@ if ($Child) {
         if ($LASTEXITCODE -ne 0) { throw 'Falló la medición del rasterizador 3D W-07.' }
         exit 0
     }
-    & (Join-Path $PSScriptRoot 'build-release.ps1')
+    & (Join-Path $PSScriptRoot 'build-release.ps1') -InternalExtensions:$InternalExtensions
     exit 0
 }
 
@@ -180,6 +185,7 @@ try {
     if ($W07ReleaseMeasurement) { $buildArguments += ' -W07ReleaseMeasurement' }
     if ($W07InputMeasurement) { $buildArguments += ' -W07InputMeasurement' }
     if ($W07MeshPreviewMeasurement) { $buildArguments += ' -W07MeshPreviewMeasurement' }
+    if ($InternalExtensions) { $buildArguments += ' -InternalExtensions' }
     # El hijo es Windows PowerShell 5.1; no heredar módulos de PowerShell 7 de runtimes externos.
     # Sus ExtendedTypeData puede duplicar la metadata nativa de Microsoft.PowerShell.Security.
     $originalPsModulePath = $env:PSModulePath
