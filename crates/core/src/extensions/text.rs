@@ -13,17 +13,16 @@ pub fn clean_block(text: &str) -> String {
 
 /// Indica si un texto de una línea se puede mostrar tal como viene.
 pub fn is_clean_line(text: &str) -> bool {
-    !text
-        .chars()
-        .any(|c| is_deceptive(c) || matches!(c, '\u{2028}' | '\u{2029}'))
+    text.chars().all(fits_in_line)
 }
 
 /// Recorte limpio de un texto ajeno, para nombrarlo en un error.
 pub(super) fn excerpt(text: &str) -> String {
-    text.chars()
-        .filter(|&c| !is_deceptive(c))
-        .take(80)
-        .collect()
+    text.chars().filter(|&c| fits_in_line(c)).take(80).collect()
+}
+
+fn fits_in_line(c: char) -> bool {
+    !is_deceptive(c) && !matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 fn is_deceptive(c: char) -> bool {
@@ -78,7 +77,7 @@ mod tests {
 
     #[test]
     fn excerpt_is_clean_and_short() {
-        assert_eq!(excerpt("a\n\u{202e}b"), "ab");
+        assert_eq!(excerpt("a\n\u{202e}\u{2028}\u{2029}b"), "ab");
         assert_eq!(excerpt(&"ñ".repeat(70_000)).chars().count(), 80);
     }
 }

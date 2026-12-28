@@ -10,9 +10,10 @@ use super::manifest::{self, Manifest};
 use super::signature::{self, PublicKey};
 use super::text::{clean_block, excerpt};
 use crate::extension_wire::MODULE_MAX;
+use flate2::{Crc, Decompress, FlushDecompress, Status};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Write};
 
 pub const PACKED_MAX: usize = 16 * 1024 * 1024;
 const UNPACKED_MAX: usize = 32 * 1024 * 1024;
@@ -203,8 +204,10 @@ fn zip_files(files: &Files) -> zip::result::ZipResult<Vec<u8>> {
 struct ZipEntry<'a> {
     name: String,
     declared_size: usize,
-    /// Cabecera local y datos comprimidos.
-    local: &'a [u8],
+    /// Opciones y método, tal como vienen en la cabecera.
+    encoding: &'a [u8],
+    crc: u32,
+    data: &'a [u8],
 }
 
 const ENTRIES_MAX: usize = 64;
@@ -236,7 +239,6 @@ fn zip_entries(bytes: &[u8]) -> Option<Vec<ZipEntry<'_>>> {
     let mut entries = Vec::new();
     for _ in 0..count {
         let start = directory_at - locals.0.len();
-        let rest = locals.0;
         if directory.take(4)? != b"PK\x01\x02" || locals.take(4)? != b"PK\x03\x04" {
             return None;
         }
@@ -246,7 +248,8 @@ fn zip_entries(bytes: &[u8]) -> Option<Vec<ZipEntry<'_>>> {
         if header != locals.take(26)? {
             return None;
         }
-        let mut sizes = Slice(&header[14..]);
+        let mut sizes = Slice(&header[10..]);
+        let crc = sizes.u32()? as u32;
         let (packed, declared_size) = (sizes.u32()?, sizes.u32()?);
         let (name_len, extra_len) = (sizes.u16()?, sizes.u16()?);
         let comment_len = directory.u16()?;
@@ -256,11 +259,12 @@ fn zip_entries(bytes: &[u8]) -> Option<Vec<ZipEntry<'_>>> {
         if extra_len != 0 || comment_len != 0 || offset != start || name != locals.take(name_len)? {
             return None;
         }
-        locals.take(packed)?;
         entries.push(ZipEntry {
             name: String::from_utf8_lossy(name).into_owned(),
             declared_size,
-            local: &rest[..rest.len() - locals.0.len()],
+            encoding: &header[2..6],
+            crc,
+            data: locals.take(packed)?,
         });
     }
     (locals.0.is_empty() && directory.0.is_empty()).then_some(entries)
@@ -292,19 +296,28 @@ fn unpack(entry: &ZipEntry<'_>) -> Result<Vec<u8>, PackageError> {
     if entry.declared_size > max {
         return Err(PackageError::TooBig);
     }
-    let mut local = entry.local;
-    let file = zip::read::read_zipfile_from_stream(&mut local)
-        .ok()
-        .flatten()
-        .ok_or(PackageError::NotAPackage)?;
-    let mut content = Vec::new();
-    let result = file.take(max as u64 + 1).read_to_end(&mut content);
+    // Sin opciones y con el método deflate, que es lo único que produce `zip_files`.
+    if entry.encoding != [0, 0, 8, 0] {
+        return Err(PackageError::NotAPackage);
+    }
+    // Un byte más que el tope, fijo por archivo: no depende de lo que declare el paquete.
+    let mut content = Vec::with_capacity(max + 1);
+    let mut stream = Decompress::new(false);
+    let status = stream.decompress_vec(entry.data, &mut content, FlushDecompress::Finish);
     if content.len() > max {
         return Err(PackageError::TooBig);
     }
-    if result.is_err() || content.len() != entry.declared_size {
+    let mut crc = Crc::new();
+    crc.update(&content);
+    // Lo que sobre después del final comprimido no lo cubre la firma.
+    let complete = matches!(status, Ok(Status::StreamEnd))
+        && stream.total_in() == entry.data.len() as u64
+        && content.len() == entry.declared_size
+        && crc.sum() == entry.crc;
+    if !complete {
         return Err(PackageError::NotAPackage);
     }
+    content.shrink_to_fit();
     Ok(content)
 }
 

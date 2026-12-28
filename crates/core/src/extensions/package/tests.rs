@@ -240,6 +240,48 @@ fn sizes_are_measured_on_what_comes_out() {
     assert_eq!(error(&forged(MODULE, 70_000)), PackageError::NotAPackage);
 }
 
+/// Bytes sin firmar dentro de una entrada, con los tamaños y posiciones del ZIP ajustados.
+#[test]
+fn bytes_after_the_compressed_data_are_rejected() {
+    const EXTRA: u32 = 5;
+    let mut padded = zipped(&signed(source()));
+    let u32_at =
+        |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let data_end = 30 + LICENSE.len() + u32_at(&padded, 18) as usize;
+    padded.splice(data_end..data_end, [0xaa; EXTRA as usize]);
+    let end = padded.len() - 22;
+    let entries: Vec<usize> = (0..end)
+        .filter(|&at| padded[at..].starts_with(b"PK\x01\x02"))
+        .collect();
+    // Tamaño comprimido en ambos lados, posición de las demás entradas y del directorio.
+    let mut fields = vec![18, entries[0] + 20, end + 16];
+    fields.extend(entries[1..].iter().map(|entry| entry + 42));
+    for at in fields {
+        let value = u32_at(&padded, at) + EXTRA;
+        padded[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    let mut others = zip::ZipArchive::new(Cursor::new(&padded)).unwrap();
+    let mut text = Vec::new();
+    std::io::copy(&mut others.by_name(LICENSE).unwrap(), &mut text).unwrap();
+    assert_eq!(text, source()[LICENSE], "sigue siendo un ZIP legible");
+    assert_eq!(error(&padded), PackageError::NotAPackage);
+}
+
+#[test]
+fn flags_method_and_checksum_must_match() {
+    let bytes = zipped(&signed(source()));
+    let entry = (0..bytes.len())
+        .find(|&at| bytes[at..].starts_with(b"PK\x01\x02"))
+        .unwrap();
+    for (local, central) in [(6, 8), (8, 10), (14, 16)] {
+        let mut changed = bytes.clone();
+        changed[local] ^= 2;
+        changed[entry + central] ^= 2;
+        assert_eq!(error(&changed), PackageError::NotAPackage, "{local}");
+    }
+}
+
 #[test]
 fn each_file_has_a_limit() {
     let mut files = source();

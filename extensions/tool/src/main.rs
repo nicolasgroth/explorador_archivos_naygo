@@ -96,9 +96,21 @@ fn pack(folder: &Path, output: &Path, seed: &[u8; 32]) -> Result<String, String>
     }
     let bytes = package::build(&read_folder(folder)?, seed)
         .map_err(|error| format!("no se puede empaquetar: {error:?}"))?;
-    fs::write(output, &bytes).map_err(on(output))?;
-    let package = package::read(&read_limited(output)?)
-        .map_err(|error| format!("el paquete escrito no es válido: {error:?}"))?;
+    let invalid = |error| format!("el paquete generado no es válido: {error:?}");
+    package::read(&bytes).map_err(invalid)?;
+
+    // Se publica recién después de releerlo del disco: si algo falla, sigue el paquete anterior.
+    let parent = output
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(on(parent))?;
+    temporary
+        .write_all(&bytes)
+        .and_then(|()| temporary.as_file().sync_all())
+        .map_err(on(output))?;
+    let package = package::read(&read_limited(temporary.path())?).map_err(invalid)?;
+    temporary.persist(output).map_err(on(output))?;
     Ok(describe(&package))
 }
 
@@ -261,6 +273,38 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("LICENSE"), "{error}");
         assert!(!setup.path("a.naygoext").exists());
+    }
+
+    #[test]
+    fn failed_pack_keeps_the_previous_one_and_leaves_nothing() {
+        let setup = Setup::new();
+        let pack = ["pack", "@ext", "@out/a.naygoext", "--dev"];
+        fs::create_dir(setup.path("out")).unwrap();
+        setup.run(&pack).unwrap();
+        let previous = fs::read(setup.path("out/a.naygoext")).unwrap();
+        let names = || {
+            let entries = fs::read_dir(setup.path("out")).unwrap();
+            entries
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<Vec<_>>()
+        };
+
+        setup.write("ext/manifest.json", "{}");
+        assert!(setup.run(&pack).is_err());
+        assert_eq!(fs::read(setup.path("out/a.naygoext")).unwrap(), previous);
+        assert_eq!(names(), ["a.naygoext"]);
+
+        setup.write("ext/manifest.json", &MANIFEST.replace("1.0.0", "1.0.1"));
+        setup.run(&pack).unwrap();
+        assert_ne!(fs::read(setup.path("out/a.naygoext")).unwrap(), previous);
+        assert_eq!(names(), ["a.naygoext"]);
+
+        // Un destino que no se puede reemplazar tampoco deja el temporal.
+        fs::create_dir(setup.path("out/b.naygoext")).unwrap();
+        assert!(setup
+            .run(&["pack", "@ext", "@out/b.naygoext", "--dev"])
+            .is_err());
+        assert_eq!(names(), ["a.naygoext", "b.naygoext"]);
     }
 
     #[test]

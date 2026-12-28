@@ -3558,6 +3558,7 @@ name = "naygo-core"
 version = "0.5.9"
 dependencies = [
  "ed25519-compact",
+ "flate2",
  "image",
  "lofty",
  "lopdf 0.41.0",
