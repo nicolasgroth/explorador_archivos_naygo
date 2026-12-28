@@ -147,6 +147,7 @@
   "spaces.io": "Could not read or save the workspace.",
   "spaces.staging": "There are temporary drag-and-drop references. Copy them into a real folder and replace their basket references before saving.",
   "delivery.group_names": "元の名前：一覧順に1行に1つ。ファイルの拡張子は保持してください。",
+  "delivery.group_names_auto": "元の項目が多いため、それぞれ提案された名前を使います。ここでは編集できません。",
   "delivery.rename": "重複する名前をすべて一意にする案を作成（フラットモード）",
   "delivery.conflicts": "出力名が重複しています。グループを変更するか一意の名前を有効にして再確認してください",
   "delivery.completed": "受け渡し用出力が完成しました",

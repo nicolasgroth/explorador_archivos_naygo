@@ -829,6 +829,46 @@ fn entrega_fallida_conserva_error_y_no_habilita_abrir_destino() {
 }
 
 #[test]
+fn entrega_con_muchos_origenes_usa_los_nombres_sugeridos() {
+    let config = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let mut c = WorkspaceCtrl::new_in(work.path().to_path_buf(), config.path().to_path_buf());
+    for i in 0..201 {
+        let file = work.path().join(format!("{i:03}.txt"));
+        std::fs::write(&file, "x").unwrap();
+        c.basket.add([file]);
+    }
+    c.basket_select_all();
+    assert!(c.delivery_open());
+    assert_eq!(c.delivery.group_names, "", "sin editor de 201 líneas");
+    assert_eq!(
+        c.delivery.report.lines().count(),
+        201,
+        "200 filas y el aviso"
+    );
+    c.delivery_prepare(
+        work.path().join("entrega"),
+        0,
+        PathBuf::new(),
+        false,
+        false,
+        naygo_core::delivery::ReviewOptions {
+            // Lo que envía el diálogo cuando no hay editor.
+            group_names: vec![String::new()],
+            ..Default::default()
+        },
+    );
+    for _ in 0..3000 {
+        if c.pump_delivery() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let plan = c.delivery.plan.as_ref().expect("el plan se arma igual");
+    assert_eq!(plan.entries.len(), 201);
+}
+
+#[test]
 fn entrega_conflictos_bloquean_publicar_hasta_revisar_la_resolucion() {
     let config = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();

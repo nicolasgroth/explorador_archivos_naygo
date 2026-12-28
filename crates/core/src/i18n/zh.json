@@ -147,6 +147,7 @@
   "spaces.io": "Could not read or save the workspace.",
   "spaces.staging": "There are temporary drag-and-drop references. Copy them into a real folder and replace their basket references before saving.",
   "delivery.group_names": "来源名称：按列表顺序每行一个。请保留文件扩展名。",
+  "delivery.group_names_auto": "来源过多，每个来源都使用建议的名称，无法在此编辑。",
   "delivery.rename": "为所有重名项建议唯一名称（平铺模式）",
   "delivery.conflicts": "输出名称冲突；请调整分组或启用唯一名称，然后重新检查",
   "delivery.completed": "交付已完成",

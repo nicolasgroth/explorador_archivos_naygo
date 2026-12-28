@@ -147,6 +147,7 @@
   "spaces.io": "Could not read or save the workspace.",
   "spaces.staging": "There are temporary drag-and-drop references. Copy them into a real folder and replace their basket references before saving.",
   "delivery.group_names": "Namen je Quelle: einer pro Zeile, in Listenreihenfolge. Dateiendungen beibehalten.",
+  "delivery.group_names_auto": "Bei so vielen Quellen behält jede ihren vorgeschlagenen Namen und kann hier nicht bearbeitet werden.",
   "delivery.rename": "Eindeutige Namen für alle Duplikate vorschlagen (flacher Modus)",
   "delivery.conflicts": "Namenskonflikte: Gruppen anpassen oder eindeutige Namen aktivieren, dann erneut prüfen",
   "delivery.completed": "Zusammenstellung abgeschlossen",

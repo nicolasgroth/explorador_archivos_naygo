@@ -216,6 +216,7 @@ where
     tr.set_spaces_save_open(c.t("spaces.save_open").into());
     tr.set_spaces_discard_open(c.t("spaces.discard_open").into());
     tr.set_delivery_group_names(c.t("delivery.group_names").into());
+    tr.set_delivery_group_names_auto(c.t("delivery.group_names_auto").into());
     tr.set_delivery_rename(c.t("delivery.rename").into());
     tr.set_delivery_open_result(c.t("delivery.open_result").into());
     tr.set_delivery_copy_result(c.t("delivery.copy_result").into());

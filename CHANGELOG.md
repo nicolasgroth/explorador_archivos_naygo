@@ -15,6 +15,7 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   Mac y los separadores Unicode.
 - **Reintentar, Entrega y Recetas muestran hasta 200 archivos y cuántos faltan**: con cientos de rutas
   largas, la lista podía detener la ventana por la misma causa. La operación sigue usando todos.
+  Con más de 200 orígenes, Entrega usa los nombres sugeridos en vez de abrir un editor para cada uno.
 
 ### Idiomas
 - **Los errores al importar o exportar salen en el idioma elegido**: con un paquete dañado de idioma,

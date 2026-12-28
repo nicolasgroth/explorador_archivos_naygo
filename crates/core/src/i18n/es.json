@@ -147,6 +147,7 @@
   "spaces.io": "No se pudo leer o guardar el espacio.",
   "spaces.staging": "Hay referencias temporales de un arrastre. Cópialas primero a una carpeta real y reemplázalas en la bandeja antes de guardar.",
   "delivery.group_names": "Nombres por origen: uno por línea, en el orden del listado. Para archivos, conserva su extensión.",
+  "delivery.group_names_auto": "Con tantos orígenes, cada uno conserva el nombre sugerido y no se puede editar aquí.",
   "delivery.rename": "Proponer nombres únicos para todos los homónimos (modo plano)",
   "delivery.conflicts": "Nombres de salida en conflicto; ajusta grupos o activa nombres únicos y vuelve a revisar",
   "delivery.completed": "Entrega completada",

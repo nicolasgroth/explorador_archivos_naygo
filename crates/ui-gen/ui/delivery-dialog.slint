@@ -55,8 +55,8 @@ export component DeliveryDialog inherits Rectangle {
                             CheckBox { text: "ZIP"; checked <=> root.zip; enabled: !root.busy; toggled => { root.invalidate(); } }
                         }
                         if root.mode == 2: LineEdit { text <=> root.relative-root; placeholder-text: Tr.delivery-root; accessible-label: Tr.delivery-root; enabled: !root.busy; edited => { root.invalidate(); } }
-                        if root.mode == 0: Text { text: Tr.delivery-group-names; color: Theme.text-dim; wrap: word-wrap; }
-                        if root.mode == 0: TextEdit { text <=> root.group-names; accessible-label: Tr.delivery-group-names; min-height: 70px; preferred-height: 90px;
+                        if root.mode == 0: Text { text: root.group-defaults == "" ? Tr.delivery-group-names-auto : Tr.delivery-group-names; color: Theme.text-dim; wrap: word-wrap; }
+                        if root.mode == 0 && root.group-defaults != "": TextEdit { text <=> root.group-names; accessible-label: Tr.delivery-group-names; min-height: 70px; preferred-height: 90px;
                             enabled: !root.busy; edited => { root.invalidate(); } }
                         if root.mode == 1: CheckBox { text: Tr.delivery-rename; checked <=> root.rename-duplicates;
                             enabled: !root.busy; toggled => { root.invalidate(); } }

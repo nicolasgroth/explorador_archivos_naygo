@@ -147,6 +147,7 @@
   "spaces.io": "Could not read or save the workspace.",
   "spaces.staging": "There are temporary drag-and-drop references. Copy them into a real folder and replace their basket references before saving.",
   "delivery.group_names": "원본 이름: 목록 순서대로 한 줄에 하나씩 입력하세요. 확장자를 유지하세요.",
+  "delivery.group_names_auto": "원본이 너무 많아 각각 제안된 이름을 사용하며 여기서 편집할 수 없습니다.",
   "delivery.rename": "모든 중복 이름에 고유한 이름 제안 (단일 계층 모드)",
   "delivery.conflicts": "출력 이름 충돌: 그룹을 수정하거나 고유 이름을 활성화한 후 다시 검토하세요",
   "delivery.completed": "전달용 출력 완료",

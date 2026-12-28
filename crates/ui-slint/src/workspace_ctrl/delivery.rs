@@ -26,6 +26,8 @@ impl Drop for DeliveryState {
     }
 }
 
+const MAX_EDITABLE_GROUP_NAMES: usize = 200;
+
 impl WorkspaceCtrl {
     pub fn delivery_open(&mut self) -> bool {
         let sources = if self.basket_context {
@@ -39,8 +41,13 @@ impl WorkspaceCtrl {
         self.delivery = DeliveryState::default();
         self.delivery.open = true;
         self.delivery.sources = sources;
-        self.delivery.group_names =
-            naygo_core::delivery::suggested_group_names(&self.delivery.sources).join("\n");
+        // El editor de nombres se dibuja entero, una línea por origen, y no se puede recortar porque
+        // `core` exige un nombre para cada uno. Vacío = el diálogo lo explica y se usan los sugeridos.
+        self.delivery.group_names = if self.delivery.sources.len() > MAX_EDITABLE_GROUP_NAMES {
+            String::new()
+        } else {
+            naygo_core::delivery::suggested_group_names(&self.delivery.sources).join("\n")
+        };
         self.delivery.staging = self.basket_staging.clone();
         self.delivery.report = self.delivery_sources_report();
         true
@@ -78,8 +85,11 @@ impl WorkspaceCtrl {
         root: PathBuf,
         zip: bool,
         hashes: bool,
-        options: ReviewOptions,
+        mut options: ReviewOptions,
     ) {
+        if self.delivery.group_names.is_empty() {
+            options.group_names.clear();
+        }
         self.delivery_invalidate();
         let structure = match mode {
             0 => Structure::Grouped,
