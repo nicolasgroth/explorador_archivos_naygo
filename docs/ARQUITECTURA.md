@@ -316,9 +316,14 @@ Contratos:
 - El proceso aislado recibe el archivo abierto en solo lectura, no su ruta.
 - Hay 5 s para partir y otros 5 s para el módulo, contados desde `NGXR`. Un arranque lento es
   `NotContained` y no cuenta como falla de la extensión; `Timeout` significa que el módulo tuvo su
-  tiempo completo. A la tercera falla seguida, la extensión queda en pausa.
+  tiempo completo. A la tercera falla seguida, la extensión queda en pausa. Un `Timeout` no cuenta si el
+  archivo estaba en red o todavía en la nube (según los metadatos de la misma apertura): parte del
+  tiempo se fue en traerlo.
 - Los visores usan las dos plazas de la Vista previa y los mismos topes de respuesta.
 - El paquete instalado se verifica contra el SHA-256 del índice antes de cada uso.
+- Si el índice se daña y se pierde alguna extensión, su paquete no se borra. Queda `index.json.bad`, la
+  página lo avisa, y todo termina cuando se vuelven a instalar las que faltan o la persona borra sus
+  paquetes.
 - Los textos del autor pasan por `core/extensions/text.rs`, que quita lo que sirve para engañar y
   acota lo que ocupan. Cuando van junto a un texto de Naygo se citan entre comillas
   (`extensions_vm::foreign`).

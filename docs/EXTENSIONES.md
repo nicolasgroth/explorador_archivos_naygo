@@ -73,12 +73,22 @@ Todos los campos son obligatorios y uno desconocido se rechaza.
 | `permissions` | `["selected-file"]`. Un visor lo necesita |
 | `runs` | `"visible"` |
 | `panels` | `[]`. Los paneles todavía no existen |
-| `viewers` | De 1 a 8. Cada uno con `id` (hasta 32), `extensions` (de 1 a 16 tipos, en minúscula, sin punto y sin repetir) y `max_file_mb` |
+| `viewers` | De 1 a 8, cada uno con `id`, `extensions` y `max_file_mb` |
+| `id` de un visor | Hasta 32 caracteres: `a-z`, `0-9` y guiones. No se repite entre los visores |
+| `extensions` | De 1 a 16 tipos de archivo, sin el punto. Cada uno, hasta 16 caracteres de `a-z` y `0-9`. Un tipo va en un solo visor |
 | `max_file_mb` | De 1 a 64, en MiB. Un archivo más grande no se abre: Naygo muestra un aviso |
 | `privacy` | `collects_statistics`, `servers` vacío, porque no hay acceso a internet, y `statement`, de 1 a 400 caracteres |
 
-Los textos van en una sola línea, sin caracteres de control ni de cambio de dirección. Naygo no
-traduce lo que escribes tú, y lo muestra entre comillas y a tu nombre.
+Un texto que no cumple esto también hace que se rechace el paquete:
+
+- Va en una sola línea, sin caracteres de control ni de cambio de dirección.
+- No parte ni termina con un espacio.
+- Lleva al menos una letra o un número.
+- No lleva caracteres que no se ven, como el espacio de ancho cero o el guion opcional. Se aceptan los
+  que hacen falta para escribir bien: los de unión del persa y de los emojis, y los que eligen la forma
+  de un carácter.
+
+Naygo no traduce lo que escribes tú, y lo muestra entre comillas y a tu nombre.
 
 ## El contrato con el módulo
 
@@ -114,10 +124,13 @@ La respuesta parte con un byte que dice qué es. Los números van en little-endi
 
 | Byte | Contenido | Máximo |
 |---|---|---|
-| `1` | Texto UTF-8 | 1 MiB |
+| `1` | Texto UTF-8 | 1 MiB. Se muestran hasta 250 líneas de 1.000 caracteres |
 | `2` | Imagen: ancho y alto (`u32`) y los píxeles RGBA | 2048 × 2048 |
 | `3` | Escena 3D, en el formato de abajo | 48 MiB y 2.000.000 de triángulos |
 | `4` | Un mensaje para la persona, en UTF-8. Por ejemplo, por qué no se puede mostrar el archivo | 600 caracteres y 12 líneas; el resto se corta |
+
+Un texto o un mensaje con letras muy anchas o muy altas se puede cortar antes, para que quepa en lo que
+Naygo puede dibujar. Lo cortado termina en «…» o se avisa bajo el texto.
 
 La escena lleva, en orden:
 
@@ -143,8 +156,9 @@ No puede sobrar ni faltar nada: Naygo revisa la respuesta completa antes de most
 | Tablas, y elementos de la tabla | 1, con 10.000 |
 | Memorias | 1 |
 
-`naygo-ext pack` compila el módulo con el mismo motor de Naygo y avisa si no lo aceptaría. Los límites
-de memoria y de tiempo, y el de la tabla, recién se ven al ejecutarlo.
+`naygo-ext pack` compila el módulo con el mismo motor de Naygo, sin ejecutarlo, y no arma el paquete si
+Naygo no lo podría cargar, si importa algo que no se le concede, o si le falta `memory`, `alloc` o
+`run`. Los límites de memoria y de tiempo, y el de la tabla, recién se ven al ejecutarlo.
 
 - **Pide de una vez la memoria grande.** Crecer copia todo lo anterior, y el proceso completo tiene
   192 MiB. Creciendo de a poco solo se llega a unos 64 a 67 MiB. El visor `.obj` calcula lo que
@@ -215,8 +229,8 @@ es pública: no protege nada y no sirve para publicar. `scripts/build-extensions
    en **Tipos de archivo…**.
 
 Si algo falla, la Vista previa muestra un aviso y el motivo queda en el registro de Naygo
-(`naygo-<fecha>.log`, junto a `naygo.exe`), en una línea que empieza con `[extensión]`. Después de tres
-fallas seguidas la extensión queda en pausa, y se reactiva en la misma página.
+(`naygo-<fecha>.log`, junto a `naygo.exe`), en una línea con `[extensión]` después de la fecha y la hora.
+Después de tres fallas seguidas la extensión queda en pausa, y se reactiva en la misma página.
 
 Para probar la lógica sin Naygo, sepárala de lo que habla con el anfitrión. En el visor `.obj`, `view`
 recibe una función que lee, y sus pruebas corren con `cargo test -p visor-obj`.

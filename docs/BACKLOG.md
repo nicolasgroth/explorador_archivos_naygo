@@ -316,6 +316,15 @@ Diseño aprobado el 2026-12-27; por etapas y sin publicar hasta terminar la 3. L
 - El texto de un visor se corta tras 200 letras tailandesas sin ningún espacio.
 - «Restablecer todo» e importar una configuración aplican idioma y tema al instante; el set de íconos y
   otros ajustes visuales pueden necesitar reabrir Naygo. Falta comprobar cuáles.
+- Dos procesos de Naygo sobre la misma carpeta pueden pisarse el índice de extensiones: falta un archivo
+  de bloqueo en `extensions/`.
+- Dibujar una escena 3D muy pesada no tiene plazo. También les pasa a los `.stl`.
+- El perfil de AppContainer es el mismo para todas las versiones de Naygo y no se borra al desinstalar
+  Naygo.
+- Si el equipo se suspende mientras corre un visor, al volver cuenta como que se le acabó el tiempo.
+- El arranque puede esperar hasta unos 0,4 s si un antivirus retiene el índice de extensiones.
+- Dos nombres con letras parecidas de otro alfabeto («Naygo» con una «а» cirílica) se siguen viendo
+  iguales en el selector de visores.
 
 ## 5. Deuda estructural (lotes propios, después de 0.5.7)
 
