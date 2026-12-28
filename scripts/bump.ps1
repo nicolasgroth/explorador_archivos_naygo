@@ -25,6 +25,8 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
 $cargoPath = Join-Path $repo "Cargo.toml"
 $changelogPath = Join-Path $repo "CHANGELOG.md"
+# El workspace de extensiones es aparte, pero su lock guarda la version de naygo-core.
+$extensionsLockPath = Join-Path $repo "extensions\Cargo.lock"
 
 # --- Funciones puras (testeables sin git) ---
 
@@ -119,6 +121,13 @@ if ($DryRun) {
     return
 }
 
+# Antes de escribir nada: si la entrada no esta, no se deja la version a medias.
+$extensionsLock = [System.IO.File]::ReadAllText($extensionsLockPath, $utf8)
+$lockPattern = '(?m)^(name = "naygo-core"\r?\nversion = ")[^"]+(")'
+if ([regex]::Matches($extensionsLock, $lockPattern).Count -ne 1) {
+    throw "No encontre naygo-core en extensions\Cargo.lock."
+}
+
 # 5) Reescribir version en Cargo.toml (solo la primera ocurrencia, la del workspace).
 $cargoNew = [regex]::Replace(
     $cargoRaw,
@@ -147,8 +156,12 @@ try {
     Write-Warning "cargo update fallo (offline); el lock se regenerara al compilar."
 }
 
+# Es la unica entrada que cambia, asi que no hace falta cargo ni conexion.
+$extensionsLock = [regex]::Replace($extensionsLock, $lockPattern, "`${1}$new`${2}")
+[System.IO.File]::WriteAllText($extensionsLockPath, $extensionsLock, $utf8)
+
 # 8) Commit + tag. (ErrorActionPreference=Stop no cubre exes nativos: chequear $LASTEXITCODE.)
-git -C $repo add Cargo.toml Cargo.lock CHANGELOG.md
+git -C $repo add Cargo.toml Cargo.lock CHANGELOG.md extensions/Cargo.lock
 if ($LASTEXITCODE -ne 0) { throw "git add fallo." }
 git -C $repo commit -m "chore(release): $newTag"
 if ($LASTEXITCODE -ne 0) { throw "git commit fallo (revisa hooks pre-commit)." }

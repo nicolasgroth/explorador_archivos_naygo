@@ -148,6 +148,9 @@ impl Store {
 
     /// Lo instalado. No crea ni borra nada; un índice que no es JSON válido se aparta como
     /// `index.json.bad`. `Err` significa que no se sabe qué hay instalado, no que no haya nada.
+    ///
+    /// No se puede llamar desde un cierre pasado a este mismo `Store`: se cuelga, porque el candado ya
+    /// está tomado.
     pub fn load(&self) -> io::Result<Index> {
         let _guard = self.guard();
         self.read_index()
@@ -202,6 +205,9 @@ impl Store {
 
     /// Instala o reemplaza. `bytes` son los mismos que dieron `package`, y `expected` es el plan que el
     /// usuario aceptó. Entrega el índice nuevo; si falla, sigue valiendo el anterior.
+    ///
+    /// No se puede llamar desde un cierre pasado a este mismo `Store`: se cuelga, porque el candado ya
+    /// está tomado.
     pub fn install(
         &self,
         bytes: &[u8],
@@ -258,6 +264,9 @@ impl Store {
     }
 
     /// Quita una extensión. Los tipos que abría y que Naygo no abre pasan a otra que sí pueda.
+    ///
+    /// No se puede llamar desde un cierre pasado a este mismo `Store`: se cuelga, porque el candado ya
+    /// está tomado.
     pub fn uninstall(
         &self,
         id: &str,
@@ -292,6 +301,9 @@ impl Store {
 
     /// Cambia el índice guardado: activar, elegir visor o anotar un uso. Si `change` no cambia nada,
     /// no escribe.
+    ///
+    /// No se puede llamar desde un cierre pasado a este mismo `Store`: se cuelga, porque el candado ya
+    /// está tomado.
     pub fn update(&self, change: impl FnOnce(&mut Index)) -> Result<Index, StoreError> {
         let _guard = self.guard();
         let saved = self.read_index()?;
