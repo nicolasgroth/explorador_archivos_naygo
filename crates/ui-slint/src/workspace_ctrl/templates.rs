@@ -361,6 +361,7 @@ impl WorkspaceCtrl {
     }
 
     /// `true` si el preview actual se puede aplicar (≥1 cambio, sin inválidos ni colisiones).
+    #[cfg(test)]
     pub fn batch_can_apply(&self) -> bool {
         naygo_core::batch_rename::can_apply(&self.batch_preview())
     }
