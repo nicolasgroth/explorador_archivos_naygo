@@ -492,6 +492,11 @@ impl FilePaneState {
     /// Mismo resultado que llamar a `rename_entry` por cada par, en orden, pero con un índice por
     /// ruta: con miles de archivos, buscar cada uno en el panel detenía la ventana.
     pub fn rename_entries(&mut self, moves: &[(PathBuf, PathBuf)]) {
+        // Un solo archivo (F2) no justifica copiar todas las rutas del panel.
+        if let [(from, to)] = moves {
+            self.rename_entry(from, to);
+            return;
+        }
         let mut index_by_path = HashMap::with_capacity(self.entries.len());
         for (index, entry) in self.entries.iter().enumerate() {
             index_by_path.entry(entry.path.clone()).or_insert(index);
@@ -1334,7 +1339,7 @@ mod tests {
         };
         for round in 0..3_000 {
             let names: Vec<_> = (0..6).map(|i| format!("{i}")).collect();
-            let moves: Vec<_> = (0..random(9))
+            let moves: Vec<_> = (0..random(14))
                 .map(|_| {
                     let from = p(&format!("C:/a/{}", random(8)));
                     (from, p(&format!("C:/a/{}", random(8))))
@@ -1344,8 +1349,11 @@ mod tests {
             for (from, to) in &moves {
                 one_by_one.rename_entry(from, to);
             }
+            // Dos lotes seguidos: el segundo parte con las claves de orden que dejó el primero.
             let mut batch = pane_for_renames(&names);
-            batch.rename_entries(&moves);
+            let (first, second) = moves.split_at(moves.len() / 2);
+            batch.rename_entries(first);
+            batch.rename_entries(second);
 
             assert_eq!(batch.entries, one_by_one.entries, "{round}: {moves:?}");
             assert_eq!(batch.renamed_sort_keys, one_by_one.renamed_sort_keys);
