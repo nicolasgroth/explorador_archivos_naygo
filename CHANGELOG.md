@@ -7,6 +7,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.5.11] - 2026-12-28
+
 ### Vista previa
 - **Un texto con muchas líneas largas ya no deja la ventana pegada**: al ajustarlas al ancho del panel,
   el texto podía superar el alto que admite el dibujo y Naygo se detenía. Ahora se mide antes: si no
