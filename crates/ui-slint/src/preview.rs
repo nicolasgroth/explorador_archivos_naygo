@@ -23,6 +23,8 @@ mod isolated;
 mod lifecycle_tests;
 #[path = "preview_workers.rs"]
 mod workers;
+#[cfg(feature = "extensions")]
+pub(crate) use extension::naygo_opens;
 #[cfg(all(test, feature = "extensions"))]
 pub(crate) use extension::tests as extension_tests;
 #[cfg(feature = "extensions")]

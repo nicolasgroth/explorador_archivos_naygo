@@ -55,6 +55,9 @@ pub(crate) struct TickDeps {
     pub startup_refresh: crate::DeferredCallback,
     /// Repinta la tira al terminar el worker de unidades o expulsión.
     pub drive_refresh: crate::DeferredCallback,
+    /// Actualiza Configuración → Extensiones cuando el worker termina algo.
+    #[cfg(feature = "extensions")]
+    pub extension_refresh: crate::DeferredCallback,
     /// Lo que se deshace si se acepta el popup (el mismo que usa el panel Historial).
     pub pending_undo: Rc<RefCell<Option<crate::wire::PendingUndo>>>,
 }
@@ -194,6 +197,8 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
         pack_result,
         startup_refresh,
         drive_refresh,
+        #[cfg(feature = "extensions")]
+        extension_refresh,
         pending_undo,
     } = deps;
     #[cfg(not(windows))]
@@ -256,6 +261,8 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
         let pack_result = pack_result.clone();
         let startup_refresh = startup_refresh.clone();
         let drive_refresh = drive_refresh.clone();
+        #[cfg(feature = "extensions")]
+        let extension_refresh = extension_refresh.clone();
         let pending_undo = pending_undo.clone();
         // One-shot de geometría guardada (se intenta en cada tick hasta aplicarla; barata:
         // un get() de Cell una vez consumida).
@@ -864,7 +871,12 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 }
             });
             #[cfg(feature = "extensions")]
-            ctrl.borrow_mut().pump_extension_changes();
+            {
+                let news = ctrl.borrow_mut().pump_extension_changes();
+                if let Some(refresh) = extension_refresh.borrow().as_ref().filter(|_| news) {
+                    refresh();
+                }
+            }
             let preview_busy = ctrl
                 .borrow_mut()
                 .drive_preview_visible(now, main_window_visible);

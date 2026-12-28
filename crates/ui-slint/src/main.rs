@@ -26,6 +26,8 @@ mod bridge;
 mod callbacks_config;
 mod callbacks_ctx;
 mod callbacks_delivery;
+#[cfg(feature = "extensions")]
+mod callbacks_extensions;
 mod callbacks_history;
 mod callbacks_layouts;
 mod callbacks_listing;
@@ -47,6 +49,8 @@ mod drive_tip;
 mod extension_view;
 #[cfg(feature = "extensions")]
 mod extensions_io;
+#[cfg(feature = "extensions")]
+mod extensions_vm;
 mod i18n_keys;
 mod icons;
 mod keys;
@@ -724,6 +728,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let icon_refresh: DeferredCallback = Rc::new(RefCell::new(None));
     let startup_refresh: DeferredCallback = Rc::new(RefCell::new(None));
     let drive_refresh: DeferredCallback = Rc::new(RefCell::new(None));
+    #[cfg(feature = "extensions")]
+    let extension_refresh: DeferredCallback = Rc::new(RefCell::new(None));
     let tray_start_pending = Rc::new(std::cell::Cell::new(
         cli_args.tray && ctrl.borrow().startup_loading(),
     ));
@@ -768,6 +774,8 @@ fn main() -> Result<(), slint::PlatformError> {
         pack_result: pack_result.clone(),
         startup_refresh: startup_refresh.clone(),
         drive_refresh: drive_refresh.clone(),
+        #[cfg(feature = "extensions")]
+        extension_refresh: extension_refresh.clone(),
         pending_undo: pending_undo.clone(),
     });
     path_window_events::wire(&ui);
@@ -1028,6 +1036,13 @@ fn main() -> Result<(), slint::PlatformError> {
         },
         &pack_io,
         &pack_result,
+    );
+    #[cfg(feature = "extensions")]
+    callbacks_extensions::wire_extensions(
+        &cfg_win,
+        &wctx,
+        &extension_refresh,
+        callbacks_extensions::pick_package,
     );
     // Los catálogos propios pueden estar en una unidad lenta. Se cargan después de registrar
     // el aplicador; la primera pintura usa temas e íconos embebidos y se hidrata al responder.

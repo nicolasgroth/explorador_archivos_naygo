@@ -11,7 +11,7 @@ use naygo_core::{
     extensions::{
         manifest::ViewerDecl,
         package::Package,
-        signature::{self, Origin},
+        signature::Origin,
         store::{Index, Installed, LoadError, Store, Unavailable, Viewer},
         text::fit_panel,
     },
@@ -414,10 +414,9 @@ impl PreviewState {
         };
         let messages = &self.extension.messages;
         let installed = &assigned.installed;
-        let key = signature::from_hex(&installed.public_key);
-        match key.map(|key| signature::origin(&key)) {
-            Some(Origin::Isgroth) => messages.from_isgroth.clone(),
-            _ => messages
+        match installed.origin() {
+            Origin::Isgroth => messages.from_isgroth.clone(),
+            Origin::External => messages
                 .from_other
                 .replace("{author}", &installed.manifest.author.name),
         }
@@ -494,6 +493,18 @@ fn run(
         shown: shown(response, budget),
         worked: Some(true),
     }
+}
+
+/// Si Naygo abre ese tipo con esas reglas. Uno desactivado también cuenta: la persona no lo quiere ver,
+/// no se lo cedió a una extensión.
+pub(crate) fn naygo_opens(ext: &str, rules: &[PreviewRule]) -> bool {
+    let path = PathBuf::from(format!("a.{ext}"));
+    let rule = rules.iter().find(|rule| rule.ext == ext).cloned();
+    let rule = rule.map(|rule| PreviewRule {
+        enabled: true,
+        ..rule
+    });
+    is_archive(&path) || preview::classify_rules(&path, rule.as_slice()) != PreviewKind::None
 }
 
 /// Una unidad que no se reconoce cuenta como remota.

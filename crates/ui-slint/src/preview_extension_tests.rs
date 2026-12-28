@@ -13,16 +13,24 @@ use std::{
 };
 use tempfile::TempDir;
 
-const ID: &str = "cl.otro.visor";
+pub(crate) const ID: &str = "cl.otro.visor";
 const NAME: &str = "Visor de prueba";
 const AUTHOR: &str = "J. Pérez";
 
 /// Instala en `store` un paquete firmado con `seed` que abre `types`.
 pub(crate) fn install(store: &Store, seed: [u8; 32], version: &str, types: &[&str]) -> Index {
+    let bytes = package(ID, seed, version, types);
+    let package = package::read(&bytes).unwrap();
+    let plan = store.plan(&store.load().unwrap(), &package).unwrap();
+    store.install(&bytes, &package, &plan, &|_| false).unwrap()
+}
+
+/// Los bytes de un paquete firmado con `seed` que abre `types`.
+pub(crate) fn package(id: &str, seed: [u8; 32], version: &str, types: &[&str]) -> Vec<u8> {
     let manifest = serde_json::json!({
         "schema": 1,
         "api": 1,
-        "id": ID,
+        "id": id,
         "version": version,
         "name": NAME,
         "author": { "name": AUTHOR, "url": "https://example.com" },
@@ -38,10 +46,7 @@ pub(crate) fn install(store: &Store, seed: [u8; 32], version: &str, types: &[&st
         ("module.wasm".into(), b"simulado".to_vec()),
         ("LICENSE".into(), b"MIT".to_vec()),
     ]);
-    let bytes = package::build(&files, &seed).unwrap();
-    let package = package::read(&bytes).unwrap();
-    let plan = store.plan(&store.load().unwrap(), &package).unwrap();
-    store.install(&bytes, &package, &plan, &|_| false).unwrap()
+    package::build(&files, &seed).unwrap()
 }
 
 /// Un triángulo, con o sin colores propios.
@@ -611,7 +616,7 @@ fn the_origin_comes_from_the_key_that_signed_it() {
 #[cfg(feature = "extensions-dev")]
 #[test]
 fn isgroth_origin_needs_its_key() {
-    let seed = signature::dev_seed();
+    let seed = naygo_core::extensions::signature::dev_seed();
     let mut setup = Setup::signed(seed, &["obj"], |_| Outcome::Response(text("hola")));
     setup.show("a.obj");
     assert_eq!(setup.state.extension_label(), "Extensión de ISGroth");

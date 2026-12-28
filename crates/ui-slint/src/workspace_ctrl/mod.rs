@@ -847,7 +847,7 @@ mod deep_view;
 mod delivery;
 mod drive_io;
 #[cfg(feature = "extensions")]
-mod extensions;
+pub(crate) mod extensions;
 mod favorites;
 mod input;
 mod layout_panes;
