@@ -15,12 +15,13 @@ Solo lo vigente. El historial de entregas, gates y hashes anteriores está en el
   con `scripts\bump.ps1 -Level patch` (sin `-Level`, el script infiere el nivel desde el último
   tag). Después se suben solo `main` y el tag nuevo (`git push origin main v<versión>`): `-Push`
   también subiría los tags locales `archive/*`.
-- Rama única: `main`. Los PR #2 a #23 están fusionados.
+- Rama única: `main`. Los PR #2 a #24 están fusionados.
 
 - **Extensiones (rama `feat/extensiones-etapa1`):** hechos el paquete firmado, el proceso aislado, el
   visor `.obj`, la Vista previa y Configuración → Extensiones. Solo van en la
-  [versión interna](BUILD.md#versión-interna-con-extensiones); las públicas no las traen. Faltan las
-  mediciones y la validación de Nicolás ([backlog](BACKLOG.md#4-extensiones)).
+  [versión interna](BUILD.md#versión-interna-con-extensiones); las públicas no las traen. Está
+  [medida](evidencia/VALIDACION-extensiones-etapa1.md); faltan la validación de Nicolás y probar en un
+  equipo lento ([backlog](BACKLOG.md#4-extensiones)).
 
 ## Resumen del lote 0.5.7
 

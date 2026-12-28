@@ -285,12 +285,14 @@ Diseño aprobado el 2026-12-27; por etapas y sin publicar hasta terminar la 3. L
 
 **Para cerrar la etapa 1 (visores)**
 
-- Medir: tamaño de `naygo.exe` con y sin extensiones, arranque y navegación, y un `.obj` de 1, 5 y 20 MB,
-  también en un equipo lento.
-- Con esas cifras, fijar el máximo del visor `.obj` (20 MB es provisorio) y confirmar los 5 s.
-- Comprobar que la versión pública anterior conserva configuración y paneles con una extensión
-  instalada.
+Las mediciones están en [VALIDACION-extensiones-etapa1](evidencia/VALIDACION-extensiones-etapa1.md).
+
 - Validación de Nicolás con la versión interna.
+- Medir un `.obj` pesado en un equipo lento y con archivos reales. Con eso, fijar el máximo del visor
+  (20 MB es provisorio) y confirmar los 5 s.
+- Decidir si la versión pública lleva las pantallas de Extensiones antes de la etapa 3: hoy crece unos
+  2 MiB sin mostrar nada, porque Slint compila la interfaz completa.
+- Decidir si «Borrar esos paquetes» pide confirmación.
 
 **Etapa 2: paneles**
 
@@ -319,6 +321,10 @@ Diseño aprobado el 2026-12-27; por etapas y sin publicar hasta terminar la 3. L
   Naygo.
 - Si el equipo se suspende mientras corre un visor, al volver cuenta como que se le acabó el tiempo.
 - El arranque puede esperar hasta unos 0,4 s si un antivirus retiene el índice de extensiones.
+- Los nombres rechazan U+200B y U+180E junto con los demás caracteres invisibles. En jemer y mongol son
+  parte de la escritura normal, así que un autor no podría escribir bien su nombre.
+- Con el índice dañado, un paquete de otro autor con el mismo `id` que una extensión perdida puede ocupar
+  su lugar, y el paquete original se borra.
 
 ## 5. Deuda estructural (lotes propios, después de 0.5.7)
 
