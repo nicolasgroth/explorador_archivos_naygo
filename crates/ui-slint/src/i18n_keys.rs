@@ -781,6 +781,22 @@ where
     tr.set_cfg_version(c.t("settings.version").into());
     // Pestaña "Íconos" en la ventana de configuración.
     tr.set_cfg_cat_icons(c.t("slint.cfg.cat_icons").into());
+    tr.set_ext_title(c.t("extensions.title").into());
+    tr.set_ext_intro(c.t("extensions.intro").into());
+    tr.set_ext_import(c.t("extensions.import").into());
+    tr.set_ext_types(c.t("extensions.types").into());
+    tr.set_ext_sheet(c.t("extensions.sheet").into());
+    tr.set_ext_uninstall(c.t("extensions.uninstall").into());
+    tr.set_ext_resume(c.t("extensions.resume").into());
+    tr.set_ext_empty_title(c.t("extensions.empty_title").into());
+    tr.set_ext_empty_body(c.t("extensions.empty_body").into());
+    tr.set_ext_external_title(c.t("extensions.external_title").into());
+    tr.set_ext_can(c.t("extensions.label.can").into());
+    tr.set_ext_cannot(c.t("extensions.label.cannot").into());
+    tr.set_ext_privacy(c.t("extensions.label.privacy").into());
+    tr.set_ext_copied(c.t("extensions.copied").into());
+    tr.set_ext_types_type(c.t("extensions.types.type").into());
+    tr.set_ext_types_viewer(c.t("extensions.types.viewer").into());
     tr.set_icons_section_base(c.t("settings.icons.section_base").into());
     tr.set_icons_section_objects(c.t("settings.icons.section_objects").into());
     tr.set_icons_section_custom(c.t("settings.icons.section_custom").into());
