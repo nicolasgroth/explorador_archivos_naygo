@@ -95,17 +95,19 @@ impl WorkspaceCtrl {
         self.retry.origin = Some(id);
         self.retry.guards = guards;
         self.retry.conflict = conflict;
+        let rows = self.report_rows(
+            files
+                .iter()
+                .map(|f| format!("{}\n  → {}\n", f.source.display(), f.destination.display())),
+            files.len(),
+        );
         self.retry.report = format!(
             "{} · {}: {} / {}\n\n{}",
             kind_label,
             self.config.t("retry.title"),
             files.len(),
             total_failed,
-            files
-                .iter()
-                .map(|f| format!("{}\n  → {}", f.source.display(), f.destination.display()))
-                .collect::<Vec<_>>()
-                .join("\n")
+            rows.trim_end()
         );
         self.retry_worker(files);
     }
