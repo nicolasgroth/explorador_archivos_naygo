@@ -7,6 +7,13 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Idiomas
+- **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
+  los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de
+  la Vista previa y los nombres de las pestañas.
+
+## [0.5.13] - 2026-12-29
+
 ### Operaciones
 - **Nuevo botón «Saltar» al copiar o mover varios archivos**: deja el archivo en curso y sigue con el
   siguiente, sin cancelar el resto. No queda una copia a medias; si iba a reemplazar un archivo, el
@@ -19,11 +26,6 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   encimados en la primera. También dice por qué se saltó cada uno.
 - **La barra llega al 100 % aunque se omitan archivos por un conflicto**: su tamaño ya no cuenta en el
   total.
-
-### Idiomas
-- **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
-  los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de
-  la Vista previa y los nombres de las pestañas.
 
 ## [0.5.12] - 2026-12-28
 
