@@ -116,7 +116,7 @@ component CfgIconBtn inherits Rectangle {
         if root.kind == "cancel": CloseIcon { width: 14px; height: 26px; tint: Theme.text; }
         Text {
             text: root.label;
-            color: Theme.text;
+            color: root.danger && touch.has-hover ? Theme.on-error : Theme.text;
             font-size: 12px;
             vertical-alignment: center;
         }
@@ -144,7 +144,7 @@ component HelpIcon inherits Rectangle {
     width: 16px;
     height: 16px;
     // Círculo + "?" dibujados a mano. El color sigue el hover para dar feedback.
-    property <color> ink: touch.has-hover ? Theme.accent : Theme.text-dim;
+    property <color> ink: touch.has-hover ? Theme.accent-text : Theme.text-dim;
     Path {
         width: 14px;
         height: 14px;
@@ -244,7 +244,8 @@ component Switch inherits Rectangle {
         width: 14px;
         height: 14px;
         border-radius: 7px;
-        background: white;
+        // Contrasta con el riel: acento si está activo, fondo de fila si no.
+        background: root.checked ? Theme.on-accent : Theme.text-dim;
         x: root.checked ? parent.width - self.width - 3px : 3px;
         y: (parent.height - self.height) / 2;
     }
@@ -275,7 +276,7 @@ component CfgBtn inherits Rectangle {
     border-color: Theme.border;
     lbl := Text {
         text: root.label;
-        color: Theme.text;
+        color: root.danger && touch.has-hover ? Theme.on-error : Theme.text;
         font-size: 12px;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -713,7 +714,7 @@ export component ConfigWindow inherits Window {
                                         spacing: 6px;
                                         Text {
                                             text: root.vm.default-table-on ? Tr.cfg-default-table-on : Tr.cfg-default-table-off;
-                                            color: root.vm.default-table-on ? Theme.icon-accent : Theme.text-dim;
+                                            color: root.vm.default-table-on ? Theme.icon-accent-text : Theme.text-dim;
                                             font-size: 11px;
                                             vertical-alignment: center;
                                         }
@@ -987,7 +988,7 @@ export component ConfigWindow inherits Window {
                                                 border-color: Theme.border;
                                                 Text {
                                                     text: Tr.theme-customize;
-                                                    color: custom-touch.has-hover ? white : Theme.text;
+                                                    color: custom-touch.has-hover ? Theme.on-accent : Theme.text;
                                                     font-size: 11px;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
@@ -1007,7 +1008,7 @@ export component ConfigWindow inherits Window {
                                                 border-color: Theme.border;
                                                 Text {
                                                     text: Tr.theme-edit;
-                                                    color: edit-touch.has-hover ? white : Theme.text;
+                                                    color: edit-touch.has-hover ? Theme.on-accent : Theme.text;
                                                     font-size: 11px;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
@@ -1026,7 +1027,7 @@ export component ConfigWindow inherits Window {
                                                 border-color: Theme.border;
                                                 Text {
                                                     text: "🗑";
-                                                    color: del-touch.has-hover ? white : Theme.text-dim;
+                                                    color: del-touch.has-hover ? Theme.on-error : Theme.text-dim;
                                                     font-size: 11px;
                                                     horizontal-alignment: center;
                                                     vertical-alignment: center;
@@ -1100,31 +1101,31 @@ export component ConfigWindow inherits Window {
                                             spacing: 4px;
                                             if ti == 1: Text {
                                                 text: Tr.theme-group-surfaces;
-                                                color: Theme.accent;
+                                                color: Theme.accent-text;
                                                 font-size: 11px;
                                                 font-weight: 700;
                                             }
                                             if ti == 2: Text {
                                                 text: Tr.theme-group-rows;
-                                                color: Theme.accent;
+                                                color: Theme.accent-text;
                                                 font-size: 11px;
                                                 font-weight: 700;
                                             }
                                             if ti == 4: Text {
                                                 text: Tr.theme-group-text;
-                                                color: Theme.accent;
+                                                color: Theme.accent-text;
                                                 font-size: 11px;
                                                 font-weight: 700;
                                             }
                                             if ti == 0: Text {
                                                 text: Tr.theme-group-interaction;
-                                                color: Theme.accent;
+                                                color: Theme.accent-text;
                                                 font-size: 11px;
                                                 font-weight: 700;
                                             }
                                             if ti == 8: Text {
                                                 text: Tr.theme-group-alerts;
-                                                color: Theme.accent;
+                                                color: Theme.accent-text;
                                                 font-size: 11px;
                                                 font-weight: 700;
                                             }
@@ -1292,7 +1293,7 @@ export component ConfigWindow inherits Window {
                                     spacing: 5px;
                                     Text {
                                         text: root.capturing != "" ? Tr.cfg-capturing : Tr.cfg-shortcuts-hint;
-                                        color: root.capturing != "" ? Theme.icon-accent : Theme.text-dim;
+                                        color: root.capturing != "" ? Theme.icon-accent-text : Theme.text-dim;
                                         vertical-alignment: center;
                                     }
                                     HelpIcon { tip: Tr.cfg-tip-shortcuts; y: (parent.height - self.height) / 2; }
@@ -1801,7 +1802,7 @@ export component ConfigWindow inherits Window {
                                                         width: 100%;
                                                         height: 100%;
                                                         size: 11px;
-                                                        tint: rm-touch.has-hover ? white : Theme.text-dim;
+                                                        tint: rm-touch.has-hover ? Theme.on-error : Theme.text-dim;
                                                     }
                                                     rm-touch := TouchArea {
                                                         mouse-cursor: pointer;
@@ -1921,7 +1922,7 @@ export component ConfigWindow inherits Window {
                                         border-radius: 4px;
                                         repo-label := Text {
                                             text: Tr.about-repo;
-                                            color: Theme.accent;
+                                            color: repo-touch.has-hover ? Theme.accent-text-marked : Theme.accent-text;
                                             horizontal-alignment: center;
                                             vertical-alignment: center;
                                         }
@@ -1957,7 +1958,7 @@ export component ConfigWindow inherits Window {
                                                 spacing: 2px;
                                                 Text {
                                                     text: sec.category;
-                                                    color: Theme.accent;
+                                                    color: Theme.accent-text;
                                                     font-weight: 700;
                                                 }
                                                 for it in sec.items: Text {
@@ -2083,7 +2084,7 @@ export component ConfigWindow inherits Window {
                                                 // Badge "personalizado" cuando hay override.
                                                 if row.overridden: Text {
                                                     text: Tr.icons-override-badge;
-                                                    color: Theme.accent;
+                                                    color: Theme.accent-text;
                                                     font-size: 10px;
                                                     vertical-alignment: center;
                                                     width: 80px;
@@ -2300,7 +2301,7 @@ export component ConfigWindow inherits Window {
                 text: "📁";
                 // Color explícito de acento: bajo render por software el emoji se dibuja
                 // monocromo con el color del texto; sin fijarlo se perdía en el tema claro.
-                color: Theme.accent;
+                color: Theme.accent-text;
                 font-size: 18px + self.r2 * 16px;
                 x: self.r1 * (parent.width - 30px);
                 // Caída cíclica: alto + 40px de margen; la velocidad varía por r2.

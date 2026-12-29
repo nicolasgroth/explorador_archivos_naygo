@@ -76,7 +76,7 @@ export component TooltipOverlay inherits Rectangle {
                 height: 14px;
                 viewbox-width: 14;
                 viewbox-height: 14;
-                fill: white;
+                fill: white; // color fijo: franja roja fija
                 MoveTo { x: 7; y: 1; }
                 LineTo { x: 13.5; y: 13; }
                 LineTo { x: 0.5; y: 13; }
@@ -102,7 +102,7 @@ export component TooltipOverlay inherits Rectangle {
                 width: parent.width - 38px;
                 height: 100%;
                 text: root.warning;
-                color: white;
+                color: white; // color fijo: franja roja fija
                 font-size: 12px;
                 font-weight: 700;
                 vertical-alignment: center;

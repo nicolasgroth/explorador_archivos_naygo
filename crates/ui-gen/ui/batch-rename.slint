@@ -8,6 +8,7 @@
 // (filas inválidas/colisión o ningún cambio). Toda la lógica (preview, colisiones) vive en
 // core::batch_rename; aquí solo se emiten callbacks con los borradores y se pinta el resultado.
 import { LineEdit, CheckBox, ScrollView, ListView } from "std-widgets.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
 import { ThemeCombo } from "theme-combo.slint";
 import { BatchRenameVm, BatchRowVm } from "types.slint";
 import { Tr } from "i18n.slint";
@@ -46,8 +47,9 @@ export component BatchRename inherits Rectangle {
     veil := TouchArea { clicked => { root.close(); } }
 
     Rectangle {
-        width: 640px;
-        height: 540px;
+        // En una ventana chica cede la lista (hasta su mínimo) antes que los botones de abajo.
+        width: min(640px, parent.width - 20px);
+        height: min(540px, parent.height - 20px);
         background: Theme.panel-bg;
         border-radius: 8px;
         border-width: 1px;
@@ -71,14 +73,15 @@ export component BatchRename inherits Rectangle {
                 }
                 Rectangle {
                     width: 28px;
+                    accessible-role: button;
+                    accessible-label: Tr.ops-close;
+                    accessible-action-default => { root.close(); }
                     background: close-touch.has-hover ? Theme.error : transparent;
                     border-radius: 4px;
-                    Text {
-                        text: "✕";
-                        color: close-touch.has-hover ? white : Theme.text-dim;
-                        font-size: 15px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    Glyph {
+                        kind: GlyphKind.close;
+                        size: 12px;
+                        tint: close-touch.has-hover ? Theme.on-error : Theme.text-dim;
                     }
                     close-touch := TouchArea {
                         mouse-cursor: pointer;
@@ -172,9 +175,12 @@ export component BatchRename inherits Rectangle {
                     HorizontalLayout {
                         height: 22px;
                         padding-left: 6px;
-                        Text { text: Tr.batch-col-before; color: Theme.text-dim; font-weight: 700; horizontal-stretch: 1; }
+                        spacing: 4px;
+                        // `preferred-width: 0` en ambas columnas: se reparten el ancho por igual y las
+                        // flechas quedan alineadas, sin depender del largo de cada nombre.
+                        Text { text: Tr.batch-col-before; color: Theme.text-dim; font-weight: 700; min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; }
                         Text { text: "→"; color: Theme.text-dim; width: 20px; }
-                        Text { text: Tr.batch-col-after; color: Theme.text-dim; font-weight: 700; horizontal-stretch: 1; }
+                        Text { text: Tr.batch-col-after; color: Theme.text-dim; font-weight: 700; min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; }
                     }
                     ListView {
                         for r in root.vm.rows: Rectangle {
@@ -183,6 +189,7 @@ export component BatchRename inherits Rectangle {
                                 padding-left: 6px;
                                 spacing: 4px;
                                 VerticalLayout {
+                                    preferred-width: 0px;
                                     horizontal-stretch: 1;
                                     Text {
                                         text: r.old-name;
@@ -204,9 +211,10 @@ export component BatchRename inherits Rectangle {
                                     text: r.status == 3 ? Tr.batch-collision
                                         : (r.status == 4 ? Tr.batch-non-utf8
                                             : (r.status == 2 ? Tr.batch-invalid : r.new-name));
-                                    color: r.status == 0 ? Theme.icon-accent
-                                        : (r.status == 1 ? Theme.text-dim : Theme.error);
+                                    color: r.status == 0 ? Theme.icon-accent-text
+                                        : (r.status == 1 ? Theme.text-dim : Theme.error-text);
                                     vertical-alignment: center;
+                                    preferred-width: 0px;
                                     horizontal-stretch: 1;
                                     overflow: elide;
                                 }
@@ -241,7 +249,7 @@ export component BatchRename inherits Rectangle {
                     border-radius: 4px;
                     Text {
                         text: Tr.batch-apply;
-                        color: root.vm.can-apply ? white : Theme.text-dim;
+                        color: root.vm.can-apply ? Theme.on-accent : Theme.text-dim;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }

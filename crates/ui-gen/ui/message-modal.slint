@@ -21,7 +21,7 @@ component DlgBtn inherits Rectangle {
         : (root.danger ? Theme.error : (root.primary ? Theme.selection-bg : Theme.row-bg));
     txt := Text {
         text: root.label;
-        color: white;
+        color: root.danger ? Theme.on-error : Theme.text;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -96,7 +96,7 @@ export component MessageModal inherits Rectangle {
                 }
                 Text {
                     text: root.vm.title;
-                    color: white;
+                    color: Theme.text;
                     font-size: 15px;
                     font-weight: 600;
                     vertical-alignment: center;

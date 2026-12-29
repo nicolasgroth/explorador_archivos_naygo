@@ -10,6 +10,7 @@
 import { LineEdit, CheckBox, ListView } from "std-widgets.slint";
 import { ColumnMenuVm, ExtRowVm } from "types.slint";
 import { Tr } from "i18n.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
 import { Theme } from "theme.slint";
 
 component MenuRow inherits Rectangle {
@@ -151,11 +152,9 @@ export component ColumnMenu inherits Rectangle {
                             HorizontalLayout {
                                 padding-left: 6px;
                                 spacing: 6px;
-                                Text {
-                                    text: e.checked ? "✓" : "  ";
-                                    color: Theme.icon-accent;
+                                Rectangle {
                                     width: 14px;
-                                    vertical-alignment: center;
+                                    if e.checked: Glyph { kind: GlyphKind.check; tint: Theme.icon-accent-text; }
                                 }
                                 Text {
                                     text: e.label;
@@ -218,7 +217,7 @@ export component ColumnMenu inherits Rectangle {
                         border-radius: 4px;
                         Text {
                             text: Tr.colfilter-apply;
-                            color: white;
+                            color: Theme.on-accent;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
