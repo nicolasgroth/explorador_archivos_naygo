@@ -5,7 +5,8 @@
 
 use crate::Theme;
 use naygo_core::theme::contrast::{
-    accent_text_of, control_border_of, error_text_of, is_dark, text_on,
+    accent_text_marked_of, accent_text_of, control_border_of, error_text_of, icon_accent_text_of,
+    is_dark, text_on,
 };
 use naygo_core::theme::{Theme as CoreTheme, ThemeColor};
 use slint::{Color, ComponentHandle, Global};
@@ -47,6 +48,8 @@ where
     theme.set_on_error(col(text_on(t.error)));
     theme.set_error_text(col(error_text_of(t)));
     theme.set_accent_text(col(accent_text_of(t)));
+    theme.set_accent_text_marked(col(accent_text_marked_of(t)));
+    theme.set_icon_accent_text(col(icon_accent_text_of(t)));
     theme.invoke_follow_theme(is_dark(t));
     theme.set_flat_inactive_panels(t.flat_inactive_panels);
     theme.set_use_inactive_row_color(t.use_inactive_row_color);

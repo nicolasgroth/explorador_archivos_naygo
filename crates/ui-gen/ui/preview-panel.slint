@@ -457,8 +457,8 @@ export component PreviewPanel inherits Rectangle {
                             color: Theme.text;
                             font-family: Theme.preview-font;
                             wrap: root.wrap-shown ? word-wrap : no-wrap;
-                            selection-background-color: Theme.accent.with-alpha(0.75);
-                            selection-foreground-color: Theme.text;
+                            selection-background-color: Theme.accent;
+                            selection-foreground-color: Theme.on-accent;
                             width: parent.width;
                             height: self.preferred-height;
                             page-height: sv.visible-height;

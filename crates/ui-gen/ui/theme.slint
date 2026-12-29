@@ -57,11 +57,15 @@ export global Theme {
     // Colores de TEXTO: los calcula Rust por tema (core::theme::contrast) para llegar a 4,5:1.
     // Nunca escribir `white`/`black` sobre una superficie del tema. Qué usar según el fondo:
     //   filas, panel o selección → `text`;  acento sólido → `on-accent`;  error sólido → `on-error`.
-    // `error-text` y `accent-text` son el rojo y el acento como letra sobre panel o filas.
+    // `error-text`, `accent-text` e `icon-accent-text` son el rojo, el acento y el realce como letra
+    // sobre panel, filas o encabezado; `accent-text-marked`, el acento sobre una fila seleccionada o
+    // teñida por el filtro. `accent`, `error` e `icon-accent` a secas son para fondos y dibujos.
     in property <color> on-accent: #000000;
     in property <color> on-error: #000000;
     in property <color> error-text: error;
     in property <color> accent-text: accent;
+    in property <color> accent-text-marked: text;
+    in property <color> icon-accent-text: icon-accent;
     // Las carpetas deben distinguirse sin competir con selección/errores. `highlight` queda
     // reservado para ítems recién aparecidos y otros avisos temporales.
     in property <color> folder-text: text;

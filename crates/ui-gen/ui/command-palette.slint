@@ -102,7 +102,7 @@ export component CommandPalette inherits Rectangle {
                                 horizontal-stretch: 1;
                                 for sp in item.spans: Text {
                                     text: sp.text;
-                                    color: sp.hit ? Theme.accent : Theme.text;
+                                    color: sp.hit ? (i == root.selected ? Theme.accent-text-marked : Theme.accent-text) : Theme.text;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }

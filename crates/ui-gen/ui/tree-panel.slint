@@ -198,7 +198,7 @@ export component TreePanel inherits Rectangle {
                 spacing: 5px;
                 Text {
                     text: root.linked ? "●" : "○";
-                    color: root.linked ? Theme.accent : Theme.text-dim;
+                    color: root.linked ? Theme.accent-text : Theme.text-dim;
                     vertical-alignment: center;
                 }
                 Text {
@@ -280,7 +280,7 @@ export component TreePanel inherits Rectangle {
                         text: " " + n.name
                             + (n.is-drive && n.disk-detail != "" ? "   " + n.disk-detail : "")
                             + (n.loading ? "  ..." : (n.error ? "  (!)" : ""));
-                        color: n.is-drive ? Theme.text : (n.error ? Theme.error : Theme.text);
+                        color: n.error && !n.is-drive && !n.active ? Theme.error-text : Theme.text;
                         vertical-alignment: center;
                         font-family: Theme.listings-font;
                         horizontal-stretch: 1;

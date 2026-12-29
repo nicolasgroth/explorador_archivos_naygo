@@ -46,6 +46,19 @@ pub fn header_bg(row_bg: ThemeColor) -> ThemeColor {
     ThemeColor::new(ch(row_bg.r), ch(row_bg.g), ch(row_bg.b))
 }
 
+/// Fondo de menús y globos: réplica de `Theme.surface-floating` (`row-bg.brighter(9%)`), que en
+/// Slint multiplica el valor HSV por 1,09 sin pasar de 1.
+fn floating_bg(row_bg: ThemeColor) -> ThemeColor {
+    let max = f64::from(row_bg.r.max(row_bg.g).max(row_bg.b));
+    let scale = if max == 0.0 {
+        1.0
+    } else {
+        (255.0 / max).min(1.09)
+    };
+    let ch = |v: u8| (f64::from(v) * scale).round() as u8;
+    ThemeColor::new(ch(row_bg.r), ch(row_bg.g), ch(row_bg.b))
+}
+
 /// Objetivo de la búsqueda de `control_border`: un pequeño margen sobre el mínimo 3:1, para que el
 /// redondeo a u8 que hace Slint en `darker()` (encabezado) no baje un tema por debajo de 3:1.
 const CONTROL_SEARCH_TARGET: f64 = 3.05;
@@ -105,9 +118,44 @@ pub fn error_text_of(theme: &Theme) -> ThemeColor {
     readable_tint(theme.error, theme.text, &backgrounds)
 }
 
-/// Acento para TEXTO sobre el panel o las filas. `theme.accent` queda para fondos y bordes.
+/// Superficies lisas donde se escribe: panel, filas (y su alternada), encabezado y menús.
+fn plain_surfaces(theme: &Theme) -> [ThemeColor; 5] {
+    [
+        theme.panel_bg,
+        theme.row_bg,
+        theme.row_alt_bg,
+        header_bg(theme.row_bg),
+        floating_bg(theme.row_bg),
+    ]
+}
+
+/// Acento para TEXTO sobre el panel, las filas o el encabezado. `theme.accent` queda para fondos y
+/// bordes; sobre una fila seleccionada se usa `accent_text_marked_of`.
 pub fn accent_text_of(theme: &Theme) -> ThemeColor {
-    readable_tint(theme.accent, theme.text, &[theme.panel_bg, theme.row_bg])
+    readable_tint(theme.accent, theme.text, &plain_surfaces(theme))
+}
+
+/// Opacidad del acento con que `file-panel.slint` tiñe las filas que coinciden con el filtro.
+const FILTER_TINT: f64 = 0.18;
+
+/// Acento para TEXTO sobre una fila seleccionada (con el panel activo o no) o teñida por el filtro.
+/// Va aparte porque ahí el acento debe acercarse más al texto, y en el resto perdería su tono.
+pub fn accent_text_marked_of(theme: &Theme) -> ThemeColor {
+    let backgrounds = [
+        theme.panel_bg,
+        theme.selection_bg,
+        mix(theme.panel_bg, theme.accent, FILTER_TINT),
+        mix(theme.row_bg, theme.accent, FILTER_TINT),
+    ];
+    readable_tint(theme.accent, theme.text, &backgrounds)
+}
+
+/// Realce para TEXTO (alias de favoritos, nombre nuevo al renombrar en lote), también sobre la fila
+/// seleccionada. Un tema sin `icon_accent` hereda `highlight`, que suele ser un fondo muy claro.
+pub fn icon_accent_text_of(theme: &Theme) -> ThemeColor {
+    let [panel, row, alt, header, floating] = plain_surfaces(theme);
+    let backgrounds = [panel, row, alt, header, floating, theme.selection_bg];
+    readable_tint(theme.icon_accent, theme.text, &backgrounds)
 }
 
 /// ¿Las superficies del tema son oscuras? Decide el modo de los controles estándar de Slint. Se
@@ -210,6 +258,9 @@ mod tests {
             let t = cat.get(&ThemeId::new(id));
             let danger = |alpha| mix(t.panel_bg, t.error, alpha);
             let (error_text, accent_text) = (error_text_of(t), accent_text_of(t));
+            let (marked, icon_text) = (accent_text_marked_of(t), icon_accent_text_of(t));
+            // Seleccionada en un panel sin foco: `selection-bg` al 48 % sobre el panel.
+            let selected_inactive = mix(t.panel_bg, t.selection_bg, 0.48);
             let (on_accent, on_error) = (text_on(t.accent), text_on(t.error));
             for (label, fg, bg) in [
                 ("text/row_bg", t.text, t.row_bg),
@@ -226,6 +277,29 @@ mod tests {
                 ("error_text/row_bg", error_text, t.row_bg),
                 ("accent_text/panel_bg", accent_text, t.panel_bg),
                 ("accent_text/row_bg", accent_text, t.row_bg),
+                ("accent_text/row_alt_bg", accent_text, t.row_alt_bg),
+                ("accent_text/encabezado", accent_text, header_bg(t.row_bg)),
+                ("accent_text/menú", accent_text, floating_bg(t.row_bg)),
+                ("error_text/row_alt_bg", error_text, t.row_alt_bg),
+                ("marcado/selection_bg", marked, t.selection_bg),
+                ("marcado/selección inactiva", marked, selected_inactive),
+                ("marcado/filtro", marked, mix(t.panel_bg, t.accent, 0.18)),
+                ("realce/panel_bg", icon_text, t.panel_bg),
+                ("realce/row_bg", icon_text, t.row_bg),
+                ("realce/row_alt_bg", icon_text, t.row_alt_bg),
+                ("realce/selection_bg", icon_text, t.selection_bg),
+                ("realce/menú", icon_text, floating_bg(t.row_bg)),
+                // Filas de comparación: el tinte es fijo (naranja y rojo de `file-panel.slint`).
+                (
+                    "text/distinto",
+                    t.text,
+                    mix(t.panel_bg, ThemeColor::new(0xd9, 0x77, 0x06), 0.30),
+                ),
+                (
+                    "text/falta",
+                    t.text,
+                    mix(t.panel_bg, ThemeColor::new(0xdc, 0x26, 0x26), 0.24),
+                ),
                 ("on_accent/accent", on_accent, t.accent),
                 ("on_accent/accent oscuro", on_accent, darker(t.accent)),
                 ("on_error/error", on_error, t.error),
@@ -238,6 +312,21 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// El realce también pinta íconos (estrella, visto bueno): 3:1, el mínimo para gráficos. En
+    /// Windows XP heredaba un amarillo de fondo y quedaba en 1,0:1.
+    #[test]
+    fn el_realce_de_iconos_se_distingue_en_todos_los_temas_de_fabrica() {
+        let dir = tempfile::tempdir().unwrap();
+        let cat = ThemeCatalog::load(dir.path(), &ThemeId::new("dark-blue"));
+        for id in BUILTIN_THEME_IDS {
+            let t = cat.get(&ThemeId::new(id));
+            for bg in [t.panel_bg, t.row_bg, t.selection_bg, t.toolbar_bg] {
+                let r = contrast_ratio(t.icon_accent, bg);
+                assert!(r >= CONTROL_MIN_CONTRAST, "{id}: icon_accent = {r:.2}");
+            }
+        }
     }
 
     #[test]

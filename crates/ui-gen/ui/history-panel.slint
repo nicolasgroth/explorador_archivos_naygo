@@ -71,7 +71,7 @@ export component HistoryPanel inherits Rectangle {
                         Text {
                             text: e.undone ? Tr.history-undone : (e.status != "" ? e.status : Tr.history-undo);
                             overflow: elide;
-                            color: e.undone ? Theme.accent : (e.undoable ? Theme.text : Theme.text-dim);
+                            color: e.undone ? Theme.accent-text : (e.undoable ? Theme.text : Theme.text-dim);
                             font-weight: e.undone ? 700 : 400;
                             horizontal-alignment: center;
                             vertical-alignment: center;

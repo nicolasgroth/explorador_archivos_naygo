@@ -15,6 +15,12 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - **Los campos de texto y las casillas siguen al tema de Naygo**: seguían el modo claro u oscuro de
   Windows, y con Windows en oscuro y un tema claro lo escrito no se veía (por ejemplo, en el buscador
   de Configuración).
+- **En Windows XP vuelven a verse los nombres de Favoritos, el nombre nuevo al renombrar en lote y los
+  conflictos de Sincronizar**: salían en amarillo claro sobre fondo claro. La estrella de favorito
+  también se distingue ahora.
+- **Lo que coincide con el filtro o la búsqueda se lee también en la fila seleccionada**, donde el color
+  de acento se confundía con el fondo. Lo mismo para los errores de los paneles y el texto seleccionado
+  en la vista previa.
 
 ### Idiomas
 - La pregunta de la confirmación de borrado estaba siempre en español; ahora sale en el idioma elegido.

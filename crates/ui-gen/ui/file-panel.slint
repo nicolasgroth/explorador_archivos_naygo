@@ -118,7 +118,7 @@ component HeaderCell inherits Rectangle {
         // Embudo a la izquierda cuando hay filtro activo en esta columna.
         if root.has-filter: Text {
             text: "⏷";
-            color: Theme.accent;
+            color: Theme.accent-text;
             font-size: Theme.font-sm;
             vertical-alignment: center;
         }
@@ -135,7 +135,7 @@ component HeaderCell inherits Rectangle {
         // Indicador de orden ▲/▼ a la derecha de la etiqueta.
         if root.sort-dir != 0: Text {
             text: root.sort-dir == 1 ? "▲" : "▼";
-            color: Theme.accent;
+            color: Theme.accent-text;
             font-size: Theme.font-xs;
             vertical-alignment: center;
         }
@@ -1165,7 +1165,7 @@ export component FilePanel inherits FocusScope {
                 }
             }
             if root.editing && root.edit-error != "": Text {
-                text: root.edit-error; height: 20px; color: root.edit-validating ? Theme.text-dim : Theme.error;
+                text: root.edit-error; height: 20px; color: root.edit-validating ? Theme.text-dim : Theme.error-text;
                 overflow: elide; vertical-alignment: center;
             }
             // Autocompletado: lista flotante de candidatos bajo el editor (solo en edición).
@@ -1786,7 +1786,7 @@ export component FilePanel inherits FocusScope {
                     clicked => { root.filter-clear(root.pane-id); }
                     Text {
                         text: "✕";
-                        color: clear-touch.has-hover ? Theme.accent : Theme.text-dim;
+                        color: clear-touch.has-hover ? Theme.accent-text : Theme.text-dim;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -1800,7 +1800,7 @@ export component FilePanel inherits FocusScope {
                     clicked => { root.filter-toggle-hide(root.pane-id); }
                     Text {
                         text: root.filter-hiding ? "●" : "○";
-                        color: hide-touch.has-hover ? Theme.accent : Theme.text-dim;
+                        color: hide-touch.has-hover ? Theme.accent-text : Theme.text-dim;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -1868,7 +1868,7 @@ export component FilePanel inherits FocusScope {
                         spacing: 6px;
                         Text {
                             text: item.visible ? "✓" : "  ";
-                            color: Theme.icon-accent;
+                            color: Theme.icon-accent-text;
                             width: 14px;
                             vertical-alignment: center;
                         }
@@ -1930,7 +1930,7 @@ export component FilePanel inherits FocusScope {
                     border-color: Theme.border;
                     lost-txt := Text {
                         text: root.missing-path;
-                        color: Theme.icon-accent;
+                        color: Theme.icon-accent-text;
                         font-size: 12px;
                         x: 8px;
                         width: max(0px, parent.width - 16px);

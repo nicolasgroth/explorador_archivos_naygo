@@ -189,6 +189,50 @@ fn op_dialog(kind: i32) -> OpDialogVm {
     }
 }
 
+fn batch_rename() -> BatchRenameVm {
+    let row = |old: &str, new: &str, status| BatchRowVm {
+        old_name: old.into(),
+        new_name: new.into(),
+        parent: "D:\\Fotos".into(),
+        status,
+    };
+    BatchRenameVm {
+        active: true,
+        template: "viaje-{n}".into(),
+        rows: model(vec![
+            row("IMG_01.jpg", "viaje-1.jpg", 0),
+            row("viaje-2.jpg", "viaje-2.jpg", 1),
+            row("IMG_03.jpg", "viaje-1.jpg", 3),
+        ]),
+        count: 3,
+        can_apply: true,
+        ..Default::default()
+    }
+}
+
+fn sync() -> SyncVm {
+    let row = |path: &str, action: &str, enabled| SyncRowVm {
+        path: path.into(),
+        action: action.into(),
+        selected: enabled,
+        enabled,
+    };
+    SyncVm {
+        active: true,
+        dest_options: model(vec!["E:\\Respaldo".into()]),
+        left: "D:\\Fotos".into(),
+        right: "E:\\Respaldo".into(),
+        limit_notice: "Hay más cambios de los que se pueden revisar".into(),
+        rows: model(vec![
+            row("playa.jpg", "Copiar →", true),
+            row("cerro.jpg", "Reemplazar →", true),
+            row("lago.jpg", "En conflicto", false),
+        ]),
+        can_apply: true,
+        ..Default::default()
+    }
+}
+
 /// Una escena por diálogo: nombre y función que deja la ventana mostrándolo.
 fn show_scene(ui: &AppWindow, scene: &str) {
     ui.set_op_dialog(OpDialogVm::default());
@@ -196,7 +240,66 @@ fn show_scene(ui: &AppWindow, scene: &str) {
     ui.set_op_file_list_open(false);
     ui.set_listing_export_active(false);
     ui.set_help_open(false);
+    ui.set_batch(BatchRenameVm::default());
+    ui.set_new_folder_vm(NewFolderVm::default());
+    ui.set_sync_vm(SyncVm::default());
+    ui.set_text_transform_vm(TextTransformVm::default());
+    ui.set_column_menu(ColumnMenuVm::default());
+    ui.set_palette_open(false);
+    ui.set_destination_radar_open(false);
+    ui.set_retry_visible(false);
+    ui.set_points_visible(false);
+    ui.set_query_visible(false);
+    ui.set_spaces_visible(false);
+    ui.set_recipe_visible(false);
+    ui.set_delivery_visible(false);
     match scene {
+        "renombrar-lote" => ui.set_batch(batch_rename()),
+        "carpetas-nuevas" => ui.set_new_folder_vm(NewFolderVm {
+            active: true,
+            dir: "D:\\Proyectos".into(),
+            text: "Planos\nFotos".into(),
+            status: "Se crearán 2 carpetas".into(),
+            can_create: true,
+        }),
+        "sincronizar" => ui.set_sync_vm(sync()),
+        "sincronizar-error" => ui.set_sync_vm(SyncVm {
+            error: "No se pudo leer la carpeta de destino".into(),
+            ..sync()
+        }),
+        "convertir-texto" => ui.set_text_transform_vm(TextTransformVm {
+            active: true,
+            count: 2,
+            source: "UTF-8, CRLF".into(),
+            finished: true,
+            status: "2 archivos convertidos".into(),
+            ..Default::default()
+        }),
+        "filtro-columna" => ui.set_column_menu(ColumnMenuVm {
+            active: true,
+            kind: 1,
+            label: "Extensión".into(),
+            mode: 1,
+            exts: model(vec![ExtRowVm {
+                ext: "pdf".into(),
+                label: "pdf".into(),
+                checked: true,
+                count: 4,
+            }]),
+            ..Default::default()
+        }),
+        "paleta" => ui.set_palette_open(true),
+        "radar" => ui.set_destination_radar_open(true),
+        "reintentar" => {
+            ui.set_retry_report("informe.pdf: acceso denegado".into());
+            ui.set_retry_ready(true);
+            ui.set_retry_visible(true);
+        }
+        "comparar-puntos" => ui.set_points_visible(true),
+        "consulta" => ui.set_query_visible(true),
+        "espacios" => ui.set_spaces_visible(true),
+        "recetas" => ui.set_recipe_visible(true),
+        "entrega" => ui.set_delivery_visible(true),
         "borrar" => ui.set_op_dialog(op_dialog(1)),
         "borrar-papelera" => ui.set_op_dialog(OpDialogVm {
             del_permanent: false,
@@ -222,7 +325,7 @@ fn show_scene(ui: &AppWindow, scene: &str) {
     }
 }
 
-const SCENES: [&str; 15] = [
+const SCENES: [&str; 29] = [
     "borrar",
     "borrar-papelera",
     "conflicto",
@@ -238,6 +341,20 @@ const SCENES: [&str; 15] = [
     "lista-archivos",
     "exportar",
     "ayuda",
+    "renombrar-lote",
+    "carpetas-nuevas",
+    "sincronizar",
+    "sincronizar-error",
+    "convertir-texto",
+    "filtro-columna",
+    "paleta",
+    "radar",
+    "reintentar",
+    "comparar-puntos",
+    "consulta",
+    "espacios",
+    "recetas",
+    "entrega",
 ];
 
 fn app_window(last: &LastWindow) -> (AppWindow, Rc<MemoryWindow>) {
@@ -258,6 +375,32 @@ fn app_window(last: &LastWindow) -> (AppWindow, Rc<MemoryWindow>) {
             label: "fotos".into(),
             detail: "D:\\Origen".into(),
             cut: true,
+        },
+    ]));
+    let hit = |text: &str, hit| PaletteSpanVm {
+        text: text.into(),
+        hit,
+    };
+    let command = |start: &str, rest: &str| PaletteItemVm {
+        label: format!("{start}{rest}").into(),
+        spans: model(vec![hit(start, true), hit(rest, false)]),
+        shortcut: "Ctrl+C".into(),
+        ..Default::default()
+    };
+    ui.set_palette_results(model(vec![
+        command("Cop", "iar al otro panel"),
+        command("Cop", "iar ruta"),
+    ]));
+    ui.set_destination_radar_rows(model(vec![
+        DestinationRadarRowVm {
+            number: 1,
+            label: "Respaldo".into(),
+            path: "E:\\Respaldo".into(),
+        },
+        DestinationRadarRowVm {
+            number: 2,
+            label: "Fotos".into(),
+            path: "D:\\Fotos".into(),
         },
     ]));
     ui.set_op_file_list_label("Mover → E:\\Destino".into());
@@ -294,7 +437,7 @@ const TEXTS: [(&str, &str, std::ops::Range<usize>, std::ops::Range<usize>); 9] =
 ];
 
 /// Temas de los que quedan capturas de TODOS los diálogos, para revisarlas a ojo.
-const SAVED_THEMES: [&str; 2] = ["dark-blue", "isgroth-nieve"];
+const SAVED_THEMES: [&str; 4] = ["dark-blue", "isgroth-nieve", "solarized-dark", "winxp"];
 
 /// Exige que los textos de `TEXTS` se lean en los temas de fábrica con esa base.
 fn check_dialogs(base: ThemeBase) {
@@ -432,6 +575,52 @@ fn ningun_slint_dibuja_con_blanco_fijo() {
     assert!(
         bad.is_empty(),
         "usa un color de Theme (ver theme.slint):\n{}",
+        bad.join("\n")
+    );
+}
+
+/// El acento, el rojo y el realce del tema son colores de FONDO: como letra no siempre se leen (el
+/// realce de Windows XP era casi igual a la fila). Para escribir están sus variantes `*-text`.
+#[test]
+fn ningun_texto_usa_un_color_de_fondo() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ui-gen/ui");
+    let mut bad = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "slint") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let file = path.file_name().unwrap().to_string_lossy().into_owned();
+        // Una expresión puede ocupar varias líneas: se junta hasta el `;` que la cierra.
+        let code: Vec<&str> = text
+            .lines()
+            .map(|l| l.split("//").next().unwrap_or_default())
+            .collect();
+        let code = code.join("\n");
+        for (at, _) in code.match_indices("color:") {
+            // `border-color:`, `text-color:`… no son el color de la letra.
+            if code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_') {
+                continue;
+            }
+            let value = code[at..].split(';').next().unwrap_or_default();
+            let background_color = value
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.'))
+                .any(|word| {
+                    matches!(
+                        word,
+                        "Theme.accent" | "Theme.error" | "Theme.icon-accent" | "Theme.highlight"
+                    )
+                });
+            if background_color {
+                let line = code[..at].matches('\n').count() + 1;
+                bad.push(format!("{file}:{line}: {}", value.trim()));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "usa la variante de texto (ver theme.slint):\n{}",
         bad.join("\n")
     );
 }

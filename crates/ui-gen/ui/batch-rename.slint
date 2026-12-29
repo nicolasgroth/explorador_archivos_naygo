@@ -204,8 +204,8 @@ export component BatchRename inherits Rectangle {
                                     text: r.status == 3 ? Tr.batch-collision
                                         : (r.status == 4 ? Tr.batch-non-utf8
                                             : (r.status == 2 ? Tr.batch-invalid : r.new-name));
-                                    color: r.status == 0 ? Theme.icon-accent
-                                        : (r.status == 1 ? Theme.text-dim : Theme.error);
+                                    color: r.status == 0 ? Theme.icon-accent-text
+                                        : (r.status == 1 ? Theme.text-dim : Theme.error-text);
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
                                     overflow: elide;
