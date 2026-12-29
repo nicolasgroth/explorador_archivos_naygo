@@ -7,6 +7,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.5.13] - 2026-12-29
+
 ### Operaciones
 - **Nuevo botón «Saltar» al copiar o mover varios archivos**: deja el archivo en curso y sigue con el
   siguiente, sin cancelar el resto. No queda una copia a medias; si iba a reemplazar un archivo, el
