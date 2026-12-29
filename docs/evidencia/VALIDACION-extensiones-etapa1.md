@@ -8,12 +8,13 @@ SPDX-License-Identifier: MIT
 
 ## Resumen
 
-Medido el 28 de diciembre sobre el commit `1a6a741d` (0.5.11 más el PR 24 más extensiones).
+Medido el 28 de diciembre sobre el commit `1a6a741d` (0.5.11 más el PR 24 más extensiones). El tamaño se
+volvió a medir el 29 sobre `c6a26861` (0.5.13 más extensiones), que saca las pantallas de la versión pública.
 
 | Qué | Meta | Resultado |
 |---|---|---|
 | La versión interna muestra un `.obj` con una extensión instalada | se ve | se ve, con «Extensión de ISGroth» al pie |
-| `naygo.exe` con la función contra la misma compilación sin ella | hasta 2 MiB más | 1,73 MiB más |
+| `naygo.exe` con la función contra la misma compilación sin ella | hasta 2 MiB más | **3,44 MiB más: no cumple** (ver [Tamaño](#tamaño)) |
 | Arranque, CPU y memoria sin extensiones instaladas | sin diferencia | sin diferencia fuera de la dispersión |
 | Procesos nuevos sin usar un visor | ninguno | ninguno |
 | Volver a la 0.5.9 con una extensión instalada | conserva configuración y paneles | los conserva e ignora `extensions` |
@@ -22,16 +23,21 @@ Medido el 28 de diciembre sobre el commit `1a6a741d` (0.5.11 más el PR 24 más 
 
 ## Tamaño
 
+Al 29 de diciembre, sobre `c6a26861`:
+
 | Ejecutable | Bytes | Diferencia |
 |---|---|---|
-| 0.5.11 publicada | 47.875.072 | |
-| Rama, compilación pública (función apagada) | 50.023.936 | 2,05 MiB más que la publicada |
-| Rama, compilación interna (función encendida) | 51.834.880 | 1,73 MiB más que la pública de la rama |
+| 0.5.12 publicada | 47.915.008 | |
+| Rama, compilación pública (función apagada) | 48.331.264 | 0,40 MiB más que la 0.5.12 |
+| Rama, compilación interna (función encendida) | 51.940.864 | 3,44 MiB más que la pública de la rama |
 
-**La compilación pública también crece, aunque no muestre nada de Extensiones.** No lleva el motor, la
-verificación de firmas ni el protocolo del proceso aislado: se buscaron sus nombres en el ejecutable y
-no aparecen. Lo más probable es que sean las pantallas de Extensiones, porque Slint compila la interfaz
-completa sin mirar las features de Cargo. No se midió por separado, y la diferencia incluye el PR 24.
+- **La pública ya no trae las pantallas de Extensiones**, ni el motor, la verificación de firmas o el
+  protocolo del proceso aislado: se buscaron sus nombres en el ejecutable y no aparecen. Los 0,40 MiB incluyen
+  los cambios de la 0.5.13 y los textos de extensiones en los diez idiomas (unos 84 KiB).
+- **La función completa cuesta 3,44 MiB, sobre la meta de 2.** La medición anterior daba 1,73 porque las dos
+  compilaciones llevaban las pantallas y no se contaban: Slint compila todo lo que se importa. Esa pública
+  pesaba 50.023.936 bytes, 1,61 MiB más que ahora. El costo se verá recién al encender la función en las
+  versiones públicas, en la etapa 3.
 
 ## Arranque, CPU y memoria
 
@@ -97,6 +103,7 @@ corrida completa sin fallas sobre ese commit; sí sobre `54dd1526`, anterior a l
 
 Después, ya unida con la 0.5.12, la suite completa pasó en una sola corrida: 2.493 pruebas con
 `extensions-dev`, 2.255 sin features y 31 en `extensions/`, sin fallas y con clippy limpio en las tres.
+Sobre `c6a26861`, con la 0.5.13, también pasó en una sola corrida: 2.512, 2.273 y 31.
 
 ## Sin probar
 

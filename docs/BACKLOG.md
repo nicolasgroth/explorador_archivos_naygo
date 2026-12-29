@@ -300,7 +300,8 @@ Las mediciones están en [VALIDACION-extensiones-etapa1](evidencia/VALIDACION-ex
 - Las dos claves públicas de ISGroth, la vigente y la de reserva. Hoy la lista está vacía.
 - Publicar `naygo-ext` y completar la [guía para autores](EXTENSIONES.md), con un panel de estadísticas del
   archivo como segundo ejemplo.
-- Fijar el contrato `api: 1` y encender la feature en las versiones públicas.
+- Fijar el contrato `api: 1` y encender la feature en las versiones públicas. Hoy agrega 3,44 MiB al
+  ejecutable, sobre la meta de 2: aceptarlo o reducir las pantallas, que son casi la mitad.
 
 **Detalles**
 
