@@ -767,6 +767,8 @@ fn main() -> Result<(), slint::PlatformError> {
         pending_undo: pending_undo.clone(),
     });
     path_window_events::wire(&ui);
+    #[cfg(windows)]
+    path_window_events::wire_config_icon(&cfg_win);
     start_timer();
 
     // `wake`: lo dispara un worker (watcher de carpeta/dispositivos) vía invoke_from_event_loop.

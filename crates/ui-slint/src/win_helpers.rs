@@ -19,8 +19,13 @@ use std::rc::Rc;
 /// `None` si no se puede obtener (otro backend) — entonces se oculta "Más opciones de
 /// Windows…". Usa raw-window-handle vía el feature `raw-window-handle-06` de slint.
 pub(crate) fn naygo_hwnd(ui: &AppWindow) -> Option<isize> {
+    window_hwnd(ui.window())
+}
+
+/// El HWND de cualquier ventana Slint. `None` si todavía no existe la ventana nativa.
+pub(crate) fn window_hwnd(window: &slint::Window) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let handle = ui.window().window_handle();
+    let handle = window.window_handle();
     match handle.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(isize::from(h.hwnd)),
         _ => None,
@@ -88,11 +93,28 @@ pub(crate) fn try_restore_saved_geometry(
 /// tras `cfg(not(debug_assertions))`); `#[allow(dead_code)]` evita el warning en builds debug.
 #[allow(dead_code)]
 pub(crate) fn splash_hwnd(splash: &Splash) -> Option<isize> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let handle = splash.window().window_handle();
-    match handle.window_handle().ok()?.as_raw() {
-        RawWindowHandle::Win32(h) => Some(isize::from(h.hwnd)),
-        _ => None,
+    window_hwnd(splash.window())
+}
+
+/// Le pone el ícono de Naygo a una ventana. El HWND nace después de crear el componente y Slint
+/// puede rehacerlo al ocultar y volver a mostrar: se llama ante cada evento y solo actúa cuando
+/// el HWND cambia.
+#[cfg(windows)]
+#[derive(Default)]
+pub(crate) struct WindowIcon {
+    applied_to: Option<isize>,
+}
+
+#[cfg(windows)]
+impl WindowIcon {
+    pub(crate) fn ensure(&mut self, window: &slint::Window) {
+        let hwnd = window_hwnd(window);
+        if hwnd != self.applied_to {
+            self.applied_to = hwnd;
+            if let Some(hwnd) = hwnd {
+                naygo_platform::window::set_app_icon(hwnd);
+            }
+        }
     }
 }
 
