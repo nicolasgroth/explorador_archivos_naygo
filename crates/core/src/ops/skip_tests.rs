@@ -14,6 +14,7 @@ struct SkipsWhileCopying {
     target: &'static str,
     rx: Mutex<Receiver<OpMsg>>,
     seen: Mutex<Vec<OpProgress>>,
+    token: Mutex<CancellationToken>,
     /// Como un destino en otra unidad: ningún rename funciona, salvo dentro de la misma carpeta.
     other_volume: bool,
 }
@@ -24,6 +25,7 @@ impl SkipsWhileCopying {
             target,
             rx: Mutex::new(rx),
             seen: Mutex::default(),
+            token: Mutex::default(),
             other_volume: false,
         }
     }
@@ -206,6 +208,53 @@ fn saltar_no_toca_el_archivo_que_ya_estaba_en_el_destino() {
         assert_eq!(scene.dest_names(), ["a.bin", "b.bin", "c.bin"]);
         assert_eq!(fs::read(scene.dest.join("b.bin")).unwrap(), b"anterior");
     }
+}
+
+#[test]
+fn mover_en_la_misma_unidad_respeta_un_salto_pedido_durante_las_comprobaciones() {
+    /// Pide saltar justo cuando el motor aparta el archivo existente, antes de mover el nuevo.
+    struct SkipsWhileSettingAside(SkipsWhileCopying);
+    impl NoReplaceRename for SkipsWhileSettingAside {
+        fn rename_noreplace(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+            if from.ends_with("dest/b.bin") {
+                self.0.drain();
+                let skip_id = self.0.seen.lock().unwrap().last().unwrap().skip_id;
+                self.0.token.lock().unwrap().request_skip(skip_id);
+            }
+            NativeNoReplaceRename.rename_noreplace(from, to)
+        }
+    }
+    let scene = scene();
+    fs::write(scene.dest.join("b.bin"), b"anterior").unwrap();
+    let mut req = transfer(true, scene.files(), scene.dest.clone());
+    req.conflict = ConflictPolicy::Ask;
+    let plan = plan(&req).unwrap();
+    let (tx, rx) = channel();
+    let (conflict_tx, conflict_rx) = channel();
+    conflict_tx
+        .send(ConflictDecision {
+            action: ConflictAction::RenameExisting,
+            apply_all: true,
+        })
+        .unwrap();
+    let copier = SkipsWhileSettingAside(SkipsWhileCopying::new("", rx));
+    let token = copier.0.token.lock().unwrap().clone();
+
+    let summary = run_plan_with_no_replace_rename(
+        &plan,
+        &req.kind,
+        req.conflict,
+        &token,
+        &tx,
+        &conflict_rx,
+        None,
+        &copier,
+    );
+
+    assert_eq!(skipped_names(&summary), ["b.bin"], "{summary:?}");
+    assert_eq!(scene.dest_names(), ["a.bin", "b.bin", "c.bin"]);
+    assert_eq!(fs::read(scene.dest.join("b.bin")).unwrap(), b"anterior");
+    assert_eq!(fs::read(scene.src.join("b.bin")).unwrap().len(), 200);
 }
 
 #[test]

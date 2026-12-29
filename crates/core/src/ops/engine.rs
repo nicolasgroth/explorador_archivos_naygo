@@ -2362,7 +2362,9 @@ fn exec_copy_step(
                 .map(|m| m.is_file())
                 .unwrap_or(false);
         if super::plan::is_link_like(&meta) && !copia_de_enlace_a_archivo {
-            let outcome = if is_move {
+            let outcome = if token.is_item_interrupted() {
+                OpOutcome::Skipped
+            } else if is_move {
                 if let Some(parent) = step.to.parent() {
                     let _ = create_dir_all_tracked(parent, created_dirs);
                 }
@@ -2483,6 +2485,12 @@ fn exec_copy_step(
     // conflicto; `rename_noreplace` cierra esa carrera. Si el kernel informa EXDEV, copiamos
     // a un temporal junto al destino y retiramos el origen sólo después de publicar el archivo.
     if is_move {
+        // Las comprobaciones de arriba pueden tardar (unidades de red) o preguntar por un conflicto:
+        // lo que se pidió mientras tanto vale, porque un rename ya no se puede interrumpir.
+        if token.is_item_interrupted() {
+            let outcome = interrupted_copy_outcome(&to, record, no_replace_rename);
+            return (to, outcome, 0, true);
+        }
         let moved = if overwrite_destination {
             std::fs::rename(&from, &to)
         } else {
