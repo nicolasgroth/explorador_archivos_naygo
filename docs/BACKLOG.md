@@ -106,8 +106,6 @@ Primero lo que nota el usuario:
   desconectado" (`listing.rs`). Los demás `Failed` del motor siguen en español (deuda previa); los
   de enlace, publicación e identidad ya tienen código y clave. En una entrega fallida esos motivos
   todavía salen en español aunque la interfaz esté en otro idioma.
-- **Progreso de una operación con un fallo planificado de archivo:** el total de archivos lo
-  cuenta pero el contador de hechos nunca lo suma, así que la barra no llega al total.
 - **Reemplazar una carpeta que contiene un enlace o una subcarpeta ilegible** copia todo el árbol
   a la carpeta temporal y después lo descarta (no publica nada, no se pierde nada). Rechazarlo
   antes de copiar se implementó y se revirtió, porque el primer intento tenía tres defectos que
@@ -239,8 +237,9 @@ Seguridad de datos y operaciones:
   todas las entradas aunque el panel no se vea.
 
 Operaciones y barra de tareas:
-- **«Renombrar el existente» y un error de copia:** si la copia nueva falla (disco lleno, unidad
-  desconectada), el archivo existente queda con su nombre nuevo. Al cancelar o saltar sí lo recupera.
+- **Deshacer con «Renombrar el existente» y un origen que no se pudo borrar:** al mover entre unidades,
+  si el origen está en uso quedan el nuevo, el apartado y el origen. Deshacer no revierte ese archivo
+  y el detalle del fallo no dice cómo quedó llamado el apartado.
 - **Barra de tareas sin el aviso `TaskbarButtonCreated`**: si Explorer se reinicia con una operación
   en curso, el progreso no reaparece solo (se reaplica al mostrar la ventana). Falta un hook en winit.
 - **El porcentaje global excluye las operaciones en cola** y no entiende rutas `\\?\Volume{GUID}\` ni `\\.\`.

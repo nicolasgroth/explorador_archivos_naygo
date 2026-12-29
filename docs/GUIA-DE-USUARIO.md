@@ -786,7 +786,9 @@ Tiene cuatro zonas:
   varios archivos, el botón **Saltar** (entre Pausar y Cancelar) deja el archivo en curso y sigue con
   el siguiente: no queda una copia a medias, el archivo que iba a reemplazar sigue intacto y, al
   mover, el saltado se queda en su carpeta. No aparece con un solo archivo ni al reemplazar una
-  carpeta completa.
+  carpeta completa. Lo saltado y lo que falla sale del total, así que la barra llega al final igual;
+  los fallos se ven en el historial. Si elegiste «Renombrar el existente» y la copia se cancela, se
+  salta o falla, ese archivo recupera su nombre.
 - **En cola:** las operaciones que esperan su turno.
 - **Historial reciente (N):** las últimas operaciones terminadas con su resultado (cuántos
   archivos se copiaron, se saltaron o fallaron). Haz clic en el encabezado para **plegarlo** o
