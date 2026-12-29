@@ -7,6 +7,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.5.14] - 2026-12-29
+
 ### Operaciones
 - **La barra llega al 100 % aunque fallen archivos**: su tamaño sale del total, igual que lo saltado.
   Si nada tiene tamaño, avanza por archivos terminados. «Archivo N de M» también cuenta los fallidos
