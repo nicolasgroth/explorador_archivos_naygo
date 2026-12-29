@@ -9,6 +9,8 @@
 
 pub mod actions;
 pub mod engine;
+#[cfg(test)]
+mod failure_tests;
 pub mod fingerprint;
 pub mod journal;
 pub mod names;
@@ -566,7 +568,8 @@ pub fn plain_failure_text(detail: &str) -> std::borrow::Cow<'_, str> {
             "la copia no se verificó y no se pudo borrar; sigue en el destino: {path} ({reason})"
         )),
         Some(OpFailure::DisplacedNotRestored { path, reason }) => Cow::Owned(format!(
-            "la copia se interrumpió y el archivo que ya existía no recuperó su nombre; quedó como: {path} ({reason})"
+            "la copia se interrumpió y el archivo que ya existía no recuperó su nombre; quedó como: {path} ({})",
+            plain_failure_text(reason)
         )),
         None => Cow::Borrowed(detail),
     }
@@ -628,9 +631,13 @@ pub struct OpPlan {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OpProgress {
     pub bytes_done: u64,
-    /// Lo que queda por procesar más lo hecho: los archivos saltados se descuentan.
+    /// Lo que queda por procesar más lo hecho: los archivos saltados y los fallidos se descuentan.
     pub bytes_total: u64,
+    /// Archivos hechos.
     pub files_done: usize,
+    /// Archivos terminados con cualquier resultado: hechos, saltados y fallidos.
+    #[serde(default)]
+    pub files_ended: usize,
     pub files_total: usize,
     pub current: PathBuf,
     /// `true` mientras el motor relee origen y destino para verificar la copia de `current`
@@ -645,6 +652,13 @@ pub struct OpProgress {
     /// si no se puede saltar.
     #[serde(default)]
     pub skip_id: u64,
+}
+
+impl OpProgress {
+    /// Archivos ya terminados. Quien no cuenta los saltados ni los fallidos solo llena `files_done`.
+    pub fn finished_files(&self) -> usize {
+        self.files_done.max(self.files_ended)
+    }
 }
 
 /// Petición de decisión de conflicto que el motor manda a la UI.

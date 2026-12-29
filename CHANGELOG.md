@@ -7,6 +7,16 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Operaciones
+- **La barra llega al 100 % aunque fallen archivos**: su tamaño sale del total, igual que lo saltado.
+  Si nada tiene tamaño, avanza por archivos terminados. «Archivo N de M» también cuenta los fallidos
+  y ya no se adelanta al duplicar. Los fallos se siguen viendo en el historial.
+- **Si una copia falla después de elegir «Renombrar el existente», ese archivo recupera su nombre**;
+  antes quedaba renombrado. Si no se puede (otro programa ocupó el nombre o la unidad se
+  desconectó), el detalle dice cómo quedó llamado y por qué falló la copia.
+- **«Reintentar» funciona aunque en el destino de un archivo haya una carpeta o un enlace**: antes
+  rechazaba todos los demás; ahora pregunta por ese conflicto.
+
 ## [0.5.13] - 2026-12-29
 
 ### Operaciones

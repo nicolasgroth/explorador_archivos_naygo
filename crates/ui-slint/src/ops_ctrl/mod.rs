@@ -1320,7 +1320,8 @@ impl OpsCtrl {
                     paused: o.token.is_paused(),
                     bytes_done: p.map_or(0, |p| p.bytes_done),
                     bytes_total: p.map_or(0, |p| p.bytes_total),
-                    files_done: p.map_or(0, |p| p.files_done as u64),
+                    // Con cualquier resultado: lo saltado y lo fallido también es avance.
+                    files_done: p.map_or(0, |p| p.finished_files() as u64),
                     files_total: p.map_or(0, |p| p.files_total as u64),
                 })
             })
@@ -2397,6 +2398,9 @@ impl OpsCtrl {
                     (bytes_done as f32 / bytes_total as f32) * 100.0
                 } else if o.summary.is_some() {
                     100.0
+                } else if let Some(p) = o.progress.as_ref().filter(|p| p.files_total > 0) {
+                    // Sin bytes que medir (archivos vacíos, enlaces, o falló todo lo demás).
+                    (p.finished_files().min(p.files_total) as f32 / p.files_total as f32) * 100.0
                 } else {
                     0.0
                 };
@@ -2555,8 +2559,7 @@ impl OpsCtrl {
                     .map(|list| texts.skipped_list.replace("{list}", &list))
                     .unwrap_or_default(),
                     file_position_n: file_position_n(
-                        files_done,
-                        o.finished.finished_count(),
+                        o.progress.as_ref().map_or(0, |p| p.finished_files()),
                         files_total,
                         o.summary.is_some(),
                     ),
@@ -3288,20 +3291,17 @@ pub struct OpRowData {
     pub skipped_note: String,
 }
 
-/// N de «Archivo N de M»: el archivo que se procesa ahora. El `files_done` del motor solo cuenta
-/// los archivos HECHOS (saltados y fallidos no lo mueven), así que se toma el mayor entre él y los
-/// terminados que deriva la UI de los cambios de `current` (cualquier resultado), más uno, sin
-/// pasar del total. Al terminar la op es M. 0 si no hay total.
-pub fn file_position_n(files_done: i32, finished_count: u64, files_total: i32, ended: bool) -> i32 {
+/// N de «Archivo N de M»: el archivo que se procesa ahora, o sea los terminados (con cualquier
+/// resultado) más uno, sin pasar del total. Al terminar la op es M. 0 si no hay total.
+pub fn file_position_n(finished: usize, files_total: i32, ended: bool) -> i32 {
     if files_total <= 0 {
         return 0;
     }
     if ended {
         return files_total;
     }
-    let finished = i32::try_from(finished_count).unwrap_or(i32::MAX);
-    files_done
-        .max(finished)
+    i32::try_from(finished)
+        .unwrap_or(i32::MAX)
         .saturating_add(1)
         .clamp(1, files_total)
 }
@@ -5000,11 +5000,11 @@ mod tests {
     }
 
     /// Progreso con contadores explícitos (para «Archivo N de M»).
-    fn progress_with(current: &str, files_done: usize, files_total: usize) -> OpMsg {
+    fn progress_with(current: &str, files_ended: usize, files_total: usize) -> OpMsg {
         OpMsg::Progress(OpProgress {
             bytes_done: 0,
             bytes_total: 10,
-            files_done,
+            files_ended,
             files_total,
             current: PathBuf::from(current),
             ..Default::default()
@@ -5032,37 +5032,30 @@ mod tests {
             controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0]
                 .file_position_n
         };
-        // Todo se salta: el motor deja `files_done` en 0, pero N avanza archivo a archivo.
-        // El vaivén destino/origen del mismo archivo no cuenta dos veces.
+        // Todo se salta o falla (`files_done` queda en 0), pero N avanza archivo a archivo.
         for (i, name) in ["a", "b", "c", "d"].iter().enumerate() {
-            tx.send(progress_with(&format!("dst/{name}"), 0, 4))
+            tx.send(progress_with(&format!("dst/{name}"), i, 4))
                 .unwrap();
-            tx.send(progress_with(&format!("src/{name}"), 0, 4))
+            tx.send(progress_with(&format!("src/{name}"), i, 4))
                 .unwrap();
             controller.pump_ops();
             assert_eq!(position(&controller), i as i32 + 1, "archivo {name}");
         }
-        // Volver a archivos ya vistos no lleva N más allá de M.
-        for name in ["a", "b", "c"] {
-            tx.send(progress_with(&format!("dst/{name}"), 0, 4))
-                .unwrap();
-        }
-        controller.pump_ops();
-        assert_eq!(position(&controller), 4);
+        // Sin bytes que medir, el avance es por archivos terminados: 3 de 4.
+        let op = &mut controller.active_ops[0];
+        op.progress.as_mut().unwrap().bytes_total = 0;
+        assert_eq!(controller.global_progress().percent, Some(75));
+        let rows = controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts());
+        assert_eq!(rows[0].percent, 75.0);
         drop(tx);
     }
 
     #[test]
     fn file_position_n_rules() {
-        assert_eq!(file_position_n(0, 0, 0, false), 0, "sin total");
-        assert_eq!(file_position_n(37, 0, 120, false), 38);
-        assert_eq!(file_position_n(0, 37, 120, false), 38, "saltados/fallidos");
-        assert_eq!(
-            file_position_n(120, 500, 120, false),
-            120,
-            "nunca pasa de M"
-        );
-        assert_eq!(file_position_n(3, 3, 120, true), 120, "al terminar es M");
+        assert_eq!(file_position_n(0, 0, false), 0, "sin total");
+        assert_eq!(file_position_n(37, 120, false), 38);
+        assert_eq!(file_position_n(500, 120, false), 120, "nunca pasa de M");
+        assert_eq!(file_position_n(3, 120, true), 120, "al terminar es M");
     }
 
     #[test]

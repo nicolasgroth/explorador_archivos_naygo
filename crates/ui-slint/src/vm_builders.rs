@@ -824,7 +824,8 @@ impl OpDetailTexts {
             Some(OpFailure::DisplacedNotRestored { path, reason }) => {
                 naygo_core::i18n::fill_placeholders(
                     &self.displaced_not_restored,
-                    &[("path", path), ("reason", reason)],
+                    // El motivo puede ser otro fallo con código.
+                    &[("path", path), ("reason", &self.localize(reason))],
                 )
             }
             Some(OpFailure::DestinationOccupied { path }) => {
@@ -1175,6 +1176,14 @@ mod tests {
         assert_eq!(
             detail_of(&naygo_core::ops::identity_unknown_failure("io")),
             "T-IDENTITY io"
+        );
+        // Un motivo que también lleva código se traduce completo.
+        assert_eq!(
+            detail_of(&naygo_core::ops::displaced_not_restored_failure(
+                std::path::Path::new("a (2)"),
+                &naygo_core::ops::destination_occupied_failure(std::path::Path::new("a")),
+            )),
+            "T-DISPLACED a (2) T-OCCUPIED a"
         );
         assert_eq!(
             detail_of(naygo_core::ops::WORKER_STOPPED_FAILURE),
