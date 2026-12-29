@@ -22,6 +22,17 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   de acento se confundía con el fondo. Lo mismo para los errores de los paneles y el texto seleccionado
   en la vista previa.
 
+### Interfaz
+- **Vuelven a verse íconos y marcas que salían en blanco**: la ✕ para cerrar la Ayuda, Renombrar en lote
+  y el filtro; el visto de las columnas y extensiones elegidas; el embudo de una columna filtrada; el
+  botón para intercambiar lados en Sincronizar; la flecha de «Abrir» en el menú contextual y otros. La
+  fuente de la interfaz no trae esos símbolos; ahora se dibujan.
+- **La ✕ junto a una disposición guardada la borra**: el clic la aplicaba.
+- **La paleta de comandos (Ctrl+P) ya no separa las letras** de lo que coincide con la búsqueda.
+- **Renombrar en lote, Ayuda y Nueva carpeta se ajustan a una ventana chica** en vez de cortarse. En
+  Renombrar en lote las columnas quedan alineadas.
+- En Espacios se ve cuál es la opción elegida para los favoritos.
+
 ### Idiomas
 - La pregunta de la confirmación de borrado estaba siempre en español; ahora sale en el idioma elegido.
 

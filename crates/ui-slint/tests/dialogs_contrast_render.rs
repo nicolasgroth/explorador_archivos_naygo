@@ -245,6 +245,8 @@ fn show_scene(ui: &AppWindow, scene: &str) {
     ui.set_sync_vm(SyncVm::default());
     ui.set_text_transform_vm(TextTransformVm::default());
     ui.set_column_menu(ColumnMenuVm::default());
+    ui.set_layout_menu_open(false);
+    ui.set_ctx_menu(ContextMenuVm::default());
     ui.set_palette_open(false);
     ui.set_destination_radar_open(false);
     ui.set_retry_visible(false);
@@ -288,6 +290,14 @@ fn show_scene(ui: &AppWindow, scene: &str) {
             }]),
             ..Default::default()
         }),
+        "disposiciones" => ui.set_layout_menu_open(true),
+        "menu-contextual" => ui.set_ctx_menu(ContextMenuVm {
+            active: true,
+            x: 200.0,
+            y: 40.0,
+            target_is_folder: true,
+            ..Default::default()
+        }),
         "paleta" => ui.set_palette_open(true),
         "radar" => ui.set_destination_radar_open(true),
         "reintentar" => {
@@ -325,7 +335,7 @@ fn show_scene(ui: &AppWindow, scene: &str) {
     }
 }
 
-const SCENES: [&str; 29] = [
+const SCENES: [&str; 31] = [
     "borrar",
     "borrar-papelera",
     "conflicto",
@@ -355,6 +365,8 @@ const SCENES: [&str; 29] = [
     "espacios",
     "recetas",
     "entrega",
+    "disposiciones",
+    "menu-contextual",
 ];
 
 fn app_window(last: &LastWindow) -> (AppWindow, Rc<MemoryWindow>) {
@@ -391,6 +403,16 @@ fn app_window(last: &LastWindow) -> (AppWindow, Rc<MemoryWindow>) {
         command("Cop", "iar al otro panel"),
         command("Cop", "iar ruta"),
     ]));
+    ui.set_layout_rows(model(vec![
+        LayoutRow {
+            name: "Dos paneles".into(),
+            builtin: true,
+        },
+        LayoutRow {
+            name: "Mi disposición".into(),
+            builtin: false,
+        },
+    ]));
     ui.set_destination_radar_rows(model(vec![
         DestinationRadarRowVm {
             number: 1,
@@ -424,7 +446,7 @@ fn app_window(last: &LastWindow) -> (AppWindow, Rc<MemoryWindow>) {
 
 /// Textos que se miden en la imagen: escena, qué es, y la zona (x, y) que ocupa. Los pares de
 /// colores se prueban en `core::theme::contrast`; esto comprueba que la ventana real los usa.
-const TEXTS: [(&str, &str, std::ops::Range<usize>, std::ops::Range<usize>); 9] = [
+const TEXTS: [(&str, &str, std::ops::Range<usize>, std::ops::Range<usize>); 18] = [
     ("borrar", "pregunta", 200..450, 133..150),
     ("borrar", "Cancelar", 260..325, 295..308),
     ("borrar", "Eliminar", 440..500, 295..308),
@@ -434,6 +456,17 @@ const TEXTS: [(&str, &str, std::ops::Range<usize>, std::ops::Range<usize>); 9] =
     ("arrastre", "casilla", 236..470, 246..262),
     ("lista-archivos", "título", 105..300, 65..82),
     ("exportar", "Cancelar", 350..408, 246..262),
+    ("renombrar-lote", "nombre nuevo", 397..452, 280..296),
+    // Medir los botones comprueba además que caben: esta ventana es más baja que el diálogo.
+    ("renombrar-lote", "Aplicar", 612..655, 410..428),
+    ("carpetas-nuevas", "Crear", 537..569, 369..386),
+    ("sincronizar", "fila en conflicto", 65..108, 273..290),
+    ("sincronizar", "intercambiar", 325..347, 78..94),
+    ("filtro-columna", "visto", 11..28, 42..56),
+    // Seguido de «Cop»: si los tramos se separan, aquí no queda nada escrito.
+    ("paleta", "«iar ruta»", 136..174, 97..113),
+    ("paleta", "coincidencia seleccionada", 112..134, 67..83),
+    ("disposiciones", "✕", 208..222, 75..90),
 ];
 
 /// Temas de los que quedan capturas de TODOS los diálogos, para revisarlas a ojo.
@@ -485,6 +518,32 @@ fn dialogos_legibles_en_temas_oscuros() {
 #[test]
 fn dialogos_legibles_en_temas_claros() {
     check_dialogs(ThemeBase::Light);
+}
+
+/// La ✕ borra la disposición; el resto de la fila la aplica.
+#[test]
+fn borrar_una_disposicion_no_la_aplica() {
+    let last = install_platform(ColorScheme::Light);
+    let (ui, window) = app_window(&last);
+    let calls = Rc::new(RefCell::new(Vec::<String>::new()));
+    let log = calls.clone();
+    ui.on_delete_layout(move |name| log.borrow_mut().push(format!("borrar {name}")));
+    let log = calls.clone();
+    ui.on_apply_layout(move |name| log.borrow_mut().push(format!("aplicar {name}")));
+    for x in [215.0, 100.0] {
+        show_scene(&ui, "disposiciones");
+        Shot::take(&window);
+        let position = LogicalPosition::new(x, 82.0);
+        let button = PointerEventButton::Left;
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+    }
+    assert_eq!(
+        *calls.borrow(),
+        ["borrar Mi disposición", "aplicar Mi disposición"]
+    );
 }
 
 fn check_config_search(system: ColorScheme, label: &str) {
@@ -543,7 +602,7 @@ fn buscador_de_configuracion_legible_con_windows_claro() {
     check_config_search(ColorScheme::Light, "claro");
 }
 
-/// Un blanco o negro escrito a mano se borra en la mitad de los temas. Los pocos casos con fondo
+/// Un blanco escrito a mano se borra en la mitad de los temas. Los pocos casos con fondo
 /// también fijo llevan `// color fijo: <motivo>` en la misma línea.
 #[test]
 fn ningun_slint_dibuja_con_blanco_fijo() {
@@ -598,8 +657,12 @@ fn ningun_texto_usa_un_color_de_fondo() {
             .map(|l| l.split("//").next().unwrap_or_default())
             .collect();
         let code = code.join("\n");
-        for (at, _) in code.match_indices("color:") {
-            // `border-color:`, `text-color:`… no son el color de la letra.
+        // `ink` es la propiedad con que un componente reparte el color de su letra.
+        let letters = code
+            .match_indices("color:")
+            .chain(code.match_indices("ink:"));
+        for (at, _) in letters {
+            // `border-color:`, `background-color:`… no son el color de la letra.
             if code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_') {
                 continue;
             }
@@ -623,4 +686,33 @@ fn ningun_texto_usa_un_color_de_fondo() {
         "usa la variante de texto (ver theme.slint):\n{}",
         bad.join("\n")
     );
+}
+
+/// Símbolos que ni Segoe UI ni Arial traen y que Slint no toma de otra fuente (comprobado dibujándolos
+/// uno a uno): un texto que los use sale en blanco. Se dibujan con `Glyph` (`glyph.slint`).
+#[test]
+fn ningun_texto_usa_simbolos_que_no_se_dibujan() {
+    const MISSING: &str = "✓✕✔✖⇄⏷▦★☆▴▾▸⊘↵◆▧◇＋⋯⟳⌄";
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut bad = Vec::new();
+    for dir in ["ui-gen/ui", "core/src/i18n"] {
+        for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if !path
+                .extension()
+                .is_some_and(|e| e == "slint" || e == "json")
+            {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                if code.contains(|c| MISSING.contains(c)) {
+                    let file = path.file_name().unwrap().to_string_lossy().into_owned();
+                    bad.push(format!("{file}:{}: {}", i + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "usa Glyph:\n{}", bad.join("\n"));
 }

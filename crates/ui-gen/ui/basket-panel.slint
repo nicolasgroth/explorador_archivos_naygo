@@ -238,7 +238,7 @@ export component BasketPanel inherits Rectangle {
             }
         }
         if root.show-labels: Button {
-            text: (root.secondary-open ? "▴ " : "▾ ") + Tr.dlg-more-options;
+            text: (root.secondary-open ? "▲ " : "▼ ") + Tr.dlg-more-options;
             clicked => { root.secondary-open = !root.secondary-open; }
         }
         Text { text: Tr.basket-scope; color: Theme.text-dim; wrap: word-wrap; }

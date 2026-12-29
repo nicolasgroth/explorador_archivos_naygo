@@ -39,8 +39,8 @@ export component NewFolder inherits Rectangle {
     veil := TouchArea { clicked => { root.close(); } }
 
     Rectangle {
-        width: 480px;
-        height: 360px;
+        width: min(480px, parent.width - 20px);
+        height: min(360px, parent.height - 20px);
         background: Theme.panel-bg;
         border-radius: 8px;
         border-width: 1px;

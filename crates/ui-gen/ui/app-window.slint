@@ -45,6 +45,7 @@ import { PaletteItemVm } from "types.slint";
 import { HistoryItemVm } from "types.slint";
 import { SettingsVm, ShortcutRowVm, PreviewRuleVm, ThemeCardVm } from "types.slint";
 import { Tr, TextUtil } from "i18n.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
 import { Theme } from "theme.slint";
 import { Splash } from "splash.slint";
 // Reexportar los globals para que Slint genere su binding accesible desde Rust
@@ -2480,12 +2481,20 @@ export component AppWindow inherits Window {
                 height: 28px;
                 background: lay-touch.has-hover ? Theme.selection-bg : transparent;
                 border-radius: 3px;
+                // ANTES del contenido: si fuera después taparía la ✕ y borrar aplicaría la disposición.
+                lay-touch := TouchArea {
+                    clicked => { root.apply-layout(row.name); root.layout-menu-open = false; }
+                }
                 HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 4px;
                     spacing: 4px;
+                    Glyph {
+                        kind: row.builtin ? GlyphKind.grid : GlyphKind.star;
+                        tint: Theme.text-dim;
+                    }
                     Text {
-                        text: (row.builtin ? "▦ " : "★ ") + row.name;
+                        text: row.name;
                         color: Theme.text;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -2494,16 +2503,16 @@ export component AppWindow inherits Window {
                     // ✕ para borrar plantillas de usuario (no las built-in).
                     if !row.builtin: Rectangle {
                         width: 22px;
+                        accessible-role: button;
+                        accessible-label: Tr.dlg-delete + ": " + row.name;
+                        accessible-action-default => { root.delete-layout(row.name); }
                         background: del-touch.has-hover ? Theme.error : transparent;
                         border-radius: 3px;
-                        Text { text: "✕"; color: del-touch.has-hover ? Theme.on-error : Theme.text-dim; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                        Glyph { kind: GlyphKind.close; size: 10px; tint: del-touch.has-hover ? Theme.on-error : Theme.text-dim; }
                         del-touch := TouchArea {
                             clicked => { root.delete-layout(row.name); }
                         }
                     }
-                }
-                lay-touch := TouchArea {
-                    clicked => { root.apply-layout(row.name); root.layout-menu-open = false; }
                 }
             }
             Rectangle { height: 1px; background: Theme.border; }

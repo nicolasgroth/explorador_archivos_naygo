@@ -5,6 +5,7 @@
 import { Button, CheckBox, ComboBox, ListView } from "std-widgets.slint";
 import { SyncVm } from "types.slint";
 import { Tr } from "i18n.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
 import { Theme } from "theme.slint";
 
 component ModeChoice inherits Rectangle {
@@ -57,7 +58,7 @@ export component SyncDialog inherits Rectangle {
                     accessible-role: button;
                     accessible-label: Tr.sync-swap;
                     accessible-action-default => { root.swap(); }
-                    Text { text: "⇄"; color: Theme.accent-text; font-size: 20px; horizontal-alignment: center; vertical-alignment: center; }
+                    Glyph { kind: GlyphKind.swap; size: 16px; tint: Theme.accent-text; }
                     swap-touch := TouchArea { clicked => { root.swap(); } }
                 }
                 VerticalLayout {
@@ -92,8 +93,8 @@ export component SyncDialog inherits Rectangle {
                     HorizontalLayout {
                         padding-left: 5px; padding-right: 6px; spacing: 8px;
                         CheckBox { checked: row.selected; enabled: row.enabled; toggled => { root.toggle(i); } }
-                        Text { text: row.path; color: row.enabled ? Theme.text : Theme.icon-accent-text; overflow: elide; horizontal-stretch: 1; }
-                        Text { text: row.action; color: row.enabled ? Theme.accent-text : Theme.icon-accent-text; horizontal-alignment: right; }
+                        Text { text: row.path; color: row.enabled ? Theme.text : Theme.icon-accent-text; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                        Text { text: row.action; color: row.enabled ? Theme.accent-text : Theme.icon-accent-text; horizontal-alignment: right; vertical-alignment: center; }
                     }
                 }
             }

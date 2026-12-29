@@ -5,8 +5,8 @@
 
 use crate::Theme;
 use naygo_core::theme::contrast::{
-    accent_text_marked_of, accent_text_of, control_border_of, error_text_of, icon_accent_text_of,
-    is_dark, text_on,
+    accent_text_marked_of, accent_text_of, control_border_of, error_text_of, icon_accent_of,
+    icon_accent_text_of, is_dark, text_on,
 };
 use naygo_core::theme::{Theme as CoreTheme, ThemeColor};
 use slint::{Color, ComponentHandle, Global};
@@ -40,7 +40,7 @@ where
     theme.set_active_bar(col(t.active_bar));
     theme.set_error(col(t.error));
     theme.set_highlight(col(t.highlight));
-    theme.set_icon_accent(col(t.icon_accent));
+    theme.set_icon_accent(col(icon_accent_of(t)));
     theme.set_border(col(t.border));
     // Calculado por tema (no es un campo del JSON): sirve también a temas importados.
     theme.set_control_border(col(control_border_of(t)));

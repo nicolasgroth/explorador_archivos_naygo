@@ -41,7 +41,7 @@ fn matched_name_is_contiguous_and_folder_editor_resets_between_openings() {
     slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
     let ui = NavigationProbe::new().unwrap();
     ui.global::<Theme>()
-        .set_accent(slint::Color::from_rgb_u8(255, 0, 0));
+        .set_accent_text_marked(slint::Color::from_rgb_u8(255, 0, 0));
     ui.show().unwrap();
     window.set_size(slint::PhysicalSize::new(600, 420));
     slint::platform::update_timers_and_animations();

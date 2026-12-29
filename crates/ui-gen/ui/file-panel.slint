@@ -9,6 +9,7 @@ import { Button, ListView, LineEdit, ScrollView } from "std-widgets.slint";
 import { PathEditor } from "path-editor.slint";
 import { RowData, CrumbSeg, ColumnVm, ColumnToggleVm, DropViewport } from "types.slint";
 import { Tr } from "i18n.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
 import { Theme } from "theme.slint";
 import { BreadcrumbBar } from "breadcrumb-bar.slint";
 import { MatchedName } from "matched-name.slint";
@@ -116,12 +117,7 @@ component HeaderCell inherits Rectangle {
         width: parent.width - 12px;
         spacing: 3px;
         // Embudo a la izquierda cuando hay filtro activo en esta columna.
-        if root.has-filter: Text {
-            text: "⏷";
-            color: Theme.accent-text;
-            font-size: Theme.font-sm;
-            vertical-alignment: center;
-        }
+        if root.has-filter: Glyph { kind: GlyphKind.funnel; size: 10px; tint: Theme.accent-text; }
         Text {
             text: root.text;
             color: Theme.text-dim;
@@ -1065,11 +1061,16 @@ export component FilePanel inherits FocusScope {
                                     spacing: 1px;
                                     for action in [1, 2, 3]: Rectangle {
                                 width: 20px; height: 22px; border-radius: Theme.radius-sm;
+                                property <string> action-label: action == 1 ? Tr.comparison-select-different-tip : (action == 2 ? Tr.comparison-select-only-here-tip : Tr.comparison-hide-equal-tip);
+                                accessible-role: button;
+                                accessible-label: self.action-label;
+                                accessible-action-default => { root.comparison-select(root.pane-id, action); }
                                 background: action-touch.has-hover ? Theme.hover-bg : transparent;
-                                Text { text: action == 1 ? "≠" : (action == 2 ? "⊘" : "="); color: Theme.text-dim; horizontal-alignment: center; vertical-alignment: center; }
+                                if action != 2: Text { width: 100%; height: 100%; text: action == 1 ? "≠" : "="; color: Theme.text-dim; horizontal-alignment: center; vertical-alignment: center; }
+                                if action == 2: Glyph { width: 100%; height: 100%; kind: GlyphKind.only-here; tint: Theme.text-dim; }
                                 action-touch := TouchArea {
                                     clicked => { root.comparison-select(root.pane-id, action); }
-                                    changed has-hover => { root.hover-tip(self.has-hover ? (action == 1 ? Tr.comparison-select-different-tip : (action == 2 ? Tr.comparison-select-only-here-tip : Tr.comparison-hide-equal-tip)) : "", self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
+                                    changed has-hover => { root.hover-tip(self.has-hover ? parent.action-label : "", self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
                                 }
                                     }
                                 }
@@ -1784,11 +1785,13 @@ export component FilePanel inherits FocusScope {
                     height: parent.height;
                     mouse-cursor: pointer;
                     clicked => { root.filter-clear(root.pane-id); }
-                    Text {
-                        text: "✕";
-                        color: clear-touch.has-hover ? Theme.accent-text : Theme.text-dim;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    accessible-role: button;
+                    accessible-label: Tr.colmenu-clear-filter;
+                    accessible-action-default => { root.filter-clear(root.pane-id); }
+                    Glyph {
+                        kind: GlyphKind.close;
+                        size: 10px;
+                        tint: clear-touch.has-hover ? Theme.accent-text : Theme.text-dim;
                     }
                 }
                 // Toggle compacto: lleno = la vista muestra solamente las coincidencias.
@@ -1861,16 +1864,20 @@ export component FilePanel inherits FocusScope {
                 spacing: 2px;
                 for item in root.col-menu: Rectangle {
                     height: 24px;
+                    accessible-role: checkbox;
+                    accessible-label: item.label;
+                    accessible-checkable: true;
+                    accessible-checked: item.visible;
+                    accessible-enabled: !item.fixed;
+                    accessible-action-default => { if !item.fixed { root.column-toggle(root.pane-id, item.kind); } }
                     background: item-touch.has-hover && !item.fixed ? Theme.hover-bg : transparent;
                     border-radius: Theme.radius-sm;
                     HorizontalLayout {
                         padding-left: 6px;
                         spacing: 6px;
-                        Text {
-                            text: item.visible ? "✓" : "  ";
-                            color: Theme.icon-accent-text;
+                        Rectangle {
                             width: 14px;
-                            vertical-alignment: center;
+                            if item.visible: Glyph { kind: GlyphKind.check; tint: Theme.icon-accent-text; }
                         }
                         Text {
                             text: item.label;

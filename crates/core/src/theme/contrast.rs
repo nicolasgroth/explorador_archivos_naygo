@@ -97,65 +97,106 @@ const DANGER_TINTS: [f64; 2] = [0.18, 0.28];
 /// Objetivo al ajustar un color de texto: un margen sobre 4,5:1 que absorbe el redondeo a u8.
 const TEXT_SEARCH_TARGET: f64 = 4.6;
 
-/// `color` acercado a `text` lo MÍNIMO para leerse sobre todos los `backgrounds`; si ya se lee,
-/// vuelve intacto. Conserva el tono (rojo, acento) mientras sea posible.
-fn readable_tint(color: ThemeColor, text: ThemeColor, backgrounds: &[ThemeColor]) -> ThemeColor {
+/// `color` acercado a `text` lo MÍNIMO para alcanzar `target` sobre todos los `backgrounds`; si ya lo
+/// alcanza, vuelve intacto. Conserva el tono (rojo, acento) mientras sea posible.
+fn readable_tint(
+    color: ThemeColor,
+    text: ThemeColor,
+    backgrounds: &[ThemeColor],
+    target: f64,
+) -> ThemeColor {
     (0..=100)
         .map(|step| mix(color, text, f64::from(step) / 100.0))
         .find(|c| {
             backgrounds
                 .iter()
-                .all(|bg| contrast_ratio(*c, *bg) >= TEXT_SEARCH_TARGET)
+                .all(|bg| contrast_ratio(*c, *bg) >= target)
         })
         .unwrap_or(text)
 }
 
-/// Rojo de error para TEXTO: legible sobre el panel, las filas y el tinte de los botones
-/// destructivos. `theme.error` queda para fondos, franjas y bordes.
-pub fn error_text_of(theme: &Theme) -> ThemeColor {
-    let tinted = DANGER_TINTS.map(|a| mix(theme.panel_bg, theme.error, a));
-    let backgrounds = [theme.panel_bg, theme.row_bg, tinted[0], tinted[1]];
-    readable_tint(theme.error, theme.text, &backgrounds)
-}
+/// Opacidad de `Theme.hover-bg` (la selección) sobre la superficie que tenga el cursor encima.
+const HOVER_TINT: f64 = 0.58;
 
-/// Superficies lisas donde se escribe: panel, filas (y su alternada), encabezado y menús.
-fn plain_surfaces(theme: &Theme) -> [ThemeColor; 5] {
-    [
+/// Opacidad de `Theme.active-pane-bg` (el acento): pestaña activa. Es el tinte de acento más fuerte
+/// bajo un texto; las filas del filtro (18 %) y su barra (12 %) quedan entre medio.
+const ACCENT_TINT: f64 = 0.20;
+
+/// Todo fondo sobre el que se escribe, salvo la selección a plena opacidad: paneles, filas,
+/// encabezado y menús, y cada superficie lisa con el cursor encima o teñida de acento.
+fn text_surfaces(theme: &Theme) -> Vec<ThemeColor> {
+    let plain = [
         theme.panel_bg,
+        theme.active_panel_bg,
+        theme.inactive_panel_bg,
         theme.row_bg,
+        theme.row_inactive_bg,
+    ];
+    let mut surfaces = vec![
         theme.row_alt_bg,
         header_bg(theme.row_bg),
         floating_bg(theme.row_bg),
-    ]
-}
-
-/// Acento para TEXTO sobre el panel, las filas o el encabezado. `theme.accent` queda para fondos y
-/// bordes; sobre una fila seleccionada se usa `accent_text_marked_of`.
-pub fn accent_text_of(theme: &Theme) -> ThemeColor {
-    readable_tint(theme.accent, theme.text, &plain_surfaces(theme))
-}
-
-/// Opacidad del acento con que `file-panel.slint` tiñe las filas que coinciden con el filtro.
-const FILTER_TINT: f64 = 0.18;
-
-/// Acento para TEXTO sobre una fila seleccionada (con el panel activo o no) o teñida por el filtro.
-/// Va aparte porque ahí el acento debe acercarse más al texto, y en el resto perdería su tono.
-pub fn accent_text_marked_of(theme: &Theme) -> ThemeColor {
-    let backgrounds = [
-        theme.panel_bg,
-        theme.selection_bg,
-        mix(theme.panel_bg, theme.accent, FILTER_TINT),
-        mix(theme.row_bg, theme.accent, FILTER_TINT),
     ];
-    readable_tint(theme.accent, theme.text, &backgrounds)
+    for bg in plain {
+        surfaces.push(bg);
+        surfaces.push(mix(bg, theme.selection_bg, HOVER_TINT));
+        surfaces.push(mix(bg, theme.accent, ACCENT_TINT));
+    }
+    surfaces
+}
+
+/// Rojo de error para TEXTO: legible sobre las superficies del tema y sobre el tinte de los botones
+/// destructivos. `theme.error` queda para fondos, franjas y bordes.
+pub fn error_text_of(theme: &Theme) -> ThemeColor {
+    let mut backgrounds = text_surfaces(theme);
+    backgrounds.extend(DANGER_TINTS.map(|a| mix(theme.panel_bg, theme.error, a)));
+    readable_tint(theme.error, theme.text, &backgrounds, TEXT_SEARCH_TARGET)
+}
+
+/// Acento para TEXTO. `theme.accent` queda para fondos y bordes; sobre una fila seleccionada se usa
+/// `accent_text_marked_of`.
+pub fn accent_text_of(theme: &Theme) -> ThemeColor {
+    let backgrounds = text_surfaces(theme);
+    readable_tint(theme.accent, theme.text, &backgrounds, TEXT_SEARCH_TARGET)
+}
+
+/// Acento para TEXTO que puede caer sobre una fila seleccionada. Va aparte porque ahí el acento debe
+/// acercarse más al texto, y en el resto perdería su tono.
+pub fn accent_text_marked_of(theme: &Theme) -> ThemeColor {
+    let mut backgrounds = text_surfaces(theme);
+    backgrounds.push(theme.selection_bg);
+    readable_tint(theme.accent, theme.text, &backgrounds, TEXT_SEARCH_TARGET)
 }
 
 /// Realce para TEXTO (alias de favoritos, nombre nuevo al renombrar en lote), también sobre la fila
 /// seleccionada. Un tema sin `icon_accent` hereda `highlight`, que suele ser un fondo muy claro.
 pub fn icon_accent_text_of(theme: &Theme) -> ThemeColor {
-    let [panel, row, alt, header, floating] = plain_surfaces(theme);
-    let backgrounds = [panel, row, alt, header, floating, theme.selection_bg];
-    readable_tint(theme.icon_accent, theme.text, &backgrounds)
+    let mut backgrounds = text_surfaces(theme);
+    backgrounds.push(theme.selection_bg);
+    readable_tint(
+        theme.icon_accent,
+        theme.text,
+        &backgrounds,
+        TEXT_SEARCH_TARGET,
+    )
+}
+
+/// Realce para DIBUJOS (estrella de favorito, visto de «copiado», punto de «nuevo»): 3:1. Los temas de
+/// fábrica ya cumplen y no cambian; protege a los importados que heredan un `highlight` claro.
+pub fn icon_accent_of(theme: &Theme) -> ThemeColor {
+    let backgrounds = [
+        theme.panel_bg,
+        theme.active_panel_bg,
+        theme.inactive_panel_bg,
+        theme.row_bg,
+        theme.selection_bg,
+    ];
+    readable_tint(
+        theme.icon_accent,
+        theme.text,
+        &backgrounds,
+        CONTROL_MIN_CONTRAST,
+    )
 }
 
 /// ¿Las superficies del tema son oscuras? Decide el modo de los controles estándar de Slint. Se
@@ -238,9 +279,12 @@ mod tests {
     fn tinte_legible_no_toca_un_color_que_ya_se_lee() {
         let (black, white) = (ThemeColor::new(0, 0, 0), ThemeColor::new(255, 255, 255));
         let red = ThemeColor::new(170, 0, 0);
-        assert_eq!(readable_tint(red, black, &[white]), red);
+        assert_eq!(readable_tint(red, black, &[white], TEXT_SEARCH_TARGET), red);
         // Sin mezcla posible cae al texto del tema.
-        assert_eq!(readable_tint(white, white, &[white]), white);
+        assert_eq!(
+            readable_tint(white, white, &[white], TEXT_SEARCH_TARGET),
+            white
+        );
     }
 
     /// Cada par texto/fondo que dibujan los diálogos, con los mismos tokens que usa la UI.
@@ -259,8 +303,6 @@ mod tests {
             let danger = |alpha| mix(t.panel_bg, t.error, alpha);
             let (error_text, accent_text) = (error_text_of(t), accent_text_of(t));
             let (marked, icon_text) = (accent_text_marked_of(t), icon_accent_text_of(t));
-            // Seleccionada en un panel sin foco: `selection-bg` al 48 % sobre el panel.
-            let selected_inactive = mix(t.panel_bg, t.selection_bg, 0.48);
             let (on_accent, on_error) = (text_on(t.accent), text_on(t.error));
             for (label, fg, bg) in [
                 ("text/row_bg", t.text, t.row_bg),
@@ -275,20 +317,8 @@ mod tests {
                 ("error_text/peligro 28", error_text, danger(0.28)),
                 ("error_text/panel_bg", error_text, t.panel_bg),
                 ("error_text/row_bg", error_text, t.row_bg),
-                ("accent_text/panel_bg", accent_text, t.panel_bg),
-                ("accent_text/row_bg", accent_text, t.row_bg),
-                ("accent_text/row_alt_bg", accent_text, t.row_alt_bg),
-                ("accent_text/encabezado", accent_text, header_bg(t.row_bg)),
-                ("accent_text/menú", accent_text, floating_bg(t.row_bg)),
-                ("error_text/row_alt_bg", error_text, t.row_alt_bg),
                 ("marcado/selection_bg", marked, t.selection_bg),
-                ("marcado/selección inactiva", marked, selected_inactive),
-                ("marcado/filtro", marked, mix(t.panel_bg, t.accent, 0.18)),
-                ("realce/panel_bg", icon_text, t.panel_bg),
-                ("realce/row_bg", icon_text, t.row_bg),
-                ("realce/row_alt_bg", icon_text, t.row_alt_bg),
                 ("realce/selection_bg", icon_text, t.selection_bg),
-                ("realce/menú", icon_text, floating_bg(t.row_bg)),
                 // Filas de comparación: el tinte es fijo (naranja y rojo de `file-panel.slint`).
                 (
                     "text/distinto",
@@ -310,8 +340,75 @@ mod tests {
                     bad.push(format!("{id}: {label} = {r:.2}"));
                 }
             }
+            for (name, fg) in [
+                ("error_text", error_text),
+                ("accent_text", accent_text),
+                ("marcado", marked),
+                ("realce", icon_text),
+            ] {
+                for (label, bg) in writing_surfaces(t) {
+                    let r = contrast_ratio(fg, bg);
+                    if r < TEXT_MIN_CONTRAST {
+                        bad.push(format!("{id}: {name}/{label} = {r:.2}"));
+                    }
+                }
+            }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    /// Fondos reales de los `.slint`, escritos aparte de `text_surfaces` para no probarla consigo misma.
+    fn writing_surfaces(t: &Theme) -> Vec<(&'static str, ThemeColor)> {
+        vec![
+            ("panel", t.panel_bg),
+            ("panel activo", t.active_panel_bg),
+            ("panel inactivo", t.inactive_panel_bg),
+            ("fila", t.row_bg),
+            ("fila alterna", t.row_alt_bg),
+            ("fila inactiva", t.row_inactive_bg),
+            ("encabezado", header_bg(t.row_bg)),
+            ("menú", floating_bg(t.row_bg)),
+            ("cursor", mix(t.active_panel_bg, t.selection_bg, 0.58)),
+            (
+                "cursor inactivo",
+                mix(t.inactive_panel_bg, t.selection_bg, 0.58),
+            ),
+            (
+                "selección inactiva",
+                mix(t.inactive_panel_bg, t.selection_bg, 0.48),
+            ),
+            ("pestaña activa", mix(t.active_panel_bg, t.accent, 0.20)),
+            ("filtro", mix(t.active_panel_bg, t.accent, 0.18)),
+            ("filtro inactivo", mix(t.inactive_panel_bg, t.accent, 0.18)),
+        ]
+    }
+
+    /// Un tema importado con paneles muy distintos entre sí y un realce heredado casi blanco.
+    #[test]
+    fn un_tema_importado_tambien_se_lee() {
+        let mut t = Theme::from_json(
+            r##"{"base":"light","text":"#101010","accent":"#6fa8ff","error":"#ff8080",
+                "highlight":"#fff9c0","panel_bg":"#ffffff","row_bg":"#ffffff",
+                "row_alt_bg":"#f4f4f4","selection_bg":"#cce0ff"}"##,
+        )
+        .unwrap();
+        t.active_panel_bg = ThemeColor::new(0xe0, 0xe8, 0xd0);
+        t.inactive_panel_bg = ThemeColor::new(0xd0, 0xd0, 0xd8);
+        t.row_inactive_bg = ThemeColor::new(0xd8, 0xd0, 0xd0);
+        for (label, bg) in writing_surfaces(&t) {
+            for fg in [
+                error_text_of(&t),
+                accent_text_of(&t),
+                accent_text_marked_of(&t),
+                icon_accent_text_of(&t),
+            ] {
+                let r = contrast_ratio(fg, bg);
+                assert!(r >= TEXT_MIN_CONTRAST, "{label}: {r:.2}");
+            }
+        }
+        for bg in [t.active_panel_bg, t.inactive_panel_bg, t.selection_bg] {
+            assert!(contrast_ratio(icon_accent_of(&t), bg) >= CONTROL_MIN_CONTRAST);
+        }
     }
 
     /// El realce también pinta íconos (estrella, visto bueno): 3:1, el mínimo para gráficos. En
@@ -326,6 +423,7 @@ mod tests {
                 let r = contrast_ratio(t.icon_accent, bg);
                 assert!(r >= CONTROL_MIN_CONTRAST, "{id}: icon_accent = {r:.2}");
             }
+            assert_eq!(icon_accent_of(t), t.icon_accent, "{id}");
         }
     }
 

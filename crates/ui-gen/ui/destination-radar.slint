@@ -59,7 +59,7 @@ export component DestinationRadar inherits Rectangle {
                     HorizontalLayout {
                         spacing: 10px;
                         Text { text: row.number + ""; color: i == root.focused-row ? Theme.accent-text-marked : Theme.accent-text; font-size: 18px; width: 20px; horizontal-alignment: center; vertical-alignment: center; }
-                        VerticalLayout { spacing: 0px; vertical-stretch: 1;
+                        VerticalLayout { spacing: 0px; alignment: center;
                             Text { text: row.label; color: Theme.text; overflow: elide; }
                             Text { text: row.path; color: Theme.text-dim; font-size: 11px; overflow: elide; }
                         }

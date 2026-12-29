@@ -190,7 +190,7 @@ fn renders_ops_panel_evidence() {
             &out.join(format!("{label}-{id}-420-short.png")),
         );
         // Muy poco alto (200 px): el encabezado del historial y su primera fila siguen a la vista.
-        // La primera fila se marca con errores: su «!» (color `error`, a la izquierda) es la
+        // La primera fila se marca con errores: su «!» (color `error-text`, a la izquierda) es la
         // prueba de que la fila se pinta dentro de la ventana.
         let first = history.row_data(0).unwrap();
         history.set_row_data(
@@ -207,7 +207,7 @@ fn renders_ops_panel_evidence() {
             200,
             &out.join(format!("{label}-{id}-420-200.png")),
         );
-        let error = ui.global::<Theme>().get_error();
+        let error = ui.global::<Theme>().get_error_text();
         let near_error = |p: &slint::Rgb8Pixel| {
             (p.r as i32 - error.red() as i32).abs()
                 + (p.g as i32 - error.green() as i32).abs()

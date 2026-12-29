@@ -8,6 +8,7 @@
 import { ScrollView, ListView } from "std-widgets.slint";
 import { HelpRowVm } from "types.slint";
 import { Tr } from "i18n.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
 import { Theme } from "theme.slint";
 
 // Un bloque "título + párrafo" de una sección.
@@ -38,8 +39,8 @@ export component Help inherits Rectangle {
     veil := TouchArea { clicked => { root.close(); } }
 
     Rectangle {
-        width: 760px;
-        height: 560px;
+        width: min(760px, parent.width - 20px);
+        height: min(560px, parent.height - 20px);
         background: Theme.panel-bg;
         border-radius: 8px;
         border-width: 1px;
@@ -63,14 +64,15 @@ export component Help inherits Rectangle {
                 }
                 Rectangle {
                     width: 28px;
+                    accessible-role: button;
+                    accessible-label: Tr.help-close;
+                    accessible-action-default => { root.close(); }
                     background: close-touch.has-hover ? Theme.error : transparent;
                     border-radius: 4px;
-                    Text {
-                        text: "✕";
-                        color: close-touch.has-hover ? Theme.on-error : Theme.text-dim;
-                        font-size: 15px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    Glyph {
+                        kind: GlyphKind.close;
+                        size: 12px;
+                        tint: close-touch.has-hover ? Theme.on-error : Theme.text-dim;
                     }
                     close-touch := TouchArea {
                         mouse-cursor: pointer;
