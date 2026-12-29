@@ -48,6 +48,12 @@ pub struct OpJournal {
     /// Huella del origen por paso (alineado por índice). `None` para pasos sin `from`
     /// (crear) o cuando no se pudo leer la metadata al planificar.
     pub source_fingerprints: Vec<Option<FileFingerprint>>,
+    /// Archivos que el usuario saltó con «Saltar», como (origen, destino) del plan: al retomar no se
+    /// vuelven a copiar, aunque queden después del último paso resuelto. Son rutas y no índices
+    /// porque [`JournalWriter::retire_published_tree`] renumera los pasos; y van las dos porque
+    /// dos orígenes del mismo nombre comparten el destino planificado.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_by_user: Vec<(Option<PathBuf>, PathBuf)>,
 }
 
 impl OpJournal {
@@ -72,6 +78,7 @@ impl OpJournal {
             plan,
             done_through: 0,
             source_fingerprints,
+            skipped_by_user: Vec::new(),
         }
     }
 
@@ -209,6 +216,15 @@ impl JournalWriter {
         }
     }
 
+    /// Anota que el usuario saltó el archivo de `step` (el paso del plan), y lo escribe en el acto:
+    /// un cierre inesperado justo después no debe hacer que «Retomar» lo copie igual.
+    pub fn skip_step(&mut self, step: &OpStep) {
+        self.journal
+            .skipped_by_user
+            .push((step.from.clone(), step.to.clone()));
+        self.persist();
+    }
+
     /// Fuerza una escritura (al terminar la operación).
     pub fn flush(&mut self) {
         self.persist();
@@ -343,6 +359,14 @@ pub(super) fn resume_plan_with(
     } else {
         journal.done_through
     };
+    let skipped_by_user: std::collections::HashSet<(Option<&Path>, &Path)> = journal
+        .skipped_by_user
+        .iter()
+        .map(|(from, to)| (from.as_deref(), to.as_path()))
+        .collect();
+    let user_skipped = |step: &OpStep| {
+        !step.is_dir && skipped_by_user.contains(&(step.from.as_deref(), step.to.as_path()))
+    };
 
     // Revalidar cada paso pendiente UNA vez: `true` si entra (sin origen, o su origen coincide
     // con la huella del journal).
@@ -351,6 +375,9 @@ pub(super) fn resume_plan_with(
     for (idx, step) in journal.plan.steps.iter().enumerate().skip(resume_from) {
         if cancelled() {
             return None;
+        }
+        if user_skipped(step) {
+            continue;
         }
         if let Some(from) = &step.from {
             let recorded = journal.source_fingerprints.get(idx).and_then(|f| f.clone());
@@ -389,7 +416,7 @@ pub(super) fn resume_plan_with(
     };
 
     for (idx, step) in journal.plan.steps.iter().enumerate() {
-        if idx < resume_from {
+        if idx < resume_from || user_skipped(step) {
             continue;
         }
         if !still_valid[idx] || in_blocked_root(&step.to) {

@@ -108,9 +108,6 @@ Primero lo que nota el usuario:
   todavía salen en español aunque la interfaz esté en otro idioma.
 - **Progreso de una operación con un fallo planificado de archivo:** el total de archivos lo
   cuenta pero el contador de hechos nunca lo suma, así que la barra no llega al total.
-- **«Saltar» el archivo en curso.** El botón se ocultó del panel de operaciones (V8) porque
-  `skip_op` es un no-op: el motor no sabe abortar el archivo actual y seguir con el siguiente.
-  Volver a mostrarlo cuando exista una señal "saltar actual" en el motor (análoga a pausar/cancelar).
 - **Reemplazar una carpeta que contiene un enlace o una subcarpeta ilegible** copia todo el árbol
   a la carpeta temporal y después lo descarta (no publica nada, no se pierde nada). Rechazarlo
   antes de copiar se implementó y se revirtió, porque el primer intento tenía tres defectos que
@@ -242,7 +239,8 @@ Seguridad de datos y operaciones:
   todas las entradas aunque el panel no se vea.
 
 Operaciones y barra de tareas:
-- **«Saltar» el archivo en curso** (ver sección 2): el botón está oculto hasta que el motor lo soporte.
+- **«Renombrar el existente» y un error de copia:** si la copia nueva falla (disco lleno, unidad
+  desconectada), el archivo existente queda con su nombre nuevo. Al cancelar o saltar sí lo recupera.
 - **Barra de tareas sin el aviso `TaskbarButtonCreated`**: si Explorer se reinicia con una operación
   en curso, el progreso no reaparece solo (se reaplica al mostrar la ventana). Falta un hook en winit.
 - **El porcentaje global excluye las operaciones en cola** y no entiende rutas `\\?\Volume{GUID}\` ni `\\.\`.

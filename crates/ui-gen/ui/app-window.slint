@@ -721,7 +721,7 @@ export component AppWindow inherits Window {
     callback op-cancel(int);
     callback op-pause(int);
     callback op-resume(int);
-    callback op-skip(int);
+    callback op-skip(int, int);
     // Cancelar TODAS las operaciones en curso de un golpe (botón "Cancelar todo" del panel
     // Operaciones). Rust abre primero un modal de confirmación; este callback solo PIDE cancelar.
     callback op-cancel-all();
@@ -1864,7 +1864,7 @@ export component AppWindow inherits Window {
                         animations-enabled: root.op-animations-enabled;
                         pause(i) => { root.op-pause(i); }
                         resume(i) => { root.op-resume(i); }
-                        skip(i) => { root.op-skip(i); }
+                        skip(i, file) => { root.op-skip(i, file); }
                         cancel(i) => { root.op-cancel(i); }
                         cancel-all() => { root.op-cancel-all(); }
                         show-files(i) => { root.op-show-files(i); }

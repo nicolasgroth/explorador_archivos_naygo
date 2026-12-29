@@ -106,7 +106,7 @@ impl OpsCtrl {
                     files_done: 0,
                     files_total: 0,
                     current: PathBuf::new(),
-                    verifying: false,
+                    ..Default::default()
                 }));
             };
             let result = match &kind {

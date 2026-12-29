@@ -222,6 +222,20 @@ pub fn set_topmost(hwnd: isize) {
 #[cfg(not(windows))]
 pub fn set_topmost(_hwnd: isize) {}
 
+/// Tiempo máximo entre los dos clics de un doble clic, según la configuración del mouse en Windows.
+#[cfg(windows)]
+pub fn double_click_time() -> std::time::Duration {
+    // SAFETY: sin parámetros ni punteros; solo lee un valor de la sesión.
+    let millis = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime() };
+    std::time::Duration::from_millis(u64::from(millis))
+}
+
+/// Fuera de Windows: el valor por defecto habitual.
+#[cfg(not(windows))]
+pub fn double_click_time() -> std::time::Duration {
+    std::time::Duration::from_millis(500)
+}
+
 /// Tamaño en píxeles físicos de la pantalla primaria: (ancho, alto). Se usa para centrar
 /// ventanas auxiliares (p. ej. el splash) — sin él, Win32 las coloca por defecto arriba a la
 /// izquierda. Tolerante: ante cualquier fallo devuelve (1920, 1080).

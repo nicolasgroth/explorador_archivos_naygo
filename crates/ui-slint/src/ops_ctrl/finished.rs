@@ -38,6 +38,8 @@ pub struct FinishedFiles {
     /// recorren). El `files_done` del motor solo cuenta los HECHOS: con «Saltar» o fallos se
     /// quedaría quieto, así que «Archivo N de M» usa el mayor de los dos.
     finished_count: u64,
+    /// La operación ya ofreció saltar algún archivo: desde ahí el botón conserva su lugar.
+    pub offers_skip: bool,
 }
 
 impl FinishedFiles {

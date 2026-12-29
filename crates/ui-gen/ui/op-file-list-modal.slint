@@ -182,10 +182,12 @@ export component OpFileListModal inherits Rectangle {
             ListView {
                 vertical-stretch: 1;
                 for f in root.rows: Rectangle {
-                    // Alto adaptable: 24px normal, 38px si hay un motivo de fallo (segunda línea).
-                    visible: !root.failures-only || f.status == 2;
-                    height: root.failures-only && f.status != 2 ? 0px : ((f.status == 2 && f.detail != "") ? 38px : 24px);
-                    VerticalLayout {
+                    // Alto adaptable: 24px normal, 38px si hay un motivo (segunda línea). Lo filtrado
+                    // mide 0 y no dibuja nada. No usar `visible` en esta fila: Slint la envuelve en
+                    // otro elemento y ListView deja todas las filas en la misma posición.
+                    property <bool> shown: !root.failures-only || f.status == 2;
+                    height: !self.shown ? 0px : (f.detail != "" ? 38px : 24px);
+                    if self.shown: VerticalLayout {
                         padding-left: 4px;
                         padding-right: 4px;
                         padding-top: 2px;
@@ -218,10 +220,10 @@ export component OpFileListModal inherits Rectangle {
                                 vertical-alignment: center;
                             }
                         }
-                        // Motivo del fallo en una segunda línea atenuada.
-                        if f.status == 2 && f.detail != "": Text {
+                        // Motivo del fallo, o de por qué se saltó, en una segunda línea atenuada.
+                        if f.detail != "": Text {
                             text: f.detail;
-                            color: Theme.error;
+                            color: f.status == 2 ? Theme.error : Theme.text-dim;
                             font-size: 10px;
                             overflow: elide;
                         }

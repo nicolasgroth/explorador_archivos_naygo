@@ -280,7 +280,7 @@ where
     tr.set_ops_history(c.t("ops.history").into());
     tr.set_ops_pause(c.t("ops.pause").into());
     tr.set_ops_resume(c.t("ops.resume").into());
-    tr.set_ops_skip(c.t("ops.skip").into());
+    tr.set_ops_skip(c.t("ops.skip_file").into());
     tr.set_ops_cancel(c.t("ops.cancel").into());
     tr.set_ops_copied(c.t("ops.copied").into());
     tr.set_ops_speed(c.t("ops.speed").into());

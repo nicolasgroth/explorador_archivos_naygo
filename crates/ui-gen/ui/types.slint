@@ -412,6 +412,10 @@ export struct OpRowVm {
     // Solo en la tarjeta EN CURSO (vacíos en las demás filas):
     file-position: string,  // «Archivo N de M» ya traducido y formateado; vacío si no hay total
     current-folder: string, // carpeta del archivo actual relativa a la raíz de la op ("fotos4")
+    skip-id: int,           // número del archivo actual para «Saltar»; 0 = ese no se puede saltar
+    offers-skip: bool,      // mostrar «Saltar» (apagado mientras skip-id sea 0)
+    // «Saltados: 2» (en curso) o «Saltados: a.txt, b.txt» (historial); vacío si no hubo.
+    skipped-note: string,
     // Últimos archivos terminados (más reciente primero). "Terminados", no "copiados": el
     // resultado por archivo se conoce recién en el resumen final.
     finished-1: string,

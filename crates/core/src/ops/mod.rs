@@ -15,6 +15,8 @@ pub mod names;
 pub mod plan;
 pub mod plan_async;
 pub mod retry;
+#[cfg(test)]
+mod skip_tests;
 pub mod undo;
 
 pub use actions::{
@@ -193,6 +195,15 @@ pub const VERIFY_UNREADABLE_FAILURE: &str = "naygo:verify-unreadable";
 /// destino y error del sistema.
 pub const VERIFY_DISCARD_FAILED_FAILURE: &str = "naygo:verify-discard-failed";
 
+/// Copia interrumpida (cancelar o «Saltar»): el archivo existente se había renombrado para hacerle
+/// lugar a la nueva y no se le pudo devolver su nombre. No se perdió nada. Campos: ruta donde
+/// quedó y error del sistema.
+pub const DISPLACED_NOT_RESTORED_FAILURE: &str = "naygo:displaced-not-restored";
+
+/// [`OpItem::skip_reason`] de un archivo que el usuario saltó con «Saltar» mientras se copiaba o
+/// se movía. Sin campos.
+pub const SKIPPED_BY_USER: &str = "naygo:skipped-by-user";
+
 /// El hilo de trabajo de una operación terminó sin informar su resultado (p. ej. un panic). La
 /// UI lo muestra como fallo: el estado del destino es incierto. Sin campos.
 pub const WORKER_STOPPED_FAILURE: &str = "naygo:worker-stopped";
@@ -221,6 +232,7 @@ pub enum OpFailure<'a> {
     VerifyMismatchReplaced { path: &'a str },
     VerifyUnreadable { reason: &'a str },
     VerifyDiscardFailed { path: &'a str, reason: &'a str },
+    DisplacedNotRestored { path: &'a str, reason: &'a str },
 }
 
 impl OpFailure<'_> {
@@ -313,6 +325,14 @@ pub fn verify_discard_failed_failure(path: &Path, reason: &str) -> String {
     coded_failure(
         VERIFY_DISCARD_FAILED_FAILURE,
         &[&path.display().to_string(), reason],
+    )
+}
+
+/// Fallo estructurado: el archivo apartado para hacer lugar quedó con el nombre nuevo.
+pub fn displaced_not_restored_failure(displaced: &Path, reason: &str) -> String {
+    coded_failure(
+        DISPLACED_NOT_RESTORED_FAILURE,
+        &[&displaced.display().to_string(), reason],
     )
 }
 
@@ -425,6 +445,10 @@ pub fn parse_failure(detail: &str) -> Option<OpFailure<'_>> {
         VERIFY_DISCARD_FAILED_FAILURE => {
             let (path, reason) = rest.split_once(PLANNED_FAILURE_SEPARATOR)?;
             Some(OpFailure::VerifyDiscardFailed { path, reason })
+        }
+        DISPLACED_NOT_RESTORED_FAILURE => {
+            let (path, reason) = rest.split_once(PLANNED_FAILURE_SEPARATOR)?;
+            Some(OpFailure::DisplacedNotRestored { path, reason })
         }
         _ => None,
     }
@@ -541,6 +565,9 @@ pub fn plain_failure_text(detail: &str) -> std::borrow::Cow<'_, str> {
         Some(OpFailure::VerifyDiscardFailed { path, reason }) => Cow::Owned(format!(
             "la copia no se verificó y no se pudo borrar; sigue en el destino: {path} ({reason})"
         )),
+        Some(OpFailure::DisplacedNotRestored { path, reason }) => Cow::Owned(format!(
+            "la copia se interrumpió y el archivo que ya existía no recuperó su nombre; quedó como: {path} ({reason})"
+        )),
         None => Cow::Borrowed(detail),
     }
 }
@@ -598,9 +625,10 @@ pub struct OpPlan {
 }
 
 /// Progreso emitido por el motor mientras trabaja.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OpProgress {
     pub bytes_done: u64,
+    /// Lo que queda por procesar más lo hecho: los archivos saltados se descuentan.
     pub bytes_total: u64,
     pub files_done: usize,
     pub files_total: usize,
@@ -609,6 +637,14 @@ pub struct OpProgress {
     /// (los bytes de esta fase no suman a `bytes_done`: la UI muestra «Verificando…»).
     #[serde(default)]
     pub verifying: bool,
+    /// Archivos que el usuario saltó con «Saltar» hasta ahora.
+    #[serde(default)]
+    pub files_skipped: usize,
+    /// Número con que la UI pide saltar `current`
+    /// ([`CancellationToken::request_skip`](crate::cancel::CancellationToken::request_skip)); `0`
+    /// si no se puede saltar.
+    #[serde(default)]
+    pub skip_id: u64,
 }
 
 /// Petición de decisión de conflicto que el motor manda a la UI.
@@ -936,8 +972,8 @@ pub struct OpItem {
     /// esta huella. Deshacer lo devuelve a `dest` después de retirar lo nuevo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub displaced: Option<(PathBuf, DestFingerprint)>,
-    /// Motivo codificado de un `Skipped` que no es una decisión del usuario (p. ej.
-    /// [`CHANGED_SINCE_OPERATION_FAILURE`]: Deshacer no tocó algo que cambió). `None` en el resto.
+    /// Motivo codificado de un `Skipped`: [`CHANGED_SINCE_OPERATION_FAILURE`] (Deshacer no tocó
+    /// algo que cambió) o [`SKIPPED_BY_USER`]. `None` en el resto (p. ej. un conflicto).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_reason: Option<String>,
 }
@@ -993,6 +1029,14 @@ impl OpSummary {
             .iter()
             .filter(|i| matches!(i.outcome, OpOutcome::Skipped))
             .count()
+    }
+    /// Archivos que el usuario saltó con «Saltar», en orden: su origen, que es el nombre que se
+    /// veía al saltarlo (el destino pudo resolverse como «b (2).zip», que nunca existió).
+    pub fn skipped_by_user(&self) -> impl Iterator<Item = &std::path::Path> {
+        self.items
+            .iter()
+            .filter(|i| i.skip_reason.as_deref() == Some(SKIPPED_BY_USER))
+            .map(|i| i.src.as_deref().unwrap_or(&i.dest))
     }
     pub fn count_failed(&self) -> usize {
         self.items
