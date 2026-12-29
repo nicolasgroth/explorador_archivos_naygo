@@ -288,9 +288,6 @@ Las mediciones están en [VALIDACION-extensiones-etapa1](evidencia/VALIDACION-ex
 - Validación de Nicolás con la versión interna.
 - Medir un `.obj` pesado en un equipo lento y con archivos reales. Con eso, fijar el máximo del visor
   (20 MB es provisorio) y confirmar los 5 s.
-- Decidir si la versión pública lleva las pantallas de Extensiones antes de la etapa 3: hoy crece unos
-  2 MiB sin mostrar nada, porque Slint compila la interfaz completa.
-- Decidir si «Borrar esos paquetes» pide confirmación.
 
 **Etapa 2: paneles**
 
@@ -321,6 +318,8 @@ Las mediciones están en [VALIDACION-extensiones-etapa1](evidencia/VALIDACION-ex
 - El arranque puede esperar hasta unos 0,4 s si un antivirus retiene el índice de extensiones.
 - Los nombres rechazan U+200B y U+180E junto con los demás caracteres invisibles. En jemer y mongol son
   parte de la escritura normal, así que un autor no podría escribir bien su nombre.
+- Si Windows no deja borrar uno de los paquetes perdidos, «Borrar esos paquetes» igual apaga el aviso, y
+  el archivo queda hasta el próximo cambio de extensiones. Solo se anota en el registro.
 - Con el índice dañado, un paquete de otro autor con el mismo `id` que una extensión perdida puede ocupar
   su lugar, y el paquete original se borra.
 

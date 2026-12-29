@@ -1309,6 +1309,8 @@
   "extensions.damaged_title": "L'elenco delle estensioni si è danneggiato e ne manca almeno una",
   "extensions.damaged_body": "I loro pacchetti sono ancora nella cartella «extensions», dentro la cartella di configurazione di Naygo. Importa da lì quelli che vuoi usare di nuovo, oppure eliminali.",
   "extensions.damaged_forget": "Elimina quei pacchetti",
+  "extensions.forget.title": "Eliminare i pacchetti che non sono più nell'elenco?",
+  "extensions.forget.body": "Vengono eliminati dal disco e non si possono recuperare. Le estensioni nell'elenco restano come sono.",
   "extensions.reading": "Lettura del pacchetto…",
   "extensions.saving": "Salvataggio della modifica…",
   "extensions.external_title": "Estensione esterna. ISGroth non l'ha controllata e non ne risponde.",

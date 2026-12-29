@@ -90,7 +90,7 @@ pub(crate) fn wire_extensions(
     });
     ui.on_forget_lost({
         let ask = ask.clone();
-        move || ask(&WorkspaceCtrl::forget_lost_extensions)
+        move || ask(&WorkspaceCtrl::ask_forget_lost_extensions)
     });
     ui.on_open_types({
         let ask = ask.clone();
@@ -203,6 +203,7 @@ impl Page {
             None => Default::default(),
             Some(Dialog::Reading(..)) => only(texts.wait_dialog(true)),
             Some(Dialog::Saving(_)) => only(texts.wait_dialog(false)),
+            Some(Dialog::ForgetLost) => only(texts.forget_dialog()),
             Some(Dialog::Types) => only(texts.types_dialog()),
             Some(Dialog::Refused(action, refusal)) => only(texts.refusal_dialog(*action, refusal)),
             Some(Dialog::Sheet(one)) => {

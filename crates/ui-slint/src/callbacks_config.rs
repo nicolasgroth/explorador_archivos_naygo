@@ -1492,6 +1492,7 @@ pub(crate) fn wire_config(
 /// Oculta la ventana sin destruirla. Lo que estaba a medio aceptar se descarta: no debe reaparecer
 /// cuando la vuelvan a abrir.
 pub(crate) fn hide_config(window: &ConfigWindow) {
+    #[cfg(feature = "extensions")]
     window.global::<crate::ExtensionsUi>().invoke_leave();
     let _ = window.hide();
 }

@@ -46,10 +46,12 @@ pub(crate) enum Dialog {
     Sheet(Box<Inspected>),
     /// La segunda pregunta antes de volver a una versión anterior.
     Downgrade(Box<Inspected>),
-    /// Se está instalando o desinstalando.
+    /// Se está instalando, desinstalando o borrando.
     Saving(u64),
     Installed(String),
     Uninstall(String),
+    /// La pregunta antes de borrar los paquetes que ya no figuran en el índice.
+    ForgetLost,
     Types,
     Refused(Action, Refusal),
 }
@@ -78,6 +80,7 @@ impl WorkspaceCtrl {
         // Lo que se estaba mirando pudo desinstalarse.
         self.extensions.dialogs.retain(|one| match one {
             Dialog::Installed(id) | Dialog::Uninstall(id) => index.get(id).is_some(),
+            Dialog::ForgetLost => index.damaged,
             _ => true,
         });
         self.extensions.damaged = index.damaged;
@@ -175,8 +178,10 @@ impl WorkspaceCtrl {
         self.ask_extensions(ExtensionJob::Load);
     }
 
-    pub(crate) fn forget_lost_extensions(&mut self) {
-        self.ask_extensions(ExtensionJob::ForgetLost);
+    pub(crate) fn ask_forget_lost_extensions(&mut self) {
+        if self.extensions.damaged {
+            self.extensions.dialogs.push(Dialog::ForgetLost);
+        }
     }
 
     pub(crate) fn inspect_extension(&mut self, path: PathBuf) {
@@ -227,6 +232,7 @@ impl WorkspaceCtrl {
                 ExtensionJob::Install(inspected, self.naygo_opens())
             }
             Some(Dialog::Uninstall(id)) => ExtensionJob::Uninstall(id, self.naygo_opens()),
+            Some(Dialog::ForgetLost) => ExtensionJob::ForgetLost,
             Some(other) => {
                 self.extensions.dialogs.push(other);
                 return;
@@ -485,6 +491,24 @@ mod tests {
         setup.ctrl.config.set_language(language);
         setup.ctrl.pump_extension_changes();
         assert_eq!(setup.set().language, other);
+    }
+
+    #[test]
+    fn the_question_about_lost_packages_leaves_with_them() {
+        let mut setup = Setup::new();
+        setup.ctrl.ask_forget_lost_extensions();
+        assert!(setup.ctrl.extension_dialog().is_none(), "no falta ninguna");
+        let mut index = setup.set().index.clone();
+        index.damaged = true;
+        setup.ctrl.apply_extension_index(index.clone());
+        setup.ctrl.ask_forget_lost_extensions();
+        assert!(matches!(
+            setup.ctrl.extension_dialog(),
+            Some(Dialog::ForgetLost)
+        ));
+        index.damaged = false;
+        setup.ctrl.apply_extension_index(index);
+        assert!(setup.ctrl.extension_dialog().is_none());
     }
 
     #[test]

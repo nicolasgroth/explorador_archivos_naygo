@@ -1,0 +1,18 @@
+// Naygo — lo que ocupa el lugar de las pantallas de extensiones en las versiones que no las traen.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+
+// Solo lo que nombra config-window.slint. Con `available` apagado, la categoría no existe.
+export global ExtensionsUi {
+    out property <bool> available: false;
+    out property <{kind: int}> dialog;
+    in-out property <int> restore-serial;
+    in-out property <bool> restored;
+    callback enter();
+}
+
+export component ExtensionsPage inherits Rectangle {
+    in property <bool> narrow;
+}
+
+export component ExtensionsDialog inherits Rectangle { }

@@ -306,6 +306,7 @@ agrega la clave de desarrollo. La guía para autores y el contrato con el módul
 | `ui-slint/extension_view.rs` | Los dos lados de un visor: el que pide y el que corre aislado. |
 | `ui-slint/preview_extension.rs` | Qué visor muestra cada archivo en la Vista previa, sus avisos y sus fallas. |
 | `ui-slint/extensions_io.rs`, `extensions_vm.rs`, `callbacks_extensions.rs`, `workspace_ctrl/extensions.rs` | Configuración → Extensiones: un hilo hace los cambios, y los paquetes se leen en otros. |
+| `ui-gen/ui/extensions-page.slint`, `extension-card.slint` | Sus pantallas. Slint compila todo lo que se importa, así que se importan como `@extensions`: sin la feature, el `build.rs` de `ui-gen` apunta a `extensions-off.slint`, que está vacío. |
 | `extensions/` | Workspace aparte: el visor `.obj` y la herramienta `naygo-ext`. |
 
 Contratos:
@@ -322,8 +323,8 @@ Contratos:
 - Los visores usan las dos plazas de la Vista previa y los mismos topes de respuesta.
 - El paquete instalado se verifica contra el SHA-256 del índice antes de cada uso.
 - Si el índice se daña y se pierde alguna extensión, su paquete no se borra. Queda `index.json.bad`, la
-  página lo avisa, y todo termina cuando se vuelven a instalar las que faltan o la persona borra sus
-  paquetes.
+  página lo avisa, y todo termina cuando se vuelven a instalar las que faltan o la persona confirma que
+  quiere borrar sus paquetes.
 - Los textos del autor pasan por `core/extensions/text.rs`, que quita lo que sirve para engañar y
   acota lo que ocupan. Cuando van junto a un texto de Naygo se citan entre comillas
   (`extensions_vm::foreign`).

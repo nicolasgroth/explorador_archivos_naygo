@@ -1309,6 +1309,8 @@
   "extensions.damaged_title": "A lista de extensões foi danificada e falta pelo menos uma",
   "extensions.damaged_body": "Os pacotes delas continuam na pasta “extensions”, dentro da pasta de configuração do Naygo. Importe de lá os que você quer usar de novo ou exclua-os.",
   "extensions.damaged_forget": "Excluir esses pacotes",
+  "extensions.forget.title": "Excluir os pacotes que não estão mais na lista?",
+  "extensions.forget.body": "Eles são excluídos do disco e não podem ser recuperados. As extensões da lista ficam como estão.",
   "extensions.reading": "Lendo o pacote…",
   "extensions.saving": "Salvando a alteração…",
   "extensions.external_title": "Extensão externa. A ISGroth não a revisou nem responde por ela.",

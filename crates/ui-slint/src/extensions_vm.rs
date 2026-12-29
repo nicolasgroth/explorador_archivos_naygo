@@ -191,6 +191,19 @@ impl Texts<'_> {
         }
     }
 
+    /// La pregunta antes de borrar los paquetes que ya no figuran en el índice.
+    pub(crate) fn forget_dialog(&self) -> ExtensionDialogVm {
+        ExtensionDialogVm {
+            kind: kind::MESSAGE,
+            title: self.t("forget.title").into(),
+            body: self.t("forget.body").into(),
+            confirm: self.t("damaged_forget").into(),
+            danger: true,
+            cancels: true,
+            ..Default::default()
+        }
+    }
+
     /// La segunda pregunta antes de volver a una versión anterior.
     pub(crate) fn downgrade_dialog(&self, package: &Package, plan: &Plan) -> ExtensionDialogVm {
         let values = Values::new(&package.manifest, plan.change);

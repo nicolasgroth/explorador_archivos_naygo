@@ -1309,6 +1309,8 @@
   "extensions.damaged_title": "扩展列表已损坏，至少缺少一个扩展",
   "extensions.damaged_body": "它们的程序包仍在 Naygo 设置文件夹内的“extensions”文件夹中。请从那里导入要继续使用的程序包，或将其删除。",
   "extensions.damaged_forget": "删除这些程序包",
+  "extensions.forget.title": "删除已不在列表中的程序包？",
+  "extensions.forget.body": "它们将从磁盘中删除，且无法恢复。列表中的扩展保持不变。",
   "extensions.reading": "正在读取程序包…",
   "extensions.saving": "正在保存更改…",
   "extensions.external_title": "外部扩展。ISGroth 未经审核，也不对其负责。",

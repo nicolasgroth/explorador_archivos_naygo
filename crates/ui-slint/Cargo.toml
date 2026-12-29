@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [features]
 # Sistema de extensiones, en construcción: apagado en las versiones que se distribuyen.
-extensions = ["naygo-core/extensions", "naygo-platform/extensions"]
+extensions = ["naygo-core/extensions", "naygo-platform/extensions", "naygo-ui-gen/extensions"]
 # Acepta como de ISGroth lo firmado con una clave de desarrollo pública. Nunca se distribuye.
 extensions-dev = ["extensions", "naygo-core/extensions-dev", "naygo-platform/extensions-dev"]
 

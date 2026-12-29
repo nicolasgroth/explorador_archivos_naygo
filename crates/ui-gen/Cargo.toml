@@ -11,6 +11,10 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+# Trae las pantallas de Configuración → Extensiones. La enciende la feature `extensions` de naygo-ui-slint.
+extensions = []
+
 [dependencies]
 # Features definidas una sola vez en [workspace.dependencies] (compartidas con naygo-ui-slint).
 slint.workspace = true

@@ -1309,6 +1309,8 @@
   "extensions.damaged_title": "Die Liste der Erweiterungen wurde beschädigt und mindestens eine fehlt",
   "extensions.damaged_body": "Ihre Pakete liegen noch im Ordner „extensions“ im Einstellungsordner von Naygo. Importiere von dort die, die du wieder verwenden möchtest, oder lösche sie.",
   "extensions.damaged_forget": "Diese Pakete löschen",
+  "extensions.forget.title": "Pakete löschen, die nicht mehr in der Liste stehen?",
+  "extensions.forget.body": "Sie werden vom Datenträger gelöscht und lassen sich nicht wiederherstellen. Die Erweiterungen in der Liste bleiben unverändert.",
   "extensions.reading": "Paket wird gelesen…",
   "extensions.saving": "Änderung wird gespeichert…",
   "extensions.external_title": "Externe Erweiterung. ISGroth hat sie nicht geprüft und haftet nicht für sie.",

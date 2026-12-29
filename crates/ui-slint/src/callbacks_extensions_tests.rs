@@ -359,10 +359,20 @@ fn a_damaged_index_is_told_until_it_is_solved() {
     assert!(setup.ui().get_damaged() && packages() == 2);
     setup.install(ID, "1.0.0", &["obj"]);
     assert!(!setup.ui().get_damaged() && packages() == 2);
-    // O se descartan.
+    // O se descartan, pero se pregunta antes.
     damage();
     setup.ui().invoke_forget_lost();
+    let dialog = setup.ui().get_dialog();
+    assert_eq!(dialog.confirm, "Borrar esos paquetes");
+    assert!(dialog.danger && dialog.cancels);
+    setup.ui().invoke_cancel();
     setup.settle();
+    assert!(setup.ui().get_damaged() && packages() == 2);
+
+    setup.ui().invoke_forget_lost();
+    setup.ui().invoke_confirm();
+    setup.settle();
+    assert_eq!(setup.ui().get_dialog().kind, 0);
     assert!(!setup.ui().get_damaged() && packages() == 0);
 }
 

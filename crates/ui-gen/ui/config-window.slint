@@ -10,8 +10,8 @@ import { Theme } from "theme.slint";
 import { ThemeCombo } from "theme-combo.slint";
 import { ColorPicker } from "color-picker.slint";
 import { FontChoice } from "font-choice.slint";
-import { ExtensionsUi } from "extension-card.slint";
-import { ExtensionsPage, ExtensionsDialog } from "extensions-page.slint";
+// El build.rs decide qué archivo es: las pantallas, o nada en las versiones sin extensiones.
+import { ExtensionsUi, ExtensionsPage, ExtensionsDialog } from "@extensions";
 
 // Ícono "✕" dibujado con un Path (dos aspas), no con un glifo de fuente: bajo render por
 // software el carácter ✕/× a veces no existe en la fuente base y salía invisible (botón "vacío").

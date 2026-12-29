@@ -1309,6 +1309,8 @@
   "extensions.damaged_title": "The list of extensions was damaged and at least one is missing",
   "extensions.damaged_body": "Their packages are still in the “extensions” folder, inside Naygo's settings folder. Import from there the ones you want to use again, or delete them.",
   "extensions.damaged_forget": "Delete those packages",
+  "extensions.forget.title": "Delete the packages that are no longer in the list?",
+  "extensions.forget.body": "They are deleted from the disk and cannot be recovered. The extensions in the list stay as they are.",
   "extensions.reading": "Reading the package…",
   "extensions.saving": "Saving the change…",
   "extensions.external_title": "External extension. ISGroth has not reviewed it and is not responsible for it.",

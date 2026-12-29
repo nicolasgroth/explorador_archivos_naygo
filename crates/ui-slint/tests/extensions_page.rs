@@ -1102,6 +1102,7 @@ fn the_worst_texts_of_the_format_are_drawn() {
         ));
         page.show(texts.installed_dialog(one));
         page.show((texts.wait_dialog(true), Default::default()));
+        page.show((texts.forget_dialog(), Default::default()));
         page.show((texts.types_dialog(), Default::default()));
         for _ in 0..3 {
             page.key(Key::Tab);
@@ -1300,6 +1301,8 @@ fn save_shots() {
             Default::default(),
         ));
         save(&format!("6-desinstalar-{suffix}"));
+        page.show((texts.forget_dialog(), Default::default()));
+        save(&format!("6-borrar-paquetes-{suffix}"));
         let error = Refusal::Package(PackageError::BadSignature);
         page.show((
             texts.refusal_dialog(Action::Install, &error),

@@ -1309,6 +1309,8 @@
   "extensions.damaged_title": "拡張機能の一覧が破損し、少なくとも 1 つが失われました",
   "extensions.damaged_body": "パッケージは Naygo の設定フォルダー内の「extensions」フォルダーに残っています。もう一度使うものはそこからインポートするか、不要なら削除してください。",
   "extensions.damaged_forget": "これらのパッケージを削除",
+  "extensions.forget.title": "一覧にないパッケージを削除しますか?",
+  "extensions.forget.body": "ディスクから削除され、元に戻せません。一覧にある拡張機能はそのまま残ります。",
   "extensions.reading": "パッケージを読み取っています…",
   "extensions.saving": "変更を保存しています…",
   "extensions.external_title": "外部の拡張機能です。ISGroth は審査しておらず、責任を負いません。",
