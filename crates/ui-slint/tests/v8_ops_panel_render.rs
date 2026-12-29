@@ -61,6 +61,9 @@ fn running_row() -> OpRowVm {
         kind: 0,
         op_kind: 0,
         file_position: "Archivo 38 de 120".into(),
+        skip_id: 38,
+        offers_skip: true,
+        skipped_note: "Saltados: 2".into(),
         current_folder: "Informes\\2026".into(),
         finished_1: "presupuesto-q3.xlsx".into(),
         finished_2: "acta-reunion-octubre.docx".into(),
@@ -89,6 +92,11 @@ fn history_rows() -> Vec<OpRowVm> {
             },
             has_file_list: i % 2 == 1,
             known_files: if i % 2 == 1 { 5 } else { 0 },
+            skipped_note: if i < 2 {
+                "Saltados: respaldo-completo-2025.zip, grabacion-reunion.mp4, …".into()
+            } else {
+                "".into()
+            },
             ..Default::default()
         })
         .collect()
@@ -159,7 +167,7 @@ fn renders_ops_panel_evidence() {
     for id in ["dark-blue", "isgroth-nieve"] {
         let theme = catalog.get(&naygo_core::theme::ThemeId::new(id));
         theme_apply::apply(&ui, theme);
-        for w in [280u32, 420, 640] {
+        for w in [220u32, 280, 420, 640] {
             let pixels = render(&ui, &window, w, 560);
             save(&pixels, w, 560, &out.join(format!("{label}-{id}-{w}.png")));
             // Historial plegado: solo el encabezado «Historial reciente (N)».

@@ -141,6 +141,10 @@ pub fn run_plan_with_no_replace_rename(
     let start = std::time::Instant::now();
     let mut summary = OpSummary::default();
     let mut files_done = 0usize;
+    // Lo saltado (por «Saltar» o por la decisión de un conflicto) sale del total: la barra llega
+    // al 100 % sin contar como copiado algo que no se copió.
+    let mut skipped_bytes = 0u64;
+    let mut files_skipped = 0usize;
     // Mayor prefijo CONTIGUO de pasos resueltos (Done/Skipped). Solo este avanza el
     // journal: si un paso falla, dejamos de avanzar el cursor para el resto de la op,
     // de modo que ese paso (y los siguientes) se vuelvan a intentar al retomar tras un
@@ -205,6 +209,8 @@ pub fn run_plan_with_no_replace_rename(
         .map(|(path, fingerprint)| (crate::path_identity::key(path), *fingerprint))
         .collect();
 
+    let skippable = allows_item_skip(plan, kind, conflict);
+
     for (idx, step) in execution_plan.steps.iter().enumerate() {
         if idx < moved_through {
             continue;
@@ -246,11 +252,12 @@ pub fn run_plan_with_no_replace_rename(
                 }
                 let _ = tx.send(OpMsg::Progress(OpProgress {
                     bytes_done: summary.bytes_done,
-                    bytes_total: plan.total_bytes,
+                    bytes_total: plan.total_bytes.saturating_sub(skipped_bytes),
                     files_done,
                     files_total: plan.total_files,
                     current: root.to.clone(),
-                    verifying: false,
+                    files_skipped,
+                    ..Default::default()
                 }));
                 continue;
             }
@@ -313,23 +320,44 @@ pub fn run_plan_with_no_replace_rename(
             super::plan::path_starts_with_ci(&original_step.to, &replacement.destination)
         });
 
+        // Un árbol de reemplazo se publica entero o no se publica: sin uno de sus archivos se
+        // perdería todo el reemplazo, así que ahí no se ofrece saltar.
+        let skip_id = if skippable && !staged && !original_step.is_dir {
+            token.begin_item()
+        } else {
+            0
+        };
+        let bytes_total = plan.total_bytes.saturating_sub(skipped_bytes);
+
         // Progreso antes de tocar este paso.
         let _ = tx.send(OpMsg::Progress(OpProgress {
             bytes_done: summary.bytes_done,
-            bytes_total: plan.total_bytes,
+            bytes_total,
             files_done,
             files_total: plan.total_files,
             current: original_step.to.clone(),
             verifying: false,
+            files_skipped,
+            skip_id,
         }));
+
+        // Una pausa vale también entre archivos: al saltar uno en pausa, el siguiente espera aquí
+        // aunque no copie bytes (un rename, un enlace o una carpeta) o fuera a preguntar algo.
+        token.wait_if_paused();
+        if token.is_cancelled() {
+            token.end_item();
+            break;
+        }
 
         // Acumulados en este punto: lo ya copiado (archivos previos) es el piso del
         // progreso por bytes que emitirá la copia de este archivo.
         let progress = ProgressCtx {
             prev_bytes: summary.bytes_done,
-            bytes_total: plan.total_bytes,
+            bytes_total,
             files_done,
             files_total: plan.total_files,
+            files_skipped,
+            skip_id,
         };
         // Los pasos dentro de un árbol de reemplazo siempre copian al staging. Un Move retira
         // sus fuentes sólo tras publicar el árbol completo.
@@ -342,24 +370,43 @@ pub fn run_plan_with_no_replace_rename(
         // Aunque el paso corra como Copy, pertenece a un Move: sus orígenes se borran al
         // finalizar el árbol, así que la copia debe quedar en disco antes (corte de luz).
         let mut record = StepRecord::default();
-        let (record_path, outcome, bytes_added, counts_as_file) = exec_step(
-            step,
-            &step_kind,
-            &mut record,
-            &mut created_dirs,
-            staged_move,
-            plan.verify_after_copy,
-            conflict,
-            token,
-            tx,
-            conflict_rx,
-            &mut applied_all,
-            progress,
-            no_replace_rename,
-        );
+        let (record_path, outcome, bytes_added, counts_as_file) = if token.is_item_skipped() {
+            // Saltado antes de empezar: ni se toca el disco ni se pregunta por un conflicto.
+            (step.to.clone(), OpOutcome::Skipped, 0, true)
+        } else {
+            exec_step(
+                step,
+                &step_kind,
+                &mut record,
+                &mut created_dirs,
+                staged_move,
+                plan.verify_after_copy,
+                conflict,
+                token,
+                tx,
+                conflict_rx,
+                &mut applied_all,
+                progress,
+                no_replace_rename,
+            )
+        };
+        // Sólo cuenta como «lo saltó el usuario» si el paso terminó de verdad sin hacerse: un clic
+        // que llega cuando la copia ya está publicada no cambia nada.
+        let skipped_by_user =
+            outcome == OpOutcome::Skipped && token.is_item_skipped() && !token.is_cancelled();
+        token.end_item();
         summary.bytes_done += bytes_added;
         if counts_as_file && matches!(outcome, OpOutcome::Done) {
             files_done += 1;
+        }
+        if counts_as_file && outcome == OpOutcome::Skipped {
+            skipped_bytes += step.bytes;
+        }
+        if skipped_by_user {
+            files_skipped += 1;
+            if let Some(w) = journal.as_deref_mut() {
+                w.skip_step(original_step);
+            }
         }
         let resolved = matches!(outcome, OpOutcome::Done | OpOutcome::Skipped);
         // Huella de lo recién publicado, en su ruta real de este momento (dentro del staging si es
@@ -416,6 +463,7 @@ pub fn run_plan_with_no_replace_rename(
             dest_fingerprint,
             fingerprint_unreadable,
             displaced,
+            skip_reason: skipped_by_user.then(|| super::SKIPPED_BY_USER.to_string()),
             ..OpItem::new(record_path, outcome, original_step.from.clone())
         });
 
@@ -2005,6 +2053,41 @@ struct ProgressCtx {
     files_done: usize,
     /// Total de archivos del plan.
     files_total: usize,
+    /// Archivos que el usuario ya saltó.
+    files_skipped: usize,
+    /// Número para saltar este archivo; `0` si no se puede.
+    skip_id: u64,
+}
+
+/// `true` si la UI puede ofrecer «Saltar» en esta operación: copiar o mover varios archivos.
+/// Deshacer (`FailIfOccupied`, o con huellas) devuelve un conjunto completo: no se salta nada.
+fn allows_item_skip(plan: &OpPlan, kind: &OpKind, conflict: ConflictPolicy) -> bool {
+    matches!(
+        kind,
+        OpKind::Copy | OpKind::Duplicate | OpKind::Move | OpKind::MoveAs { .. }
+    ) && plan.total_files > 1
+        && conflict != ConflictPolicy::FailIfOccupied
+        && plan.guards.is_empty()
+}
+
+/// La copia se interrumpió (cancelar o «Saltar») y no publicó nada. Si para hacerle lugar se
+/// había renombrado el archivo existente, se le devuelve su nombre: `to` vuelve a estar como
+/// antes de este paso.
+fn interrupted_copy_outcome(
+    to: &Path,
+    record: &mut StepRecord,
+    no_replace_rename: &dyn NoReplaceRename,
+) -> OpOutcome {
+    let Some(displaced) = record.displaced.take() else {
+        return OpOutcome::Skipped;
+    };
+    match no_replace_rename.rename_noreplace(&displaced, to) {
+        Ok(()) => OpOutcome::Skipped,
+        Err(error) => OpOutcome::Failed(super::displaced_not_restored_failure(
+            &displaced,
+            &error.to_string(),
+        )),
+    }
 }
 
 /// Ejecuta un paso individual. Devuelve `(ruta_registrada, resultado, bytes_sumados,
@@ -2279,7 +2362,9 @@ fn exec_copy_step(
                 .map(|m| m.is_file())
                 .unwrap_or(false);
         if super::plan::is_link_like(&meta) && !copia_de_enlace_a_archivo {
-            let outcome = if is_move {
+            let outcome = if token.is_item_interrupted() {
+                OpOutcome::Skipped
+            } else if is_move {
                 if let Some(parent) = step.to.parent() {
                     let _ = create_dir_all_tracked(parent, created_dirs);
                 }
@@ -2400,6 +2485,12 @@ fn exec_copy_step(
     // conflicto; `rename_noreplace` cierra esa carrera. Si el kernel informa EXDEV, copiamos
     // a un temporal junto al destino y retiramos el origen sólo después de publicar el archivo.
     if is_move {
+        // Las comprobaciones de arriba pueden tardar (unidades de red) o preguntar por un conflicto:
+        // lo que se pidió mientras tanto vale, porque un rename ya no se puede interrumpir.
+        if token.is_item_interrupted() {
+            let outcome = interrupted_copy_outcome(&to, record, no_replace_rename);
+            return (to, outcome, 0, true);
+        }
         let moved = if overwrite_destination {
             std::fs::rename(&from, &to)
         } else {
@@ -2434,6 +2525,8 @@ fn exec_copy_step(
             files_total: progress.files_total,
             current: from.clone(),
             verifying: false,
+            files_skipped: progress.files_skipped,
+            skip_id: progress.skip_id,
         }));
     };
 
@@ -2457,6 +2550,14 @@ fn exec_copy_step(
             // destino se borra solo si lo creó esta op (si reemplazó otro archivo, ese ya se
             // sustituyó al publicar y queda la copia dudosa: el fallo avisa para reintentar).
             if verify {
+                // Si la copia ya reemplazó un archivo, saltarla no lo devolvería: desde aquí este
+                // archivo sólo se puede verificar (o cancelar todo).
+                let skip_id = if overwrite_destination {
+                    token.end_item();
+                    0
+                } else {
+                    progress.skip_id
+                };
                 let mut on_verify = |_checked: u64| {
                     let _ = tx.send(OpMsg::Progress(OpProgress {
                         bytes_done: progress.prev_bytes + step.bytes,
@@ -2465,6 +2566,8 @@ fn exec_copy_step(
                         files_total: progress.files_total,
                         current: from.clone(),
                         verifying: true,
+                        files_skipped: progress.files_skipped,
+                        skip_id,
                     }));
                 };
                 let verdict = verify_same_content(&from, &to, token, &mut on_verify);
@@ -2487,10 +2590,11 @@ fn exec_copy_step(
                 match verdict {
                     Ok(VerifyVerdict::Same) => {}
                     Ok(VerifyVerdict::Cancelled) => {
-                        return match discard_created(&to) {
-                            Ok(()) => (to, OpOutcome::Skipped, 0, true),
-                            Err(failure) => (to, OpOutcome::Failed(failure), 0, true),
+                        let outcome = match discard_created(&to) {
+                            Ok(()) => interrupted_copy_outcome(&to, record, no_replace_rename),
+                            Err(failure) => OpOutcome::Failed(failure),
                         };
+                        return (to, outcome, 0, true);
                     }
                     Ok(VerifyVerdict::Different) => {
                         let failure = match discard_created(&to) {
@@ -2525,9 +2629,11 @@ fn exec_copy_step(
             (to, OpOutcome::Done, step.bytes, true)
         }
         Ok(false) => {
-            // Sólo por cancelación: el parcial vive en un temporal junto al destino y se limpia
-            // al descartarlo. El destino anterior nunca se abre ni se trunca antes de publicar.
-            (to, OpOutcome::Skipped, 0, true)
+            // Por cancelación o «Saltar»: el parcial vive en un temporal junto al destino y se
+            // limpia al descartarlo. El destino anterior nunca se abre ni se trunca antes de
+            // publicar.
+            let outcome = interrupted_copy_outcome(&to, record, no_replace_rename);
+            (to, outcome, 0, true)
         }
         // Publicar sin reemplazo encontró el destino ocupado (apareció durante la copia).
         Err(e) if !overwrite_destination && e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -2585,7 +2691,7 @@ fn verify_same_content(
     on_checked(0);
     loop {
         token.wait_if_paused();
-        if token.is_cancelled() {
+        if token.is_item_interrupted() {
             return Ok(VerifyVerdict::Cancelled);
         }
         let n_a = read_full(&mut a, &mut buf_a)?;
@@ -2803,9 +2909,9 @@ fn copy_buffered(
     let mut copied: u64 = 0;
     let mut last_emit = std::time::Instant::now();
     loop {
-        // Pausa: suspende sin cerrar el archivo; retorna al reanudar o cancelar.
+        // Pausa: suspende sin cerrar el archivo; retorna al reanudar, cancelar o saltar.
         token.wait_if_paused();
-        if token.is_cancelled() {
+        if token.is_item_interrupted() {
             return Ok(false);
         }
         let n = reader.read(&mut buf)?;
@@ -2821,13 +2927,17 @@ fn copy_buffered(
         }
     }
     writer.flush()?;
-    if token.is_cancelled() {
+    if token.is_item_interrupted() {
         return Ok(false);
     }
     // Fechas después de la última escritura (escribir actualiza la de modificación).
     writer.as_file().set_times(source_times(&source_metadata))?;
     if durable {
         writer.as_file().sync_all()?;
+        // En una unidad lenta ese paso puede tardar bastante: lo que se pidió mientras tanto vale.
+        if token.is_item_interrupted() {
+            return Ok(false);
+        }
     }
     #[cfg(not(windows))]
     std::fs::set_permissions(writer.path(), source_permissions)?;
@@ -2961,7 +3071,8 @@ pub trait NoReplaceRename: Send + Sync {
     /// - `on_bytes`: bytes de ESTE archivo copiados hasta ahora, con throttle (~100 ms) y una
     ///   emisión final tras publicar.
     ///
-    /// Devuelve `Ok(true)` si publicó, `Ok(false)` si se canceló (sin parcial ni temporal) y
+    /// Devuelve `Ok(true)` si publicó, `Ok(false)` si se canceló o se saltó el archivo
+    /// ([`CancellationToken::is_item_interrupted`]; sin parcial ni temporal) y
     /// `Err` ante un error de I/O (el temporal se borra; un destino previo queda intacto).
     ///
     /// La implementación por defecto es la copia por buffers de `core` (fechas, permisos y

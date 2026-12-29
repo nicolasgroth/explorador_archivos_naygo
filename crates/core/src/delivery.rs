@@ -576,7 +576,8 @@ pub fn execute_tracked(
         &copy_plan,
         &OpKind::Copy,
         ConflictPolicy::Skip,
-        token,
+        // Una entrega sale completa o no sale: no se ofrece saltar archivos.
+        &token.without_item_skip(),
         tx,
         &conflict_rx,
         None,
@@ -675,6 +676,7 @@ pub fn execute_tracked(
                     files_total: 0,
                     current: plan.destination.clone(),
                     verifying: false,
+                    ..Default::default()
                 }));
             };
             let results =

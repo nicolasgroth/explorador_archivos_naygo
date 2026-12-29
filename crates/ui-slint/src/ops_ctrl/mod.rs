@@ -361,6 +361,8 @@ pub struct OpsCtrl {
     ready_chained: Vec<ChainedOp>,
     /// Encadenadas NO lanzadas porque la previa falló o se canceló (para avisar).
     held_chained: Vec<ChainedOp>,
+    /// Último «Saltar» aceptado y su op: el segundo clic de un doble clic no salta otro archivo.
+    last_skip: Option<(i32, std::time::Instant)>,
     /// Deshacer: validez del historial (en worker) y ejecución por fases (ver `undo_run.rs`).
     pub(crate) undo: undo_run::UndoCoordinator,
 }
@@ -445,6 +447,7 @@ impl OpsCtrl {
             chained_after: HashMap::new(),
             ready_chained: Vec::new(),
             held_chained: Vec::new(),
+            last_skip: None,
             undo: Default::default(),
         }
     }
@@ -1562,6 +1565,7 @@ impl OpsCtrl {
                             // Cada `current` (no solo el último del tick) alimenta la lista de
                             // terminados: en un tick pueden pasar varios archivos chicos.
                             op.finished.note_current(&p.current, op.request.as_ref());
+                            op.finished.offers_skip |= p.skip_id != 0;
                             last_progress = Some(p);
                         }
                         OpMsg::Conflict(prompt) => new_conflict = Some(prompt),
@@ -1616,7 +1620,12 @@ impl OpsCtrl {
             }
             if let Some(summary) = finished {
                 let op_id = self.active_ops[i].id;
-                self.settle_chained(op_id, ended_done && summary.count_failed() == 0);
+                // Un archivo saltado a mano también retiene lo encadenado: los borrados de una
+                // sincronización se pensaron para una copia completa.
+                let clean = ended_done
+                    && summary.count_failed() == 0
+                    && summary.skipped_by_user().next().is_none();
+                self.settle_chained(op_id, clean);
                 let kind = self.active_ops[i].plan_kind.clone();
                 self.finish_undo_retry(op_id, &kind, &summary);
                 if let Some(req) = self.active_ops[i].request.clone() {
@@ -2160,14 +2169,23 @@ impl OpsCtrl {
         }
     }
 
-    /// Saltar el archivo en curso en vivo: PENDIENTE. El motor no soporta hoy abortar el
-    /// archivo actual a mitad de copia y continuar con el siguiente (el `CancellationToken`
-    /// solo cancela la op entera). Implementarlo bien requiere soporte del motor (una señal
-    /// "skip-current" análoga a pause/cancel). Se deja como no-op para no introducir un
-    /// mecanismo frágil; la UI puede ofrecerlo deshabilitado hasta entonces. La firma recibe
-    /// el id estable por consistencia con los demás handlers.
-    pub fn skip_op(&mut self, _op_id: i32) {
-        // No-op intencional: ver el comentario de arriba.
+    /// Salta un archivo de la op `op_id` y sigue con el siguiente. `skip_id` es el número del
+    /// archivo que la tarjeta mostraba al hacer clic ([`OpRowData::skip_id`]): si ya terminó, no
+    /// pasa nada, y nunca se salta el que viene después. Tampoco cuenta un segundo clic
+    /// inmediato: con un doble clic la tarjeta ya puede mostrar el archivo siguiente.
+    pub fn skip_op(&mut self, op_id: i32, skip_id: i32) {
+        let Some(skip_id) = u64::try_from(skip_id).ok().filter(|id| *id != 0) else {
+            return;
+        };
+        if self.last_skip.is_some_and(|(last, at)| {
+            last == op_id && at.elapsed() < naygo_platform::window::double_click_time()
+        }) {
+            return;
+        }
+        if let Some(op) = self.active_ops.iter().find(|o| o.id as i32 == op_id) {
+            op.token.request_skip(skip_id);
+            self.last_skip = Some((op_id, std::time::Instant::now()));
+        }
     }
 
     /// Tope de operaciones terminadas que se conservan como historial reciente.
@@ -2502,8 +2520,11 @@ impl OpsCtrl {
                         String::new()
                     },
                     files_summary,
+                    // Con algo saltado también: la fila nombra a lo sumo dos, la lista los trae todos.
                     has_file_list: has_file_list
-                        || o.summary.as_ref().is_some_and(|s| s.count_failed() > 0),
+                        || o.summary.as_ref().is_some_and(|s| {
+                            s.count_failed() > 0 || s.skipped_by_user().next().is_some()
+                        }),
                     has_errors: o.summary.as_ref().is_some_and(|s| s.count_failed() > 0),
                     files_done_count,
                     known_files,
@@ -2521,6 +2542,18 @@ impl OpsCtrl {
                     } else {
                         Vec::new()
                     },
+                    skip_id: match &o.progress {
+                        Some(p) if kind == 0 => i32::try_from(p.skip_id).unwrap_or(0),
+                        _ => 0,
+                    },
+                    offers_skip: kind == 0 && o.finished.offers_skip,
+                    skipped_note: match (&o.summary, &o.progress) {
+                        (Some(summary), _) => skipped_names(summary),
+                        (None, Some(p)) if p.files_skipped > 0 => Some(p.files_skipped.to_string()),
+                        _ => None,
+                    }
+                    .map(|list| texts.skipped_list.replace("{list}", &list))
+                    .unwrap_or_default(),
                     file_position_n: file_position_n(
                         files_done,
                         o.finished.finished_count(),
@@ -2950,6 +2983,24 @@ fn file_summary_of(summary: &OpSummary) -> (String, bool, i32) {
     }
 }
 
+/// Nombres de los archivos que el usuario saltó, para el historial: los dos primeros y «…» si hay
+/// más. `None` si no saltó ninguno.
+fn skipped_names(summary: &OpSummary) -> Option<String> {
+    let mut skipped = summary.skipped_by_user().map(|path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string())
+    });
+    let mut names = skipped.next()?;
+    if let Some(second) = skipped.next() {
+        names = format!("{names}, {second}");
+    }
+    if skipped.next().is_some() {
+        names.push_str(", …");
+    }
+    Some(names)
+}
+
 /// Clasifica solo entradas conocidas por el plan, sin consultar archivos que pudieron cambiar.
 /// Los productores sin plan conservan un recuento genérico en lugar de adivinar su tipo.
 fn done_type_counts(
@@ -3161,6 +3212,8 @@ pub struct OpStatusTexts {
     pub running: String,
     /// «Verificando…»: fase de relectura de «Verificar después de copiar».
     pub verifying: String,
+    /// «Saltados: …», con `{list}`: cuántos van (en curso) o cuáles fueron (historial).
+    pub skipped_list: String,
 }
 
 impl OpStatusTexts {
@@ -3174,6 +3227,7 @@ impl OpStatusTexts {
             paused: t("ops.status.paused"),
             awaiting: t("ops.status.awaiting"),
             running: t("ops.status.running"),
+            skipped_list: t("ops.status.skipped_list"),
             verifying: t("ops.status.verifying"),
         }
     }
@@ -3225,6 +3279,13 @@ pub struct OpRowData {
     pub recent_finished: Vec<String>,
     /// N de «Archivo N de M» (ver `file_position_n`); 0 si la op no conoce su total.
     pub file_position_n: i32,
+    /// Número del archivo en curso para `skip_op`; 0 si ese archivo no se puede saltar.
+    pub skip_id: i32,
+    /// Mostrar el botón «Saltar» (apagado mientras `skip_id` sea 0, para que no se corran los otros).
+    pub offers_skip: bool,
+    /// «Saltados: 2» en la tarjeta en curso; «Saltados: a.txt, b.txt» en el historial. Vacío si el
+    /// usuario no saltó nada.
+    pub skipped_note: String,
 }
 
 /// N de «Archivo N de M»: el archivo que se procesa ahora. El `files_done` del motor solo cuenta
@@ -4776,7 +4837,7 @@ mod tests {
             files_done: 0,
             files_total: 1,
             current: PathBuf::from("x"),
-            verifying: false,
+            ..Default::default()
         });
         op
     }
@@ -4934,7 +4995,7 @@ mod tests {
             files_done: 0,
             files_total: 4,
             current: PathBuf::from(current),
-            verifying: false,
+            ..Default::default()
         })
     }
 
@@ -4946,7 +5007,7 @@ mod tests {
             files_done,
             files_total,
             current: PathBuf::from(current),
-            verifying: false,
+            ..Default::default()
         })
     }
 
@@ -5056,6 +5117,89 @@ mod tests {
         assert_eq!(fresh.current_file, "primero.bin");
         drop(tx);
         drop(other_tx);
+    }
+
+    #[test]
+    fn saltar_pide_el_archivo_de_la_tarjeta_y_el_historial_dice_cual_fue() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut controller = OpsCtrl::new(tmp.path().to_path_buf());
+        let mut op = fake_active_op(61);
+        let token = op.token.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        op.rx = Some(rx);
+        op.started = true;
+        controller.active_ops.push(op);
+        controller.run_after_success(61, chained_noop(tmp.path()));
+        let row = |c: &OpsCtrl| {
+            c.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0].clone()
+        };
+        let send = |skip_id: u64, files_skipped: usize| {
+            tx.send(OpMsg::Progress(OpProgress {
+                files_total: 5,
+                skip_id,
+                files_skipped,
+                ..Default::default()
+            }))
+            .unwrap();
+        };
+
+        // Un archivo que no se puede saltar no ofrece el botón, y el 0 no pide nada.
+        send(0, 0);
+        controller.pump_ops();
+        assert_eq!((row(&controller).skip_id, row(&controller).kind), (0, 0));
+        assert!(!row(&controller).offers_skip);
+        assert_eq!(row(&controller).skipped_note, "");
+        controller.skip_op(61, 0);
+
+        let first = token.begin_item();
+        send(first, 0);
+        controller.pump_ops();
+        let shown = row(&controller);
+        controller.skip_op(shown.index, shown.skip_id);
+        assert!(token.is_item_skipped());
+
+        // Segundo clic de un doble clic: la tarjeta ya muestra el archivo siguiente.
+        let second = token.begin_item();
+        send(second, 1);
+        controller.pump_ops();
+        let shown = row(&controller);
+        assert_eq!(shown.skipped_note, "Saltados: 1");
+        controller.skip_op(shown.index, shown.skip_id);
+        assert!(!token.is_item_skipped(), "un doble clic salta uno solo");
+        // Uno que no se puede saltar en medio: el botón conserva su lugar, apagado.
+        send(0, 1);
+        controller.pump_ops();
+        assert!(row(&controller).offers_skip && row(&controller).skip_id == 0);
+        controller.last_skip = None; // pasó el tiempo del doble clic
+        controller.skip_op(shown.index, shown.skip_id);
+        assert!(token.is_item_skipped());
+
+        let item = |name: &str, outcome: OpOutcome, by_user: bool| OpItem {
+            skip_reason: by_user.then(|| naygo_core::ops::SKIPPED_BY_USER.to_string()),
+            ..OpItem::new(PathBuf::from(name), outcome, None)
+        };
+        tx.send(OpMsg::Done(OpSummary {
+            items: vec![
+                item("a.txt", OpOutcome::Done, false),
+                item("choque.txt", OpOutcome::Skipped, false),
+                item("b.zip", OpOutcome::Skipped, true),
+                item("c.zip", OpOutcome::Skipped, true),
+                item("d.zip", OpOutcome::Skipped, true),
+            ],
+            ..Default::default()
+        }))
+        .unwrap();
+        controller.pump_ops();
+        let ended = row(&controller);
+        assert_eq!((ended.kind, ended.skip_id), (2, 0));
+        assert_eq!(ended.skipped_note, "Saltados: b.zip, c.zip, …");
+        assert!(!ended.has_errors, "saltar no es un error");
+        assert!(ended.has_file_list, "el tercero solo se ve en la lista");
+        assert_eq!(
+            controller.take_held_chained().len(),
+            1,
+            "los borrados de una sincronización no siguen a una copia incompleta"
+        );
     }
 
     #[test]

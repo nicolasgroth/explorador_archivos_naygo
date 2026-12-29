@@ -198,7 +198,7 @@ impl OpsCtrl {
                             files_done: total_items.saturating_mul(done as usize) / total as usize,
                             files_total: total_items,
                             current: progress_current.clone(),
-                            verifying: false,
+                            ..Default::default()
                         }));
                     }
                 });
@@ -262,7 +262,7 @@ impl OpsCtrl {
                         files_done: total_items,
                         files_total: total_items,
                         current,
-                        verifying: false,
+                        ..Default::default()
                     }));
                 }
                 if worker_token.is_cancelled() {
