@@ -7,7 +7,7 @@
 //! `CopyFile2` copia `from` a un hermano temporal `.naygo-copy-<id>` del destino, preservando
 //! fechas, atributos (oculto, sistema, solo lectura) y flujos alternativos de datos (ADS, incluida
 //! la marca de la web `Zone.Identifier`); en recursos SMB aprovecha el offload del servidor. Su
-//! callback de progreso respeta la pausa y la cancelación del token. Luego, si `durable`, el
+//! callback de progreso respeta la pausa, la cancelación y el salto del archivo en curso. Luego, si `durable`, el
 //! temporal se fuerza a disco, y se publica con `MoveFileExW` (con `MOVEFILE_REPLACE_EXISTING`
 //! solo si se autorizó sobrescribir: si no, un destino que apareció durante la copia hace fallar
 //! la publicación sin pisarlo). Ante error o cancelación el temporal se borra.
@@ -114,9 +114,9 @@ fn copy_and_publish_with_hook(
             "no se encontró un nombre temporal libre junto al destino",
         ));
     };
-    // Una cancelación que llegó después del último callback (o un archivo vacío, que quizá no
-    // genere callbacks de bloque) igual se respeta antes de publicar.
-    if token.is_cancelled() {
+    // Una cancelación, o un salto de este archivo, que llegó después del último callback (o un
+    // archivo vacío, que quizá no genere callbacks de bloque) igual se respeta antes de publicar.
+    if token.is_item_interrupted() {
         return Ok(false);
     }
 
@@ -128,6 +128,10 @@ fn copy_and_publish_with_hook(
                 format!("no se pudo asegurar la copia en disco: {error}"),
             )
         })?;
+        // En una unidad lenta ese paso puede tardar bastante: lo que se pidió mientras tanto vale.
+        if token.is_item_interrupted() {
+            return Ok(false);
+        }
     }
 
     // 3) Publicar. Sin REPLACE_EXISTING, MoveFileExW falla con ERROR_ALREADY_EXISTS si el destino
@@ -177,9 +181,9 @@ struct ProgressContext<'a> {
 
 impl ProgressContext<'_> {
     fn on_message(&mut self, message: &COPYFILE2_MESSAGE) -> COPYFILE2_MESSAGE_ACTION {
-        // Pausa: bloquea la copia dentro del callback hasta reanudar o cancelar.
+        // Pausa: bloquea la copia dentro del callback hasta reanudar, cancelar o saltar el archivo.
         self.token.wait_if_paused();
-        if self.token.is_cancelled() {
+        if self.token.is_item_interrupted() {
             return COPYFILE2_PROGRESS_CANCEL;
         }
         if message.Type == COPYFILE2_CALLBACK_CHUNK_FINISHED {
@@ -191,7 +195,7 @@ impl ProgressContext<'_> {
                 (self.on_bytes)(transferred.min(self.source_len));
                 self.last_emit = Instant::now();
             }
-            if self.token.is_cancelled() {
+            if self.token.is_item_interrupted() {
                 return COPYFILE2_PROGRESS_CANCEL;
             }
         }
@@ -488,6 +492,40 @@ mod tests {
         );
         assert!(!destination.exists(), "no se publica nada");
         assert!(sin_temporales(dir.path()), "el temporal se borra");
+        assert!(source.exists());
+    }
+
+    #[test]
+    fn copyfile2_saltado_a_media_copia_no_deja_temporal_ni_cancela() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("grande.bin");
+        let destination = dir.path().join("copia.bin");
+        fs::write(&source, vec![0x3C; 16 * 1024 * 1024]).unwrap();
+        fs::write(&destination, b"anterior").unwrap();
+        let token = CancellationToken::new();
+        let skip_id = token.begin_item();
+        // En pausa y a media copia: saltar suelta el archivo sin reanudar lo demás.
+        let mut chunks = 0;
+
+        let result = copy_and_publish_with_hook(
+            &source,
+            &destination,
+            true,
+            true,
+            &token,
+            &mut |_| {},
+            &mut || {
+                chunks += 1;
+                token.pause();
+                token.request_skip(skip_id);
+            },
+        );
+
+        assert_eq!(chunks, 1, "se detiene en el bloque en que se pidió");
+        assert!(matches!(result, Ok(false)), "{result:?}");
+        assert!(!token.is_cancelled() && token.is_paused());
+        assert_eq!(fs::read(&destination).unwrap(), b"anterior");
+        assert!(sin_temporales(dir.path()));
         assert!(source.exists());
     }
 

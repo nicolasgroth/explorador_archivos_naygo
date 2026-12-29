@@ -5,9 +5,9 @@
 // Gestor de transferencias (estilo Directory Opus), compacto y adaptable al ancho del panel:
 //   - ZONA ACTIVA (desplazable): Calculando… / EN CURSO (kind==0) / EN COLA (kind==1).
 //     La tarjeta en curso va en una línea de cabecera (ícono, verbo, archivo, %, Pausar/Reanudar,
-//     Cancelar), «Archivo N de M · carpeta», la barra, las cinco métricas «etiqueta  valor» (una
+//     Saltar si el motor lo permite, Cancelar), «Archivo N de M · carpeta», la barra, las cinco métricas «etiqueta  valor» (una
 //     fila de fichas ≥ 520 px, dos columnas entre 320 y 520 px, lista de líneas < 320 px) y los
-//     últimos archivos terminados. «Saltar» no se muestra mientras el motor no lo soporte.
+//     últimos archivos terminados.
 //   - HISTORIAL (kind==2), plegable y con su recuento. Con poco alto, ambas zonas comparten el
 //     espacio (cada una conserva un mínimo) y una sombra inferior avisa si queda contenido abajo.
 // Íconos dibujados con Path (NO glifos de fuente: el render por software puede no pintarlos).
@@ -315,6 +315,11 @@ export component OpButton inherits Rectangle {
     in property <bool> danger: false;
     in property <int> variant: 0;
     callback pressed();
+    // Apagado: conserva su lugar y el foco, pero no actúa.
+    in property <bool> enabled: true;
+    // Justo antes de actuar, y con el mouse ya al APRETAR: quien necesita saber qué se veía en ese
+    // momento lo guarda aquí (al soltar, la tarjeta puede mostrar otro archivo).
+    callback armed();
     in property <length> icon-size: 13px;
     in property <bool> show-pause: false;
     in property <bool> show-play: false;
@@ -349,10 +354,10 @@ export component OpButton inherits Rectangle {
         : root.show-pause ? Tr.ops-pause
         : root.show-skip ? Tr.ops-skip
         : "";
-    accessible-enabled: true;
-    accessible-action-default => { root.activate(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.armed(); root.activate(); }
     function activate() {
-        if !root.focus-blocked {
+        if root.enabled && !root.focus-blocked {
             root.focused-operation-id = root.operation-id;
             root.focus-owner();
             button-focus.focus();
@@ -372,7 +377,7 @@ export component OpButton inherits Rectangle {
     // reposo, fondo tenue al pasar el mouse.
     background: root.variant == 0
         ? (btn-touch.has-hover ? Theme.selection-bg.darker(15%) : Theme.selection-bg)
-        : (btn-touch.has-hover ? Theme.selection-bg : transparent);
+        : (btn-touch.has-hover && root.enabled ? Theme.selection-bg : transparent);
 
     content-layout := HorizontalLayout {
         padding-left: root.variant == 2 ? (root.compact ? 5px : 6px) : 12px;
@@ -382,7 +387,11 @@ export component OpButton inherits Rectangle {
         // El layout estira la caja; el dibujo se centra dentro de ella en ambos ejes.
         if root.show-pause: PauseIcon { width: root.icon-size; height: root.height; tint: Theme.text; }
         if root.show-play: PlayIcon { width: root.icon-size; height: root.height; tint: Theme.accent; }
-        if root.show-skip: SkipIcon { width: root.icon-size; height: root.height; tint: Theme.text-dim; }
+        if root.show-skip: SkipIcon {
+            width: root.icon-size;
+            height: root.height;
+            tint: root.enabled ? Theme.text-dim : Theme.text-dim.with-alpha(35%);
+        }
         if root.show-cancel: CancelIcon { width: root.icon-size; height: root.height; tint: Theme.error; }
         if root.variant != 2 && root.label != "": Text {
             text: root.label;
@@ -403,15 +412,24 @@ export component OpButton inherits Rectangle {
         key-pressed(ev) => {
             if (ev.text == Key.Return || ev.text == " ") && root.owner-active && !root.focus-blocked
                 && root.focused-operation-id == root.operation-id {
-                root.pressed();
+                // Mantener la tecla apretada cuenta una vez: no salta una fila de archivos.
+                if root.enabled && !ev.repeat {
+                    root.armed();
+                    root.pressed();
+                }
                 return accept;
             }
             reject
         }
     }
     btn-touch := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         changed has-hover => { root.publish-tip(); }
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left {
+                root.armed();
+            }
+        }
         clicked => { root.activate(); }
     }
 }
@@ -555,6 +573,8 @@ component OpCard inherits Rectangle {
     callback focus-owner();
     callback pause(int);
     callback resume(int);
+    // Operación y archivo que se estaba viendo (`op.skip-id`).
+    callback skip(int, int);
     callback cancel(int);
     callback show-tip(string, length, length);
 
@@ -614,6 +634,24 @@ component OpCard inherits Rectangle {
                     }
                 }
             }
+            // Saltar el archivo en curso y seguir con el siguiente (solo ícono). Si el de ahora no
+            // se puede saltar queda apagado: así Pausar no se corre a su lugar.
+            if root.op.offers-skip: OpButton {
+                property <int> armed-file;
+                enabled: root.op.skip-id != 0;
+                armed => { self.armed-file = root.op.skip-id; }
+                owner-active: root.owner-active;
+                focus-blocked: root.focus-blocked;
+                operation-id: root.op.index;
+                focus-owner => { root.focus-owner(); }
+                variant: 2;
+                compact: true;
+                icon-size: 11px;
+                show-skip: true;
+                tip: Tr.ops-skip;
+                show-tip(t, x, y) => { root.show-tip(t, x, y); }
+                pressed => { root.skip(root.op.index, self.armed-file); }
+            }
             OpButton {
                 owner-active: root.owner-active;
                 focus-blocked: root.focus-blocked;
@@ -630,9 +668,11 @@ component OpCard inherits Rectangle {
             }
         }
 
-        // «Archivo N de M · carpeta relativa del archivo actual».
+        // «Archivo N de M · Saltados: 2 · carpeta relativa del archivo actual». La carpeta va al
+        // final: es lo que se recorta si no cabe.
         if root.op.file-position != "" || root.op.current-folder != "": Text {
             text: root.op.file-position
+                + (root.op.skipped-note != "" ? "  ·  " + root.op.skipped-note : "")
                 + (root.op.file-position != "" && root.op.current-folder != "" ? "  ·  " : "")
                 + root.op.current-folder;
             color: Theme.text-dim;
@@ -960,11 +1000,10 @@ component HistoryLink inherits Rectangle {
         }
     }
     HorizontalLayout {
-        alignment: start;
         Text {
             text: root.text;
             color: link-touch.has-hover || link-focus.has-focus ? Theme.accent : Theme.text-dim;
-            font-size: 11px; font-weight: 600; vertical-alignment: center;
+            font-size: 11px; font-weight: 600; vertical-alignment: center; overflow: elide;
         }
     }
     link-touch := TouchArea {
@@ -982,8 +1021,8 @@ component HistoryRow inherits Rectangle {
     in property <bool> focus-blocked;
     callback focus-pane();
     callback show-files(int);
-    // Alto adaptable: 28px si no hay detalle, 44px si hay segunda línea (nombres o enlace).
-    height: (root.op.files-summary != "" || root.op.has-file-list) ? 44px : 28px;
+    // Alto adaptable: 28px si no hay detalle, 44px si hay segunda línea (nombres, enlace o saltados).
+    height: (root.op.files-summary != "" || root.op.has-file-list || root.op.skipped-note != "") ? 44px : 28px;
     VerticalLayout {
         padding-left: 9px;
         padding-right: 9px;
@@ -1028,8 +1067,10 @@ component HistoryRow inherits Rectangle {
             }
         }
         // Segunda línea: nombres inline (1-2) o el enlace "Ver N archivos" (3+).
-        if root.op.files-summary != "" && !root.op.has-file-list: Text {
-            text: root.op.files-summary;
+        if !root.op.has-file-list && (root.op.files-summary != "" || root.op.skipped-note != ""): Text {
+            text: root.op.files-summary
+                + (root.op.files-summary != "" && root.op.skipped-note != "" ? "  ·  " : "")
+                + root.op.skipped-note;
             color: Theme.text;
             font-size: 11px;
             overflow: elide;
@@ -1043,10 +1084,11 @@ component HistoryRow inherits Rectangle {
             focus-owner => { root.focus-pane(); }
             pressed => { root.show-files(root.op.index); }
                     // "Ver N archivos": compone Tr + el conteo (no se traduce el número).
-            text: root.op.has-errors ? Tr.retry-review : Tr.ops-view-files
+            text: (root.op.has-errors ? Tr.retry-review : Tr.ops-view-files
                         + (root.op.known-files > 0 ? " " + root.op.known-files + " " + (root.op.known-files == 1 ? Tr.ops-file-singular : Tr.ops-files-word) : "")
                         + (root.op.known-directories > 0 ? (root.op.known-files > 0 ? " · " : " ") + root.op.known-directories + " " + (root.op.known-directories == 1 ? Tr.ops-folder-singular : Tr.ops-folders-word) : "")
-                        + (root.op.unknown-entries > 0 ? (root.op.known-files > 0 || root.op.known-directories > 0 ? " · " : " ") + root.op.unknown-entries + " " + (root.op.unknown-entries == 1 ? Tr.ops-entry-singular : Tr.ops-entries-word) : "");
+                        + (root.op.unknown-entries > 0 ? (root.op.known-files > 0 || root.op.known-directories > 0 ? " · " : " ") + root.op.unknown-entries + " " + (root.op.unknown-entries == 1 ? Tr.ops-entry-singular : Tr.ops-entries-word) : ""))
+                        + (root.op.skipped-note != "" ? " · " + root.op.skipped-note : "");
         }
     }
 }
@@ -1159,9 +1201,8 @@ export component OpsPanel inherits Rectangle {
     in property <bool> animations-enabled: false;
     callback pause(int);
     callback resume(int);
-    // «Saltar» no se muestra mientras el motor no lo soporte (`skip_op` es un no-op). El callback
-    // se conserva para no tocar el cableado de la ventana cuando vuelva.
-    callback skip(int);
+    // Saltar: operación y número del archivo que la tarjeta mostraba (`skip-id`).
+    callback skip(int, int);
     callback cancel(int);
     // Cancelar TODAS las operaciones en curso de un golpe (botón del header). La UI abre primero un
     // modal de confirmación; este callback solo PIDE cancelar. PUNTO 2.
@@ -1299,6 +1340,7 @@ export component OpsPanel inherits Rectangle {
                         animations-enabled: root.animations-enabled;
                         pause(i) => { root.pause(i); }
                         resume(i) => { root.resume(i); }
+                        skip(i, file) => { root.skip(i, file); }
                         cancel(i) => { root.cancel(i); }
                         show-tip(t, x, y) => { root.publish-tip(t, x, y); }
                     }

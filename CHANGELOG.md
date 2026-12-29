@@ -7,6 +7,19 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Operaciones
+- **Nuevo botón «Saltar» al copiar o mover varios archivos**: deja el archivo en curso y sigue con el
+  siguiente, sin cancelar el resto. No queda una copia a medias; si iba a reemplazar un archivo, el
+  anterior sigue intacto, y al mover, el saltado se queda en su carpeta. La barra descuenta lo
+  saltado y el historial dice cuáles fueron. No aparece con un solo archivo ni al reemplazar una
+  carpeta completa.
+- **Cancelar una copia en que elegiste «Renombrar el existente» le devuelve su nombre a ese archivo**
+  si la copia nueva no llegó a terminar; antes quedaba renombrado.
+- **La lista «Elementos de la operación» vuelve a mostrar un archivo por fila**: aparecían todos
+  encimados en la primera. También dice por qué se saltó cada uno.
+- **La barra llega al 100 % aunque se omitan archivos por un conflicto**: su tamaño ya no cuenta en el
+  total.
+
 ### Idiomas
 - **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
   los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de

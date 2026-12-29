@@ -549,9 +549,8 @@ pub(crate) fn wire_ops(ui: &AppWindow, ctx: &WireCtx) {
     {
         let ctrl = ctrl.clone();
         let sync_rows = sync_rows.clone();
-        ui.on_op_skip(move |id| {
-            // Saltar el archivo en curso aún no está soportado por el motor (no-op).
-            ctrl.borrow_mut().ops.skip_op(id);
+        ui.on_op_skip(move |id, skip_id| {
+            ctrl.borrow_mut().ops.skip_op(id, skip_id);
             sync_rows();
         });
     }

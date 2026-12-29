@@ -782,8 +782,11 @@ Tiene cuatro zonas:
   transcurrido, restante). Al final, **Terminados** lista los últimos tres archivos que ya pasaron
   (no afirma que hayan salido bien: los fallos se ven en el historial).
   La disposición depende del **ancho del panel**: con 520 px o más, los cinco datos van en una
-  fila; entre 320 y 520 px, en dos columnas; con menos, como lista de líneas. El botón **Saltar**
-  está oculto porque todavía no puede saltar el archivo en curso; volverá cuando exista.
+  fila; entre 320 y 520 px, en dos columnas; con menos, como lista de líneas. Al copiar o mover
+  varios archivos, el botón **Saltar** (entre Pausar y Cancelar) deja el archivo en curso y sigue con
+  el siguiente: no queda una copia a medias, el archivo que iba a reemplazar sigue intacto y, al
+  mover, el saltado se queda en su carpeta. No aparece con un solo archivo ni al reemplazar una
+  carpeta completa.
 - **En cola:** las operaciones que esperan su turno.
 - **Historial reciente (N):** las últimas operaciones terminadas con su resultado (cuántos
   archivos se copiaron, se saltaron o fallaron). Haz clic en el encabezado para **plegarlo** o

@@ -670,6 +670,9 @@ pub(crate) fn to_op_row_vm(r: ops_ctrl::OpRowData, file_position_template: &str)
             SharedString::new()
         },
         current_folder: SharedString::from(r.current_folder.as_str()),
+        skip_id: r.skip_id,
+        offers_skip: r.offers_skip,
+        skipped_note: SharedString::from(r.skipped_note.as_str()),
         finished_1: finished(0),
         finished_2: finished(1),
         finished_3: finished(2),
@@ -741,6 +744,10 @@ pub(crate) struct OpDetailTexts {
     pub verify_unreadable: String,
     /// Plantilla con `{path}` y `{reason}`: la copia dudosa no se pudo borrar.
     pub verify_discard_failed: String,
+    /// Plantilla con `{path}` y `{reason}`: el archivo apartado no recuperó su nombre.
+    pub displaced_not_restored: String,
+    /// Texto fijo: el usuario pulsó «Saltar» mientras se copiaba.
+    pub skipped_by_user: String,
 }
 
 impl OpDetailTexts {
@@ -766,6 +773,8 @@ impl OpDetailTexts {
             verify_mismatch_replaced: config.t("ops.failed.verify_mismatch_replaced"),
             verify_unreadable: config.t("ops.failed.verify_unreadable"),
             verify_discard_failed: config.t("ops.failed.verify_discard_failed"),
+            displaced_not_restored: config.t("ops.failed.displaced_not_restored"),
+            skipped_by_user: config.t("ops.skipped.by_user"),
         }
     }
 
@@ -784,6 +793,9 @@ impl OpDetailTexts {
         }
         if detail == naygo_core::ops::WORKER_STOPPED_FAILURE {
             return self.worker_stopped.clone();
+        }
+        if detail == naygo_core::ops::SKIPPED_BY_USER {
+            return self.skipped_by_user.clone();
         }
         if let Some(original) = parse_restore_uncertain(detail) {
             return self.trash_restore_uncertain.replace("{path}", original);
@@ -838,6 +850,12 @@ impl OpDetailTexts {
             Some(OpFailure::VerifyDiscardFailed { path, reason }) => {
                 naygo_core::i18n::fill_placeholders(
                     &self.verify_discard_failed,
+                    &[("path", path), ("reason", reason)],
+                )
+            }
+            Some(OpFailure::DisplacedNotRestored { path, reason }) => {
+                naygo_core::i18n::fill_placeholders(
+                    &self.displaced_not_restored,
                     &[("path", path), ("reason", reason)],
                 )
             }
@@ -1120,6 +1138,8 @@ mod tests {
             verify_mismatch_replaced: "T-VERIFY-REPL {path}".into(),
             verify_unreadable: "T-VERIFY-IO {reason}".into(),
             verify_discard_failed: "T-VERIFY-LEFT {path} {reason}".into(),
+            displaced_not_restored: "T-DISPLACED {path} {reason}".into(),
+            skipped_by_user: "T-USER-SKIP".into(),
         }
     }
 
@@ -1288,6 +1308,11 @@ mod tests {
                 "ops.failed.verify_discard_failed",
                 &texts.verify_discard_failed,
             ),
+            (
+                "ops.failed.displaced_not_restored",
+                &texts.displaced_not_restored,
+            ),
+            ("ops.skipped.by_user", &texts.skipped_by_user),
         ] {
             assert_ne!(text, key, "falta la clave {key}");
         }
