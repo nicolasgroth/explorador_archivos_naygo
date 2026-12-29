@@ -55,7 +55,7 @@ export component HistoryPanel inherits Rectangle {
                     }
                     // Tres estados visibles en el mismo espacio:
                     //  - deshacible → botón activo "Deshacer" (acento al pasar el mouse).
-                    //  - ya deshecho → etiqueta "Deshecho ✓" en color de acento (confirma que se
+                    //  - ya deshecho → etiqueta "Deshecho" en color de acento (confirma que se
                     //    aplicó; NO es un botón). Distingue de "no deshacible".
                     //  - no deshacible (Delete, o el inverso ya no aplica) → botón inerte y atenuado
                     //    con el motivo de tooltip.
@@ -71,7 +71,7 @@ export component HistoryPanel inherits Rectangle {
                         Text {
                             text: e.undone ? Tr.history-undone : (e.status != "" ? e.status : Tr.history-undo);
                             overflow: elide;
-                            color: e.undone ? Theme.accent : (e.undoable ? Theme.text : Theme.text-dim);
+                            color: e.undone ? Theme.accent-text : (e.undoable ? Theme.text : Theme.text-dim);
                             font-weight: e.undone ? 700 : 400;
                             horizontal-alignment: center;
                             vertical-alignment: center;

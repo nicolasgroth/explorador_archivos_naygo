@@ -3,6 +3,8 @@
 // "dark-blue" embebido, así que si Rust no setea nada la UI se ve con ese tema.
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
+import { Palette } from "std-widgets.slint";
+
 export global Theme {
     in property <string> interface-font;
     in property <string> listings-font;
@@ -52,6 +54,18 @@ export global Theme {
     // con el fondo de fila hasta 3:1 contra la fila y el encabezado). `divider` queda para
     // separadores decorativos.
     in property <color> control-border: border;
+    // Colores de TEXTO: los calcula Rust por tema (core::theme::contrast) para llegar a 4,5:1.
+    // Nunca escribir `white`/`black` sobre una superficie del tema. Qué usar según el fondo:
+    //   filas, panel o selección → `text`;  acento sólido → `on-accent`;  error sólido → `on-error`.
+    // `error-text`, `accent-text` e `icon-accent-text` son el rojo, el acento y el realce como letra
+    // sobre paneles, filas, encabezado y menús, también con el cursor encima; `accent-text-marked`, el
+    // acento que además puede caer sobre una fila seleccionada. `accent`, `error` e `icon-accent` a secas son para fondos y dibujos.
+    in property <color> on-accent: #000000;
+    in property <color> on-error: #000000;
+    in property <color> error-text: error;
+    in property <color> accent-text: accent;
+    in property <color> accent-text-marked: text;
+    in property <color> icon-accent-text: icon-accent;
     // Las carpetas deben distinguirse sin competir con selección/errores. `highlight` queda
     // reservado para ítems recién aparecidos y otros avisos temporales.
     in property <color> folder-text: text;
@@ -73,4 +87,11 @@ export global Theme {
     // alternancia cebra), de modo que el panel inactivo se ve "plano". Default false.
     in property <bool> flat-inactive-panels: false;
     in property <bool> use-inactive-row-color: true;
+
+    // Los controles estándar de Slint (LineEdit, CheckBox, Button…) no usan `Theme`: siguen el modo
+    // claro/oscuro de Windows, y con Windows en oscuro escribían blanco sobre un tema claro. Rust
+    // llama a esto al aplicar cada tema para que sigan al tema de Naygo.
+    public function follow-theme(dark: bool) {
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
 }

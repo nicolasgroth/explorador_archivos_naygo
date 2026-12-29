@@ -1,0 +1,54 @@
+// Naygo — símbolos dibujados con Path. Ni Segoe UI ni Arial traen ✓, ✕, ⇄, ▸ y otros, y Slint no los
+// toma de otra fuente: escritos como texto salen en blanco.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { Theme } from "theme.slint";
+
+export enum GlyphKind {
+    check,
+    close,
+    swap,
+    funnel,
+    chevron-right,
+    star,
+    grid,
+    only-here,
+    wrap,
+    diamond,
+    diamond-edges,
+    diamond-wire,
+}
+
+// Se centra en el espacio que le dé el llamador; en un layout ocupa el ancho del símbolo.
+export component Glyph inherits Rectangle {
+    in property <GlyphKind> kind;
+    in property <color> tint: Theme.text;
+    in property <length> size: 12px;
+    property <bool> solid: root.kind == GlyphKind.funnel || root.kind == GlyphKind.star
+        || root.kind == GlyphKind.diamond;
+    min-width: root.size;
+    min-height: root.size;
+    horizontal-stretch: 0;
+    Path {
+        width: root.size;
+        height: root.size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        stroke: root.tint;
+        stroke-width: root.solid ? 0px : 1.5px;
+        fill: root.solid ? root.tint : transparent;
+        commands: root.kind == GlyphKind.check ? "M 2.5 8.5 L 6.5 12.5 L 13.5 3.5"
+            : root.kind == GlyphKind.close ? "M 3.5 3.5 L 12.5 12.5 M 12.5 3.5 L 3.5 12.5"
+            : root.kind == GlyphKind.swap ? "M 2 5 L 14 5 M 11 2 L 14 5 L 11 8 M 14 11 L 2 11 M 5 8 L 2 11 L 5 14"
+            : root.kind == GlyphKind.funnel ? "M 1.5 3 L 14.5 3 L 9.7 8.5 L 9.7 14 L 6.3 12 L 6.3 8.5 Z"
+            : root.kind == GlyphKind.chevron-right ? "M 6 3.5 L 10.5 8 L 6 12.5"
+            : root.kind == GlyphKind.star ? "M 8 1 L 10.1 5.7 L 15.2 6.2 L 11.4 9.6 L 12.5 14.6 L 8 12 L 3.5 14.6 L 4.6 9.6 L 0.8 6.2 L 5.9 5.7 Z"
+            : root.kind == GlyphKind.grid ? "M 2 2.5 L 14 2.5 L 14 13.5 L 2 13.5 Z M 8 2.5 L 8 13.5 M 2 8 L 14 8"
+            : root.kind == GlyphKind.only-here ? "M 8 2 A 6 6 0 1 1 8 14 A 6 6 0 1 1 8 2 Z M 3.8 12.2 L 12.2 3.8"
+            : root.kind == GlyphKind.wrap ? "M 13 3 L 13 9.5 L 3 9.5 M 6 6.5 L 3 9.5 L 6 12.5"
+            : root.kind == GlyphKind.diamond-edges ? "M 8 1.5 L 14.5 8 L 8 14.5 L 1.5 8 Z M 8 1.5 L 8 14.5 M 1.5 8 L 14.5 8"
+            : "M 8 1.5 L 14.5 8 L 8 14.5 L 1.5 8 Z";
+    }
+}

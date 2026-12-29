@@ -30,7 +30,7 @@ component DlgBtn inherits Rectangle {
     background: touch.has-hover ? Theme.selection-bg : Theme.row-bg;
     txt := Text {
         text: root.label;
-        color: white;
+        color: Theme.text;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -123,7 +123,7 @@ export component OpFileListModal inherits Rectangle {
                     spacing: 2px;
                     Text {
                         text: Tr.ops-file-list-title;
-                        color: white;
+                        color: Theme.text;
                         font-size: 15px;
                         font-weight: 600;
                     }
@@ -150,7 +150,7 @@ export component OpFileListModal inherits Rectangle {
                         text: root.context.kind == 0
                             ? Tr.ops-file-kind-copy
                             : (root.context.kind == 1 ? Tr.ops-file-kind-move : Tr.ops-file-kind-other);
-                        color: Theme.accent;
+                        color: Theme.accent-text;
                         font-size: 12px;
                         font-weight: 700;
                     }
@@ -198,7 +198,7 @@ export component OpFileListModal inherits Rectangle {
                             // Ruta relativa (lo principal): cae al nombre si no hubo relativa.
                             Text {
                                 text: f.rel-path != "" ? f.rel-path : f.name;
-                                color: f.status == 2 ? Theme.error : Theme.text;
+                                color: f.status == 2 ? Theme.error-text : Theme.text;
                                 font-size: 12px;
                                 vertical-alignment: center;
                                 overflow: elide;
@@ -214,7 +214,7 @@ export component OpFileListModal inherits Rectangle {
                             // Etiqueta de estado a la derecha solo cuando NO fue "hecho".
                             if f.status != 0: Text {
                                 text: f.status == 1 ? Tr.ops-file-skipped : Tr.ops-file-failed;
-                                color: f.status == 1 ? Theme.text-dim : Theme.error;
+                                color: f.status == 1 ? Theme.text-dim : Theme.error-text;
                                 font-size: 11px;
                                 font-weight: 600;
                                 vertical-alignment: center;
@@ -223,7 +223,7 @@ export component OpFileListModal inherits Rectangle {
                         // Motivo del fallo, o de por qué se saltó, en una segunda línea atenuada.
                         if f.detail != "": Text {
                             text: f.detail;
-                            color: f.status == 2 ? Theme.error : Theme.text-dim;
+                            color: f.status == 2 ? Theme.error-text : Theme.text-dim;
                             font-size: 10px;
                             overflow: elide;
                         }

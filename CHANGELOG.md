@@ -17,6 +17,35 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - **«Reintentar» funciona aunque en el destino de un archivo haya una carpeta o un enlace**: antes
   rechazaba todos los demás; ahora pregunta por ese conflicto.
 
+### Temas
+- **Los diálogos se leen en los temas claros**: el título, la pregunta y los botones de la confirmación
+  de borrado, los conflictos, «Nueva carpeta», los avisos y otros diálogos salían en blanco sobre fondo
+  casi blanco. Ahora usan los colores del tema, con contraste suficiente en los 15 temas de fábrica. En
+  los temas oscuros, el texto sobre botones de color de acento o rojos pasa a negro cuando se lee mejor.
+- **Los campos de texto y las casillas siguen al tema de Naygo**: seguían el modo claro u oscuro de
+  Windows, y con Windows en oscuro y un tema claro lo escrito no se veía (por ejemplo, en el buscador
+  de Configuración).
+- **En Windows XP vuelven a verse los nombres de Favoritos, el nombre nuevo al renombrar en lote y los
+  conflictos de Sincronizar**: salían en amarillo claro sobre fondo claro. La estrella de favorito
+  también se distingue ahora.
+- **Lo que coincide con el filtro o la búsqueda se lee también en la fila seleccionada**, donde el color
+  de acento se confundía con el fondo. Lo mismo para los errores de los paneles y el texto seleccionado
+  en la vista previa.
+
+### Interfaz
+- **Vuelven a verse íconos y marcas que salían en blanco**: la ✕ para cerrar la Ayuda, Renombrar en lote
+  y el filtro; el visto de las columnas y extensiones elegidas; el embudo de una columna filtrada; el
+  botón para intercambiar lados en Sincronizar; la flecha de «Abrir» en el menú contextual y otros. La
+  fuente de la interfaz no trae esos símbolos; ahora se dibujan.
+- **La ✕ junto a una disposición guardada la borra**: el clic la aplicaba.
+- **La paleta de comandos (Ctrl+P) ya no separa las letras** de lo que coincide con la búsqueda.
+- **Renombrar en lote, Ayuda y Nueva carpeta se ajustan a una ventana chica** en vez de cortarse. En
+  Renombrar en lote las columnas quedan alineadas.
+- En Espacios se ve cuál es la opción elegida para los favoritos.
+
+### Idiomas
+- La pregunta de la confirmación de borrado estaba siempre en español; ahora sale en el idioma elegido.
+
 ## [0.5.13] - 2026-12-29
 
 ### Operaciones

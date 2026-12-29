@@ -8,6 +8,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { PreviewVm, MetaFieldVm } from "types.slint";
 import { Tr } from "i18n.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
 import { Theme } from "theme.slint";
 
 // Ícono "abrir con el programa del sistema": un rectángulo con una flecha saliente, dibujado con
@@ -197,9 +198,9 @@ export component PreviewPanel inherits Rectangle {
                 accessible-role: button;
                 accessible-label: Tr.preview-cancel;
                 accessible-action-default => { root.cancel-preview(); }
-                background: cancel-touch.has-hover ? Theme.error.brighter(12%) : Theme.error;
+                background: cancel-touch.has-hover ? Theme.error.darker(10%) : Theme.error;
                 border-radius: Theme.radius-sm;
-                Text { text: Tr.preview-cancel; color: #ffffff; font-size: Theme.font-xs; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: Tr.preview-cancel; color: Theme.on-error; font-size: Theme.font-xs; horizontal-alignment: center; vertical-alignment: center; }
                 cancel-touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.cancel-preview(); }
@@ -272,7 +273,7 @@ export component PreviewPanel inherits Rectangle {
                 border-radius: Theme.radius-sm;
                 // Dos símbolos fijos en vez de un texto que cambia: el tamaño de la cabecera no
                 // puede depender de `wrap-shown`, que a su vez depende del ancho del panel.
-                Text { visible: root.wrap-shown; text: "↵"; color: wrap-touch.has-hover ? Theme.text : Theme.text-dim; horizontal-alignment: center; vertical-alignment: center; }
+                Glyph { width: 100%; height: 100%; visible: root.wrap-shown; kind: GlyphKind.wrap; tint: wrap-touch.has-hover ? Theme.text : Theme.text-dim; }
                 Text { visible: !root.wrap-shown; text: "→"; color: wrap-touch.has-hover ? Theme.text : Theme.text-dim; horizontal-alignment: center; vertical-alignment: center; }
                 wrap-touch := TouchArea {
                     mouse-cursor: pointer;
@@ -342,7 +343,7 @@ export component PreviewPanel inherits Rectangle {
                 accessible-action-default => { root.cycle-surface(); }
                 background: mesh-surface-touch.has-hover ? Theme.hover-bg : transparent;
                 border-radius: Theme.radius-sm;
-                Text { text: root.view.mesh-surface == 0 ? "◆" : root.view.mesh-surface == 1 ? "▧" : "◇"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+                Glyph { kind: root.view.mesh-surface == 0 ? GlyphKind.diamond : root.view.mesh-surface == 1 ? GlyphKind.diamond-edges : GlyphKind.diamond-wire; }
                 mesh-surface-touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.cycle-surface(); }
@@ -457,8 +458,8 @@ export component PreviewPanel inherits Rectangle {
                             color: Theme.text;
                             font-family: Theme.preview-font;
                             wrap: root.wrap-shown ? word-wrap : no-wrap;
-                            selection-background-color: Theme.accent.with-alpha(0.75);
-                            selection-foreground-color: Theme.text;
+                            selection-background-color: Theme.accent;
+                            selection-foreground-color: Theme.on-accent;
                             width: parent.width;
                             height: self.preferred-height;
                             page-height: sv.visible-height;

@@ -873,7 +873,7 @@ component PlanningCard inherits Rectangle {
         }
         Text {
             text: Tr.ops-calculating;
-            color: Theme.accent;
+            color: Theme.accent-text;
             font-size: 12px;
             font-weight: 500;
             vertical-alignment: center;
@@ -1002,7 +1002,7 @@ component HistoryLink inherits Rectangle {
     HorizontalLayout {
         Text {
             text: root.text;
-            color: link-touch.has-hover || link-focus.has-focus ? Theme.accent : Theme.text-dim;
+            color: link-touch.has-hover || link-focus.has-focus ? Theme.accent-text : Theme.text-dim;
             font-size: 11px; font-weight: 600; vertical-alignment: center; overflow: elide;
         }
     }
@@ -1038,7 +1038,7 @@ component HistoryRow inherits Rectangle {
                 tint: Theme.text-dim;
                 y: (parent.height - self.height) / 2;
             }
-            if root.op.has-errors: Text { text: "!"; color: Theme.error; font-weight: 700; width: 14px; }
+            if root.op.has-errors: Text { text: "!"; color: Theme.error-text; font-weight: 700; width: 14px; }
             Text {
                 text: root.op.label;
                 color: Theme.text-dim;

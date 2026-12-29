@@ -122,7 +122,7 @@ export component FavoritesPanel inherits Rectangle {
                 width: 52px;
                 background: pin-touch.has-hover ? Theme.hover-bg : Theme.surface-raised;
                 border-radius: Theme.radius-sm;
-                Text { text: Tr.fav-pin; color: Theme.icon-accent; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: Tr.fav-pin; color: Theme.icon-accent-text; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                 pin-touch := TouchArea { clicked => { root.pin-current(); } }
             }
         }
@@ -182,7 +182,7 @@ export component FavoritesPanel inherits Rectangle {
                     // del favorito continúa siendo su ruta absoluta, mostrada a la derecha.
                     Text {
                         text: f.name;
-                        color: f.is-group ? Theme.text : Theme.icon-accent;
+                        color: f.is-group ? Theme.text : Theme.icon-accent-text;
                         font-weight: f.is-group ? 700 : 400;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -382,7 +382,7 @@ export component FavoritesPanel inherits Rectangle {
                         height: 30px;
                         border-radius: 4px;
                         background: confirm-t.has-hover ? Theme.selection-bg : Theme.accent;
-                        Text { text: Tr.newfolder-create; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: Tr.newfolder-create; color: confirm-t.has-hover ? Theme.text : Theme.on-accent; horizontal-alignment: center; vertical-alignment: center; }
                         confirm-t := TouchArea { clicked => { root.confirm-name(); } }
                     }
                 }

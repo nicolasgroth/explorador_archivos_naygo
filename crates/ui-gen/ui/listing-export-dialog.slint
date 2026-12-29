@@ -24,7 +24,7 @@ export component ListingExportDialog inherits Rectangle {
             Text { text: (root.clipboard ? Tr.ctx-export-clipboard : Tr.ctx-export-file) + " · " + Tr.ops-in-progress; color: Theme.text; }
             Rectangle {
                 height: 30px; background: Theme.selection-bg; border-radius: 4px;
-                Text { text: Tr.ops-cancel; color: white; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: Tr.ops-cancel; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
                 TouchArea { clicked => { root.cancel(); } }
             }
         }

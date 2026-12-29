@@ -4,9 +4,10 @@
 //
 // Menú propio dibujado en Slint con las acciones de Naygo y, al final, "Más opciones de
 // Windows…" que invoca el menú del Shell (platform::context_menu). Overlay posicionado en
-// el punto del clic; un velo cierra al hacer clic fuera. Sin glifos raros (solo texto).
+// el punto del clic; un velo cierra al hacer clic fuera. Sin glifos raros (texto y `Glyph`).
 import { ContextMenuVm } from "types.slint";
 import { Tr } from "i18n.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
 import { Theme } from "theme.slint";
 
 // Fila de menú temática. Exportada para que otros menús (p. ej. el de las pestañas) se vean
@@ -118,7 +119,7 @@ export component ContextMenu inherits Rectangle {
                     padding-left: 10px;
                     padding-right: 8px;
                     Text { text: Tr.ctx-open; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
-                    Text { text: "▸"; color: Theme.text-dim; vertical-alignment: center; }
+                    Glyph { kind: GlyphKind.chevron-right; size: 11px; tint: Theme.text-dim; }
                 }
                 open-row-touch := TouchArea { changed has-hover => { root.submenu-hover(self.has-hover); } }
             }
