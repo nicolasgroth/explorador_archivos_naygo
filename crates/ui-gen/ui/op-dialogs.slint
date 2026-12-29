@@ -78,7 +78,7 @@ component DlgBtn inherits Rectangle {
         Text {
             text: root.label;
             color: root.enabled
-                ? (root.is-danger && !root.is-default ? Theme.error : white)
+                ? (root.is-danger && !root.is-default ? Theme.error-text : Theme.text)
                 : Theme.text-dim;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -87,7 +87,8 @@ component DlgBtn inherits Rectangle {
         // Atajo: solo si se definió. Pequeño, atenuado, entre paréntesis.
         if root.shortcut != "": Text {
             text: "(" + root.shortcut + ")";
-            color: Theme.text-dim;
+            // Sobre el tinte rojo el texto atenuado no llega a 4,5:1.
+            color: root.is-danger && root.enabled ? Theme.text : Theme.text-dim;
             font-size: 10px;
             horizontal-alignment: center;
         }
@@ -120,7 +121,7 @@ component ConflictCol inherits Rectangle {
         // Encabezado de la columna (Existente / Nuevo).
         Text {
             text: root.title;
-            color: root.highlight ? Theme.accent : Theme.text-dim;
+            color: root.highlight ? Theme.accent-text : Theme.text-dim;
             font-size: 11px;
         }
         // Nombre del archivo: lo más visible. Usa Theme.text (no `white` literal) para que sea
@@ -266,14 +267,14 @@ export component OpDialogs inherits Rectangle {
                 spacing: 12px;
                 Text {
                     text: root.vm.del-permanent
-                        ? "¿Eliminar permanentemente " + root.vm.del-count + " elemento(s)?"
-                        : "¿Enviar " + root.vm.del-count + " elemento(s) a la papelera?";
-                    color: white;
+                        ? Tr.dlg-delete-permanent-pre + root.vm.del-count + Tr.dlg-delete-permanent-suf
+                        : Tr.dlg-delete-trash-pre + root.vm.del-count + Tr.dlg-delete-trash-suf;
+                    color: Theme.text;
                     wrap: word-wrap;
                 }
                 if root.vm.del-permanent: Text {
                     text: Tr.dlg-no-undo;
-                    color: Theme.error;
+                    color: Theme.error-text;
                     font-size: 12px;
                 }
                 if root.vm.del-preview != "": Rectangle {
@@ -315,7 +316,7 @@ export component OpDialogs inherits Rectangle {
                 Text {
                     // "Copiar — «X» — ¿Qué quieres hacer?" (ver `ConflictText.headline`).
                     text: ConflictText.headline(root.vm.op-kind, root.vm.conflict-name);
-                    color: white;
+                    color: Theme.text;
                     wrap: word-wrap;
                 }
                 // Dos columnas comparables: "Existente" (lo que ya está en el destino) | "Nuevo"
@@ -379,7 +380,7 @@ export component OpDialogs inherits Rectangle {
                         border-width: 1px;
                         border-color: Theme.accent;
                         background: all-touch.has-hover ? Theme.selection-bg : (root.conflict-apply-all ? Theme.accent : transparent);
-                        Text { text: root.conflict-apply-all ? "x" : ""; color: white; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: root.conflict-apply-all ? "x" : ""; color: all-touch.has-hover ? Theme.text : Theme.on-accent; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                         all-touch := TouchArea { clicked => { root.conflict-apply-all = !root.conflict-apply-all; } }
                     }
                     Text { text: Tr.dlg-apply-all; color: Theme.text; vertical-alignment: center; }
@@ -420,9 +421,9 @@ export component OpDialogs inherits Rectangle {
                     alignment: start;
                     spacing: 6px;
                     Text {
-                        text: (root.conflict-more ? "▾ " : "▸ ")
+                        text: (root.conflict-more ? "▲ " : "▼ ")
                             + (root.conflict-more ? Tr.dlg-fewer-options : Tr.dlg-more-options);
-                        color: Theme.accent;
+                        color: Theme.accent-text;
                         font-size: 12px;
                         vertical-alignment: center;
                         more-touch := TouchArea {
@@ -482,7 +483,7 @@ export component OpDialogs inherits Rectangle {
                     // "La carpeta «X» ya existe. ¿Qué hacer?" — el nombre va entre pre y suf
                     // (Slint no tiene replace; el patrón i18n parte el texto alrededor del nombre).
                     text: Tr.dlg-folder-exists-pre + root.vm.folder-name + Tr.dlg-folder-exists-suf;
-                    color: white;
+                    color: Theme.text;
                     wrap: word-wrap;
                 }
                 // "De dónde a dónde": carpeta de origen y de destino (rutas atenuadas, elididas si
@@ -521,7 +522,7 @@ export component OpDialogs inherits Rectangle {
                         border-width: 1px;
                         border-color: Theme.accent;
                         background: fall-touch.has-hover ? Theme.selection-bg : (root.folder-apply-all ? Theme.accent : transparent);
-                        Text { text: root.folder-apply-all ? "x" : ""; color: white; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { text: root.folder-apply-all ? "x" : ""; color: fall-touch.has-hover ? Theme.text : Theme.on-accent; font-size: 11px; horizontal-alignment: center; vertical-alignment: center; }
                         fall-touch := TouchArea { clicked => { root.folder-apply-all = !root.folder-apply-all; } }
                     }
                     Text { text: Tr.dlg-folder-apply-all; color: Theme.text; vertical-alignment: center; }
@@ -565,7 +566,7 @@ export component OpDialogs inherits Rectangle {
                     text: root.vm.name-conflict-for != ""
                         ? Tr.dlg-rename-to-pre + root.vm.name-conflict-for + Tr.dlg-rename-to-suf
                         : (root.vm.name-is-compress ? Tr.zipname-title : root.vm.name-title);
-                    color: white;
+                    color: Theme.text;
                     wrap: word-wrap;
                 }
                 Rectangle {
@@ -583,7 +584,7 @@ export component OpDialogs inherits Rectangle {
                         accessible-label: root.vm.name-conflict-for != ""
                             ? Tr.dlg-rename-to-pre + root.vm.name-conflict-for + Tr.dlg-rename-to-suf
                             : (root.vm.name-is-compress ? Tr.zipname-title : root.vm.name-title);
-                        color: white;
+                        color: Theme.text;
                         vertical-alignment: center;
                         text: root.vm.name-value;
                         edited => { root.name-changed(self.text); }
@@ -592,7 +593,7 @@ export component OpDialogs inherits Rectangle {
                 }
                 if !root.vm.name-valid: Text {
                     text: Tr.dlg-invalid-name;
-                    color: Theme.error;
+                    color: Theme.error-text;
                     font-size: 12px;
                 }
                 HorizontalLayout {
@@ -613,7 +614,7 @@ export component OpDialogs inherits Rectangle {
                 spacing: 12px;
                 Text {
                     text: root.vm.paste-is-image ? Tr.dlg-paste-img : Tr.dlg-paste-txt;
-                    color: white;
+                    color: Theme.text;
                 }
                 Text { text: root.vm.paste-name; color: Theme.text; }
                 HorizontalLayout {
@@ -638,7 +639,7 @@ export component OpDialogs inherits Rectangle {
                 spacing: 10px;
                 Text {
                     text: Tr.dlg-resume-q;
-                    color: white;
+                    color: Theme.text;
                     wrap: word-wrap;
                 }
                 for r in root.resume-rows: HorizontalLayout {
@@ -660,7 +661,7 @@ export component OpDialogs inherits Rectangle {
             // --- 7: Historial interno de portapapeles ---
             if root.vm.kind == 7: VerticalLayout {
                 spacing: 10px;
-                Text { text: Tr.dlg-clipboard-history; color: white; font-weight: 700; }
+                Text { text: Tr.dlg-clipboard-history; color: Theme.text; font-weight: 700; }
                 for r[i] in root.clipboard-history-rows: Rectangle {
                     height: 44px;
                     background: i == root.focus-idx ? Theme.selection-bg : Theme.row-bg;
@@ -670,7 +671,8 @@ export component OpDialogs inherits Rectangle {
                         spacing: 8px;
                         Text {
                             text: r.cut ? Tr.dlg-move : Tr.dlg-copy;
-                            color: Theme.accent;
+                            // En la fila elegida el acento no se lee sobre la selección.
+                            color: i == root.focus-idx ? Theme.text : Theme.accent-text;
                             vertical-alignment: center;
                         }
                         VerticalLayout {

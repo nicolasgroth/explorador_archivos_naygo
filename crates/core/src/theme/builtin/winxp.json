@@ -12,5 +12,6 @@
   "active_bar": "#3a9e2f",
   "error": "#c0392b",
   "highlight": "#fff3a8",
+  "icon_accent": "#7a4f00",
   "border": "#aca899"
 }

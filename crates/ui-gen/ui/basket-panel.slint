@@ -53,7 +53,7 @@ component BasketIconButton inherits Rectangle {
     opacity: root.enabled ? 1 : 0.45;
     if root.icon.width > 0: Image { source: root.icon; width: 18px; height: 18px;
         x: root.show-label ? 6px : (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; image-fit: contain; }
-    if root.icon.width == 0: Text { text: root.glyph; color: root.danger ? Theme.error : Theme.text;
+    if root.icon.width == 0: Text { text: root.glyph; color: root.danger ? Theme.error-text : Theme.text;
         width: root.show-label ? 30px : parent.width;
         horizontal-alignment: center; vertical-alignment: center; }
     if root.show-label: Text {
@@ -238,7 +238,7 @@ export component BasketPanel inherits Rectangle {
             }
         }
         if root.show-labels: Button {
-            text: (root.secondary-open ? "▴ " : "▾ ") + Tr.dlg-more-options;
+            text: (root.secondary-open ? "▲ " : "▼ ") + Tr.dlg-more-options;
             clicked => { root.secondary-open = !root.secondary-open; }
         }
         Text { text: Tr.basket-scope; color: Theme.text-dim; wrap: word-wrap; }
@@ -270,7 +270,7 @@ export component BasketPanel inherits Rectangle {
                         Text { text: row.name; font-family: Theme.listings-font; color: Theme.text; overflow: elide; }
                         Text {
                             text: (row.missing ? "[!] " : "") + row.path;
-                            color: row.missing ? Theme.error : Theme.text-dim;
+                            color: row.missing ? (row.selected ? Theme.text : Theme.error-text) : Theme.text-dim;
                             font-size: 10px;
                             overflow: elide;
                         }

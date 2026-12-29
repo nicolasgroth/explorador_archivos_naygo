@@ -3614,6 +3614,7 @@ dependencies = [
  "fontique",
  "gif",
  "i-slint-backend-winit",
+ "i-slint-core",
  "image",
  "libloading 0.8.9",
  "lopdf 0.41.0",

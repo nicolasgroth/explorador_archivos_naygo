@@ -97,15 +97,20 @@ export component CommandPalette inherits Rectangle {
                             padding-left: 10px;
                             padding-right: 10px;
                             spacing: 8px;
-                            // Label partido en segmentos: los `hit` van con el color de acento.
+                            // Label partido en segmentos: los `hit` van en negrita con el color de acento.
                             HorizontalLayout {
                                 horizontal-stretch: 1;
+                                // Cada tramo mide lo suyo; si se estiraran, la palabra saldría partida.
                                 for sp in item.spans: Text {
                                     text: sp.text;
-                                    color: sp.hit ? Theme.accent : Theme.text;
+                                    max-width: self.preferred-width;
+                                    horizontal-stretch: 0;
+                                    color: sp.hit ? (i == root.selected ? Theme.accent-text-marked : Theme.accent-text) : Theme.text;
+                                    font-weight: sp.hit ? 700 : 400;
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
+                                Rectangle { horizontal-stretch: 1; }
                             }
                             // Atajo (si lo hay), atenuado y monoespaciado.
                             Text {

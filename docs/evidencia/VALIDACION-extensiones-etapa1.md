@@ -104,6 +104,7 @@ corrida completa sin fallas sobre ese commit; sí sobre `54dd1526`, anterior a l
 Después, ya unida con la 0.5.12, la suite completa pasó en una sola corrida: 2.493 pruebas con
 `extensions-dev`, 2.255 sin features y 31 en `extensions/`, sin fallas y con clippy limpio en las tres.
 Sobre `c6a26861`, con la 0.5.13, también pasó en una sola corrida: 2.512, 2.273 y 31.
+Con el PR 27 (diálogos y temas) unido, otra vez en una sola corrida: 2.526, 2.287 y 31.
 
 ## Sin probar
 

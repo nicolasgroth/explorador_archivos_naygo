@@ -333,6 +333,10 @@ where
     tr.set_col_size(c.t("slint.col.size").into());
     tr.set_col_modified(c.t("slint.col.modified").into());
     // Diálogos de operaciones.
+    tr.set_dlg_delete_permanent_pre(c.t("slint.dialog.delete_permanent_pre").into());
+    tr.set_dlg_delete_permanent_suf(c.t("slint.dialog.delete_permanent_suf").into());
+    tr.set_dlg_delete_trash_pre(c.t("slint.dialog.delete_trash_pre").into());
+    tr.set_dlg_delete_trash_suf(c.t("slint.dialog.delete_trash_suf").into());
     tr.set_dlg_no_undo(c.t("slint.dialog.no_undo").into());
     tr.set_dlg_cancel(c.t("slint.dialog.cancel").into());
     tr.set_dlg_clipboard_history(c.t("action.paste_history").into());

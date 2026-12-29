@@ -41,11 +41,11 @@ export component TaskSpacesDialog inherits Rectangle {
                         HorizontalLayout {
                             spacing: 6px;
                             Button {
-                                text: (root.own-favorites ? "✓ " : "") + Tr.spaces-favorites-global;
+                                text: (root.own-favorites ? "○ " : "● ") + Tr.spaces-favorites-global;
                                 clicked => { root.own-favorites = false; }
                             }
                             Button {
-                                text: (root.own-favorites ? "✓ " : "") + Tr.spaces-favorites-private;
+                                text: (root.own-favorites ? "● " : "○ ") + Tr.spaces-favorites-private;
                                 clicked => { root.own-favorites = true; }
                             }
                         }

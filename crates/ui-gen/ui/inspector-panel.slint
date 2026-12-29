@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 import { InspectorVm, MetaFieldVm } from "types.slint";
 import { Tr } from "i18n.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
 import { Theme } from "theme.slint";
 import { CopyIcon } from "file-panel.slint";
 
@@ -264,7 +265,7 @@ export component InspectorPanel inherits Rectangle {
                     accessible-action-default => { root.unblock-provenance(); }
                     background: unblock-touch.has-hover ? Theme.hover-bg : Theme.surface-raised;
                     border-width: 1px; border-color: Theme.divider;
-                    Text { text: "✓"; color: Theme.text; horizontal-alignment: center; vertical-alignment: center; }
+                    Glyph { kind: GlyphKind.check; }
                     unblock-touch := TouchArea { clicked => { root.unblock-provenance(); } }
                 }
             }
