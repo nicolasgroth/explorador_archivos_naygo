@@ -628,6 +628,7 @@ where
     tr.set_cfg_tip_preview_text_limit(c.t("slint.cfg.tip_preview_text_limit").into());
     tr.set_preview_force(c.t("slint.preview.force").into());
     tr.set_preview_force_hint(c.t("slint.preview.force_hint").into());
+    tr.set_preview_use_naygo(c.t("slint.preview.use_naygo").into());
     tr.set_cfg_preview_image_limit(c.t("slint.cfg.preview_image_limit").into());
     tr.set_cfg_tip_preview_image_limit(c.t("slint.cfg.tip_preview_image_limit").into());
     tr.set_cfg_image_limit_standard(c.t("slint.cfg.image_limit_standard").into());
@@ -780,6 +781,25 @@ where
     tr.set_cfg_version(c.t("settings.version").into());
     // Pestaña "Íconos" en la ventana de configuración.
     tr.set_cfg_cat_icons(c.t("slint.cfg.cat_icons").into());
+    tr.set_ext_title(c.t("extensions.title").into());
+    tr.set_ext_intro(c.t("extensions.intro").into());
+    tr.set_ext_import(c.t("extensions.import").into());
+    tr.set_ext_types(c.t("extensions.types").into());
+    tr.set_ext_sheet(c.t("extensions.sheet").into());
+    tr.set_ext_uninstall(c.t("extensions.uninstall").into());
+    tr.set_ext_resume(c.t("extensions.resume").into());
+    tr.set_ext_empty_title(c.t("extensions.empty_title").into());
+    tr.set_ext_empty_body(c.t("extensions.empty_body").into());
+    tr.set_ext_damaged_title(c.t("extensions.damaged_title").into());
+    tr.set_ext_damaged_body(c.t("extensions.damaged_body").into());
+    tr.set_ext_damaged_forget(c.t("extensions.damaged_forget").into());
+    tr.set_ext_external_title(c.t("extensions.external_title").into());
+    tr.set_ext_can(c.t("extensions.label.can").into());
+    tr.set_ext_cannot(c.t("extensions.label.cannot").into());
+    tr.set_ext_privacy(c.t("extensions.label.privacy").into());
+    tr.set_ext_copied(c.t("extensions.copied").into());
+    tr.set_ext_types_type(c.t("extensions.types.type").into());
+    tr.set_ext_types_viewer(c.t("extensions.types.viewer").into());
     tr.set_icons_section_base(c.t("settings.icons.section_base").into());
     tr.set_icons_section_objects(c.t("settings.icons.section_objects").into());
     tr.set_icons_section_custom(c.t("settings.icons.section_custom").into());

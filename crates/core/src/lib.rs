@@ -22,6 +22,10 @@ pub mod delivery;
 pub mod destination_radar;
 pub mod disk;
 pub mod dnd;
+#[cfg(feature = "extensions")]
+pub mod extension_wire;
+#[cfg(feature = "extensions")]
+pub mod extensions;
 pub mod favorites;
 pub mod filter;
 pub mod footer;

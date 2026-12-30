@@ -19,7 +19,12 @@ mod windows_impl {
     };
 
     const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    const VALUE_NAME: &str = "Naygo";
+    // Los mismos nombres que `installer/naygo.iss`. La versión interna no toca el de la normal.
+    const VALUE_NAME: &str = if cfg!(feature = "extensions-dev") {
+        "Naygo (interna)"
+    } else {
+        "Naygo"
+    };
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()

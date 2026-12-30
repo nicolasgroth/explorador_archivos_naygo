@@ -1,0 +1,13 @@
+# Naygo — visor .obj de ISGroth, compilado a WebAssembly por scripts/build-extensions.sh.
+# Copyright (c) 2026 Nicolás Groth / ISGroth. MIT License.
+[package]
+name = "visor-obj"
+version = "1.0.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]

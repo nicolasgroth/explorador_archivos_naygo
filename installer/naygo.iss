@@ -4,19 +4,30 @@
 ; La versión se inyecta desde scripts/build-release.ps1 con /DMyAppVersion=...
 ; (fuente única: el Cargo.toml del workspace). El default de abajo es solo para
 ; compilar el .iss a mano sin el script.
+;
+; Con /DInternal genera el instalador de la versión interna: otra aplicación para Windows, con su
+; carpeta, sus accesos y su desinstalador. No ofrece lo que se registra una sola vez por equipo.
 
 #ifndef MyAppVersion
   #define MyAppVersion "0.1.0"
 #endif
 
-#define MyAppName "Naygo"
+#ifdef Internal
+  #define MyAppName "Naygo (interna)"
+  #define MyAppGuid "{{C41D7F0E-6A52-4B8D-8E37-5D90B2F6A1C3}}"
+  #define MySuffix "-interna"
+#else
+  #define MyAppName "Naygo"
+  #define MyAppGuid "{{B7E6A4C2-1F3D-4E9B-9C2A-A1B2C3D4E5F6}}"
+  #define MySuffix ""
+#endif
 #define MyAppPublisher "ISGroth"
 #define MyAppURL "https://github.com/nicolasgroth/explorador_archivos_naygo"
 #define MyAppExe "naygo.exe"
 
 [Setup]
 ; AppId fijo: identifica el producto para upgrades/desinstalación (NO cambiar entre versiones).
-AppId={{B7E6A4C2-1F3D-4E9B-9C2A-A1B2C3D4E5F6}}
+AppId={#MyAppGuid}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -32,7 +43,7 @@ UsePreviousLanguage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist
-OutputBaseFilename=Naygo-{#MyAppVersion}-setup
+OutputBaseFilename=Naygo-{#MyAppVersion}-setup{#MySuffix}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -107,9 +118,11 @@ ja.DebugSymbols=デバッグ シンボルをインストールする（クラッ
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 ; Iniciar con Windows (desmarcada por defecto).
 Name: "startupwin"; Description: "{cm:StartupWin}"; Flags: unchecked
+#ifndef Internal
 ; Integraciones opcionales con el shell (desmarcadas por defecto).
 Name: "openwith"; Description: "{cm:OpenWithFolders}"; Flags: unchecked
 Name: "ctxmenu"; Description: "{cm:CtxMenuFolders}"; Flags: unchecked
+#endif
 ; El PDB pesa cientos de MB: solo quien vaya a analizar un crash lo necesita.
 Name: "debugsymbols"; Description: "{cm:DebugSymbols}"; Flags: unchecked
 
@@ -132,8 +145,10 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: deskto
 ; Iniciar con Windows (clave Run del usuario). El flag --tray es ADVISORY: la app solo arranca
 ; minimizada si en tiempo de ejecución `autostart_minimized` (default true) Y la bandeja están
 ; activos; si el usuario desactiva la bandeja, --tray es un no-op inofensivo (no esconde una
-; ventana sin bandeja). Ver should_quit_on_close / start_in_tray en la app.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Naygo"; ValueData: """{app}\{#MyAppExe}"" --tray"; Flags: uninsdeletevalue; Tasks: startupwin
+; ventana sin bandeja). Ver should_quit_on_close / start_in_tray en la app. El nombre del valor es
+; el que usa la app (autostart.rs).
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: """{app}\{#MyAppExe}"" --tray"; Flags: uninsdeletevalue; Tasks: startupwin
+#ifndef Internal
 ; "Abrir con" (NO predeterminado): registra el ProgId y lo lista para carpetas.
 Root: HKA; Subkey: "Software\Classes\Naygo.Folder"; ValueType: string; ValueData: "Carpeta en Naygo"; Flags: uninsdeletekey; Tasks: openwith
 Root: HKA; Subkey: "Software\Classes\Naygo.Folder\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyAppExe}"" ""%1"""; Flags: uninsdeletekey; Tasks: openwith
@@ -144,6 +159,7 @@ Root: HKA; Subkey: "Software\Classes\Directory\shell\Naygo"; ValueType: string; 
 Root: HKA; Subkey: "Software\Classes\Directory\shell\Naygo\command"; ValueType: string; ValueData: """{app}\{#MyAppExe}"" ""%V"""; Flags: uninsdeletekey; Tasks: ctxmenu
 Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\Naygo"; ValueType: string; ValueData: "Abrir en Naygo"; Flags: uninsdeletekey; Tasks: ctxmenu
 Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\Naygo\command"; ValueType: string; ValueData: """{app}\{#MyAppExe}"" ""%V"""; Flags: uninsdeletekey; Tasks: ctxmenu
+#endif
 
 [Run]
 ; Página final: ofrecer ejecutar Naygo.
@@ -153,6 +169,9 @@ Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; F
 var
   LangPage: TInputOptionWizardPage;
 
+#ifndef Internal
+{ En la versión interna no: --shutdown le llega a la instancia que esté abierta, que puede ser la
+  normal. Ahí basta con CloseApplications, que solo cierra el ejecutable que se va a reemplazar. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
@@ -169,6 +188,7 @@ begin
     Sleep(500);
   end;
 end;
+#endif
 
 function NaygoLangId(Index: Integer): String;
 begin

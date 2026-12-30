@@ -13,6 +13,9 @@
 mod animation;
 #[path = "preview_animation_reader.rs"]
 mod animation_reader;
+#[cfg_attr(feature = "extensions", path = "preview_extension.rs")]
+#[cfg_attr(not(feature = "extensions"), path = "preview_extension_off.rs")]
+mod extension;
 #[path = "preview_isolated.rs"]
 mod isolated;
 #[cfg(test)]
@@ -20,6 +23,12 @@ mod isolated;
 mod lifecycle_tests;
 #[path = "preview_workers.rs"]
 mod workers;
+#[cfg(feature = "extensions")]
+pub(crate) use extension::naygo_opens;
+#[cfg(all(test, feature = "extensions"))]
+pub(crate) use extension::tests as extension_tests;
+#[cfg(feature = "extensions")]
+pub use extension::{ExtensionMessages, ExtensionSet};
 pub use isolated::dispatch as isolated_dispatch;
 
 use naygo_core::cancel::CancellationToken;
@@ -193,6 +202,8 @@ pub struct PreviewState {
     image_forced: bool,
     /// Por qué no se mostró la imagen enfocada, si un límite mayor podría ayudar.
     image_block: Option<ImageBlock>,
+    /// Si el archivo enfocado lo muestra una extensión, y en qué va.
+    extension: extension::State,
 }
 
 /// Motivo por el que una imagen no se mostró y que un límite mayor puede resolver.
@@ -241,6 +252,7 @@ impl Default for PreviewState {
             animation: None,
             image_forced: false,
             image_block: None,
+            extension: Default::default(),
         }
     }
 }
@@ -257,9 +269,26 @@ impl PreviewState {
             return;
         }
         self.quality.economical = economical;
+        if self.extension.is_assigned() {
+            // Lo que entregó la extensión sirve igual: basta con dibujar de nuevo la escena.
+            if self.mesh_scene.is_some() {
+                self.request_mesh_render();
+            }
+        } else {
+            self.reload(now);
+        }
+    }
+
+    /// Vuelve a cargar el archivo enfocado desde cero, con el mismo visor.
+    fn reload(&mut self, now: Instant) {
+        let uses_naygo = self.extension.uses_naygo();
         let wanted = self.wanted.clone();
         self.set_wanted(None, now);
         self.set_wanted(wanted, now);
+        if uses_naygo {
+            self.extension.keep_naygo();
+            self.mesh_appearance = self.default_mesh_appearance();
+        }
     }
 
     /// Cambia el límite de imágenes. Solo vuelve a cargar si lo enfocado es una imagen.
@@ -268,10 +297,8 @@ impl PreviewState {
             return;
         }
         self.quality.image_limit = limit;
-        if self.wanted_is_image() {
-            let wanted = self.wanted.clone();
-            self.set_wanted(None, now);
-            self.set_wanted(wanted, now);
+        if self.wanted_is_image() && !self.extension.is_assigned() {
+            self.reload(now);
         }
     }
 
@@ -315,7 +342,9 @@ impl PreviewState {
 
     /// ¿Tiene sentido ofrecer «Reintentar»? Una imagen que supera el límite daría lo mismo.
     pub fn offers_retry(&self) -> bool {
-        self.can_retry() && self.image_block != Some(ImageBlock::TooBig)
+        self.can_retry()
+            && self.image_block != Some(ImageBlock::TooBig)
+            && !self.extension.is_final()
     }
 
     /// Construye UN buffer Slint por resultado. Los VM/paneles clonan el handle compartido,
@@ -379,6 +408,7 @@ impl PreviewState {
         if self.wanted == file {
             return false;
         }
+        self.extension.focus(file.as_deref(), &self.rules);
         self.wanted = file.clone();
         self.since = Some(now);
         if let Some(t) = self.token.take() {
@@ -393,15 +423,7 @@ impl PreviewState {
         self.mesh_render_rx = None;
         self.mesh_scene = None;
         self.mesh_camera = naygo_core::mesh_preview::MeshCamera::default();
-        self.mesh_appearance = naygo_core::mesh_preview::MeshAppearance {
-            // Un 3MF puede traer colores: se muestran de entrada. De un STL no se leen.
-            color: if self.is_3mf() {
-                naygo_core::mesh_preview::MeshColor::Source
-            } else {
-                Default::default()
-            },
-            ..Default::default()
-        };
+        self.mesh_appearance = self.default_mesh_appearance();
         self.mesh_dirty = false;
         self.mesh_static = false;
         self.terminal = false;
@@ -430,13 +452,12 @@ impl PreviewState {
                 preview::classify_rules(path, &self.rules) != preview::classify_rules(path, &rules)
             });
             self.rules = rules;
-            if changed_kind {
+            if changed_kind && !self.extension.is_assigned() {
                 // Disabling/changing the active reader is explicit user input. Retire its
                 // generation immediately; unrelated rule edits do not restart playback.
-                let wanted = self.wanted.clone();
-                let now = Instant::now();
-                self.set_wanted(None, now);
-                self.set_wanted(wanted, now);
+                self.reload(Instant::now());
+            } else {
+                self.reassign_extension(true);
             }
         }
     }
@@ -453,11 +474,8 @@ impl PreviewState {
             .wanted
             .as_ref()
             .is_some_and(|path| preview::classify_rules(path, &self.rules) == PreviewKind::Text);
-        if is_text {
-            let wanted = self.wanted.clone();
-            let now = Instant::now();
-            self.set_wanted(None, now);
-            self.set_wanted(wanted, now);
+        if is_text && !self.extension.is_assigned() {
+            self.reload(Instant::now());
         }
     }
 
@@ -501,7 +519,9 @@ impl PreviewState {
             return false;
         }
         let needs = match (&self.wanted, &self.loaded) {
-            (Some(w), loaded) => Some(w) != loaded.as_ref() && self.rx.is_none(),
+            (Some(w), loaded) => {
+                Some(w) != loaded.as_ref() && self.rx.is_none() && !self.extension.is_waiting()
+            }
             (None, _) => false,
         };
         if !needs {
@@ -527,6 +547,7 @@ impl PreviewState {
         if !self.visible
             || self.terminal
             || self.rx.is_some()
+            || self.extension.is_waiting()
             || self.animation.is_some()
             || !self.workers.has_capacity()
         {
@@ -535,6 +556,9 @@ impl PreviewState {
         let Some(path) = self.wanted.clone() else {
             return;
         };
+        if self.start_extension(&path) {
+            return;
+        }
         if !is_archive(&path) && preview::classify_rules(&path, &self.rules) == PreviewKind::Image {
             let mut quality = self.quality;
             if self.image_forced {
@@ -593,11 +617,37 @@ impl PreviewState {
     /// Drena el worker (sin bloquear). Si llegó un resultado para el path aún enfocado, lo
     /// devuelve y marca `loaded`; un resultado obsoleto se descarta. None si nada listo.
     pub fn poll(&mut self) -> Option<Payload> {
-        let payload = self.poll_primary();
-        if payload.is_some() {
-            return payload;
-        }
-        self.poll_mesh()
+        self.poll_primary()
+            .or_else(|| self.poll_extension())
+            .or_else(|| self.poll_mesh())
+    }
+
+    /// Deja a la vista un resultado para `path`, que es el archivo enfocado.
+    fn present(&mut self, path: PathBuf, payload: Payload) -> Payload {
+        self.terminal = matches!(&payload, Payload::Message(_));
+        self.loaded = Some(path);
+        let view = match &payload {
+            Payload::Text {
+                text,
+                truncated,
+                bytes_read,
+                highlighted,
+            } => match self.cache_text(text, *truncated, *bytes_read, highlighted) {
+                Some(cache) => cache,
+                None => return self.fail_resources(),
+            },
+            Payload::Image {
+                rgba,
+                width,
+                height,
+            } => match self.cache_image(rgba, *width, *height) {
+                Some(cache) => cache,
+                None => return self.fail_resources(),
+            },
+            Payload::Message(m) => ViewCache::Message(m.clone()),
+        };
+        self.set_last(Some(view));
+        payload
     }
 
     fn poll_primary(&mut self) -> Option<Payload> {
@@ -607,30 +657,7 @@ impl PreviewState {
                 self.rx = None;
                 self.token = None;
                 if Some(&path) == self.wanted.as_ref() {
-                    self.terminal = matches!(&payload, Payload::Message(_));
-                    self.loaded = Some(path);
-                    let view = match &payload {
-                        Payload::Text {
-                            text,
-                            truncated,
-                            bytes_read,
-                            highlighted,
-                        } => match self.cache_text(text, *truncated, *bytes_read, highlighted) {
-                            Some(cache) => cache,
-                            None => return Some(self.fail_resources()),
-                        },
-                        Payload::Image {
-                            rgba,
-                            width,
-                            height,
-                        } => match self.cache_image(rgba, *width, *height) {
-                            Some(cache) => cache,
-                            None => return Some(self.fail_resources()),
-                        },
-                        Payload::Message(m) => ViewCache::Message(m.clone()),
-                    };
-                    self.set_last(Some(view));
-                    Some(payload)
+                    Some(self.present(path, payload))
                 } else {
                     None
                 }
@@ -650,6 +677,10 @@ impl PreviewState {
         if self.terminal || !self.visible || self.mesh_static {
             return false;
         }
+        // Lo que entregó una extensión se reconoce por la escena, sea cual sea el tipo de archivo.
+        if self.extension.is_assigned() {
+            return self.mesh_scene.is_some();
+        }
         self.loaded
             .as_ref()
             .or(self.wanted.as_ref())
@@ -663,6 +694,28 @@ impl PreviewState {
             .as_ref()
             .and_then(|path| path.extension())
             .is_some_and(|extension| extension.eq_ignore_ascii_case("3mf"))
+    }
+
+    /// ¿El modelo puede traer colores propios? De un STL no se leen.
+    fn has_source_colors(&self) -> bool {
+        if self.extension.is_assigned() {
+            let scene = self.mesh_scene.as_ref();
+            return scene.is_some_and(|(_, retained)| retained.scene.has_colors());
+        }
+        self.is_3mf()
+    }
+
+    /// Los colores del archivo se muestran de entrada.
+    fn default_mesh_appearance(&self) -> naygo_core::mesh_preview::MeshAppearance {
+        use naygo_core::mesh_preview::{MeshAppearance, MeshColor};
+        MeshAppearance {
+            color: if self.has_source_colors() {
+                MeshColor::Source
+            } else {
+                MeshColor::default()
+            },
+            ..MeshAppearance::default()
+        }
     }
 
     /// Ajusta la cámara desde la UI. Nunca lee disco en el hilo de UI: si la escena aún no está en
@@ -721,7 +774,7 @@ impl PreviewState {
         self.mesh_appearance.color = match self.mesh_appearance.color {
             MeshColor::Blue => MeshColor::White,
             MeshColor::White => MeshColor::Warm,
-            MeshColor::Warm if self.is_3mf() => MeshColor::Source,
+            MeshColor::Warm if self.has_source_colors() => MeshColor::Source,
             MeshColor::Warm => MeshColor::Blue,
             MeshColor::Source => MeshColor::Blue,
         };
@@ -764,6 +817,7 @@ impl PreviewState {
             token.cancel();
         }
         self.rx = None;
+        self.extension.abandon();
         self.mesh_load_rx = None;
         self.mesh_render_rx = None;
         self.mesh_dirty = false;
@@ -804,7 +858,8 @@ impl PreviewState {
                 return;
             }
         }
-        if self.mesh_load_rx.is_none() {
+        // La geometría de una extensión solo la entrega ella: no se lee con el lector de Naygo.
+        if self.mesh_load_rx.is_none() && !self.extension.is_assigned() {
             let token = CancellationToken::new();
             let worker_token = token.clone();
             let load_path = path.clone();
@@ -1010,6 +1065,7 @@ impl PreviewState {
         }
         self.terminal = false;
         self.image_block = None;
+        self.extension.retry();
         self.animation = None;
         self.loaded = None;
         self.set_last(None);

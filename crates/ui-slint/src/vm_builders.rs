@@ -95,6 +95,35 @@ pub(crate) fn preview_msgs_from_config(
     }
 }
 
+/// Como `preview_msgs_from_config`, para lo que Naygo dice de una extensión.
+#[cfg(feature = "extensions")]
+pub(crate) fn extension_msgs_from_config(
+    cfg: &crate::config_ctrl::ConfigCtrl,
+) -> crate::preview::ExtensionMessages {
+    crate::preview::ExtensionMessages {
+        quote: cfg.t("extensions.quote"),
+        from_isgroth: cfg.t("preview.ext.from_isgroth"),
+        from_other: cfg.t("preview.ext.from_other"),
+        too_big: cfg.t("preview.ext.too_big"),
+        timeout: cfg.t("preview.ext.timeout"),
+        failed: cfg.t("preview.ext.failed"),
+        paused: cfg.t("preview.ext.paused"),
+        disabled: cfg.t("preview.ext.disabled"),
+        blocked: cfg.t("preview.ext.blocked"),
+        package_changed: cfg.t("preview.ext.package_changed"),
+        not_contained: cfg.t("preview.ext.not_contained"),
+    }
+}
+
+/// Deja los textos propios de la Vista previa en el idioma activo.
+pub(crate) fn refresh_preview_texts(ctrl: &Rc<RefCell<WorkspaceCtrl>>) {
+    let mut c = ctrl.borrow_mut();
+    let labels = archive_labels_from_config(&c.config);
+    let messages = preview_msgs_from_config(&c.config);
+    c.preview.set_archive_labels(labels);
+    c.preview.set_preview_msgs(messages);
+}
+
 pub(crate) fn int_to_purpose(p: i32) -> PanePurpose {
     match p {
         1 => PanePurpose::Tree,
@@ -198,6 +227,7 @@ pub(crate) fn apply_topic_import(
         theme_apply::apply(&cfg, c.config.active_theme());
     }
     drop(c);
+    refresh_preview_texts(ctrl);
     refresh();
 
     if !skipped_platform_settings.is_empty() {
@@ -525,6 +555,8 @@ pub(crate) fn fill_preview_state(
     vm.can_cancel = c.preview.can_cancel(std::time::Instant::now());
     vm.can_retry = c.preview.offers_retry();
     vm.can_force = c.preview.can_force_image();
+    vm.can_use_naygo = c.preview.can_use_naygo();
+    vm.extension_label = c.preview.extension_label().into();
     vm.animation_state = c.preview.animation_state();
 }
 

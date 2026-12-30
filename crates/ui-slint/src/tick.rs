@@ -55,6 +55,9 @@ pub(crate) struct TickDeps {
     pub startup_refresh: crate::DeferredCallback,
     /// Repinta la tira al terminar el worker de unidades o expulsión.
     pub drive_refresh: crate::DeferredCallback,
+    /// Actualiza Configuración → Extensiones cuando el worker termina algo.
+    #[cfg(feature = "extensions")]
+    pub extension_refresh: crate::DeferredCallback,
     /// Lo que se deshace si se acepta el popup (el mismo que usa el panel Historial).
     pub pending_undo: Rc<RefCell<Option<crate::wire::PendingUndo>>>,
 }
@@ -194,6 +197,8 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
         pack_result,
         startup_refresh,
         drive_refresh,
+        #[cfg(feature = "extensions")]
+        extension_refresh,
         pending_undo,
     } = deps;
     #[cfg(not(windows))]
@@ -256,6 +261,8 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
         let pack_result = pack_result.clone();
         let startup_refresh = startup_refresh.clone();
         let drive_refresh = drive_refresh.clone();
+        #[cfg(feature = "extensions")]
+        let extension_refresh = extension_refresh.clone();
         let pending_undo = pending_undo.clone();
         // One-shot de geometría guardada (se intenta en cada tick hasta aplicarla; barata:
         // un get() de Cell una vez consumida).
@@ -863,6 +870,13 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                     ui.window().is_visible()
                 }
             });
+            #[cfg(feature = "extensions")]
+            {
+                let news = ctrl.borrow_mut().pump_extension_changes();
+                if let Some(refresh) = extension_refresh.borrow().as_ref().filter(|_| news) {
+                    refresh();
+                }
+            }
             let preview_busy = ctrl
                 .borrow_mut()
                 .drive_preview_visible(now, main_window_visible);
@@ -870,6 +884,8 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             let preview_wait = (preview_busy && ctrl.borrow().preview.starved(now))
                 .then_some(PREVIEW_RETRY_INTERVAL);
             let preview_ready = ctrl.borrow_mut().preview.poll().is_some();
+            #[cfg(feature = "extensions")]
+            ctrl.borrow_mut().save_extension_result();
             start_animation_timer();
             let _ = preview_ready;
             // Autocompletado async de la path-bar (por tecla): arrancar el worker vencido
@@ -913,6 +929,8 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             // Importar/exportar/comprimir corre en el worker serial; aquí sólo se aplican
             // los resultados ya listos y se actualizan los modelos/catálogos.
             let pack_outcomes = pack_io.borrow().drain();
+            // Una configuración importada puede traer otro idioma, y las extensiones ya se atendieron.
+            let packs_done = pack_outcomes.is_empty();
             for outcome in pack_outcomes {
                 if let Some(apply) = pack_result.borrow().as_ref() {
                     apply(outcome);
@@ -1127,6 +1145,7 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                 && !ac_busy
                 && !search_ac_busy
                 && missing_done
+                && packs_done
                 && paste_done
                 && basket_clipboard_done
                 && ops_done

@@ -272,7 +272,54 @@ Salieron de paso, sin confirmar: los ajustes `toolbar_icon_style` y
 `bar_position` se guardan pero la interfaz no los lee; `path-bar.slint` se importa y no se usa;
 los colores por defecto de `theme.slint` ya no coinciden con `dark-blue.json`.
 
-## 4. Deuda estructural (lotes propios, después de 0.5.7)
+## 4. Extensiones
+
+Diseño aprobado el 2026-12-27; por etapas y sin publicar hasta terminar la 3. Lo que ya existe está en
+[ARQUITECTURA](ARQUITECTURA.md#extensiones-solo-en-la-compilación-interna).
+
+**Para cerrar la etapa 1 (visores)**
+
+Las mediciones están en [VALIDACION-extensiones-etapa1](evidencia/VALIDACION-extensiones-etapa1.md).
+
+- Medir un `.obj` pesado en un equipo lento y con archivos reales. Con eso, fijar el máximo del visor
+  (20 MB es provisorio) y confirmar los 5 s.
+
+**Etapa 2: paneles**
+
+- Paneles acoplables de extensiones, con sus dos plazas y su tope de CPU.
+- Tablas, listas de datos y gráficos simples, que también podrán usar los visores.
+- Permiso `network-connections` y el panel Conexiones de red de ISGroth.
+
+**Etapa 3: apertura a terceros**
+
+- Las dos claves públicas de ISGroth, la vigente y la de reserva. Hoy la lista está vacía.
+- Publicar `naygo-ext` y completar la [guía para autores](EXTENSIONES.md), con un panel de estadísticas del
+  archivo como segundo ejemplo.
+- Fijar el contrato `api: 1` y encender la feature en las versiones públicas. Hoy agrega 3,44 MiB al
+  ejecutable, sobre la meta de 2: aceptarlo o reducir las pantallas, que son casi la mitad.
+
+**Detalles**
+
+- El máximo de 10.000 funciones viene de `wasmi` y no se puede ajustar: podría rechazar un módulo
+  legítimo muy grande.
+- El texto de un visor se corta tras 200 letras tailandesas sin ningún espacio.
+- «Restablecer todo» e importar una configuración aplican idioma y tema al instante; el set de íconos y
+  otros ajustes visuales pueden necesitar reabrir Naygo. Falta comprobar cuáles.
+- Dos procesos de Naygo sobre la misma carpeta pueden pisarse el índice de extensiones: falta un archivo
+  de bloqueo en `extensions/`.
+- Dibujar una escena 3D muy pesada no tiene plazo. También les pasa a los `.stl`.
+- El perfil de AppContainer es el mismo para todas las versiones de Naygo y no se borra al desinstalar
+  Naygo.
+- Si el equipo se suspende mientras corre un visor, al volver cuenta como que se le acabó el tiempo.
+- El arranque puede esperar hasta unos 0,4 s si un antivirus retiene el índice de extensiones.
+- Los nombres rechazan U+200B y U+180E junto con los demás caracteres invisibles. En jemer y mongol son
+  parte de la escritura normal, así que un autor no podría escribir bien su nombre.
+- Si Windows no deja borrar uno de los paquetes perdidos, «Borrar esos paquetes» igual apaga el aviso, y
+  el archivo queda hasta el próximo cambio de extensiones. Solo se anota en el registro.
+- Con el índice dañado, un paquete de otro autor con el mismo `id` que una extensión perdida puede ocupar
+  su lugar, y el paquete original se borra.
+
+## 5. Deuda estructural (lotes propios, después de 0.5.7)
 
 - Dividir `WorkspaceCtrl` (131 campos) en subcontroladores con un trait `poll() -> Changed`, para
   que el tick en reposo sea `all(idle)`. Uno por lote: ops, portapapeles, preview, árbol.
@@ -282,7 +329,7 @@ los colores por defecto de `theme.slint` ya no coinciden con `dark-blue.json`.
   proceso de preview.
 - Tests: módulo `test_support` compartido y `recv_timeout` en vez de sleeps.
 
-## 5. Abierto en el backlog histórico
+## 6. Abierto en el backlog histórico
 
 Las etiquetas (T-4, RP-…, E-…, secciones A, B, D y E) son las del
 [backlog histórico](evidencia/backlog-historico-2026.md).

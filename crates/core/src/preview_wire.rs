@@ -33,17 +33,17 @@ pub enum Response {
     },
 }
 
-fn invalid() -> io::Error {
+pub(crate) fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid preview protocol")
 }
 
-fn read_u32(reader: &mut impl Read) -> io::Result<u32> {
+pub(crate) fn read_u32(reader: &mut impl Read) -> io::Result<u32> {
     let mut bytes = [0; 4];
     reader.read_exact(&mut bytes)?;
     Ok(u32::from_le_bytes(bytes))
 }
 
-fn read_bytes(reader: &mut impl Read, length: usize) -> io::Result<Vec<u8>> {
+pub(crate) fn read_bytes(reader: &mut impl Read, length: usize) -> io::Result<Vec<u8>> {
     // All callers validate lengths BEFORE allocation; allocation failure remains a Result.
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(length).map_err(|_| invalid())?;

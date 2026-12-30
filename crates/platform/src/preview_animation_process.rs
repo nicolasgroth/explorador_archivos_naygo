@@ -56,7 +56,7 @@ pub fn run_with_limits(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000 | 0x00004000);
     }
-    let mut process = Process(command.spawn().map_err(|_| Error::Failed)?);
+    let mut process = Process(spawn(&mut command).map_err(|_| Error::Failed)?);
     let job = Job::attach_mode(&process.0, true, limits.memory).map_err(|_| Error::Failed)?;
     let mut input = process.0.stdin.take().ok_or(Error::Failed)?;
     let mut output = process.0.stdout.take().ok_or(Error::Failed)?;

@@ -152,6 +152,8 @@ pub(crate) fn preview_vm_eq(left: &PreviewVm, right: &PreviewVm) -> bool {
         && left.can_cancel == right.can_cancel
         && left.can_retry == right.can_retry
         && left.can_force == right.can_force
+        && left.can_use_naygo == right.can_use_naygo
+        && left.extension_label == right.extension_label
         && left.animation_state == right.animation_state
 }
 

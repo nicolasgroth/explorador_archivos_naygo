@@ -26,6 +26,8 @@ mod bridge;
 mod callbacks_config;
 mod callbacks_ctx;
 mod callbacks_delivery;
+#[cfg(feature = "extensions")]
+mod callbacks_extensions;
 mod callbacks_history;
 mod callbacks_layouts;
 mod callbacks_listing;
@@ -43,6 +45,12 @@ mod callbacks_task_spaces;
 mod config_ctrl;
 mod devices;
 mod drive_tip;
+#[cfg(feature = "extensions")]
+mod extension_view;
+#[cfg(feature = "extensions")]
+mod extensions_io;
+#[cfg(feature = "extensions")]
+mod extensions_vm;
 mod i18n_keys;
 mod icons;
 mod keys;
@@ -360,12 +368,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Volcar los textos del idioma activo al global Tr (la UI arranca traducida).
     i18n_keys::apply(&ui, &ctrl.borrow().config);
     // Inicializar las etiquetas y mensajes de error del preview con el idioma activo al arranque.
-    {
-        let labels = archive_labels_from_config(&ctrl.borrow().config);
-        let msgs = preview_msgs_from_config(&ctrl.borrow().config);
-        ctrl.borrow_mut().preview.set_archive_labels(labels);
-        ctrl.borrow_mut().preview.set_preview_msgs(msgs);
-    }
+    refresh_preview_texts(&ctrl);
     // Volcar los colores del tema activo al global Theme (la UI arranca con el tema guardado).
     theme_apply::apply(&ui, ctrl.borrow().config.active_theme());
 
@@ -458,7 +461,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let cfg_weak = cfg_win.as_weak();
         cfg_win.window().on_close_requested(move || {
             if let Some(w) = cfg_weak.upgrade() {
-                let _ = w.hide();
+                callbacks_config::hide_config(&w);
             }
             slint::CloseRequestResponse::HideWindow
         });
@@ -721,6 +724,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let icon_refresh: DeferredCallback = Rc::new(RefCell::new(None));
     let startup_refresh: DeferredCallback = Rc::new(RefCell::new(None));
     let drive_refresh: DeferredCallback = Rc::new(RefCell::new(None));
+    #[cfg(feature = "extensions")]
+    let extension_refresh: DeferredCallback = Rc::new(RefCell::new(None));
     let tray_start_pending = Rc::new(std::cell::Cell::new(
         cli_args.tray && ctrl.borrow().startup_loading(),
     ));
@@ -765,6 +770,8 @@ fn main() -> Result<(), slint::PlatformError> {
         pack_result: pack_result.clone(),
         startup_refresh: startup_refresh.clone(),
         drive_refresh: drive_refresh.clone(),
+        #[cfg(feature = "extensions")]
+        extension_refresh: extension_refresh.clone(),
         pending_undo: pending_undo.clone(),
     });
     path_window_events::wire(&ui);
@@ -1031,6 +1038,13 @@ fn main() -> Result<(), slint::PlatformError> {
         },
         &pack_io,
         &pack_result,
+    );
+    #[cfg(feature = "extensions")]
+    callbacks_extensions::wire_extensions(
+        &cfg_win,
+        &wctx,
+        &extension_refresh,
+        callbacks_extensions::pick_package,
     );
     // Los catálogos propios pueden estar en una unidad lenta. Se cargan después de registrar
     // el aplicador; la primera pintura usa temas e íconos embebidos y se hidrata al responder.

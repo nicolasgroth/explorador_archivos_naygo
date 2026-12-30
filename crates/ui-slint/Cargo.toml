@@ -12,6 +12,17 @@ license.workspace = true
 name = "naygo"
 path = "src/main.rs"
 
+[features]
+# Sistema de extensiones, en construcción: apagado en las versiones que se distribuyen.
+extensions = ["naygo-core/extensions", "naygo-platform/extensions", "naygo-ui-gen/extensions"]
+# Acepta como de ISGroth lo firmado con una clave de desarrollo pública. Nunca se distribuye.
+extensions-dev = ["extensions", "naygo-core/extensions-dev", "naygo-platform/extensions-dev"]
+
+# Usa el paquete que deja scripts/build-extensions.sh.
+[[test]]
+name = "extension_view"
+required-features = ["extensions-dev"]
+
 [dependencies]
 naygo-core = { path = "../core" }
 naygo-platform = { path = "../platform" }
@@ -57,6 +68,8 @@ winresource = "0.1"
 # Fixture encoders only; these exact versions already belong to the runtime dependency graph.
 png = "0.18.1"
 gif = "0.14.2"
+# Escribir en texto los módulos hostiles de las pruebas de extensiones.
+wat = "1"
 # Solo pruebas: simula el modo claro/oscuro de Windows en ventanas en memoria. Ya está en el grafo
 # (lo usa slint); es API interna, como i-slint-backend-winit: subirla junto con slint.
 i-slint-core = "1.16"

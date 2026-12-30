@@ -10,6 +10,8 @@ import { Theme } from "theme.slint";
 import { ThemeCombo } from "theme-combo.slint";
 import { ColorPicker } from "color-picker.slint";
 import { FontChoice } from "font-choice.slint";
+// El build.rs decide qué archivo es: las pantallas, o nada en las versiones sin extensiones.
+import { ExtensionsUi, ExtensionsPage, ExtensionsDialog } from "@extensions";
 
 // Ícono "✕" dibujado con un Path (dos aspas), no con un glifo de fuente: bajo render por
 // software el carácter ✕/× a veces no existe en la fuente base y salía invisible (botón "vacío").
@@ -311,23 +313,39 @@ export component ConfigWindow inherits Window {
     in property <string> config-dir;
     in property <string> app-version;
     in property <string> license-text;
-    // Categoría seleccionada (0..9). in-out para que Rust pueda saltar a la pestaña Íconos desde
+    // Categoría seleccionada (0..10). in-out para que Rust pueda saltar a la pestaña Íconos desde
     // el handler de personalize-icon-set.
     in-out property <int> cat: 3; // arranca en Apariencia (lo más visible)
     // Acción cuyo atajo se está capturando (vacío = ninguna).
     property <string> capturing: "";
+    changed cat => { if root.cat == 10 { ExtensionsUi.enter(); } }
     // Ancho fijo del control de cada Field, para que todos los combos/inputs queden alineados
     // (antes cada ComboBox tomaba su ancho natural y se veían dispares).
     property <length> ctl-w: 240px;
     // Orden VISUAL del sidebar (label, cat). `cat` es el índice interno del bloque `if root.cat == N`
     // y NO cambia: solo reordenamos las entradas y mapeamos cada una a su cat interno. Así los 10
     // bloques de contenido quedan intactos (frágiles de reindexar). El orden de abajo agrupa por
-    // afinidad temática. "Idioma" (cat 10) ya no aparece: su selector vive ahora en General (cat 0).
-    property <[{label: string, cat: int}]> nav-items: [
+    // afinidad temática. El idioma se elige en General (cat 0). Extensiones (cat 10) solo aparece si
+    // esta versión las trae.
+    property <[{label: string, cat: int}]> nav-items: ExtensionsUi.available ? root.nav-extended : root.nav-basic;
+    property <[{label: string, cat: int}]> nav-basic: [
         { label: Tr.cfg-cat-general, cat: 0 },
         { label: Tr.cfg-cat-appearance, cat: 3 },
         { label: Tr.cfg-cat-icons, cat: 9 },
         { label: Tr.cfg-cat-preview, cat: 7 },
+        { label: Tr.cfg-cat-ops, cat: 1 },
+        { label: Tr.cfg-cat-paste, cat: 2 },
+        { label: Tr.cfg-cat-shortcuts, cat: 4 },
+        { label: Tr.cfg-cat-advanced, cat: 6 },
+        { label: Tr.cfg-cat-import, cat: 5 },
+        { label: Tr.cfg-cat-about, cat: 8 },
+    ];
+    property <[{label: string, cat: int}]> nav-extended: [
+        { label: Tr.cfg-cat-general, cat: 0 },
+        { label: Tr.cfg-cat-appearance, cat: 3 },
+        { label: Tr.cfg-cat-icons, cat: 9 },
+        { label: Tr.cfg-cat-preview, cat: 7 },
+        { label: Tr.ext-title, cat: 10 },
         { label: Tr.cfg-cat-ops, cat: 1 },
         { label: Tr.cfg-cat-paste, cat: 2 },
         { label: Tr.cfg-cat-shortcuts, cat: 4 },
@@ -351,6 +369,7 @@ export component ConfigWindow inherits Window {
         Tr.cfg-preview-economical + " " + Tr.cfg-preview-text-limit + " " + Tr.cfg-preview-image-limit + " " + Tr.cfg-auto-highlight + " " + Tr.cfg-preview-hint + " " + Tr.cfg-preview-ext + " " + Tr.cfg-preview-on + " " + Tr.cfg-preview-as + " " + Tr.cfg-preview-add-title,
         Tr.about-version + " " + Tr.about-author + " " + Tr.about-company + " " + Tr.about-license + " " + Tr.about-stack + " " + Tr.about-notices + " " + Tr.about-repo + " " + Tr.about-news-title,
         Tr.icons-section-base + " " + Tr.icons-section-objects + " " + Tr.icons-section-custom + " " + Tr.icons-change + " " + Tr.icons-import + " " + Tr.icons-export + " " + Tr.icons-reset + " " + Tr.icons-user-png,
+        Tr.ext-intro + " " + Tr.ext-import + " " + Tr.ext-types + " " + Tr.ext-uninstall + " " + Tr.ext-empty-body,
     ];
     function category-matches(index: int) -> bool {
         return root.search-text == "" || TextUtil.contains(
@@ -610,7 +629,8 @@ export component ConfigWindow inherits Window {
                             && !root.category-matches(2) && !root.category-matches(3)
                             && !root.category-matches(4) && !root.category-matches(5)
                             && !root.category-matches(6) && !root.category-matches(7)
-                            && !root.category-matches(8) && !root.category-matches(9): Text {
+                            && !root.category-matches(8) && !root.category-matches(9)
+                            && !(ExtensionsUi.available && root.category-matches(10)): Text {
                             text: Tr.no-matches; color: Theme.text-dim; wrap: word-wrap;
                         }
                         // Espaciador estirable: da a esta columna max-height infinito. Sin él, la
@@ -2121,8 +2141,10 @@ export component ConfigWindow inherits Window {
                                 }
                             }
 
-                            // (La antigua categoría "Idioma" (cat 10) se eliminó: su selector vive
-                            // ahora al final de General (cat 0). El sidebar ya no la lista.)
+                            // === Extensiones (cat 10) ===
+                            if root.cat == 10 && ExtensionsUi.available: ExtensionsPage {
+                                narrow: root.width < 700px;
+                            }
                         }
                     }
                 }
@@ -2260,6 +2282,30 @@ export component ConfigWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // --- Extensiones: fichas y diálogos ---
+    if root.extension-dialog: ExtensionsDialog {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+    }
+    property <bool> extension-dialog: ExtensionsUi.dialog.kind != 0;
+    changed extension-dialog => {
+        if !root.extension-dialog { focus-back.running = true; }
+    }
+    // Espera a que la página se dibuje al día: el botón que tenía el foco pudo irse con su extensión.
+    focus-back := Timer {
+        interval: 30ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if !root.extension-dialog {
+                ExtensionsUi.restored = false;
+                ExtensionsUi.restore-serial += 1;
             }
         }
     }

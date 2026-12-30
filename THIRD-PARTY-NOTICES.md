@@ -71,6 +71,23 @@ Todas son licencias permisivas. Ninguna impone regalías ni restricciones de dis
 
 ---
 
+## Extensiones (en construcción)
+
+Solo entran en `naygo.exe` con la feature `extensions`, que lleva la versión interna y está apagada en
+las que se distribuyen; por eso no cuentan en el total ni en la lista por licencia de este documento.
+Son estas siete, comprobadas con `cargo tree` en Windows x86_64 y con el `Cargo.toml` de cada una:
+
+- **ed25519-compact** 2.8.0 (<https://crates.io/crates/ed25519-compact>) — licencia MIT, Copyright (c) 2020-2026 Frank Denis. Firma y verificación Ed25519 de los paquetes `.naygoext`, en puro Rust y sin dependencias.
+- **wasmi** 2.0.6, con `wasmi_collections`, `wasmi_core` y `wasmi_ir` 2.0.6 (<https://crates.io/crates/wasmi>) — licencia MIT o Apache-2.0. Intérprete de WebAssembly, en puro Rust, que ejecuta los módulos de las extensiones.
+- **wasmparser** 0.228.0 (<https://crates.io/crates/wasmparser>) — licencia Apache-2.0 con excepción LLVM, Apache-2.0 o MIT. Lee y valida los módulos; lo usa `wasmi`.
+- **spin** 0.9.9 (<https://crates.io/crates/spin>) — licencia MIT, Copyright (c) 2014 Mathijs van de Nes. Sincronización; lo usa `wasmi`.
+
+El visor `.obj` (`extensions/obj`) no usa dependencias: su módulo solo lleva la biblioteca estándar de
+Rust (MIT o Apache-2.0). La herramienta `naygo-ext` no se distribuye, y todo lo que usa ya figura en este
+documento.
+
+---
+
 ## Íconos (sets de fábrica)
 
 Los sets de íconos de fábrica se generan a partir de estas librerías de código abierto,

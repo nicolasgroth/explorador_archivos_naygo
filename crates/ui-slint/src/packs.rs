@@ -1115,6 +1115,43 @@ mod tests {
     }
 
     #[test]
+    fn exportar_config_no_incluye_extensiones() {
+        let config = tempfile::tempdir().unwrap();
+        std::fs::write(config.path().join("settings.json"), "{}").unwrap();
+        std::fs::create_dir(config.path().join("extensions")).unwrap();
+        for name in ["index.json", "cl.uno-0123456789abcdef.naygoext"] {
+            std::fs::write(config.path().join("extensions").join(name), "{}").unwrap();
+        }
+        let pack = config.path().join("config.naygoconf");
+        export_config(config.path(), &pack).unwrap();
+
+        let archive = zip::ZipArchive::new(std::fs::File::open(&pack).unwrap()).unwrap();
+        let names: Vec<&str> = archive.file_names().collect();
+        assert_eq!(names, ["settings.json"]);
+    }
+
+    #[test]
+    fn importar_config_con_extensiones_se_rechaza() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "extensions/index.json",
+            "Extensions/index.json",
+            "extensions\\index.json",
+            "extensions/cl.uno-0123456789abcdef.naygoext",
+        ] {
+            let pack = dir.path().join("config.naygoconf");
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&pack).unwrap());
+            zip.start_file(name, opts()).unwrap();
+            zip.write_all(br#"{"schema":1,"extensions":[],"viewers":{}}"#)
+                .unwrap();
+            zip.finish().unwrap();
+            let config = tempfile::tempdir().unwrap();
+            assert!(import_zip(config.path(), &pack).is_err(), "{name}");
+            assert_eq!(std::fs::read_dir(config.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
     fn export_tema_inexistente_falla() {
         let dir = tempfile::tempdir().unwrap();
         let zip_path = dir.path().join("t.zip");

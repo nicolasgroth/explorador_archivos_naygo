@@ -1,0 +1,16 @@
+# Naygo — herramienta interna para empaquetar y firmar extensiones.
+# Copyright (c) 2026 Nicolás Groth / ISGroth. MIT License.
+[package]
+name = "naygo-ext"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+naygo-core = { path = "../../crates/core", features = ["extensions-dev"] }
+getrandom = "0.4"
+serde_json = "1"
+tempfile = "3"

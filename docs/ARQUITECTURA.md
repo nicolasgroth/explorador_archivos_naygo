@@ -292,6 +292,43 @@ de carpetas ni persistencia de fotogramas. RP-5B incorpora los ajustes económic
 arriba. La medición global de memoria/consumo continúa pendiente; las animaciones de íconos
 son otra preferencia.
 
+## Extensiones (solo en la compilación interna)
+
+Todo va detrás de la feature `extensions`, apagada en las versiones que se distribuyen. `extensions-dev`
+agrega la clave de desarrollo. La guía para autores y el contrato con el módulo están en
+[EXTENSIONES.md](EXTENSIONES.md).
+
+| Pieza | Responsabilidad |
+| --- | --- |
+| `core/extensions/` | `package` (ZIP firmado), `manifest`, `signature`, `store` (instaladas e índice), `engine` (`wasmi`), `view` (pedido y respuesta) y `text` (textos ajenos). Todo dato entra validado. |
+| `core/extension_wire.rs` | Protocolo con el proceso aislado: `NGX1` (pedido y módulo), `NGXR` (listo) y `NGXF` (falla). |
+| `platform/extension_process.rs` | Lanza el proceso aislado; `extension_container.rs` arma el AppContainer y `extension_open.rs` abre el archivo sin quedar retenido por una red caída. |
+| `ui-slint/extension_view.rs` | Los dos lados de un visor: el que pide y el que corre aislado. |
+| `ui-slint/preview_extension.rs` | Qué visor muestra cada archivo en la Vista previa, sus avisos y sus fallas. |
+| `ui-slint/extensions_io.rs`, `extensions_vm.rs`, `callbacks_extensions.rs`, `workspace_ctrl/extensions.rs` | Configuración → Extensiones: un hilo hace los cambios, y los paquetes se leen en otros. |
+| `ui-gen/ui/extensions-page.slint`, `extension-card.slint` | Sus pantallas. Slint compila todo lo que se importa, así que se importan como `@extensions`: sin la feature, el `build.rs` de `ui-gen` apunta a `extensions-off.slint`, que está vacío. |
+| `extensions/` | Workspace aparte: el visor `.obj` y la herramienta `naygo-ext`. |
+
+Contratos:
+
+- El módulo ajeno solo se ejecuta en un proceso aislado, nunca en `naygo.exe` con interfaz. Rigen dos
+  barreras antes de su primera instrucción: un AppContainer sin capacidades y un Job de 192 MiB, 5 s de
+  CPU y un proceso. Si falta una, no se ejecuta nada (`NotContained`).
+- El proceso aislado recibe el archivo abierto en solo lectura, no su ruta.
+- Hay 5 s para partir y otros 5 s para el módulo, contados desde `NGXR`. Un arranque lento es
+  `NotContained` y no cuenta como falla de la extensión; `Timeout` significa que el módulo tuvo su
+  tiempo completo. A la tercera falla seguida, la extensión queda en pausa. Un `Timeout` no cuenta si el
+  archivo estaba en red o todavía en la nube (según los metadatos de la misma apertura): parte del
+  tiempo se fue en traerlo.
+- Los visores usan las dos plazas de la Vista previa y los mismos topes de respuesta.
+- El paquete instalado se verifica contra el SHA-256 del índice antes de cada uso.
+- Si el índice se daña y se pierde alguna extensión, su paquete no se borra. Queda `index.json.bad`, la
+  página lo avisa, y todo termina cuando se vuelven a instalar las que faltan o la persona confirma que
+  quiere borrar sus paquetes.
+- Los textos del autor pasan por `core/extensions/text.rs`, que quita lo que sirve para engañar y
+  acota lo que ocupan. Cuando van junto a un texto de Naygo se citan entre comillas
+  (`extensions_vm::foreign`).
+
 ## Configuración, temas e idiomas
 
 - `core/config/mod.rs`: versión actual de configuración **6** (`CONFIG_VERSION`), defaults y
@@ -319,7 +356,9 @@ El código generado (~32 MiB de Rust) vive en `naygo-ui-gen` para que tocar un `
 `ui-slint` lo re-exporta (`pub use naygo_ui_gen::*;` en `main.rs`), así `crate::AppWindow` y
 demás rutas no cambian. Las features de `slint` se definen una sola vez en
 `[workspace.dependencies]`. El `build.rs` de `ui-slint` sólo embebe ícono/manifest/metadatos y
-estampa el build ID; se re-ejecuta por el `.ico`, `Cargo.toml` o `NAYGO_BUILD_ID`.
+estampa el build ID; se re-ejecuta por el `.ico`, `Cargo.toml`, `NAYGO_BUILD_ID` o
+`NAYGO_INTERNAL_BUILD`. Con un ID de distribución rechaza las features de extensiones, salvo en la
+versión interna.
 La versión sale de `Cargo.toml`; el build ID lo fija el empaquetador (`NAYGO_BUILD_ID`,
 `YYYYMMDDHHMM`) y en desarrollo vale `dev` (`X.Y.Z+build.dev`). `Cargo.lock` fija
 dependencias y `rust-toolchain.toml` fija Rust 1.96.0 con rustfmt y clippy. Perfiles y cifras de

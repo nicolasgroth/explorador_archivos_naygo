@@ -63,6 +63,7 @@ export { Splash }
 // La ventana de config es ahora una ventana nativa propia; se reexporta para que `include_modules!`
 // genere su tipo en Rust (su wiring vive en main.rs contra esa instancia).
 export { ConfigWindow }
+export { ExtensionsUi } from "@extensions";
 
 // Botón de la barra de herramientas: etiqueta de texto (el renderizador por software no
 // dibuja glifos Unicode raros, así que usamos texto legible) + tooltip al pasar el mouse.
@@ -648,6 +649,7 @@ export component AppWindow inherits Window {
     callback preview-cancel();            // detener la carga/rasterización pendiente
     callback preview-retry();
     callback preview-force();             // cargar igual una imagen sobre el límite
+    callback preview-use-naygo();         // mostrar con Naygo lo que falló en una extensión
     callback preview-toggle-animation();
     callback preview-copy-text(string);   // copiar el texto cargado explícitamente
     callback inspector-copy-text(string); // Propiedades: copiar un valor (toast si el SO confirma)
@@ -1850,6 +1852,7 @@ export component AppWindow inherits Window {
                         cancel-preview() => { root.preview-cancel(); }
                         retry-preview() => { root.preview-retry(); }
                         force-preview() => { root.preview-force(); }
+                        use-naygo() => { root.preview-use-naygo(); }
                         toggle-animation() => { root.preview-toggle-animation(); }
                         copy-text(text) => { root.preview-copy-text(text); }
                         hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }

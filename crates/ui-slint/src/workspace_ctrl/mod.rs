@@ -265,6 +265,8 @@ pub struct WorkspaceCtrl {
     pub ops: crate::ops_ctrl::OpsCtrl,
     /// Estado del preview (debounce + worker + último resultado).
     pub preview: crate::preview::PreviewState,
+    #[cfg(feature = "extensions")]
+    extensions: extensions::Extensions,
     /// Rutas reunidas desde paneles/carpetas distintas. Su contenido es temporal y no se
     /// serializa, aunque el panel Basket sí puede permanecer en la disposición.
     pub basket: naygo_core::basket::SelectionBasket,
@@ -848,6 +850,8 @@ mod deep_selection;
 mod deep_view;
 mod delivery;
 mod drive_io;
+#[cfg(feature = "extensions")]
+pub(crate) mod extensions;
 mod favorites;
 mod input;
 mod layout_panes;
@@ -981,6 +985,8 @@ impl WorkspaceCtrl {
             recents: RecentDirs::new(),
             ops: crate::ops_ctrl::OpsCtrl::new(config_dir.clone()),
             preview: crate::preview::PreviewState::new(),
+            #[cfg(feature = "extensions")]
+            extensions: extensions::Extensions::new(&config_dir),
             basket: naygo_core::basket::SelectionBasket::new(),
             basket_staging: Vec::new(),
             basket_import_rx: None,
@@ -1099,8 +1105,14 @@ impl WorkspaceCtrl {
 
     pub(crate) fn start_startup_load(&mut self, waker: naygo_platform::dir_watch::Waker) {
         if self.startup_async_enabled && self.startup_load_rx.is_none() {
+            #[cfg(feature = "extensions")]
+            {
+                self.extensions.waker = Some(waker.clone());
+            }
             self.startup_load_rx = Some(crate::startup_load::spawn(
                 self.config.config_dir.clone(),
+                #[cfg(feature = "extensions")]
+                self.extensions.store.clone(),
                 waker,
             ));
         }
@@ -1261,6 +1273,11 @@ impl WorkspaceCtrl {
                 )),
             }
             self.startup_session_dirty = false;
+        }
+
+        #[cfg(feature = "extensions")]
+        if let Some(index) = data.extensions {
+            self.apply_extension_index(index);
         }
 
         self.sync_ops_mode();

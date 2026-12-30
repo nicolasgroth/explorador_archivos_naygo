@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/platform", "crates/ui-gen", "crates/ui-slint"]
+# Workspace aparte: si no, compilar todo activaría aquí la feature `extensions` de naygo-core.
+exclude = ["extensions"]
 
 [workspace.package]
 version = "0.5.16"
@@ -43,6 +45,16 @@ slint = { version = "1.16", default-features = false, features = [
 # naygo-ui-slint) conserva la debuginfo completa.
 [profile.dev.package.naygo-ui-gen]
 debug = false
+
+# Sin optimizar, el intérprete de las extensiones tarda minutos en las pruebas.
+[profile.dev.package.wasmi]
+opt-level = 3
+[profile.dev.package.wasmi_collections]
+opt-level = 3
+[profile.dev.package.wasmi_core]
+opt-level = 3
+[profile.dev.package.wasmi_ir]
+opt-level = 3
 
 # Perfil de release optimizado para distribución: binario chico, pensado para correr
 # en máquinas con pocos recursos. La velocidad es la prioridad del proyecto, así que

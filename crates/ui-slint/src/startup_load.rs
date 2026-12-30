@@ -5,6 +5,8 @@
 //! Lee el estado persistido en un worker. El resultado es un snapshot propio que la UI aplica
 //! más tarde en su event loop; nunca se captura Slint ni un controlador en el worker.
 
+#[cfg(feature = "extensions")]
+use naygo_core::extensions::store::{Index, Store};
 use naygo_core::{
     config::{self, Settings, WorkspacePersist},
     favorites::Favorites,
@@ -22,10 +24,14 @@ pub(crate) struct StartupData {
     pub favorites: Favorites,
     pub templates: TemplateStore,
     pub first_launch_save_ticket: Option<config::SaveTicket>,
+    /// `None` si no hay ninguna instalada.
+    #[cfg(feature = "extensions")]
+    pub extensions: Option<Index>,
 }
 
 pub(crate) fn spawn(
     config_dir: PathBuf,
+    #[cfg(feature = "extensions")] store: std::sync::Arc<Store>,
     waker: naygo_platform::dir_watch::Waker,
 ) -> mpsc::Receiver<Result<StartupData, String>> {
     let (tx, rx) = mpsc::sync_channel(1);
@@ -35,6 +41,11 @@ pub(crate) fn spawn(
         .name("naygo-startup-config".into())
         .spawn(move || {
             let result = load(&config_dir);
+            #[cfg(feature = "extensions")]
+            let result = result.map(|data| StartupData {
+                extensions: load_extensions(&store),
+                ..data
+            });
             match tx.send(result) {
                 Ok(()) => waker(),
                 Err(error) => crate::logging::log_line(&format!(
@@ -98,7 +109,20 @@ fn load(config_dir: &std::path::Path) -> Result<StartupData, String> {
         favorites,
         templates,
         first_launch_save_ticket,
+        #[cfg(feature = "extensions")]
+        extensions: None,
     })
+}
+
+#[cfg(feature = "extensions")]
+fn load_extensions(store: &Store) -> Option<Index> {
+    match store.load() {
+        Ok(index) => (!index.extensions.is_empty()).then_some(index),
+        Err(error) => {
+            crate::logging::log_line(&format!("[extensión] no se pudo leer el índice: {error}"));
+            None
+        }
+    }
 }
 
 fn load_favorites(config_dir: &std::path::Path) -> Favorites {
@@ -124,6 +148,17 @@ mod tests {
         assert_eq!(data.templates, TemplateStore::default());
         assert_eq!(data.keymap, KeyMap::defaults());
         assert!(!data.i18n.available().is_empty());
+    }
+
+    #[cfg(feature = "extensions")]
+    #[test]
+    fn extensions_are_loaded_only_if_there_are_any() {
+        let dir = tempdir().unwrap();
+        let store = Store::new(dir.path());
+        assert!(load_extensions(&store).is_none());
+        assert!(!dir.path().join("extensions").exists());
+        let index = crate::preview::extension_tests::install(&store, [7; 32], "1.0.0", &["obj"]);
+        assert_eq!(load_extensions(&store), Some(index));
     }
 
     #[test]

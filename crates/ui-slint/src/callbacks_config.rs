@@ -16,6 +16,10 @@ use slint::{ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[cfg(test)]
+#[path = "callbacks_config_tests.rs"]
+mod tests;
+
 /// Registra todos los callbacks de la ventana de Configuración y el `on_open_config` de la
 /// AppWindow (el engranaje de la toolbar que la muestra).
 pub(crate) struct ConfigRefreshCallbacks<'a> {
@@ -49,6 +53,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let refresh_icons = refresh_toolbar_icons.clone();
         let refresh_drives = refresh_drives.clone();
+        let sync_layout = sync_layout.clone();
         *pack_result.borrow_mut() = Some(Rc::new(move |outcome| match outcome {
             crate::packs::PackOutcome::CatalogsLoaded {
                 result: Ok((themes, icon_sets)),
@@ -106,6 +111,8 @@ pub(crate) fn wire_config(
             }
             crate::packs::PackOutcome::ImportTopic(Ok(imported)) => {
                 apply_topic_import(&ctrl, &ui_weak, &cfg_weak, &refresh, imported);
+                // Los rótulos de las pestañas se calculan aquí, y pudo cambiar el idioma.
+                sync_layout();
             }
             crate::packs::PackOutcome::ImportTopic(Err(error))
             | crate::packs::PackOutcome::ExportTopic(Err(error)) => {
@@ -600,6 +607,7 @@ pub(crate) fn wire_config(
         let sync_layout = sync_layout.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
+        let start = ctx.start_timer.clone();
         cfg_win.on_set_language(move |code| {
             let lang = naygo_core::i18n::LangId::new(&code);
             ctrl.borrow_mut().config.set_language(lang);
@@ -610,17 +618,15 @@ pub(crate) fn wire_config(
             if let Some(cfg) = cfg_weak.upgrade() {
                 i18n_keys::apply(&cfg, &c.config);
             }
-            // Actualizar las etiquetas y mensajes de error del preview al nuevo idioma.
-            let labels = archive_labels_from_config(&c.config);
-            let msgs = preview_msgs_from_config(&c.config);
             drop(c);
-            ctrl.borrow_mut().preview.set_archive_labels(labels);
-            ctrl.borrow_mut().preview.set_preview_msgs(msgs);
+            refresh_preview_texts(&ctrl);
             refresh();
             // Reconstruir las pestañas de los paneles: sus rótulos (Árbol/Operaciones/Vista
             // previa/…) los calcula `pane_label` en Rust, no son claves Tr, así que `refresh()`
             // (que solo toca el VM de Config) no los actualiza. `sync_layout` los re-rotula.
             sync_layout();
+            // El tick pasa el idioma nuevo a los visores de extensiones, y puede estar en reposo.
+            start();
         });
     }
     // Cambio de tema en caliente: persiste + re-vuelca los colores a Theme. Se aplica a AMBAS
@@ -1346,6 +1352,8 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
+        let sync_layout = sync_layout.clone();
+        let start = ctx.start_timer.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
         cfg_win.on_factory_reset(move || {
@@ -1360,7 +1368,11 @@ pub(crate) fn wire_config(
                 theme_apply::apply(&cfg, c.config.active_theme());
             }
             drop(c);
+            refresh_preview_texts(&ctrl);
             refresh();
+            // También cambia el idioma: ver `on_set_language`.
+            sync_layout();
+            start();
         });
     }
     // C4: guardar la tabla del panel activo como plantilla por defecto.
@@ -1454,7 +1466,7 @@ pub(crate) fn wire_config(
         let cfg_weak = cfg_win.as_weak();
         cfg_win.on_close(move || {
             if let Some(cfg) = cfg_weak.upgrade() {
-                let _ = cfg.hide();
+                hide_config(&cfg);
             }
         });
     }
@@ -1475,4 +1487,12 @@ pub(crate) fn wire_config(
             }
         });
     }
+}
+
+/// Oculta la ventana sin destruirla. Lo que estaba a medio aceptar se descarta: no debe reaparecer
+/// cuando la vuelvan a abrir.
+pub(crate) fn hide_config(window: &ConfigWindow) {
+    #[cfg(feature = "extensions")]
+    window.global::<crate::ExtensionsUi>().invoke_leave();
+    let _ = window.hide();
 }

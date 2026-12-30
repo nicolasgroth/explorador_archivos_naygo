@@ -7,6 +7,11 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Idiomas
+- **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
+  los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de
+  la Vista previa y los nombres de las pestañas.
+
 ## [0.5.16] - 2026-12-30
 
 ### Menú contextual

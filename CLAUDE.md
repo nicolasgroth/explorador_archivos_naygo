@@ -48,14 +48,16 @@ gente le saque provecho dando a conocer el nombre de Nicolás Groth y de ISGroth
   (copiar/mover/borrar), `archive_ops` / `archive_tree`, `search`, `metadata`,
   `preview`, `batch_rename`, `i18n`, `theme`, `config`, `keymap`, `workspace`
   (layout de paneles), `path_locality` (clasificar rutas locales/remotas para los
-  cupos de listado), entre otros.
+  cupos de listado), `extensions` y `extension_wire` (extensiones firmadas en
+  WebAssembly; solo con la feature `extensions`), entre otros.
 - **`platform`** (`naygo-platform`): TODO lo que toca Windows, aislado. `drives` /
   `drive_space` / `eject` (discos), `dnd` + `drop_target` + `clipboard` (drag&drop
   y portapapeles COM/OLE), `context_menu` (menú del Shell), `trash` (papelera),
   `open` (ShellExecute y `ShellJob`), `copy_file` (copia con `CopyFile2`),
   `long_path` (rutas `\\?\`), `device_watch` / `dir_watch` (vigilancia),
   `global_hotkey`, `window` / `window_geometry`, `autostart`, `single_instance`,
-  `exe_meta`.
+  `exe_meta`, `extension_process` (proceso aislado de las extensiones; feature
+  `extensions`).
 - **`ui-gen`** (`naygo-ui-gen`): solo los `.slint` (`ui/`) y el código Rust que
   Slint genera desde ellos (`AppWindow`, structs, globals). Crate aparte para que
   tocar un `.rs` no recompile ese código (~32 MiB); `ui-slint` lo re-exporta con
@@ -67,7 +69,11 @@ gente le saque provecho dando a conocer el nombre de Nicolás Groth y de ISGroth
   (controladores), `packs`, `preview`, `devices`, `keys` (atajos), `icons`,
   `theme_apply`, `tray`, `watch`, `i18n_keys`, `logging`, `log_bridge`, `persistent_models`
   (modelos de ventana que no se recrean por tick), `rows_model` (`RowsModel`, filas
-  por tramos y claves), `shell_exec` (hilo único STA para las acciones del Shell).
+  por tramos y claves), `shell_exec` (hilo único STA para las acciones del Shell),
+  `extension_view` / `preview_extension` / `extensions_io` / `extensions_vm` /
+  `callbacks_extensions` (extensiones; feature `extensions`).
+- **`extensions/`** (workspace aparte): visor `.obj` en WebAssembly y `naygo-ext`,
+  la herramienta que arma y firma paquetes. Guía: `docs/EXTENSIONES.md`.
 
 **Regla de oro:** el hilo de UI **nunca** hace I/O de disco. Todo lo pesado corre
 en workers que se comunican por canales. `core` no conoce Slint ni Windows.

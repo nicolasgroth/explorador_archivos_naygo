@@ -8,6 +8,7 @@
 #         -SignToolPath 'C:\...\signtool.exe' -CertificateThumbprint '<SHA1>'
 #       powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -ExecutableOnly
 #       powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -SkipBuild
+#       powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -InternalExtensions
 # Prerequisitos: Rust (toolchain MSVC). Inno Setup (ISCC.exe) opcional: si falta,
 # se genera solo el ZIP portable y se avisa.
 
@@ -20,7 +21,10 @@ param(
     # Separa la compilación del empaquetado para que un servicio remoto pueda firmar naygo.exe
     # antes de que el mismo binario entre al ZIP portable y al instalador.
     [switch]$ExecutableOnly,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    # Version interna, con el sistema de extensiones y la clave de desarrollo. No se distribuye:
+    # nunca se firma, y sus archivos llevan otro nombre y se instalan aparte.
+    [switch]$InternalExtensions
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,6 +37,22 @@ if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) 
 $repo = Split-Path -Parent $PSScriptRoot           # raiz del repo (scripts/ esta un nivel abajo)
 $dist = Join-Path $repo "dist"
 Import-Module (Join-Path $PSScriptRoot 'NaygoSigning.psm1') -Force
+
+$productName = 'Naygo'
+$suffix = ''
+if ($InternalExtensions) {
+    $signingData = @($SignToolPath, $CertificateThumbprint, $TimestampUrl) +
+        @(Get-ChildItem Env:SIGNPATH_* | ForEach-Object { $_.Value })
+    if (@($signingData | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+        throw 'InternalExtensions no se firma: quita los datos de firma (parametros, NAYGO_SIGN* y SIGNPATH_*).'
+    }
+    if ($ExecutableOnly) {
+        throw 'InternalExtensions no se combina con ExecutableOnly: ese ejecutable es para firmarlo.'
+    }
+    # Los mismos nombres que ponen build.rs y naygo.iss.
+    $productName = 'Naygo (interna)'
+    $suffix = '-interna'
+}
 
 if ([string]::IsNullOrWhiteSpace($TimestampUrl)) {
     $TimestampUrl = 'http://timestamp.digicert.com'
@@ -61,7 +81,7 @@ function Get-Sha256Hex([string]$path) {
 function Invoke-SignedArtifact([string]$path) {
     Assert-NaygoSignPathProductMetadata `
         -Path $path `
-        -ExpectedProductName 'Naygo' `
+        -ExpectedProductName $productName `
         -ExpectedProductVersion $version
 
     $hasTool = -not [string]::IsNullOrWhiteSpace($SignToolPath)
@@ -71,6 +91,7 @@ function Invoke-SignedArtifact([string]$path) {
             $signature = Get-AuthenticodeSignature -LiteralPath $path
             switch ($signature.Status) {
                 ([System.Management.Automation.SignatureStatus]::Valid) {
+                    if ($InternalExtensions) { throw "La version interna no puede estar firmada: $path" }
                     Write-Host "Authenticode ya verificado: $path"
                     return
                 }
@@ -137,7 +158,7 @@ if (-not $ExecutableOnly) {
             if (Test-Path -LiteralPath $cand) { $isccPath = $cand; break }
         }
     }
-    $existingSetup = Join-Path $dist "Naygo-$version-setup.exe"
+    $existingSetup = Join-Path $dist "Naygo-$version-setup$suffix.exe"
     if ($null -eq $isccPath -and (Test-Path -LiteralPath $existingSetup)) {
         throw "No se encontró ISCC y existe un setup previo en $existingSetup. Se conserva dist intacto; instala Inno Setup o mueve el setup previo antes de generar solo el portable."
     }
@@ -157,10 +178,21 @@ if ($SkipBuild) {
     $env:NAYGO_BUILD_ID = Get-Date -Format yyyyMMddHHmm
     # Un único trabajo también al invocar directamente este script; el supervisor añade
     # límites de memoria/prioridad. --locked evita cambiar dependencias al empaquetar.
-    & cargo build --release --locked --jobs 1 -p naygo-ui-slint
+    $features = @()
+    $env:NAYGO_INTERNAL_BUILD = ''
+    if ($InternalExtensions) {
+        $features = @('--features', 'extensions-dev')
+        # Sin este permiso, build.rs no compila extensiones con un ID de distribucion.
+        $env:NAYGO_INTERNAL_BUILD = '1'
+    }
+    & cargo build --release --locked --jobs 1 -p naygo-ui-slint @features
     if ($LASTEXITCODE -ne 0) { throw "cargo build --release fallo." }
     if (-not (Test-Path -LiteralPath $exe)) { throw "No se encontro $exe tras compilar." }
 }
+
+# Tambien con -SkipBuild: el que se reutiliza puede ser de la otra version. El nombre del producto lo
+# pone build.rs segun lo que se compilo.
+Assert-NaygoSignPathProductMetadata -Path $exe -ExpectedProductName $productName -ExpectedProductVersion $version
 
 if ($ExecutableOnly) {
     Write-Host "Ejecutable listo para firma externa: $exe"
@@ -190,7 +222,7 @@ if (Test-Path $pdb) {
 Copy-Item (Join-Path $repo "LICENSE") (Join-Path $stage "LICENSE")
 Copy-Item (Join-Path $repo "installer\LEEME.txt") (Join-Path $stage "LEEME.txt")
 Copy-Item (Join-Path $repo "THIRD-PARTY-NOTICES.md") (Join-Path $stage "THIRD-PARTY-NOTICES.md")
-$zip = Join-Path $dist "Naygo-$version-portable.zip"
+$zip = Join-Path $dist "Naygo-$version-portable$suffix.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
 Remove-Item -Recurse -Force $stage
@@ -229,9 +261,11 @@ if ($null -eq $isccPath) {
     Write-Warning "y vuelve a correr este script."
 } else {
     Write-Host "Generando instalador con Inno Setup ($isccPath)..."
-    & $isccPath "/DMyAppVersion=$version" (Join-Path $repo "installer\naygo.iss")
+    $isccArguments = @("/DMyAppVersion=$version")
+    if ($InternalExtensions) { $isccArguments += '/DInternal' }
+    & $isccPath @isccArguments (Join-Path $repo "installer\naygo.iss")
     if ($LASTEXITCODE -ne 0) { throw "ISCC fallo al compilar el instalador." }
-    $setup = Join-Path $dist "Naygo-$version-setup.exe"
+    $setup = Join-Path $dist "Naygo-$version-setup$suffix.exe"
     Invoke-SignedArtifact $setup
     $generatedSetup = $setup
     Write-Host "Instalador: $setup"
@@ -241,7 +275,7 @@ if ($null -eq $isccPath) {
 # Así el contenido de dist/ queda completo y verificable sin depender del workflow remoto.
 $artifacts = @($zip)
 if ($null -ne $generatedSetup) { $artifacts += $generatedSetup }
-$checksumPath = Join-Path $dist "SHA256SUMS.txt"
+$checksumPath = Join-Path $dist "SHA256SUMS$suffix.txt"
 $checksumLines = foreach ($artifact in $artifacts) {
     $hash = Get-Sha256Hex $artifact
     "$hash  $(Split-Path -Leaf $artifact)"

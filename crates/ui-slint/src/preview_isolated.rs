@@ -436,15 +436,30 @@ fn serve_animation() -> std::io::Result<()> {
     Ok(())
 }
 
+type Server = fn() -> std::io::Result<()>;
+
+#[cfg(feature = "extensions")]
+fn extension_server(argument: Option<&std::ffi::OsStr>) -> Option<Server> {
+    (argument? == naygo_platform::extension_process::ARGUMENT)
+        .then_some(crate::extension_view::serve)
+}
+
+#[cfg(not(feature = "extensions"))]
+fn extension_server(_: Option<&std::ffi::OsStr>) -> Option<Server> {
+    None
+}
+
 pub fn dispatch() -> bool {
     let argument = std::env::args_os().nth(1);
-    let serve: fn() -> std::io::Result<()> = if argument.as_deref()
+    let serve: Server = if argument.as_deref()
         == Some(std::ffi::OsStr::new(preview_process::ARGUMENT))
     {
         serve
     } else if argument.as_deref() == Some(std::ffi::OsStr::new(preview_process::ANIMATION_ARGUMENT))
     {
         serve_animation
+    } else if let Some(serve) = extension_server(argument.as_deref()) {
+        serve
     } else {
         return false;
     };

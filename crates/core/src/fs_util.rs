@@ -33,10 +33,23 @@ pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
     write_atomic_with(path, contents, &mut |from, to| std::fs::rename(from, to))
 }
 
+/// [`write_atomic`] para contenido binario.
+#[cfg(feature = "extensions")]
+pub(crate) fn write_atomic_bytes(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(path, contents, &mut |from, to| std::fs::rename(from, to))
+}
+
+/// Lee un archivo completo; si otro proceso lo retiene un instante, reintenta por ~0,4 s en total.
+/// NO llamar desde el hilo de UI.
+#[cfg(feature = "extensions")]
+pub(crate) fn read_with_retry(path: &Path) -> std::io::Result<Vec<u8>> {
+    retry_while_locked(&RENAME_RETRY_DELAYS_MS, || std::fs::read(path))
+}
+
 /// [`write_atomic`] con el rename inyectado: las pruebas simulan bloqueos de un antivirus.
 fn write_atomic_with(
     path: &Path,
-    contents: &str,
+    contents: impl AsRef<[u8]>,
     rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     if let Some(parent) = path
@@ -53,7 +66,7 @@ fn write_atomic_with(
     let tmp = std::path::PathBuf::from(tmp_name);
     // El handle queda abierto durante el rename: std abre compartiendo borrado, así que el
     // rename (y el reemplazo del destino) funcionan con él abierto.
-    let file = match write_synced(&tmp, contents) {
+    let file = match write_synced(&tmp, contents.as_ref()) {
         Ok(file) => file,
         Err(error) => {
             let _ = std::fs::remove_file(&tmp);
@@ -71,10 +84,10 @@ fn write_atomic_with(
 
 /// Crea (o trunca) `path`, escribe `contents`, fuerza el contenido a disco y devuelve el handle
 /// abierto para confirmar después el rename sin reabrir el archivo.
-fn write_synced(path: &Path, contents: &str) -> std::io::Result<std::fs::File> {
+fn write_synced(path: &Path, contents: &[u8]) -> std::io::Result<std::fs::File> {
     use std::io::Write;
     let mut file = std::fs::File::create(path)?;
-    file.write_all(contents.as_bytes())?;
+    file.write_all(contents)?;
     file.sync_all()?;
     Ok(file)
 }
@@ -87,10 +100,17 @@ fn rename_with_retry(
     delays: &[u64],
     rename: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    retry_while_locked(delays, || rename(from, to))
+}
+
+fn retry_while_locked<T>(
+    delays: &[u64],
+    mut operation: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
     let mut delays = delays.iter();
     loop {
-        match rename(from, to) {
-            Ok(()) => return Ok(()),
+        match operation() {
+            Ok(value) => return Ok(value),
             Err(error) if is_transient_lock(&error) => match delays.next() {
                 Some(ms) => std::thread::sleep(std::time::Duration::from_millis(*ms)),
                 None => return Err(error),

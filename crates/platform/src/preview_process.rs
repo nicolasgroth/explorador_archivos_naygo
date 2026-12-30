@@ -10,6 +10,7 @@ use std::{
     io,
     path::Path,
     process::{Child, Command, Stdio},
+    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -140,6 +141,33 @@ impl Drop for Process {
     }
 }
 
+/// Lo que el ciclo de espera necesita de un hijo, sea cual sea la forma en que se lanzó.
+pub(crate) trait Supervised {
+    /// `None` mientras corre; al salir, si terminó con código 0.
+    fn exited(&mut self) -> io::Result<Option<bool>>;
+    /// Lo termina e informa si su salida quedó confirmada.
+    fn stop(self) -> bool;
+}
+
+impl Supervised for Process {
+    fn exited(&mut self) -> io::Result<Option<bool>> {
+        Ok(self.0.try_wait()?.map(|status| status.success()))
+    }
+    fn stop(self) -> bool {
+        drop(self);
+        true
+    }
+}
+
+/// Un lanzamiento con `Command` hereda todo handle heredable del proceso. Quien cree uno lo hace
+/// y lo cierra con este candado tomado, para que no llegue a un hijo ajeno.
+pub(crate) static SPAWN_LOCK: Mutex<()> = Mutex::new(());
+
+fn spawn(command: &mut Command) -> io::Result<Child> {
+    let _guard = SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    command.spawn()
+}
+
 #[derive(Debug)]
 pub struct Output {
     pub response: Response,
@@ -181,7 +209,7 @@ fn run_with_limit(
         // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS. Preview is subordinate to navigation.
         command.creation_flags(0x08000000 | 0x00004000);
     }
-    let mut process = Process(command.spawn().map_err(|_| Error::Failed)?);
+    let mut process = Process(spawn(&mut command).map_err(|_| Error::Failed)?);
     // The child blocks reading its request until AFTER the limits are applied. Failure to
     // attach is fail-closed, not a silent fallback to unbounded in-process decoding.
     let job = Job::attach(&process.0).map_err(|_| Error::Failed)?;
@@ -189,39 +217,62 @@ fn run_with_limit(
     // Geometry uses small scalar fields: buffer the pipe, not a second whole scene.
     let mut output =
         io::BufReader::with_capacity(64 * 1024, process.0.stdout.take().ok_or(Error::Failed)?);
+    let exchange = move || {
+        preview_wire::write_request(&mut input, &request)?;
+        drop(input);
+        let response = preview_wire::read_response(&mut output)?;
+        expect_end(&mut output)?;
+        Ok(response)
+    };
+    let deadline = move || started + limit;
+    let (response, peak_committed_bytes) = supervise(process, &job, exchange, token, deadline)?;
+    Ok(Output {
+        response,
+        peak_committed_bytes,
+    })
+}
+
+/// Exactly one response and EOF. Truncated/extra output is not accepted as success.
+pub(crate) fn expect_end(output: &mut impl io::Read) -> io::Result<()> {
+    if output.read(&mut [0])? != 0 {
+        return Err(io::Error::other("extra preview output"));
+    }
+    Ok(())
+}
+
+/// Corre `exchange` en un hilo aparte, exige una salida limpia y termina al hijo en todos los casos.
+/// `exchange` es dueño de las tuberías del hijo: le envía el pedido y lee su única respuesta. Entrega
+/// lo leído y la memoria máxima que comprometió el hijo. `deadline` se consulta en cada vuelta, porque
+/// puede correrse mientras se espera.
+pub(crate) fn supervise<T: Send + 'static>(
+    mut process: impl Supervised,
+    job: &Job,
+    exchange: impl FnOnce() -> io::Result<T> + Send + 'static,
+    token: &CancellationToken,
+    deadline: impl Fn() -> Instant,
+) -> Result<(T, usize), Error> {
+    let expired = || Instant::now() >= deadline();
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let pipe = std::thread::Builder::new()
         .name("naygo-preview-pipe".into())
         .spawn(move || {
-            let result = (|| {
-                preview_wire::write_request(&mut input, &request)?;
-                drop(input);
-                let response = preview_wire::read_response(&mut output)?;
-                // Exactly one response and EOF. Truncated/extra output is not accepted as success.
-                use std::io::Read;
-                let mut extra = [0];
-                if output.read(&mut extra)? != 0 {
-                    return Err(io::Error::other("extra preview output"));
-                }
-                Ok(response)
-            })();
-            let _ = tx.send(result);
+            let _ = tx.send(exchange());
         })
         .map_err(|_| Error::Failed)?;
     let result = loop {
         if token.is_cancelled() {
             break Err(Error::Cancelled);
         }
-        if started.elapsed() >= limit {
+        if expired() {
             break Err(Error::Timeout);
         }
         match rx.recv_timeout(Duration::from_millis(25)) {
             Ok(Ok(response)) => {
                 // EOF precedes process exit by a short interval: still honor cancellation/deadline.
                 loop {
-                    match process.0.try_wait() {
+                    match process.exited() {
                         Ok(Some(_)) => break,
-                        Ok(None) if !token.is_cancelled() && started.elapsed() < limit => {
+                        Ok(None) if !token.is_cancelled() && !expired() => {
                             std::thread::sleep(Duration::from_millis(5));
                             continue;
                         }
@@ -231,14 +282,11 @@ fn run_with_limit(
                 if token.is_cancelled() {
                     break Err(Error::Cancelled);
                 }
-                if started.elapsed() >= limit {
+                if expired() {
                     break Err(Error::Timeout);
                 }
-                break match process.0.try_wait() {
-                    Ok(Some(status)) if status.success() => Ok(Output {
-                        response,
-                        peak_committed_bytes: job.peak(),
-                    }),
+                break match process.exited() {
+                    Ok(Some(true)) => Ok((response, job.peak())),
                     _ => Err(Error::Failed),
                 };
             }
@@ -249,15 +297,19 @@ fn run_with_limit(
         }
     };
     // Kill before join: neither a full stdin/stdout pipe nor a stuck parser can postpone Cancel.
-    drop(process);
-    #[cfg(windows)]
-    drop(job);
-    let _ = pipe.join();
+    // Si el sistema no confirma la salida, el hilo queda suelto y termina junto con el hijo.
+    if process.stop() {
+        let _ = pipe.join();
+    }
     result
 }
 
+/// Tiempo de CPU de un lector, en unidades de 100 ns.
 #[cfg(windows)]
-struct Job(windows::Win32::Foundation::HANDLE);
+const CPU_LIMIT_100NS: i64 = 5 * 10_000_000;
+
+#[cfg(windows)]
+pub(crate) struct Job(windows::Win32::Foundation::HANDLE);
 #[cfg(windows)]
 impl Job {
     fn attach(child: &Child) -> io::Result<Self> {
@@ -265,8 +317,17 @@ impl Job {
     }
     fn attach_mode(child: &Child, animation: bool, memory: usize) -> io::Result<Self> {
         use std::os::windows::io::AsRawHandle;
-        use windows::Win32::{Foundation::HANDLE, System::JobObjects::*};
-        // SAFETY: owned job handle, valid borrowed child handle, initialized limits and exact sizes.
+        use windows::Win32::{Foundation::HANDLE, System::JobObjects::AssignProcessToJobObject};
+        let job = Self::create(animation, memory)?;
+        // SAFETY: owned job handle and valid borrowed child handle.
+        unsafe { AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle())) }
+            .map_err(io::Error::other)?;
+        Ok(job)
+    }
+    /// El Job con sus límites, todavía sin procesos.
+    pub(crate) fn create(animation: bool, memory: usize) -> io::Result<Self> {
+        use windows::Win32::System::JobObjects::*;
+        // SAFETY: owned job handle, initialized limits and exact sizes.
         unsafe {
             let job = Self(CreateJobObjectW(None, None).map_err(io::Error::other)?);
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
@@ -277,7 +338,7 @@ impl Job {
                 info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_TIME;
             }
             info.BasicLimitInformation.ActiveProcessLimit = 1;
-            info.BasicLimitInformation.PerProcessUserTimeLimit = 5 * 10_000_000; // 100-ns units.
+            info.BasicLimitInformation.PerProcessUserTimeLimit = CPU_LIMIT_100NS;
             info.ProcessMemoryLimit = memory;
             SetInformationJobObject(
                 job.0,
@@ -302,10 +363,30 @@ impl Job {
                 )
                 .map_err(io::Error::other)?;
             }
-            AssignProcessToJobObject(job.0, HANDLE(child.as_raw_handle()))
-                .map_err(io::Error::other)?;
             Ok(job)
         }
+    }
+    #[cfg(feature = "extensions")]
+    pub(crate) fn handle(&self) -> windows::Win32::Foundation::HANDLE {
+        self.0
+    }
+    /// Si los procesos del Job ya gastaron el tiempo de CPU permitido.
+    #[cfg(feature = "extensions")]
+    pub(crate) fn cpu_time_exhausted(&self) -> bool {
+        use windows::Win32::System::JobObjects::*;
+        let mut used = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: owned job handle, initialized output and exact size.
+        unsafe {
+            QueryInformationJobObject(
+                Some(self.0),
+                JobObjectBasicAccountingInformation,
+                &mut used as *mut _ as _,
+                std::mem::size_of_val(&used) as u32,
+                None,
+            )
+        }
+        .is_ok()
+            && used.TotalUserTime >= CPU_LIMIT_100NS
     }
     fn peak(&self) -> usize {
         use windows::Win32::System::JobObjects::*;
@@ -381,6 +462,45 @@ mod tests {
         thread.join().unwrap();
         assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
         assert!(started.elapsed() < Duration::from_secs(4));
+    }
+    /// Un hijo que Windows no logra terminar retiene su salida: el supervisor no lo espera.
+    #[test]
+    fn unconfirmed_exit_does_not_wait_for_the_pipe() {
+        struct Immortal;
+        impl Supervised for Immortal {
+            fn exited(&mut self) -> io::Result<Option<bool>> {
+                Ok(None)
+            }
+            fn stop(self) -> bool {
+                false
+            }
+        }
+        for cancel in [true, false] {
+            let token = CancellationToken::new();
+            let (release, blocked) = std::sync::mpsc::channel();
+            let canceller = token.clone();
+            let exchange = move || {
+                if cancel {
+                    canceller.cancel();
+                }
+                // Con tope, para que un error se vea como falla y no como una prueba colgada.
+                let _ = blocked.recv_timeout(Duration::from_secs(10));
+                Err::<(), _>(io::ErrorKind::UnexpectedEof.into())
+            };
+            let job = Job::create(false, MEMORY_LIMIT).unwrap();
+            let started = Instant::now();
+            let limit = Duration::from_millis(if cancel { 5000 } else { 200 });
+            let result = supervise(Immortal, &job, exchange, &token, || started + limit);
+            let elapsed = started.elapsed();
+            // El hilo suelto sigue leyendo, y termina cuando la salida se cierra.
+            assert!(release.send(()).is_ok());
+            if cancel {
+                assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+            } else {
+                assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+            }
+            assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+        }
     }
     #[test]
     fn crash_and_truncated_response_fail_without_retry_loop() {
@@ -486,7 +606,7 @@ impl Drop for Job {
 }
 
 #[cfg(not(windows))]
-struct Job;
+pub(crate) struct Job;
 #[cfg(not(windows))]
 impl Job {
     // Naygo's isolated decoder currently requires Windows resource containment.
