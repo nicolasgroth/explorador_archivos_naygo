@@ -228,6 +228,11 @@ export struct OpDialogVm {
     name-title: string,
     name-value: string,
     name-valid: bool,
+    // `true` si el nombre no se acepta porque ya hay algo con ese nombre en la carpeta.
+    name-taken: bool,
+    // Bytes de `name-value` que parten seleccionados al abrir (el nombre sin su extensión). 0: el
+    // cursor queda al final, sin selección.
+    name-select-len: int,
     // Nombre original del archivo en conflicto cuando el modal de nombre se abre para
     // "Renombrar" un choque (BUG 1). Vacío en los demás casos; la UI lo usa para el título
     // traducido "Nuevo nombre para «X»".
@@ -283,6 +288,14 @@ export struct ContextMenuVm {
     show-open-here: bool,
     // El objetivo único es un .exe/.com: habilita "Ejecutar como administrador".
     target-is-executable: bool,
+}
+
+// Fila del submenú "Nuevo archivo ▸": la primera crea un archivo vacío (detalle = su atajo); las
+// demás, un tipo registrado en Windows (detalle = su extensión).
+export struct NewFileRowVm {
+    icon: image,
+    label: string,
+    detail: string,
 }
 
 // Fila del modal "retomar tras cierre inesperado": id del journal + etiqueta.

@@ -908,6 +908,7 @@ impl WorkspaceCtrl {
         } else {
             crate::ops_ctrl::NamePurpose::NewFile {
                 label: self.config.t("op.new_file"),
+                template: None,
             }
         };
         self.ops.pending_dialog = Some(crate::ops_ctrl::OpDialog::NameInput {

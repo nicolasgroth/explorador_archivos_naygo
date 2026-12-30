@@ -679,7 +679,7 @@ aviso en vez de operar sobre una parte. Las opciones visibles dependen de Window
 extensiones instaladas. Naygo reenvía al Shell los mensajes de los submenús para que
 **Enviar a**, **Abrir con** y los submenús de extensiones se muestren con sus entradas e íconos
 (implementado; pendiente de validación manual). El submenú **Nuevo** de Windows no aparece en
-este menú: para crear, usa **Ctrl+N / Ctrl+Shift+N**.
+este menú: Naygo tiene el suyo, **Nuevo archivo**, en el menú de la zona vacía (ver más abajo).
 
 **Enlaces (junctions y symlinks):** un junction o symlink a carpeta se lista como carpeta y se
 abre con doble clic o Enter; conserva sus propios atributos, así que un enlace oculto de sistema
@@ -732,16 +732,30 @@ Explorador a la vez: si una está esperando al sistema, vuelve a intentar cuando
 
 **Menú de carpeta (zona vacía):** clic derecho en el **espacio vacío** de un panel
 (donde no hay archivos) abre un menú de la *carpeta*: *Abrir en Explorador de
-Windows*, *Nueva carpeta…*, *Pegar* y las terminales. Un clic en esa zona también
+Windows*, *Nueva carpeta…*, *Nuevo archivo*, *Pegar* y las terminales. Un clic en esa zona también
 le da el **foco** al panel, así las acciones de la toolbar usan su carpeta.
-El submenú **Abrir** aparece al pasar el puntero por esa opción; se abre hacia la izquierda si
-está cerca del borde derecho. Al cerrar una confirmación de operación o un aviso, el panel activo
+Los submenús **Abrir** y **Nuevo archivo** aparecen al pasar el puntero por esa opción; se abren
+hacia la izquierda si están cerca del borde derecho. Al cerrar una confirmación de operación o un aviso, el panel activo
 recupera el teclado cuando no hay otro de esos diálogos abierto.
 La paleta y los diálogos de destinos, consultas, espacios, recetas, comparaciones, entregas y
 reintentos también devuelven el teclado al panel activo al cerrarse. El detalle de una operación
 se puede cerrar con Escape y recupera el foco tras cerrar un reintento superpuesto.
 Si estabas editando una ruta en el panel o en la barra superior, al cerrar el diálogo vuelve el
 foco al editor y se conserva lo escrito y la posición del cursor.
+
+**Nuevo archivo:** el submenú *Nuevo archivo* del menú de carpeta ofrece *Archivo vacío…* (lo mismo
+que `Ctrl+Shift+N`) y los tipos que tus programas registran en Windows: documento de texto, Word,
+Excel, carpeta comprimida y otros. Al elegir uno, Naygo pide el nombre con la extensión ya puesta y
+crea el archivo con la plantilla de ese programa.
+
+- Si borras la extensión, Naygo la repone; si escribes otra, usa la tuya.
+- Nunca reemplaza un archivo: si el nombre ya existe en la carpeta, el cuadro lo avisa y no deja
+  aceptar. El nombre propuesto evita los que ya se ven en la carpeta.
+- El archivo creado queda seleccionado. Deshacer (`Ctrl+Z`) lo manda a la Papelera, salvo que lo hayas
+  modificado.
+- Un programa recién instalado aparece al volver a abrir el menú, a más tardar un minuto después.
+- No aparecen los tipos que abren un asistente o un programa para crearse, como *Acceso directo* o
+  *Contacto*. Los tipos sin traducción propia muestran el nombre que les da Windows.
 
 **Nueva(s) carpeta(s):** el botón **Carpeta** de la toolbar (o *Nueva carpeta…* del
 menú de carpeta) abre un cuadro donde puedes crear **varias a la vez**: una carpeta

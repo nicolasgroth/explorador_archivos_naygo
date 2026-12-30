@@ -408,7 +408,7 @@ impl WorkspaceCtrl {
             // Ramas expandidas y ya cargadas (las que muestran hijos): hay que re-listarlas.
             let mut to_reload: Vec<PathBuf> = match self.trees.get(&id) {
                 Some(t) => t
-                    .flat_paths()
+                    .expanded_paths()
                     .into_iter()
                     .filter(|p| {
                         t.node_at(p)
@@ -461,7 +461,7 @@ impl WorkspaceCtrl {
             return;
         }
         let mut paths: Vec<_> = tree
-            .flat_paths()
+            .expanded_paths()
             .into_iter()
             .filter(|p| p.starts_with(dir) && tree.node_at(p).is_some_and(|n| n.expanded))
             .collect();

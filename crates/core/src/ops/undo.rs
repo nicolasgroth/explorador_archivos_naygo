@@ -3505,6 +3505,7 @@ mod tests {
         let req = OpRequest {
             kind: OpKind::CreateFile {
                 name: "nuevo.txt".into(),
+                content: Default::default(),
             },
             sources: Vec::new(),
             dest_dir: Some(dir.path().to_path_buf()),

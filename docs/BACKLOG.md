@@ -75,9 +75,6 @@ versión siguiente.
 
 Primero lo que nota el usuario:
 
-- **"Nuevo" en el menú contextual.** Solo existe en el menú de *fondo* de carpeta
-  (`IShellFolder::CreateViewObject`). Naygo arma el menú sobre ítems, incluso al hacer clic en
-  zona vacía. Requiere un modo "fondo" en `crates/platform/src/context_menu.rs`: tarea aparte.
 - **Enlaces al copiar/mover.**
   - Copiar un árbol con junctions o symlinks a carpeta informa un fallo por cada enlace. Falta la
     opción de recrear el enlace en el destino (los symlinks exigen privilegio o Modo de

@@ -1166,7 +1166,7 @@ pub(crate) fn build_sync(
             ui.set_show_system(c.config.settings.show_system);
             ui.set_hide_dotfiles(c.config.settings.hide_dotfiles);
             // Operaciones de archivo (F3): modal activo + filas de progreso + retomar.
-            ui.set_op_dialog(to_op_dialog_vm(c.ops.dialog_vm()));
+            ui.set_op_dialog(to_op_dialog_vm(c.op_dialog_vm()));
             let row_texts = OpRowTexts::from_i18n(&c.config.i18n);
             let op_rows: Vec<OpRowVm> = c
                 .ops
@@ -1284,6 +1284,31 @@ pub(crate) fn build_sync(
                     target_is_executable: false,
                 },
             };
+            // Submenú «Nuevo archivo ▸»: solo se arma con el menú de carpeta abierto.
+            if let Some(types) = c
+                .context_menu
+                .as_ref()
+                .filter(|menu| menu.folder_mode)
+                .map(|menu| menu.new_file_types.clone())
+            {
+                let mut rows = vec![NewFileRowVm {
+                    icon: c.icons.get_control(IconKey::Action(ActionIcon::NewFile)),
+                    label: c.config.t("newfile.empty").into(),
+                    detail: c
+                        .config
+                        .chord_text_for(naygo_core::keymap::Action::NewFile)
+                        .into(),
+                }];
+                for kind in types.iter() {
+                    rows.push(NewFileRowVm {
+                        icon: c.icons.get_for_extension(&kind.ext),
+                        label: c.new_file_type_label(kind).into(),
+                        detail: format!(".{}", kind.ext).into(),
+                    });
+                }
+                update_rows(&wm.new_files, rows);
+                ui.set_ctx_new_file_rows(model_rc(&wm.new_files));
+            }
             ui.set_ctx_menu(ctx);
             // Modal "nueva(s) carpeta(s)".
             let (nf_valid, _nf_invalid) = c.new_folder_counts();

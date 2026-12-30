@@ -607,6 +607,8 @@ pub(crate) fn to_op_dialog_vm(d: ops_ctrl::OpDialogVmData) -> OpDialogVm {
         name_title: SharedString::from(d.name_title.as_str()),
         name_value: SharedString::from(d.name_value.as_str()),
         name_valid: d.name_valid,
+        name_taken: d.name_taken,
+        name_select_len: d.name_select_len as i32,
         name_conflict_for: SharedString::from(d.name_conflict_for.as_str()),
         name_is_compress: d.name_is_compress,
         paste_name: SharedString::from(d.paste_name.as_str()),

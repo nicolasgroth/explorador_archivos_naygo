@@ -22,7 +22,8 @@ mod skip_tests;
 pub mod undo;
 
 pub use actions::{
-    batch_rename, create, delete, parse_new_folders, rename, transfer, FolderSpec, NewFolderError,
+    batch_rename, create, create_file_with, delete, parse_new_folders, rename, transfer,
+    FolderSpec, NewFolderError,
 };
 pub use engine::{
     disable_tree_replacement_recovery, recover_tree_replacements_in_parent, run_plan,
@@ -40,6 +41,22 @@ pub use plan_async::{spawn_plan, spawn_resume_plan, PlanMsg};
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+/// Contenido con el que nace un archivo nuevo.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NewFileContent {
+    #[default]
+    Empty,
+    Bytes(Vec<u8>),
+    /// Copia del contenido de esta plantilla (la leen los workers, nunca la UI).
+    Template(PathBuf),
+}
+
+impl NewFileContent {
+    pub fn is_empty(&self) -> bool {
+        matches!(self, NewFileContent::Empty)
+    }
+}
 
 /// Qué operación se pide.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +89,8 @@ pub enum OpKind {
     },
     CreateFile {
         name: String,
+        #[serde(default, skip_serializing_if = "NewFileContent::is_empty")]
+        content: NewFileContent,
     },
     /// Comprimir `sources` en un `.zip` llamado `dest_name`, dentro de `dest_dir` del OpRequest.
     Compress {

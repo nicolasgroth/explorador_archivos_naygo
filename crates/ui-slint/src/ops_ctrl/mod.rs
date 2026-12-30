@@ -42,8 +42,12 @@ use clipboard_io::{ClipboardIo, ClipboardIoHandle, ClipboardWriteKind, PendingCl
 pub enum NamePurpose {
     /// Crear un archivo nuevo. `label` es el texto i18n YA RESUELTO (`op.new_file`) que el caller
     /// pasa porque `OpsCtrl` no tiene acceso a la configuración/idioma: se usa como título del
-    /// modal y como etiqueta de la op en el panel de progreso.
-    NewFile { label: String },
+    /// modal y como etiqueta de la op en el panel de progreso. `template` es el tipo elegido en
+    /// «Nuevo archivo ▸» (`None`: archivo vacío con el nombre que se escriba).
+    NewFile {
+        label: String,
+        template: Option<naygo_core::new_file::NewFileType>,
+    },
     /// Crear una carpeta nueva. `label` es el texto i18n YA RESUELTO (`op.new_folder`), igual que
     /// `NewFile`: título del modal + etiqueta de la op.
     NewDir { label: String },
@@ -2312,7 +2316,9 @@ impl OpsCtrl {
                     // El título lo trae el caller ya traducido (`op.new_file`/`op.new_folder`),
                     // porque `OpsCtrl` no tiene acceso a la configuración/idioma. La UI lo muestra
                     // tal cual (ver `op-dialogs.slint`: usa `name-title` para nuevo archivo/carpeta).
-                    NamePurpose::NewFile { label } | NamePurpose::NewDir { label } => label.clone(),
+                    NamePurpose::NewFile { label, .. } | NamePurpose::NewDir { label } => {
+                        label.clone()
+                    }
                     NamePurpose::Paste { ext, .. } => format!("Pegar como nombre.{ext}"),
                     // El título lo arma la UI (i18n) a partir de `name_conflict_for`; aquí solo
                     // dejamos un texto de respaldo por si se mostrara sin traducir.
@@ -2333,6 +2339,13 @@ impl OpsCtrl {
                 name_is_compress: matches!(purpose, NamePurpose::Compress { .. }),
                 name_value: buf.clone(),
                 name_valid: naygo_core::ops::names::is_valid_name(buf),
+                name_select_len: match purpose {
+                    NamePurpose::NewFile {
+                        template: Some(kind),
+                        ..
+                    } => naygo_core::new_file::stem_len(buf, &kind.ext),
+                    _ => 0,
+                },
                 ..Default::default()
             },
             Some(OpDialog::Resume { .. }) => OpDialogVmData {
@@ -2839,7 +2852,18 @@ impl OpsCtrl {
         }
         let (req, label) = match purpose {
             // `label` ya viene traducido desde el caller (`op.new_file`/`op.new_folder`).
-            NamePurpose::NewFile { label } => (naygo_core::ops::create(dir, buf, false), label),
+            NamePurpose::NewFile {
+                label,
+                template: Some(kind),
+            } => {
+                let name = naygo_core::new_file::with_extension(buf, &kind.ext);
+                let req = naygo_core::ops::create_file_with(dir, name, kind.content);
+                (req, label)
+            }
+            NamePurpose::NewFile {
+                label,
+                template: None,
+            } => (naygo_core::ops::create(dir, buf, false), label),
             NamePurpose::NewDir { label } => (naygo_core::ops::create(dir, buf, true), label),
             NamePurpose::Paste { ext, bytes } => {
                 // El pegado escribe el archivo en un hilo worker (un disco lento/lleno o un
@@ -3168,6 +3192,10 @@ pub struct OpDialogVmData {
     pub name_is_compress: bool,
     pub name_value: String,
     pub name_valid: bool,
+    /// Ya hay algo con ese nombre en la carpeta (entonces `name_valid` es `false`).
+    pub name_taken: bool,
+    /// Bytes de `name_value` que parten seleccionados (el nombre sin su extensión).
+    pub name_select_len: usize,
     pub paste_name: String,
     pub paste_is_image: bool,
     /// Conflicto de carpeta (P3): nombre de la carpeta que ya existe.
@@ -3982,7 +4010,7 @@ mod tests {
             .into_iter()
             .map(|(req, ok, _)| {
                 assert!(ok);
-                let OpKind::CreateFile { name } = req.kind else {
+                let OpKind::CreateFile { name, .. } = req.kind else {
                     panic!("expected file")
                 };
                 std::fs::read(req.dest_dir.unwrap().join(name)).unwrap()

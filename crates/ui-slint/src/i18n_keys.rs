@@ -367,6 +367,7 @@ where
     tr.set_dlg_folder_skip(c.t("slint.dialog.folder_skip").into());
     tr.set_dlg_folder_apply_all(c.t("slint.dialog.folder_apply_all").into());
     tr.set_dlg_invalid_name(c.t("slint.dialog.invalid_name").into());
+    tr.set_dlg_name_taken(c.t("slint.dialog.name_taken").into());
     tr.set_dlg_accept(c.t("slint.dialog.accept").into());
     tr.set_dlg_create(c.t("slint.dialog.create").into());
     tr.set_dlg_paste_img(c.t("slint.dialog.paste_img").into());
@@ -403,6 +404,7 @@ where
     tr.set_ctx_terminal_wt(c.t("slint.ctx.terminal_wt").into());
     tr.set_ctx_explorer(c.t("slint.ctx.explorer").into());
     tr.set_ctx_new_folder(c.t("slint.ctx.new_folder").into());
+    tr.set_ctx_new_file(c.t("op.new_file").into());
     tr.set_ctx_more_windows(c.t("slint.ctx.more_windows").into());
     tr.set_ctx_compress(c.t("slint.ctx.compress").into());
     tr.set_ctx_extract_here(c.t("slint.ctx.extract_here").into());

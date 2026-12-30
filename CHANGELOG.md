@@ -7,6 +7,22 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Menú contextual
+- **Nuevo submenú «Nuevo archivo»** al hacer clic derecho en un espacio vacío: ofrece los tipos que
+  tus programas registran en Windows (texto, Word, Excel, ZIP…). Pide el nombre antes de crear, usa la
+  plantilla del programa, deja el archivo seleccionado y se puede deshacer.
+- Los submenús ya no se cierran solos al pasar de una fila a otra.
+
+### Rendimiento
+- **El árbol ya no congela la ventana en carpetas con miles de subcarpetas** (por ejemplo, la carpeta
+  temporal de Windows) al abrirlas, al revelar la carpeta activa ni cuando algo cambia dentro.
+
+### Diálogos
+- **Los diálogos que piden un nombre reciben el teclado al abrirse**: con Ctrl+Shift+N, al comprimir o
+  al renombrar en un conflicto se puede escribir de inmediato, sin hacer clic en el campo.
+- Al crear un archivo con un nombre que ya existe, el cuadro lo avisa en vez de fallar sin mensaje. La
+  validez del nombre se revisa con cada tecla: antes «Aceptar» podía seguir deshabilitado tras corregirlo.
+
 ### Operaciones
 - **El avance de una copia se ve siempre, por chico que sea el panel**: la fila se llena de color a medida
   que avanza y el porcentaje va en grande. Antes, con poco alto, la barra quedaba escondida debajo del

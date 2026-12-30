@@ -435,8 +435,15 @@ pub(crate) fn wire_ops(ui: &AppWindow, ctx: &WireCtx) {
     }
     {
         let ctrl = ctrl.clone();
+        let weak = ui.as_weak();
         ui.on_name_changed(move |v| {
             ctrl.borrow_mut().ops.name_changed(v.to_string());
+            // La validez se muestra con cada tecla: sin esto, «Aceptar» seguía deshabilitado (y el
+            // aviso a la vista) después de corregir el nombre, hasta el siguiente refresco.
+            if let Some(ui) = weak.upgrade() {
+                let vm = ctrl.borrow().op_dialog_vm();
+                ui.set_op_dialog(crate::vm_builders::to_op_dialog_vm(vm));
+            }
         });
     }
     {
