@@ -855,6 +855,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let refresh_toolbar_icons =
         callbacks_refresh::build_refresh_toolbar_icons(ctrl.clone(), ui.as_weak());
     refresh_toolbar_icons();
+    ui.on_toolbar_colors_changed({
+        let refresh_toolbar_icons = refresh_toolbar_icons.clone();
+        move || refresh_toolbar_icons()
+    });
     let render_drives = callbacks_refresh::build_render_drives(ctrl.clone(), ui.as_weak());
     let refresh_drives =
         callbacks_refresh::build_refresh_drives(ctrl.clone(), render_drives.clone(), waker.clone());

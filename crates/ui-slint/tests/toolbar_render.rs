@@ -1,8 +1,8 @@
-// Naygo — toolbar real (cinco grupos, un solo tono, umbral compacto) con renderer software.
+// Naygo — toolbar real (cinco grupos, colores del set, umbral compacto) con renderer software.
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 //! Pinta la `AppWindow` real a un ancho amplio y a uno compacto, en un tema oscuro y uno claro,
-//! con un set de íconos multicolor (`flat-color`) para que se note el tinte de un solo tono.
+//! con un set de íconos multicolor (`flat-color`) para ver los colores ajustados al fondo.
 //! Verifica que el umbral de `toolbar-compact` sale del contenido real: con 4 y con 6 unidades,
 //! en el umbral la barra amplia se ve completa y un píxel por debajo pasa a compacta. Además,
 //! que los glifos dibujados usan el color de toolbar fijado por el usuario.
@@ -83,7 +83,11 @@ fn content_right(ui: &AppWindow, pixels: &[slint::Rgb8Pixel], width: usize) -> u
 }
 
 fn set_icons(ui: &AppWindow, cache: &mut icons::IconCache) {
-    let mut get = |action| cache.get_toolbar(IconKey::Action(action));
+    let bg = ui.global::<Theme>().get_toolbar_bg();
+    let tone = icons::ToolbarTone::Colors {
+        background: (bg.red(), bg.green(), bg.blue()),
+    };
+    let mut get = |action| cache.get_toolbar(IconKey::Action(action), tone);
     use ActionIcon::*;
     ui.set_tb_back(get(Back));
     ui.set_tb_forward(get(Forward));
@@ -281,7 +285,7 @@ fn drive_fill_and_eject(
 }
 
 #[test]
-fn toolbar_groups_single_tone_and_compact_breakpoints() {
+fn toolbar_groups_set_colors_and_compact_breakpoints() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
     let ui = AppWindow::new().unwrap();
@@ -300,9 +304,37 @@ fn toolbar_groups_single_tone_and_compact_breakpoints() {
         .join("../../target/agent-out/lote-visual/V3");
     std::fs::create_dir_all(&out).unwrap();
     let mut cache = icons::IconCache::new("flat-color", std::path::PathBuf::new());
-    for theme_id in ["dark-blue", "isgroth-nieve"] {
-        let theme = catalog.get(&naygo_core::theme::ThemeId(theme_id.to_string()));
+    // Todo cambio de tema en pantalla avisa, para rehacer los íconos con el fondo nuevo.
+    let notified = Rc::new(std::cell::Cell::new(0));
+    ui.on_toolbar_colors_changed({
+        let notified = notified.clone();
+        move || notified.set(notified.get() + 1)
+    });
+    render(&ui, &window, 1500);
+    // Una muestra por tema de fábrica, para revisarlas a ojo.
+    set_drives(&ui, &mut cache, 4);
+    set_icon_only(&ui, true);
+    for id in catalog.available() {
+        let theme = catalog.get(id);
         theme_apply::apply(&ui, theme);
+        cache.set_tint(false, (theme.text.r, theme.text.g, theme.text.b));
+        set_icons(&ui, &mut cache);
+        let pixels = render(&ui, &window, 1500);
+        save(
+            &out.join(format!("tema-{}.png", id.as_str())),
+            &pixels,
+            1500,
+        );
+    }
+    for theme_id in ["dark-blue", "dracula", "isgroth-nieve"] {
+        let theme = catalog.get(&naygo_core::theme::ThemeId(theme_id.to_string()));
+        notified.set(0);
+        theme_apply::apply(&ui, theme);
+        render(&ui, &window, 1500);
+        assert!(
+            notified.get() > 0,
+            "{theme_id}: la barra se entera del tema"
+        );
         // `flat-color` no es tintable: el set de filas conserva sus colores.
         cache.set_tint(false, (theme.text.r, theme.text.g, theme.text.b));
         set_icons(&ui, &mut cache);

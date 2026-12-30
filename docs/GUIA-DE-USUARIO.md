@@ -86,8 +86,8 @@ La ventana se divide en:
   separadores finos: navegar (atrás, adelante, inicio, subir); buscar y ver (búsqueda,
   visibilidad, recientes y favoritos); paneles (dividir, intercambiar, clonar, apilar,
   disposiciones y Espacios); crear (nueva carpeta, terminal); y sistema (refrescar, unidades y
-  Configuración, al extremo derecho). Los íconos de la barra son de un solo tono, con el color
-  de la barra, aunque uses un set de íconos multicolor. La barra ya no tiene campo de ruta: la
+  Configuración, al extremo derecho). Los íconos de la barra usan los colores del set elegido;
+  los que no se distinguirían del fondo se aclaran u oscurecen según el tema. La barra ya no tiene campo de ruta: la
   ruta se ve y se edita en la barra de cada panel (ver §3). En modo de solo iconos, los tooltips
   conservan el nombre y la función de cada botón.
 - **Paneles**: el área principal. Empieza con un panel de archivos; puedes dividir

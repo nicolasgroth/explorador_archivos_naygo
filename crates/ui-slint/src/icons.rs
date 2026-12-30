@@ -17,8 +17,8 @@ use std::sync::mpsc::{Receiver, SyncSender};
 // solo contiene íconos del set vigente. Evita clonar el `String` del set en cada `get` (camino
 // caliente, una vez por fila), a cambio de re-decodificar al cambiar de set (acción rara).
 type CacheKey = (IconKey, (u8, u8, u8), bool);
-/// Clave del teñido de toolbar: (clave del ícono, color de toolbar).
-type CacheKeyToolbar = (IconKey, (u8, u8, u8));
+/// Clave de la versión para la toolbar: (clave del ícono, cómo se pinta).
+type CacheKeyToolbar = (IconKey, ToolbarTone);
 type PickerCacheKey = (String, IconKey, (u8, u8, u8), bool);
 
 #[derive(Clone)]
@@ -58,13 +58,22 @@ pub(crate) struct IconPump {
     pub errors: Vec<String>,
 }
 
+/// Cómo pinta la barra de herramientas un set multicolor.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ToolbarTone {
+    /// Con los colores del set, sobre este fondo (el de la barra).
+    Colors { background: (u8, u8, u8) },
+    /// En un solo tono: el que fijó el usuario con `toolbar_glyph_color`.
+    Single((u8, u8, u8)),
+}
+
 /// Decodifica y cachea los íconos a `slint::Image` por (set_id, clave). El set activo lo fija
 /// la configuración (`Settings.icon_set`, un id de set). `data_dir` resuelve packs nuevos;
 /// `legacy_config_dir` conserva la lectura de assets importados por versiones anteriores.
 pub struct IconCache {
     control_map: HashMap<CacheKey, Image>,
-    /// Íconos de la toolbar siempre de un solo tono: (clave, tinte) → (imagen de origen, teñida).
-    /// Guardar el origen permite reutilizar el teñido mientras `get` devuelva la misma imagen
+    /// Íconos de la toolbar ya adaptados: (clave, tono) → (imagen de origen, adaptada).
+    /// Guardar el origen permite reutilizar la adaptada mientras `get` devuelva la misma imagen
     /// (y rehacerlo cuando llega la versión de disco de un pack o cambia el set).
     toolbar_map: HashMap<CacheKeyToolbar, (Image, Image)>,
     /// Clave: (set_activo, clave_ícono, color_tinte, tintable). Incluye el tinte para
@@ -333,25 +342,33 @@ impl IconCache {
         img
     }
 
-    /// Ícono de la barra de herramientas: siempre de un solo tono con el color de toolbar
-    /// (`theme_text_rgb`), aunque el set activo sea multicolor. Los sets tintables ya llegan
-    /// teñidos desde `get`; los multicolor pasan a ese color con el detalle en la opacidad
-    /// (`tint_image`). Las filas de archivos y carpetas siguen usando `get` y conservan los
-    /// colores del set.
-    pub fn get_toolbar(&mut self, key: IconKey) -> Image {
+    /// Ícono de la barra de herramientas según `tone`. Con un set multicolor conserva sus colores,
+    /// salvo lo que no se distingue del fondo de la barra (`readable_colors`), o pasa a un solo
+    /// tono si el usuario fijó uno (`tint_image`). Los sets tintables ya llegan teñidos desde
+    /// `get`. Las filas de archivos y carpetas siguen usando `get`.
+    pub fn get_toolbar(&mut self, key: IconKey, tone: ToolbarTone) -> Image {
         let source = self.get(key);
         if self.tintable {
             return source;
         }
-        let cache_key = (key, self.tint);
-        if let Some((cached_source, tinted)) = self.toolbar_map.get(&cache_key) {
+        let cache_key = (key, tone);
+        if let Some((cached_source, adapted)) = self.toolbar_map.get(&cache_key) {
             if *cached_source == source {
-                return tinted.clone();
+                return adapted.clone();
             }
         }
-        let tinted = tint_image(&source, self.tint);
-        self.toolbar_map.insert(cache_key, (source, tinted.clone()));
-        tinted
+        let adapted = match tone {
+            ToolbarTone::Colors { background } => readable_colors(&source, background),
+            ToolbarTone::Single(rgb) => tint_image(&source, rgb),
+        };
+        self.toolbar_map
+            .insert(cache_key, (source, adapted.clone()));
+        adapted
+    }
+
+    /// Color de tinte vigente. Permite detectar que el tema cambió sin pasar por `set_tint`.
+    pub fn tint(&self) -> (u8, u8, u8) {
+        self.tint
     }
 
     /// Controles nuevos: resolver solo assets embebidos, nunca leer PNGs de disco en el
@@ -675,6 +692,63 @@ pub(crate) fn decode(bytes: &[u8]) -> Image {
     }
 }
 
+/// Parte de un ícono que debe distinguirse del fondo para reconocerlo: un contorno o una figura
+/// sobre un relleno tenue bastan, no hace falta que contraste entero.
+const READABLE_SHARE: f64 = 0.3;
+
+/// Conserva los colores del ícono, aclarándolos (fondo oscuro) u oscureciéndolos (fondo claro) lo
+/// mínimo para que `READABLE_SHARE` de su superficie tenga contraste 3:1 con `background`. La
+/// mayoría vuelve intacta; cambian los de un solo color parecido al fondo, como las flechas azul
+/// oscuro sobre un tema oscuro.
+fn readable_colors(image: &Image, background: (u8, u8, u8)) -> Image {
+    use naygo_core::theme::contrast::{relative_luminance, text_on, CONTROL_MIN_CONTRAST};
+    use naygo_core::theme::ThemeColor;
+
+    /// De intacto (0) al extremo blanco o negro (`STEPS`).
+    const STEPS: u16 = 20;
+
+    let Some(source) = image.to_rgba8() else {
+        return image.clone();
+    };
+    // Aporte de cada valor de canal: en un gris, la luminancia es la del canal.
+    let linear: [f64; 256] =
+        std::array::from_fn(|v| relative_luminance(ThemeColor::new(v as u8, v as u8, v as u8)));
+    let background = ThemeColor::new(background.0, background.1, background.2);
+    let background_luminance = relative_luminance(background);
+    let toward = u16::from(text_on(background).r);
+    let shift = |v: u8, step: u16| {
+        ((u16::from(v) * (STEPS - step) + toward * step + STEPS / 2) / STEPS) as u8
+    };
+    let visible = |p: &slint::Rgba8Pixel, step: u16| {
+        let luminance = 0.2126 * linear[usize::from(shift(p.r, step))]
+            + 0.7152 * linear[usize::from(shift(p.g, step))]
+            + 0.0722 * linear[usize::from(shift(p.b, step))];
+        let (light, dark) = (
+            luminance.max(background_luminance),
+            luminance.min(background_luminance),
+        );
+        (light + 0.05) / (dark + 0.05) >= CONTROL_MIN_CONTRAST
+    };
+    let solid: Vec<&slint::Rgba8Pixel> = source.as_slice().iter().filter(|p| p.a >= 128).collect();
+    let needed = (solid.len() as f64 * READABLE_SHARE).ceil() as usize;
+    let step = (0..STEPS)
+        .find(|&step| solid.iter().filter(|p| visible(p, step)).count() >= needed)
+        .unwrap_or(STEPS);
+    if step == 0 {
+        return image.clone();
+    }
+    let mut out = SharedPixelBuffer::<slint::Rgba8Pixel>::new(source.width(), source.height());
+    for (dst, src) in out.make_mut_slice().iter_mut().zip(source.as_slice()) {
+        *dst = slint::Rgba8Pixel::new(
+            shift(src.r, step),
+            shift(src.g, step),
+            shift(src.b, step),
+            src.a,
+        );
+    }
+    Image::from_rgba8(out)
+}
+
 /// Opacidad mínima de la zona más clara de un ícono multicolor pasado a un solo tono.
 const MONO_LIGHT_ALPHA: f32 = 0.3;
 
@@ -743,39 +817,93 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_es_de_un_solo_tono_aunque_el_set_sea_multicolor() {
+    fn toolbar_conserva_los_colores_del_set_y_respeta_el_tono_fijado() {
         use naygo_core::icon_kind::ActionIcon;
         let mut c = IconCache::new("flat-color", std::path::PathBuf::new());
         c.set_tint(false, (10, 20, 30));
-        let key = IconKey::Action(ActionIcon::Settings);
-        let colored = c.get(key).to_rgba8().unwrap();
-        // El set multicolor conserva varios colores en las filas.
-        let colors: HashSet<(u8, u8, u8)> = colored
+        let dark = ToolbarTone::Colors {
+            background: (0x23, 0x25, 0x30),
+        };
+        // Se distingue solo: sale tal cual.
+        let home = IconKey::Action(ActionIcon::Home);
+        assert!(c.get_toolbar(home, dark) == c.get(home));
+        // Azul oscuro sobre oscuro: se aclara sin perder el azul ni cambiar la silueta.
+        let back = IconKey::Action(ActionIcon::Back);
+        let original = c.get(back).to_rgba8().unwrap();
+        let adapted_image = c.get_toolbar(back, dark);
+        let adapted = adapted_image.to_rgba8().unwrap();
+        for (new, old) in adapted.as_slice().iter().zip(original.as_slice()) {
+            assert_eq!(new.a, old.a);
+            if old.a > 0 {
+                assert!(new.r > old.r && new.g > old.g && new.b > old.b);
+                assert!(new.b > new.r && new.b > new.g, "sigue siendo azul");
+            }
+        }
+        // Se reutiliza, y otro fondo se resuelve aparte: sobre claro el azul ya se lee.
+        assert!(c.get_toolbar(back, dark) == adapted_image);
+        let light = ToolbarTone::Colors {
+            background: (0xf5, 0xf5, 0xf5),
+        };
+        assert!(c.get_toolbar(back, light) == c.get(back));
+        // Un color fijado por el usuario manda: un solo tono.
+        let single = c
+            .get_toolbar(home, ToolbarTone::Single((200, 10, 10)))
+            .to_rgba8()
+            .unwrap();
+        assert!(single
             .as_slice()
             .iter()
             .filter(|p| p.a > 0)
-            .map(|p| (p.r, p.g, p.b))
-            .collect();
-        assert!(colors.len() > 1, "flat-color debe ser multicolor");
-        let toolbar = c.get_toolbar(key);
-        let pixels = toolbar.to_rgba8().unwrap();
-        assert_eq!(pixels.width(), colored.width());
-        for (tinted, original) in pixels.as_slice().iter().zip(colored.as_slice()) {
-            assert!(tinted.a <= original.a, "nunca pinta fuera de la silueta");
-            if tinted.a > 0 {
-                assert_eq!((tinted.r, tinted.g, tinted.b), (10, 20, 30));
-            }
-        }
-        // Reutiliza el teñido mientras el origen no cambie; un tinte nuevo lo rehace.
-        assert!(c.get_toolbar(key) == toolbar);
-        c.set_tint(false, (200, 210, 220));
-        let retinted = c.get_toolbar(key).to_rgba8().unwrap();
-        let p = retinted.as_slice().iter().find(|p| p.a > 0).unwrap();
-        assert_eq!((p.r, p.g, p.b), (200, 210, 220));
+            .all(|p| (p.r, p.g, p.b) == (200, 10, 10)));
         // Un set tintable devuelve exactamente lo de `get` (ya teñido).
         let mut l = cache();
         l.set_tint(true, (1, 2, 3));
-        assert!(l.get_toolbar(key) == l.get(key));
+        assert!(l.get_toolbar(back, dark) == l.get(back));
+    }
+
+    /// En cada tema de fábrica y cada set multicolor, todo botón de la barra tiene al menos
+    /// `READABLE_SHARE` de su superficie a 3:1 del fondo.
+    #[test]
+    fn los_iconos_de_la_barra_se_distinguen_en_todos_los_temas() {
+        use naygo_core::icon_kind::ActionIcon::*;
+        use naygo_core::theme::{contrast::contrast_ratio, ThemeCatalog, ThemeColor};
+        let themes = ThemeCatalog::embedded();
+        let sets = naygo_core::icon_set::IconSetCatalog::embedded();
+        let actions = [
+            Back, Forward, Up, Refresh, Home, Search, ShowHidden, History, Favorites, Split, Panel,
+            Tabs, SwapPanes, ClonePath, NewFolder, Terminal, Layouts, Settings,
+        ];
+        let mut backgrounds: Vec<ThemeColor> = Vec::new();
+        for id in themes.available() {
+            let bg = themes.get(id).toolbar_bg;
+            if !backgrounds.contains(&bg) {
+                backgrounds.push(bg);
+            }
+        }
+        assert!(backgrounds.len() >= 10, "temas de fábrica");
+        for set in ["flat-color", "fluent"] {
+            assert!(!sets.is_tintable(set));
+            let mut c = IconCache::new(set, std::path::PathBuf::new());
+            for bg in &backgrounds {
+                let tone = ToolbarTone::Colors {
+                    background: (bg.r, bg.g, bg.b),
+                };
+                for action in actions {
+                    let image = c.get_toolbar(IconKey::Action(action), tone);
+                    let pixels = image.to_rgba8().unwrap();
+                    let solid: Vec<_> = pixels.as_slice().iter().filter(|p| p.a >= 128).collect();
+                    let seen = solid
+                        .iter()
+                        .filter(|p| contrast_ratio(ThemeColor::new(p.r, p.g, p.b), *bg) >= 2.99)
+                        .count();
+                    assert!(
+                        seen as f64 >= solid.len() as f64 * READABLE_SHARE,
+                        "{set} {action:?} sobre {bg:?}: {seen} de {}",
+                        solid.len()
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -959,6 +959,13 @@ export component AppWindow inherits Window {
     in property <bool> toolbar-glyph-custom: false;
     in property <color> toolbar-glyph-rgb;
     property <color> toolbar-glyph: root.toolbar-glyph-custom ? root.toolbar-glyph-rgb : Theme.text;
+    // Los PNG de la barra se ajustan a su fondo y a su texto en Rust: avisar en cada cambio de
+    // tema, venga de donde venga (configuración, paleta, editor en vivo, importar).
+    callback toolbar-colors-changed();
+    property <color> shown-toolbar-bg: Theme.toolbar-bg;
+    property <color> shown-text: Theme.text;
+    changed shown-toolbar-bg => { root.toolbar-colors-changed(); }
+    changed shown-text => { root.toolbar-colors-changed(); }
 
     // Alto de la barra superior (path-bar + botones). El área de contenido es el resto.
     property <length> top-bar-h: 34px;

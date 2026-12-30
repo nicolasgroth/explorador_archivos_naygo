@@ -10,6 +10,12 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 ### Ventana
 - **El título de Naygo y el de Configuración muestran el ícono de la app** en vez de uno genérico.
 
+### Barra de herramientas
+- **Los íconos de la barra salen con los colores del set elegido**, como los de los paneles: con un set
+  de colores se veían grises. Los que se perderían contra el fondo se aclaran u oscurecen según el tema.
+- **La barra se actualiza con cualquier cambio de tema**: al elegirlo en la paleta de comandos (Ctrl+P),
+  editarlo o importarlo, los íconos conservaban el color del tema anterior.
+
 ## [0.5.14] - 2026-12-29
 
 ### Operaciones
