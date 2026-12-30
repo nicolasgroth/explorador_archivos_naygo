@@ -7,6 +7,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.5.16] - 2026-12-30
+
 ### Menú contextual
 - **Nuevo submenú «Nuevo archivo»** al hacer clic derecho en un espacio vacío: ofrece los tipos que
   tus programas registran en Windows (texto, Word, Excel, ZIP…). Pide el nombre antes de crear, usa la
