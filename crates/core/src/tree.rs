@@ -199,6 +199,24 @@ impl DirTree {
         out
     }
 
+    /// Las rutas de `flat_paths` que están expandidas, sin copiar las demás.
+    pub fn expanded_paths(&self) -> Vec<PathBuf> {
+        fn walk(node: &TreeNode, out: &mut Vec<PathBuf>) {
+            if !node.expanded {
+                return;
+            }
+            out.push(node.path.clone());
+            for child in node.children.iter().flatten() {
+                walk(child, out);
+            }
+        }
+        let mut out = Vec::new();
+        for root in &self.roots {
+            walk(root, &mut out);
+        }
+        out
+    }
+
     /// La ruta del padre de `path` en el árbol (el nodo cuyo `children` lo contiene), o `None`
     /// si es una raíz o no está. Para colapsar/subir con ←.
     pub fn parent_of(&self, path: &Path) -> Option<PathBuf> {
@@ -236,10 +254,9 @@ impl DirTree {
             if let Some(children) = node.children.as_mut() {
                 let child = TreeNode::folder(child_dir);
                 let key = child.name.to_lowercase();
-                let pos = children
-                    .iter()
-                    .position(|c| c.name.to_lowercase() > key)
-                    .unwrap_or(children.len());
+                // Los hijos ya están ordenados: búsqueda binaria. Recorrerlos todos por cada
+                // subcarpeta que llega congelaba la ventana en carpetas con miles de ellas.
+                let pos = children.partition_point(|c| c.name.to_lowercase() <= key);
                 children.insert(pos, child);
             }
         }
@@ -331,10 +348,12 @@ fn find_node<'a>(node: &'a TreeNode, path: &Path) -> Option<&'a TreeNode> {
     if node.path == path {
         return Some(node);
     }
-    node.children
-        .as_ref()?
-        .iter()
-        .find_map(|c| find_node(c, path))
+    let children = node.children.as_ref()?;
+    // Los hijos están dentro de la carpeta de su padre: las demás ramas no se recorren.
+    if !path.starts_with(&node.path) {
+        return None;
+    }
+    children.iter().find_map(|c| find_node(c, path))
 }
 
 /// Versión mutable de `find_node`.
@@ -342,10 +361,11 @@ fn find_node_mut<'a>(node: &'a mut TreeNode, path: &Path) -> Option<&'a mut Tree
     if node.path == path {
         return Some(node);
     }
-    node.children
-        .as_mut()?
-        .iter_mut()
-        .find_map(|c| find_node_mut(c, path))
+    let children = node.children.as_mut()?;
+    if !path.starts_with(&node.path) {
+        return None;
+    }
+    children.iter_mut().find_map(|c| find_node_mut(c, path))
 }
 
 #[cfg(test)]
@@ -453,6 +473,67 @@ mod tests {
             .map(|c| c.name.as_str())
             .collect();
         assert_eq!(names, vec!["apps", "Users", "Windows"]);
+    }
+
+    #[test]
+    fn push_child_mantiene_el_orden_con_muchas_carpetas_desordenadas() {
+        let mut t = DirTree::from_drives(&drive_list());
+        let c = Path::new("C:\\");
+        t.begin_loading(c);
+        for i in 0..2000u32 {
+            let n = i * 7919 % 2000;
+            let name = if n % 2 == 0 {
+                format!("Dir{n:04}")
+            } else {
+                format!("dir{n:04}")
+            };
+            t.push_child(c, c.join(name));
+        }
+        let names: Vec<String> = t
+            .node_at(c)
+            .unwrap()
+            .children
+            .iter()
+            .flatten()
+            .map(|n| n.name.to_lowercase())
+            .collect();
+        let esperado: Vec<String> = (0..2000).map(|n| format!("dir{n:04}")).collect();
+        assert_eq!(names, esperado);
+    }
+
+    #[test]
+    fn expanded_paths_son_las_visibles_expandidas_y_node_at_las_encuentra() {
+        let mut t = DirTree::from_folders_and_drives(
+            &[(
+                PathBuf::from("C:\\Users\\Docs"),
+                "Docs".into(),
+                "documents".into(),
+            )],
+            &drive_list(),
+        );
+        for (parent, child) in [
+            ("C:\\", "C:\\Users"),
+            ("C:\\Users", "C:\\Users\\Docs"),
+            ("C:\\Users", "C:\\Users\\Fotos"),
+            ("C:\\Users\\Fotos", "C:\\Users\\Fotos\\2026"),
+        ] {
+            if t.node_at(Path::new(parent)).unwrap().children.is_none() {
+                t.begin_loading(Path::new(parent));
+            }
+            t.push_child(Path::new(parent), PathBuf::from(child));
+        }
+        let de_flat = |t: &DirTree| -> Vec<PathBuf> {
+            t.flat_paths()
+                .into_iter()
+                .filter(|p| t.node_at(p).unwrap().expanded)
+                .collect()
+        };
+        assert_eq!(t.expanded_paths(), de_flat(&t));
+        assert_eq!(t.expanded_paths().len(), 3);
+        assert!(t.node_at(Path::new("C:\\Users\\Fotos\\2026")).is_some());
+        // Una rama cerrada oculta a sus descendientes expandidos.
+        t.collapse(Path::new("C:\\Users"));
+        assert_eq!(t.expanded_paths(), [PathBuf::from("C:\\")]);
     }
 
     #[test]
