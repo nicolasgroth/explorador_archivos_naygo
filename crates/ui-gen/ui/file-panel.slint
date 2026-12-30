@@ -1250,7 +1250,9 @@ export component FilePanel inherits FocusScope {
                     pointer-event(ev) => {
                         if (ev.kind == PointerEventKind.down) {
                             root.activate(root.pane-id);
-                            root.focus();
+                            // Un clic que esperaba en cola no le quita el teclado a un diálogo
+                            // que se abrió entretanto.
+                            if (!root.modal-open) { root.focus(); }
                         }
                     }
                 }
@@ -1636,7 +1638,9 @@ export component FilePanel inherits FocusScope {
                             self.press-y = self.mouse-y;
                             self.start-row = self.cur-row;
                             root.activate(root.pane-id);
-                            root.focus();
+                            // Un clic que esperaba en cola no le quita el teclado a un diálogo
+                            // que se abrió entretanto.
+                            if (!root.modal-open) { root.focus(); }
                         }
                         // Soltar el botón izquierdo SIN haber arrastrado = clic. Sobre fila válida →
                         // seleccionar (Rust aplica Ctrl/Shift) y tomar el foco para que Supr/Ctrl+C
@@ -1649,7 +1653,7 @@ export component FilePanel inherits FocusScope {
                                 // Modificadores REALES del clic (del propio evento, no del estado
                                 // sticky del controlador, que podía quedar pegado tras un modal/drag).
                                 root.row-clicked(root.pane-id, self.cur-row, ev.modifiers.control, ev.modifiers.shift);
-                                root.focus();
+                                if (!root.modal-open) { root.focus(); }
                             }
                         }
                         // Botones laterales del mouse: atrás/adelante en el historial del panel.

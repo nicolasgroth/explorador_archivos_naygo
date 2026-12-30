@@ -48,8 +48,8 @@
 //! (o `IContextMenu2::HandleMenuMsg`). Un guard RAII la quita siempre al terminar.
 //!
 //! "Nuevo" (`CNewMenu`) NO se arregla con este reenvío: ese verbo solo existe en el menú de
-//! FONDO de una carpeta (`CreateViewObject(IID_IContextMenu)`), que Naygo todavía no pide.
-//! Queda como tarea aparte.
+//! FONDO de una carpeta (`CreateViewObject(IID_IContextMenu)`), que Naygo no pide: su
+//! propio «Nuevo archivo ▸» lee los tipos del registro (ver `new_file_types`).
 //!
 //! ## Tolerancia
 //!

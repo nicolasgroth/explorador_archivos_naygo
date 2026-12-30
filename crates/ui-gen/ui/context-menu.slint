@@ -5,7 +5,8 @@
 // Menú propio dibujado en Slint con las acciones de Naygo y, al final, "Más opciones de
 // Windows…" que invoca el menú del Shell (platform::context_menu). Overlay posicionado en
 // el punto del clic; un velo cierra al hacer clic fuera. Sin glifos raros (texto y `Glyph`).
-import { ContextMenuVm } from "types.slint";
+import { ScrollView } from "std-widgets.slint";
+import { ContextMenuVm, NewFileRowVm } from "types.slint";
 import { Tr } from "i18n.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
 import { Theme } from "theme.slint";
@@ -39,8 +40,47 @@ export component MenuRow inherits Rectangle {
     }
 }
 
+// Fila del submenú "Nuevo archivo ▸": ícono del tipo, nombre y extensión (o atajo).
+component NewFileRow inherits Rectangle {
+    in property <NewFileRowVm> vm;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.vm.label;
+    accessible-description: root.vm.detail;
+    accessible-action-default => { root.clicked(); }
+    height: 26px;
+    background: t.has-hover ? Theme.hover-bg : transparent;
+    border-radius: Theme.radius-sm;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Image { source: root.vm.icon; width: 16px; height: 16px; image-rendering: smooth; }
+        }
+        Text {
+            text: root.vm.label;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.vm.detail;
+            color: t.has-hover ? Theme.text : Theme.text-dim;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+    t := TouchArea { clicked => { root.clicked(); } }
+}
+
 export component ContextMenu inherits Rectangle {
     in property <ContextMenuVm> vm;
+    // Filas de "Nuevo archivo ▸". Modelo aparte de `vm`: se conserva entre refrescos para que el
+    // hover no se pierda mientras el menú está abierto.
+    in property <[NewFileRowVm]> new-file-rows;
     callback open();
     callback open-here();        // submenú "Abrir ▸": navegar el panel activo a la carpeta (= doble-clic)
     callback open-other-pane();  // submenú "Abrir ▸": abrir la carpeta en otro panel
@@ -66,18 +106,24 @@ export component ContextMenu inherits Rectangle {
     callback terminal-wt();  // abrir Windows Terminal en la carpeta
     callback explorer();     // abrir el Explorador de Windows en la carpeta (modo carpeta)
     callback new-folder();   // crear subcarpeta(s) en la carpeta (modo carpeta)
+    callback new-file(int);  // crear un archivo: índice de la fila de `new-file-rows`
     callback native();      // "Más opciones de Windows…"
     callback synchronize();
     callback add-to-basket();
     callback transform-text();
     callback dismiss();
 
-    property <bool> submenu-open: false;
-    function submenu-hover(hovered: bool) {
+    // Submenú desplegado: 0 = ninguno, 1 = "Abrir ▸", 2 = "Nuevo archivo ▸".
+    property <int> submenu: 0;
+    // Alto (en coordenadas del menú) de la fila "Nuevo archivo ▸", para alinear su submenú.
+    property <length> new-file-row-y: 0px;
+    function submenu-hover(which: int, hovered: bool) {
         if hovered {
             close-submenu.running = false;
-            root.submenu-open = true;
-        } else if root.submenu-open {
+            root.submenu = which;
+        } else if root.submenu == which {
+            // Solo cierra quien está abierto: al pasar de una fila a la otra, el aviso de salida de
+            // la primera puede llegar después de abrir la segunda.
             close-submenu.running = false;
             close-submenu.running = true;
         }
@@ -85,9 +131,9 @@ export component ContextMenu inherits Rectangle {
     close-submenu := Timer {
         interval: 250ms;
         running: false;
-        triggered => { self.running = false; root.submenu-open = false; }
+        triggered => { self.running = false; root.submenu = 0; }
     }
-    changed vm => { if !root.vm.active { root.submenu-open = false; close-submenu.running = false; } }
+    changed vm => { if !root.vm.active { root.submenu = 0; close-submenu.running = false; } }
 
     visible: root.vm.active;
     // Velo a pantalla completa: clic fuera cierra.
@@ -113,7 +159,7 @@ export component ContextMenu inherits Rectangle {
             // Un cierre diferido permite cruzar de la fila al submenú sin perderlo.
             if root.vm.target-is-folder: Rectangle {
                 height: 26px;
-                background: open-row-touch.has-hover || root.submenu-open ? Theme.hover-bg : transparent;
+                background: open-row-touch.has-hover || root.submenu == 1 ? Theme.hover-bg : transparent;
                 border-radius: Theme.radius-sm;
                 HorizontalLayout {
                     padding-left: 10px;
@@ -121,13 +167,35 @@ export component ContextMenu inherits Rectangle {
                     Text { text: Tr.ctx-open; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
                     Glyph { kind: GlyphKind.chevron-right; size: 11px; tint: Theme.text-dim; }
                 }
-                open-row-touch := TouchArea { changed has-hover => { root.submenu-hover(self.has-hover); } }
+                open-row-touch := TouchArea { changed has-hover => { root.submenu-hover(1, self.has-hover); } }
             }
             if root.vm.target-is-folder: Rectangle { height: 1px; background: Theme.border; }
             // --- Modo CARPETA (clic derecho en zona vacía): acciones de la carpeta ---
             // "Abrir en Explorador de Windows" ya vive en el submenú "Abrir ▸" de arriba (el
             // target-is-folder cubre folder-mode), así que no se duplica aquí.
             if root.vm.folder-mode: MenuRow { label: Tr.ctx-new-folder; clicked => { root.new-folder(); } }
+            if root.vm.folder-mode: new-file-row := Rectangle {
+                height: 26px;
+                background: new-file-touch.has-hover || root.submenu == 2 ? Theme.hover-bg : transparent;
+                border-radius: Theme.radius-sm;
+                accessible-role: button;
+                accessible-label: Tr.ctx-new-file;
+                accessible-action-default => { self.show(true); }
+                function show(hovered: bool) {
+                    root.new-file-row-y = self.absolute-position.y - root.absolute-position.y;
+                    root.submenu-hover(2, hovered);
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    Text { text: Tr.ctx-new-file; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                    Glyph { kind: GlyphKind.chevron-right; size: 11px; tint: Theme.text-dim; }
+                }
+                new-file-touch := TouchArea {
+                    changed has-hover => { new-file-row.show(self.has-hover); }
+                    clicked => { new-file-row.show(true); }
+                }
+            }
             if root.vm.folder-mode: MenuRow { label: Tr.ctx-synchronize; clicked => { root.synchronize(); } }
             if root.vm.folder-mode: MenuRow { label: Tr.ctx-delete; clicked => { root.delete(); } }
             if root.vm.folder-mode: Rectangle { height: 1px; background: Theme.border; }
@@ -181,7 +249,7 @@ export component ContextMenu inherits Rectangle {
     // Hermano de la tarjeta: Slint puede dibujar un hijo fuera del padre sin que esa zona
     // participe en hit-testing. Aquí el área completa recibe hover y clics de verdad.
     open-sub := Rectangle {
-        visible: root.vm.active && root.vm.target-is-folder && root.submenu-open;
+        visible: root.vm.active && root.vm.target-is-folder && root.submenu == 1;
         x: menu-card.x + menu-card.width - 4px + self.width <= root.width
             ? menu-card.x + menu-card.width - 4px : max(0px, menu-card.x + 4px - self.width);
         y: max(0px, min(menu-card.y + 4px, root.height - self.height));
@@ -191,14 +259,54 @@ export component ContextMenu inherits Rectangle {
         border-color: Theme.divider;
         border-width: 1px;
         border-radius: Theme.radius-md;
-        TouchArea { changed has-hover => { root.submenu-hover(self.has-hover); } }
-        sub-items := VerticalLayout {
-            padding: 4px;
-            spacing: 1px;
-            if !root.vm.folder-mode || root.vm.show-open-here: MenuRow { label: Tr.ctx-open; hover-changed(v) => { root.submenu-hover(v); } clicked => { root.open-here(); } }
-            MenuRow { label: Tr.ctx-open-other-pane; hover-changed(v) => { root.submenu-hover(v); } clicked => { root.open-other-pane(); } }
-            MenuRow { label: Tr.ctx-open-new-pane; hover-changed(v) => { root.submenu-hover(v); } clicked => { root.open-new-pane(); } }
-            MenuRow { label: Tr.ctx-explorer; hover-changed(v) => { root.submenu-hover(v); } clicked => { root.explorer(); } }
+        // Filas dentro del TouchArea: ver el submenú "Nuevo archivo ▸".
+        TouchArea {
+            changed has-hover => { root.submenu-hover(1, self.has-hover); }
+            sub-items := VerticalLayout {
+                padding: 4px;
+                spacing: 1px;
+                if !root.vm.folder-mode || root.vm.show-open-here: MenuRow { label: Tr.ctx-open; clicked => { root.open-here(); } }
+                MenuRow { label: Tr.ctx-open-other-pane; clicked => { root.open-other-pane(); } }
+                MenuRow { label: Tr.ctx-open-new-pane; clicked => { root.open-new-pane(); } }
+                MenuRow { label: Tr.ctx-explorer; clicked => { root.explorer(); } }
+            }
+        }
+    }
+    // Tipos de archivo para crear. Con muchos programas instalados la lista puede no caber: se
+    // limita al alto de la ventana y se desplaza con la rueda.
+    if root.vm.active && root.vm.folder-mode && root.submenu == 2: Rectangle {
+        x: menu-card.x + menu-card.width - 4px + self.width <= root.width
+            ? menu-card.x + menu-card.width - 4px : max(0px, menu-card.x + 4px - self.width);
+        y: max(0px, min(root.new-file-row-y - 4px, root.height - self.height));
+        width: 300px;
+        height: min(new-items.preferred-height + 2px, root.height);
+        background: Theme.surface-floating;
+        border-color: Theme.divider;
+        border-width: 1px;
+        border-radius: Theme.radius-md;
+        // Las filas van DENTRO del TouchArea: así el panel entero es una sola zona de hover. Con un
+        // aviso por fila, la salida de una podía llegar después de la entrada a otra y cerrarlo.
+        TouchArea {
+            changed has-hover => { root.submenu-hover(2, self.has-hover); }
+            ScrollView {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                viewport-height: new-items.preferred-height;
+                new-items := VerticalLayout {
+                    padding: 4px;
+                    spacing: 1px;
+                    for row[i] in root.new-file-rows: VerticalLayout {
+                        spacing: 1px;
+                        NewFileRow {
+                            vm: row;
+                            clicked => { root.new-file(i); }
+                        }
+                        if i == 0 && root.new-file-rows.length > 1: Rectangle { height: 1px; background: Theme.border; }
+                    }
+                }
+            }
         }
     }
 }

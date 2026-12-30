@@ -77,7 +77,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
             })
         }
         OpKind::BatchRename { .. } => plan_batch_rename_with(req, &|| false),
-        OpKind::CreateDir { name } | OpKind::CreateFile { name } => {
+        OpKind::CreateDir { name } | OpKind::CreateFile { name, .. } => {
             let dest = req.dest_dir.clone().ok_or(PlanError::MissingDest)?;
             let is_dir = matches!(req.kind, OpKind::CreateDir { .. });
             // El nombre puede ser una RUTA RELATIVA anidada (`a\b\c` o `a/b/c`): validamos
@@ -1558,6 +1558,7 @@ mod tests {
         let r = req(
             OpKind::CreateFile {
                 name: "sub\\nota.txt".into(),
+                content: Default::default(),
             },
             vec![],
             Some(dest.clone()),

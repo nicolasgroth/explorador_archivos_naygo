@@ -10,8 +10,8 @@
 
 use super::journal::{JournalSeed, JournalWriter};
 use super::{
-    ConflictAction, ConflictDecision, ConflictPolicy, ConflictPrompt, DestState, OpItem, OpKind,
-    OpMsg, OpOutcome, OpPlan, OpProgress, OpStep, OpSummary,
+    ConflictAction, ConflictDecision, ConflictPolicy, ConflictPrompt, DestState, NewFileContent,
+    OpItem, OpKind, OpMsg, OpOutcome, OpPlan, OpProgress, OpStep, OpSummary,
 };
 use crate::cancel::CancellationToken;
 use serde::{Deserialize, Serialize};
@@ -2250,8 +2250,8 @@ fn exec_step(
                 exec_create_dir(&step.to, name, token, &mut record.dest_state, created_dirs);
             (step.to.clone(), outcome, 0, false)
         }
-        OpKind::CreateFile { .. } => {
-            let outcome = exec_create_file(&step.to, created_dirs);
+        OpKind::CreateFile { content, .. } => {
+            let outcome = exec_create_file(&step.to, content, created_dirs);
             (step.to.clone(), outcome, 0, true)
         }
         OpKind::RemoveEmptyDirs => {
@@ -3448,7 +3448,36 @@ fn exec_create_dir_with_probe(
 }
 
 /// Crea un archivo vacío (falla si ya existe, para no pisar contenido).
-fn exec_create_file(to: &Path, created: &mut CreatedDirs) -> OpOutcome {
+/// Tope de una plantilla de archivo nuevo: las reales pesan pocos KB y se leen enteras a memoria.
+const MAX_TEMPLATE_BYTES: u64 = 64 * 1024 * 1024;
+
+fn read_new_file_content(content: &NewFileContent) -> std::io::Result<Vec<u8>> {
+    let path = match content {
+        NewFileContent::Empty => return Ok(Vec::new()),
+        NewFileContent::Bytes(bytes) => return Ok(bytes.clone()),
+        NewFileContent::Template(path) => path,
+    };
+    let with_path =
+        |e: std::io::Error| std::io::Error::new(e.kind(), format!("{}: {e}", path.display()));
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(with_path)?
+        .take(MAX_TEMPLATE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(with_path)?;
+    if bytes.len() as u64 > MAX_TEMPLATE_BYTES {
+        return Err(with_path(std::io::ErrorKind::FileTooLarge.into()));
+    }
+    Ok(bytes)
+}
+
+/// Crea `to` sin reemplazar nunca un archivo existente. La plantilla se lee ANTES de crear, para
+/// no dejar un archivo vacío si falta; si la escritura falla, se quita lo recién creado.
+fn exec_create_file(to: &Path, content: &NewFileContent, created: &mut CreatedDirs) -> OpOutcome {
+    let bytes = match read_new_file_content(content) {
+        Ok(bytes) => bytes,
+        Err(e) => return OpOutcome::Failed(e.to_string()),
+    };
     if let Some(parent) = to.parent() {
         if let Err(e) = create_dir_all_tracked(parent, created) {
             return OpOutcome::Failed(e.to_string());
@@ -3459,7 +3488,14 @@ fn exec_create_file(to: &Path, created: &mut CreatedDirs) -> OpOutcome {
         .create_new(true)
         .open(to)
     {
-        Ok(_) => OpOutcome::Done,
+        Ok(mut file) => match file.write_all(&bytes) {
+            Ok(()) => OpOutcome::Done,
+            Err(e) => {
+                drop(file);
+                let _ = std::fs::remove_file(to);
+                OpOutcome::Failed(e.to_string())
+            }
+        },
         Err(e) => OpOutcome::Failed(e.to_string()),
     }
 }

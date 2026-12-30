@@ -106,7 +106,7 @@ fn discover_known_folders() -> Vec<KnownFolder> {
 }
 
 #[cfg(windows)]
-fn path_for(id: &windows::core::GUID) -> Option<PathBuf> {
+pub(crate) fn path_for(id: &windows::core::GUID) -> Option<PathBuf> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 

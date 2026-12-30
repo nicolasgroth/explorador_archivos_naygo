@@ -1903,7 +1903,7 @@ impl WorkspaceCtrl {
             }
             if let Some(dir) = req.dest_dir {
                 if success {
-                    if let OpKind::CreateDir { name } = req.kind {
+                    if let OpKind::CreateDir { name } | OpKind::CreateFile { name, .. } = req.kind {
                         // En creación anidada se revela el primer nivel visible en este panel.
                         if let Some(first) = std::path::Path::new(&name).components().next() {
                             created

@@ -405,37 +405,51 @@ impl IconCache {
     pub fn get_for_entry(&mut self, e: &naygo_core::fs_model::Entry) -> Image {
         if e.kind == naygo_core::fs_model::EntryKind::File {
             if let Some(ext) = e.path.extension().and_then(|x| x.to_str()) {
-                let system_key = ext.to_ascii_lowercase();
-                if self.system_file_icons {
-                    if let Some(image) = self.system_file_map.get(&system_key) {
-                        if let Some(image) = image {
-                            return image.clone();
-                        }
-                    } else if self.system_file_requested.len() + self.system_file_map.len() < 512
-                        && self.system_file_requested.insert(system_key.clone())
-                    {
-                        if let Some(tx) = &self.system_file_tx {
-                            if tx
-                                .try_send((system_key.clone(), self.waker.clone()))
-                                .is_err()
-                            {
-                                self.system_file_requested.remove(&system_key);
-                            }
-                        }
-                    }
-                }
-                if let Some(bytes) = naygo_core::icons::filetype_bytes(ext) {
-                    let key = ext.to_ascii_lowercase();
-                    if let Some(img) = self.ft_map.get(&key) {
-                        return img.clone();
-                    }
-                    let img = decode(bytes);
-                    self.ft_map.insert(key, img.clone());
-                    return img;
+                if let Some(image) = self.exact_file_icon(ext) {
+                    return image;
                 }
             }
         }
         self.get(naygo_core::icon_kind::icon_key_for(e))
+    }
+
+    /// Ícono de un tipo de archivo por su extensión (sin punto): el mismo que muestra en el panel
+    /// un archivo con esa extensión.
+    pub fn get_for_extension(&mut self, ext: &str) -> Image {
+        match self.exact_file_icon(ext) {
+            Some(image) => image,
+            None => self.get(IconKey::File(
+                naygo_core::icon_kind::category_for_extension(ext),
+            )),
+        }
+    }
+
+    /// Ícono propio de la extensión: el de Windows si está activado y ya llegó; si no, el de la
+    /// capa por tipo. `None` si no hay uno exacto.
+    fn exact_file_icon(&mut self, ext: &str) -> Option<Image> {
+        let key = ext.to_ascii_lowercase();
+        if self.system_file_icons {
+            if let Some(image) = self.system_file_map.get(&key) {
+                if let Some(image) = image {
+                    return Some(image.clone());
+                }
+            } else if self.system_file_requested.len() + self.system_file_map.len() < 512
+                && self.system_file_requested.insert(key.clone())
+            {
+                if let Some(tx) = &self.system_file_tx {
+                    if tx.try_send((key.clone(), self.waker.clone())).is_err() {
+                        self.system_file_requested.remove(&key);
+                    }
+                }
+            }
+        }
+        let bytes = naygo_core::icons::filetype_bytes(ext)?;
+        if let Some(img) = self.ft_map.get(&key) {
+            return Some(img.clone());
+        }
+        let img = decode(bytes);
+        self.ft_map.insert(key, img.clone());
+        Some(img)
     }
 
     /// Ícono de un set no activo, usado en galerías y selección de overrides. Los sets sueltos

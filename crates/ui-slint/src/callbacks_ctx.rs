@@ -242,6 +242,17 @@ pub(crate) fn wire_ctx_menu(ui: &AppWindow, ctx: &WireCtx) {
             start_timer();
         });
     }
+    // Modo carpeta, «Nuevo archivo ▸»: pedir el nombre del tipo elegido.
+    {
+        let ctrl = ctrl.clone();
+        let sync_rows = sync_rows.clone();
+        let start_timer = start_timer.clone();
+        ui.on_ctx_new_file(move |row| {
+            ctrl.borrow_mut().ctx_new_file(row as usize);
+            sync_rows();
+            start_timer();
+        });
+    }
     // Modal "nueva(s) carpeta(s)": editar texto / crear / cancelar.
     {
         let ctrl = ctrl.clone();

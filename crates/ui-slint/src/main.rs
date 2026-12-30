@@ -591,6 +591,7 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     ctrl.borrow_mut().start_startup_load(waker.clone());
     workspace_ctrl::start_terminal_tools_probe(waker.clone());
+    workspace_ctrl::start_new_file_types_refresh();
     ctrl.borrow_mut().set_folder_shell_waker(waker.clone());
     ctrl.borrow_mut().icons.set_waker(waker.clone());
     let pack_io = Rc::new(RefCell::new(packs::PackIo::new(waker.clone())));
