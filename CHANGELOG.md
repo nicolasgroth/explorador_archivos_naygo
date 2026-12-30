@@ -7,6 +7,17 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Operaciones
+- **El avance de una copia se ve siempre, por chico que sea el panel**: la fila se llena de color a medida
+  que avanza y el porcentaje va en grande. Antes, con poco alto, la barra quedaba escondida debajo del
+  borde y el historial parecía montado encima.
+- **El historial se guarda cuando falta espacio** y se muestra con el botón «Historial N». Con el panel
+  alto, o sin nada en curso, aparece solo.
+- **Con varias copias a la vez, cada una tiene su fila** con su porcentaje y sus botones; se achican para
+  que se vean todas las posibles. Los demás datos aparecen según el espacio, y ya no se listan los
+  últimos archivos terminados.
+- **Si una operación está en pausa, espera una decisión o verifica la copia, su fila lo dice.**
+
 ## [0.5.15] - 2026-12-30
 
 ### Ventana

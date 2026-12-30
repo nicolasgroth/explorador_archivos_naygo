@@ -122,7 +122,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards: Vec::new(),
-            finished: Default::default(),
+            current_file: Default::default(),
         });
         Some(id)
     }
