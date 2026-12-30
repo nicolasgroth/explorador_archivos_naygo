@@ -547,6 +547,9 @@ pub struct ContextMenuState {
     /// objetivo es la carpeta del panel; el menú muestra Explorador/Nueva carpeta/Pegar en vez
     /// de las acciones de archivo.
     pub folder_mode: bool,
+    /// Tipos de «Nuevo archivo ▸» conocidos al abrir el menú (vacío fuera del modo carpeta). La
+    /// lista no cambia con el menú abierto: una fila no puede moverse bajo el puntero.
+    pub new_file_types: std::sync::Arc<Vec<naygo_core::new_file::NewFileType>>,
     /// El objetivo del menú es una carpeta (habilita el submenú "Abrir ▸"). Se calcula UNA VEZ
     /// al abrir el menú (no en cada tick): `folder_mode`, o clic sobre una única fila que es un
     /// directorio. Cachearlo evita un `stat` por tick que en un share de red lento sería costoso.
@@ -842,6 +845,7 @@ mod columns;
 mod comparison_points;
 mod context;
 pub(crate) use context::start_terminal_tools_probe;
+pub(crate) use new_file::start_new_file_types_refresh;
 mod deep_selection;
 mod deep_view;
 mod delivery;
@@ -855,6 +859,7 @@ mod listing;
 pub(crate) mod listing_export;
 mod meta;
 mod navigation;
+mod new_file;
 mod ops;
 mod recipes;
 mod report_rows;

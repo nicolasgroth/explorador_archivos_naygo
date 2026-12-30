@@ -27,7 +27,8 @@ slint::slint! {
         in property <[OpRowVm]> queued;
         callback pressed(); callback dismiss(); callback cancel-row(int);
         OpsPanel { width: 100%; height: 100%; active: root.active;
-            running-count: root.queued.length == 0 ? 1 : 0;
+            // «Cancelar todo» aparece con más de una operación.
+            running-count: root.queued.length == 0 ? 2 : 0;
             queued-count: root.queued.length; queued-rows: root.queued;
             focus-blocked: root.modal || root.extra-open; focus-pane => { root.active = true; }
             cancel(id) => { root.cancel-row(id); }

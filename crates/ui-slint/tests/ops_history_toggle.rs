@@ -1,4 +1,4 @@
-// Naygo — encabezado plegable del historial de operaciones: recuento y plegado.
+// Naygo — botón «Historial N» del panel de Operaciones: con mouse y con teclado.
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 
@@ -18,12 +18,10 @@ slint::slint! {
     export component ToggleProbe inherits Window {
         width: 500px; height: 350px;
         background: Theme.active-panel-bg;
-        in-out property <bool> folded;
-        out property <string> history-title: panel.history-title;
+        out property <bool> shown: panel.history-shown;
         callback opened(int);
         panel := OpsPanel {
             width: 100%; height: 100%; active: true;
-            history-folded <=> root.folded;
             history-count: 2;
             history-rows: [
                 { index: 7, label: "Copiar", status: "Listo", has-file-list: true, known-files: 3 },
@@ -66,9 +64,9 @@ fn click(ui: &ToggleProbe, x: f32, y: f32) {
     });
 }
 
-/// `true` si la franja derecha del encabezado (donde va «Solo fallidos») tiene algo pintado.
+/// `true` si la franja bajo el encabezado, donde va «Solo fallidos», tiene algo pintado.
 fn filter_drawn(pixels: &[slint::Rgb8Pixel], bg: slint::Rgb8Pixel) -> bool {
-    (36..64usize).any(|y| {
+    (34..58usize).any(|y| {
         pixels[y * 500 + 300..y * 500 + 492]
             .iter()
             .any(|p| *p != bg)
@@ -76,7 +74,7 @@ fn filter_drawn(pixels: &[slint::Rgb8Pixel], bg: slint::Rgb8Pixel) -> bool {
 }
 
 #[test]
-fn encabezado_muestra_recuento_y_pliega_filas_y_filtro() {
+fn el_boton_oculta_y_muestra_filas_y_filtro() {
     let w = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Headless(w.clone()))).unwrap();
     let ui = ToggleProbe::new().unwrap();
@@ -90,47 +88,35 @@ fn encabezado_muestra_recuento_y_pliega_filas_y_filtro() {
     let bg = ui.global::<Theme>().get_active_panel_bg();
     let bg = slint::Rgb8Pixel::new(bg.red(), bg.green(), bg.blue());
 
-    assert_eq!(ui.get_history_title().as_str(), "Historial reciente (2)");
-    assert!(filter_drawn(&render(&w), bg), "desplegado: se ve el filtro");
+    assert!(filter_drawn(&render(&w), bg), "a la vista: se ve el filtro");
+    assert!(ui.get_shown());
 
-    // Clic en el encabezado (x=40 cae sobre «Historial reciente (2)»): pliega.
-    for y in (36..60).step_by(4) {
-        click(&ui, 40.0, y as f32);
-        render(&w);
-        if ui.get_folded() {
-            break;
-        }
-    }
-    assert!(
-        ui.get_folded(),
-        "el clic en el encabezado pliega el historial"
-    );
+    // El botón va a la derecha del encabezado.
+    click(&ui, 470.0, 16.0);
+    assert!(!ui.get_shown(), "el clic oculta el historial");
     let pixels = render(&w);
-    assert!(
-        !filter_drawn(&pixels, bg),
-        "plegado: el filtro no se muestra"
-    );
-    // Plegado: ni con el mouse ni con el teclado se llega a las filas.
-    for y in (64..340).step_by(4) {
+    assert!(!filter_drawn(&pixels, bg), "oculto: no queda el filtro");
+    for y in (40..340).step_by(4) {
         click(&ui, 40.0, y as f32);
         render(&w);
     }
-    for _ in 0..6 {
-        ui.window().dispatch_event(WindowEvent::KeyPressed {
-            text: Key::Tab.into(),
-        });
-        ui.window().dispatch_event(WindowEvent::KeyPressed {
-            text: Key::Return.into(),
-        });
-        render(&w);
-    }
-    assert_eq!(opened.get(), 0, "plegado: las filas no están");
-    assert!(ui.get_folded(), "los clics de abajo no lo despliegan");
+    assert_eq!(opened.get(), 0, "oculto: las filas no están");
+    assert!(!ui.get_shown(), "los clics de abajo no lo muestran");
 
-    // Desplegar devuelve las filas.
-    ui.set_folded(false);
+    // Sin mouse: Tab llega al botón y Enter lo muestra; mantenerla apretada no lo hace parpadear.
+    let key = |event| ui.window().dispatch_event(event);
+    key(WindowEvent::KeyPressed {
+        text: Key::Tab.into(),
+    });
+    key(WindowEvent::KeyPressed {
+        text: Key::Return.into(),
+    });
+    key(WindowEvent::KeyPressRepeated {
+        text: Key::Return.into(),
+    });
     render(&w);
-    for y in (64..250).step_by(4) {
+    assert!(ui.get_shown(), "Tab y Enter muestran el historial");
+    for y in (58..250).step_by(4) {
         click(&ui, 40.0, y as f32);
         render(&w);
         if opened.get() != 0 {
@@ -140,6 +126,6 @@ fn encabezado_muestra_recuento_y_pliega_filas_y_filtro() {
     assert_eq!(
         opened.get(),
         7,
-        "desplegado: el enlace de la primera fila abre su detalle"
+        "a la vista: el enlace de la primera fila abre su detalle"
     );
 }

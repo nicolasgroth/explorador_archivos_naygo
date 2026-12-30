@@ -30,6 +30,7 @@ pub mod locale;
 pub mod long_path;
 pub mod mountinfo;
 pub mod move_rename;
+pub mod new_file_types;
 pub mod open;
 pub mod preview_process;
 pub mod recipe_store;

@@ -2366,3 +2366,98 @@ fn deep_start_on_missing_dir_surfaces_incomplete_notice() {
     let notice = c.pending_listing_error.take().expect("aviso discreto");
     assert!(notice.contains("desaparecida"), "{notice}");
 }
+
+// --- «Nuevo archivo ▸» ---
+
+fn tipos_de_prueba(plantilla: &std::path::Path) -> Vec<naygo_core::new_file::NewFileType> {
+    use naygo_core::{new_file::NewFileType, ops::NewFileContent};
+    vec![
+        NewFileType {
+            ext: "docx".into(),
+            type_name: "Microsoft Word Document".into(),
+            content: NewFileContent::Template(plantilla.to_path_buf()),
+        },
+        NewFileType {
+            ext: "pub".into(),
+            type_name: "Microsoft Publisher Document".into(),
+            content: NewFileContent::Bytes(b"pub".to_vec()),
+        },
+    ]
+}
+
+/// Abre el menú de la zona vacía con los tipos de prueba y elige la fila `row`.
+fn elegir_nuevo_archivo(c: &mut WorkspaceCtrl, plantilla: &std::path::Path, row: usize) {
+    let id = c.active_files_id().unwrap();
+    c.open_folder_context_menu(id, 10.0, 10.0);
+    c.context_menu.as_mut().unwrap().new_file_types =
+        std::sync::Arc::new(tipos_de_prueba(plantilla));
+    c.ctx_new_file(row);
+}
+
+#[test]
+fn nuevo_archivo_del_menu_se_crea_con_su_plantilla_y_queda_seleccionado() {
+    let root = tempfile::tempdir().unwrap();
+    let aparte = tempfile::tempdir().unwrap();
+    let plantilla = aparte.path().join("word.docx");
+    std::fs::write(&plantilla, b"PK plantilla").unwrap();
+    std::fs::write(root.path().join("a.txt"), b"x").unwrap();
+    let (mut c, _cfg) = ctrl_en(root.path());
+    c.config.set_language(naygo_core::i18n::LangId::new("es"));
+
+    elegir_nuevo_archivo(&mut c, &plantilla, 1);
+    assert!(c.context_menu.is_none(), "elegir cierra el menú");
+    let vm = c.ops.dialog_vm();
+    assert_eq!(vm.kind, 3);
+    assert_eq!(vm.name_title, "Nuevo documento de Word");
+    assert_eq!(vm.name_value, "Nuevo documento de Word.docx");
+    assert_eq!(vm.name_select_len, "Nuevo documento de Word".len());
+
+    // El usuario escribe solo el nombre: la extensión se repone.
+    c.ops.name_changed("informe".into());
+    assert!(c.ops.name_confirm("Comprimir"));
+    assert!(drain_ops(&mut c));
+    let creado = root.path().join("informe.docx");
+    assert_eq!(std::fs::read(&creado).unwrap(), b"PK plantilla");
+    c.reconcile_completed_operations();
+    assert!(drain(&mut c));
+    assert_eq!(c.selected_paths(), vec![creado]);
+}
+
+#[test]
+fn nuevo_archivo_sugiere_un_nombre_libre_y_usa_el_nombre_de_windows() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("NUEVO DOCUMENTO DE WORD.DOCX"), b"x").unwrap();
+    let (mut c, _cfg) = ctrl_en(root.path());
+    c.config.set_language(naygo_core::i18n::LangId::new("es"));
+    let nada = root.path().join("sin-plantilla");
+
+    elegir_nuevo_archivo(&mut c, &nada, 1);
+    assert_eq!(
+        c.ops.dialog_vm().name_value,
+        "Nuevo documento de Word (2).docx"
+    );
+    // Escribir uno que ya existe (aquí, sin su extensión) se avisa y no se puede aceptar.
+    let mut avisa = |nombre: &str| {
+        if let Some(crate::ops_ctrl::OpDialog::NameInput { buf, .. }) = &mut c.ops.pending_dialog {
+            *buf = nombre.to_string();
+        }
+        let vm = c.op_dialog_vm();
+        assert_eq!(vm.name_valid, !vm.name_taken);
+        vm.name_taken
+    };
+    assert!(avisa("nuevo documento de word"));
+    assert!(avisa("Nuevo documento de Word.docx"));
+    assert!(!avisa("Nuevo documento de Word.txt"));
+    elegir_nuevo_archivo(&mut c, &nada, 2);
+    let vm = c.ops.dialog_vm();
+    assert_eq!(vm.name_title, "Nuevo archivo: Microsoft Publisher Document");
+    assert_eq!(vm.name_value, "Nuevo archivo.pub");
+    // Fila 0: archivo vacío, con el nombre completo a mano del usuario.
+    elegir_nuevo_archivo(&mut c, &nada, 0);
+    let vm = c.ops.dialog_vm();
+    assert_eq!((vm.name_value.as_str(), vm.name_select_len), ("", 0));
+    // Una fila que no existe no abre nada.
+    c.ops.pending_dialog = None;
+    elegir_nuevo_archivo(&mut c, &nada, 9);
+    assert!(c.ops.pending_dialog.is_none() && c.context_menu.is_none());
+}

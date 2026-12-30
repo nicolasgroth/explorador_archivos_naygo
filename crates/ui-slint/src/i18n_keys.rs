@@ -274,7 +274,7 @@ where
     tr.set_text_transform_unix(c.t("text_transform.unix").into());
     tr.set_text_transform_mac_classic(c.t("text_transform.mac_classic").into());
     // Panel rico de operaciones.
-    tr.set_ops_title(c.t("ops.title").into());
+    tr.set_ops_idle(c.t("ops.idle").into());
     tr.set_ops_in_progress(c.t("ops.in_progress").into());
     tr.set_ops_queued(c.t("ops.queued").into());
     tr.set_ops_history(c.t("ops.history").into());
@@ -282,12 +282,6 @@ where
     tr.set_ops_resume(c.t("ops.resume").into());
     tr.set_ops_skip(c.t("ops.skip_file").into());
     tr.set_ops_cancel(c.t("ops.cancel").into());
-    tr.set_ops_copied(c.t("ops.copied").into());
-    tr.set_ops_speed(c.t("ops.speed").into());
-    tr.set_ops_peak(c.t("ops.peak").into());
-    tr.set_ops_elapsed(c.t("ops.elapsed").into());
-    tr.set_ops_remaining(c.t("ops.remaining").into());
-    tr.set_ops_finished_recent(c.t("ops.finished_recent").into());
     tr.set_ops_history_fold(c.t("ops.history_fold").into());
     tr.set_ops_history_unfold(c.t("ops.history_unfold").into());
     tr.set_ops_waiting(c.t("ops.waiting").into());
@@ -373,6 +367,7 @@ where
     tr.set_dlg_folder_skip(c.t("slint.dialog.folder_skip").into());
     tr.set_dlg_folder_apply_all(c.t("slint.dialog.folder_apply_all").into());
     tr.set_dlg_invalid_name(c.t("slint.dialog.invalid_name").into());
+    tr.set_dlg_name_taken(c.t("slint.dialog.name_taken").into());
     tr.set_dlg_accept(c.t("slint.dialog.accept").into());
     tr.set_dlg_create(c.t("slint.dialog.create").into());
     tr.set_dlg_paste_img(c.t("slint.dialog.paste_img").into());
@@ -409,6 +404,7 @@ where
     tr.set_ctx_terminal_wt(c.t("slint.ctx.terminal_wt").into());
     tr.set_ctx_explorer(c.t("slint.ctx.explorer").into());
     tr.set_ctx_new_folder(c.t("slint.ctx.new_folder").into());
+    tr.set_ctx_new_file(c.t("op.new_file").into());
     tr.set_ctx_more_windows(c.t("slint.ctx.more_windows").into());
     tr.set_ctx_compress(c.t("slint.ctx.compress").into());
     tr.set_ctx_extract_here(c.t("slint.ctx.extract_here").into());

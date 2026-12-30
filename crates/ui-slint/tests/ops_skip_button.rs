@@ -62,7 +62,7 @@ fn saltar_pide_el_archivo_visible_y_solo_aparece_si_se_puede() {
         running: true,
         skip_id,
         offers_skip,
-        file_position: "Archivo 2 de 5".into(),
+        detail: "Archivo 2 de 5".into(),
         ..Default::default()
     };
     let rows = Rc::new(VecModel::from(vec![row(0, false)]));
@@ -115,8 +115,11 @@ fn saltar_pide_el_archivo_visible_y_solo_aparece_si_se_puede() {
 
     // Con el mouse vale el archivo que se veía al APRETAR, aunque la tarjeta cambie antes de soltar.
     let mut clicked = Vec::new();
-    for x in (400..636).step_by(6) {
-        let position = slint::LogicalPosition::new(x as f32, 78.0);
+    for (x, y) in (560..636)
+        .step_by(6)
+        .flat_map(|x| (36..120).step_by(8).map(move |y| (x, y)))
+    {
+        let position = slint::LogicalPosition::new(x as f32, y as f32);
         let button = slint::platform::PointerEventButton::Left;
         rows.set_row_data(0, row(9, true));
         pump(&window);

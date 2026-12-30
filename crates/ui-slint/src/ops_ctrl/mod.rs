@@ -24,8 +24,8 @@ mod archive;
 mod batch_delete;
 mod chained;
 mod clipboard_io;
+mod current_file;
 mod delivery;
-mod finished;
 mod resume;
 mod undo_run;
 
@@ -42,8 +42,12 @@ use clipboard_io::{ClipboardIo, ClipboardIoHandle, ClipboardWriteKind, PendingCl
 pub enum NamePurpose {
     /// Crear un archivo nuevo. `label` es el texto i18n YA RESUELTO (`op.new_file`) que el caller
     /// pasa porque `OpsCtrl` no tiene acceso a la configuración/idioma: se usa como título del
-    /// modal y como etiqueta de la op en el panel de progreso.
-    NewFile { label: String },
+    /// modal y como etiqueta de la op en el panel de progreso. `template` es el tipo elegido en
+    /// «Nuevo archivo ▸» (`None`: archivo vacío con el nombre que se escriba).
+    NewFile {
+        label: String,
+        template: Option<naygo_core::new_file::NewFileType>,
+    },
     /// Crear una carpeta nueva. `label` es el texto i18n YA RESUELTO (`op.new_folder`), igual que
     /// `NewFile`: título del modal + etiqueta de la op.
     NewDir { label: String },
@@ -231,9 +235,8 @@ pub struct ActiveOp {
     /// que su guard RAII limpie los temporales en un worker; durante planificación/cola/conflicto
     /// mantienen los orígenes disponibles.
     pub staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
-    /// Últimos archivos terminados de esta op (se derivan de los cambios de `current` en cada
-    /// `OpProgress`; ver `finished.rs`). Es por op: una operación nueva arranca vacía.
-    pub finished: finished::FinishedFiles,
+    /// Archivo que esta op procesa ahora: en qué carpeta va y si ofreció «Saltar».
+    pub current_file: current_file::CurrentFile,
 }
 
 /// Resumen de una op cuyo hilo de trabajo se detuvo sin informar resultado: un único ítem
@@ -983,7 +986,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
-            finished: Default::default(),
+            current_file: Default::default(),
         });
     }
 
@@ -1033,7 +1036,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
-            finished: Default::default(),
+            current_file: Default::default(),
         });
         id
     }
@@ -1081,7 +1084,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
-            finished: Default::default(),
+            current_file: Default::default(),
         });
         id
     }
@@ -1166,7 +1169,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
-            finished: Default::default(),
+            current_file: Default::default(),
         });
     }
 
@@ -1320,7 +1323,8 @@ impl OpsCtrl {
                     paused: o.token.is_paused(),
                     bytes_done: p.map_or(0, |p| p.bytes_done),
                     bytes_total: p.map_or(0, |p| p.bytes_total),
-                    files_done: p.map_or(0, |p| p.files_done as u64),
+                    // Con cualquier resultado: lo saltado y lo fallido también es avance.
+                    files_done: p.map_or(0, |p| p.finished_files() as u64),
                     files_total: p.map_or(0, |p| p.files_total as u64),
                 })
             })
@@ -1562,10 +1566,10 @@ impl OpsCtrl {
                     };
                     match msg {
                         OpMsg::Progress(p) => {
-                            // Cada `current` (no solo el último del tick) alimenta la lista de
-                            // terminados: en un tick pueden pasar varios archivos chicos.
-                            op.finished.note_current(&p.current, op.request.as_ref());
-                            op.finished.offers_skip |= p.skip_id != 0;
+                            // Cada progreso, no solo el último del tick: basta con que uno de los archivos
+                            // se pueda saltar para que el botón aparezca.
+                            op.current_file.note(&p.current, op.request.as_ref());
+                            op.current_file.offers_skip |= p.skip_id != 0;
                             last_progress = Some(p);
                         }
                         OpMsg::Conflict(prompt) => new_conflict = Some(prompt),
@@ -2312,7 +2316,9 @@ impl OpsCtrl {
                     // El título lo trae el caller ya traducido (`op.new_file`/`op.new_folder`),
                     // porque `OpsCtrl` no tiene acceso a la configuración/idioma. La UI lo muestra
                     // tal cual (ver `op-dialogs.slint`: usa `name-title` para nuevo archivo/carpeta).
-                    NamePurpose::NewFile { label } | NamePurpose::NewDir { label } => label.clone(),
+                    NamePurpose::NewFile { label, .. } | NamePurpose::NewDir { label } => {
+                        label.clone()
+                    }
                     NamePurpose::Paste { ext, .. } => format!("Pegar como nombre.{ext}"),
                     // El título lo arma la UI (i18n) a partir de `name_conflict_for`; aquí solo
                     // dejamos un texto de respaldo por si se mostrara sin traducir.
@@ -2333,6 +2339,13 @@ impl OpsCtrl {
                 name_is_compress: matches!(purpose, NamePurpose::Compress { .. }),
                 name_value: buf.clone(),
                 name_valid: naygo_core::ops::names::is_valid_name(buf),
+                name_select_len: match purpose {
+                    NamePurpose::NewFile {
+                        template: Some(kind),
+                        ..
+                    } => naygo_core::new_file::stem_len(buf, &kind.ext),
+                    _ => 0,
+                },
                 ..Default::default()
             },
             Some(OpDialog::Resume { .. }) => OpDialogVmData {
@@ -2370,6 +2383,14 @@ impl OpsCtrl {
             format_duration, format_size, format_speed, format_time, SizeFormat,
         };
         const FMT: SizeFormat = SizeFormat::Auto;
+        // Sin velocidad medida todavía, nada: «0 B/s» parecería que está trabada.
+        let speed_text = |speed: u64| {
+            if speed > 0 {
+                format_speed(speed)
+            } else {
+                String::new()
+            }
+        };
         let mut rows: Vec<OpRowData> = self
             .active_ops
             .iter()
@@ -2397,6 +2418,9 @@ impl OpsCtrl {
                     (bytes_done as f32 / bytes_total as f32) * 100.0
                 } else if o.summary.is_some() {
                     100.0
+                } else if let Some(p) = o.progress.as_ref().filter(|p| p.files_total > 0) {
+                    // Sin bytes que medir (archivos vacíos, enlaces, o falló todo lo demás).
+                    (p.finished_files().min(p.files_total) as f32 / p.files_total as f32) * 100.0
                 } else {
                     0.0
                 };
@@ -2484,6 +2508,13 @@ impl OpsCtrl {
                     texts.running.clone()
                 };
 
+                // Lo que la detiene, si algo la detiene: el panel lo pone en el lugar del ritmo.
+                let held = kind == 0
+                    && (paused
+                        || o.awaiting_conflict.is_some()
+                        || o.awaiting_folders.is_some()
+                        || o.progress.as_ref().is_some_and(|p| p.verifying));
+
                 OpRowData {
                     // `index` lleva el id ESTABLE de la op (no su posición): la UI lo guarda y lo
                     // devuelve a los handlers, que resuelven la op por id. Así un clic siempre
@@ -2491,16 +2522,21 @@ impl OpsCtrl {
                     index: o.id as i32,
                     label: o.label.clone(),
                     percent,
+                    state_note: if held { status.clone() } else { String::new() },
                     status,
                     running,
                     paused,
                     bytes_done: format_size(bytes_done, FMT),
-                    bytes_total: format_size(bytes_total, FMT),
+                    bytes_total: if bytes_total > 0 {
+                        format_size(bytes_total, FMT)
+                    } else {
+                        String::new()
+                    },
                     files_done,
                     files_total,
                     current_file,
-                    speed: format_speed(avg_speed),
-                    speed_peak: format_speed(o.peak_speed),
+                    speed: speed_text(avg_speed),
+                    speed_peak: speed_text(o.peak_speed),
                     eta,
                     elapsed: format_duration(elapsed_secs as u64),
                     kind,
@@ -2530,23 +2566,17 @@ impl OpsCtrl {
                     known_files,
                     known_directories,
                     unknown_entries,
-                    // Solo la tarjeta EN CURSO muestra la carpeta del archivo actual y los
-                    // últimos terminados; en las demás filas quedan vacíos.
+                    // Solo la fila EN CURSO muestra la carpeta del archivo actual.
                     current_folder: if kind == 0 {
-                        o.finished.current_folder()
+                        o.current_file.folder()
                     } else {
                         String::new()
-                    },
-                    recent_finished: if kind == 0 {
-                        o.finished.recent_names()
-                    } else {
-                        Vec::new()
                     },
                     skip_id: match &o.progress {
                         Some(p) if kind == 0 => i32::try_from(p.skip_id).unwrap_or(0),
                         _ => 0,
                     },
-                    offers_skip: kind == 0 && o.finished.offers_skip,
+                    offers_skip: kind == 0 && o.current_file.offers_skip,
                     skipped_note: match (&o.summary, &o.progress) {
                         (Some(summary), _) => skipped_names(summary),
                         (None, Some(p)) if p.files_skipped > 0 => Some(p.files_skipped.to_string()),
@@ -2555,8 +2585,7 @@ impl OpsCtrl {
                     .map(|list| texts.skipped_list.replace("{list}", &list))
                     .unwrap_or_default(),
                     file_position_n: file_position_n(
-                        files_done,
-                        o.finished.finished_count(),
+                        o.progress.as_ref().map_or(0, |p| p.finished_files()),
                         files_total,
                         o.summary.is_some(),
                     ),
@@ -2823,7 +2852,18 @@ impl OpsCtrl {
         }
         let (req, label) = match purpose {
             // `label` ya viene traducido desde el caller (`op.new_file`/`op.new_folder`).
-            NamePurpose::NewFile { label } => (naygo_core::ops::create(dir, buf, false), label),
+            NamePurpose::NewFile {
+                label,
+                template: Some(kind),
+            } => {
+                let name = naygo_core::new_file::with_extension(buf, &kind.ext);
+                let req = naygo_core::ops::create_file_with(dir, name, kind.content);
+                (req, label)
+            }
+            NamePurpose::NewFile {
+                label,
+                template: None,
+            } => (naygo_core::ops::create(dir, buf, false), label),
             NamePurpose::NewDir { label } => (naygo_core::ops::create(dir, buf, true), label),
             NamePurpose::Paste { ext, bytes } => {
                 // El pegado escribe el archivo en un hilo worker (un disco lento/lleno o un
@@ -3152,6 +3192,10 @@ pub struct OpDialogVmData {
     pub name_is_compress: bool,
     pub name_value: String,
     pub name_valid: bool,
+    /// Ya hay algo con ese nombre en la carpeta (entonces `name_valid` es `false`).
+    pub name_taken: bool,
+    /// Bytes de `name_value` que parten seleccionados (el nombre sin su extensión).
+    pub name_select_len: usize,
     pub paste_name: String,
     pub paste_is_image: bool,
     /// Conflicto de carpeta (P3): nombre de la carpeta que ya existe.
@@ -3235,16 +3279,20 @@ impl OpStatusTexts {
 
 /// Datos planos de una fila del panel de progreso (espejo de `OpRowVm` de Slint).
 /// Los campos de tamaño/velocidad/tiempo vienen ya formateados como String (listos para la UI).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct OpRowData {
     pub has_errors: bool,
     pub index: i32,
     pub label: String,
     pub percent: f32,
     pub status: String,
+    /// Copia de `status` cuando la op en curso está detenida (pausa, decisión pendiente) o verifica;
+    /// vacío si avanza normalmente.
+    pub state_note: String,
     pub running: bool,
     pub paused: bool,
     pub bytes_done: String,
+    /// Vacío si la op no tiene bytes que medir (borrar, archivos vacíos).
     pub bytes_total: String,
     pub files_done: i32,
     pub files_total: i32,
@@ -3272,36 +3320,30 @@ pub struct OpRowData {
     pub known_directories: i32,
     pub unknown_entries: i32,
     /// Carpeta del archivo en curso, relativa a la raíz de la op ("fotos\2024"); vacía en la raíz
-    /// o fuera de la tarjeta en curso.
+    /// o fuera de la fila en curso.
     pub current_folder: String,
-    /// Últimos archivos terminados (más reciente primero, máx. 3) de la op en curso. "Terminados",
-    /// no "copiados": el resultado por archivo se conoce recién en el resumen final.
-    pub recent_finished: Vec<String>,
     /// N de «Archivo N de M» (ver `file_position_n`); 0 si la op no conoce su total.
     pub file_position_n: i32,
     /// Número del archivo en curso para `skip_op`; 0 si ese archivo no se puede saltar.
     pub skip_id: i32,
     /// Mostrar el botón «Saltar» (apagado mientras `skip_id` sea 0, para que no se corran los otros).
     pub offers_skip: bool,
-    /// «Saltados: 2» en la tarjeta en curso; «Saltados: a.txt, b.txt» en el historial. Vacío si el
+    /// «Saltados: 2» en la fila en curso; «Saltados: a.txt, b.txt» en el historial. Vacío si el
     /// usuario no saltó nada.
     pub skipped_note: String,
 }
 
-/// N de «Archivo N de M»: el archivo que se procesa ahora. El `files_done` del motor solo cuenta
-/// los archivos HECHOS (saltados y fallidos no lo mueven), así que se toma el mayor entre él y los
-/// terminados que deriva la UI de los cambios de `current` (cualquier resultado), más uno, sin
-/// pasar del total. Al terminar la op es M. 0 si no hay total.
-pub fn file_position_n(files_done: i32, finished_count: u64, files_total: i32, ended: bool) -> i32 {
+/// N de «Archivo N de M»: el archivo que se procesa ahora, o sea los terminados (con cualquier
+/// resultado) más uno, sin pasar del total. Al terminar la op es M. 0 si no hay total.
+pub fn file_position_n(finished: usize, files_total: i32, ended: bool) -> i32 {
     if files_total <= 0 {
         return 0;
     }
     if ended {
         return files_total;
     }
-    let finished = i32::try_from(finished_count).unwrap_or(i32::MAX);
-    files_done
-        .max(finished)
+    i32::try_from(finished)
+        .unwrap_or(i32::MAX)
         .saturating_add(1)
         .clamp(1, files_total)
 }
@@ -3440,7 +3482,7 @@ pub(crate) fn test_active_op(id: u64) -> ActiveOp {
         type_count_cursor: 0,
         type_counts: (0, 0, 0),
         staging_guards: Vec::new(),
-        finished: Default::default(),
+        current_file: Default::default(),
     }
 }
 
@@ -3968,7 +4010,7 @@ mod tests {
             .into_iter()
             .map(|(req, ok, _)| {
                 assert!(ok);
-                let OpKind::CreateFile { name } = req.kind else {
+                let OpKind::CreateFile { name, .. } = req.kind else {
                     panic!("expected file")
                 };
                 std::fs::read(req.dest_dir.unwrap().join(name)).unwrap()
@@ -5000,11 +5042,11 @@ mod tests {
     }
 
     /// Progreso con contadores explícitos (para «Archivo N de M»).
-    fn progress_with(current: &str, files_done: usize, files_total: usize) -> OpMsg {
+    fn progress_with(current: &str, files_ended: usize, files_total: usize) -> OpMsg {
         OpMsg::Progress(OpProgress {
             bytes_done: 0,
             bytes_total: 10,
-            files_done,
+            files_ended,
             files_total,
             current: PathBuf::from(current),
             ..Default::default()
@@ -5032,41 +5074,34 @@ mod tests {
             controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0]
                 .file_position_n
         };
-        // Todo se salta: el motor deja `files_done` en 0, pero N avanza archivo a archivo.
-        // El vaivén destino/origen del mismo archivo no cuenta dos veces.
+        // Todo se salta o falla (`files_done` queda en 0), pero N avanza archivo a archivo.
         for (i, name) in ["a", "b", "c", "d"].iter().enumerate() {
-            tx.send(progress_with(&format!("dst/{name}"), 0, 4))
+            tx.send(progress_with(&format!("dst/{name}"), i, 4))
                 .unwrap();
-            tx.send(progress_with(&format!("src/{name}"), 0, 4))
+            tx.send(progress_with(&format!("src/{name}"), i, 4))
                 .unwrap();
             controller.pump_ops();
             assert_eq!(position(&controller), i as i32 + 1, "archivo {name}");
         }
-        // Volver a archivos ya vistos no lleva N más allá de M.
-        for name in ["a", "b", "c"] {
-            tx.send(progress_with(&format!("dst/{name}"), 0, 4))
-                .unwrap();
-        }
-        controller.pump_ops();
-        assert_eq!(position(&controller), 4);
+        // Sin bytes que medir, el avance es por archivos terminados: 3 de 4.
+        let op = &mut controller.active_ops[0];
+        op.progress.as_mut().unwrap().bytes_total = 0;
+        assert_eq!(controller.global_progress().percent, Some(75));
+        let rows = controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts());
+        assert_eq!(rows[0].percent, 75.0);
         drop(tx);
     }
 
     #[test]
     fn file_position_n_rules() {
-        assert_eq!(file_position_n(0, 0, 0, false), 0, "sin total");
-        assert_eq!(file_position_n(37, 0, 120, false), 38);
-        assert_eq!(file_position_n(0, 37, 120, false), 38, "saltados/fallidos");
-        assert_eq!(
-            file_position_n(120, 500, 120, false),
-            120,
-            "nunca pasa de M"
-        );
-        assert_eq!(file_position_n(3, 3, 120, true), 120, "al terminar es M");
+        assert_eq!(file_position_n(0, 0, false), 0, "sin total");
+        assert_eq!(file_position_n(37, 120, false), 38);
+        assert_eq!(file_position_n(500, 120, false), 120, "nunca pasa de M");
+        assert_eq!(file_position_n(3, 120, true), 120, "al terminar es M");
     }
 
     #[test]
-    fn running_row_lists_files_finished_when_current_changes() {
+    fn running_row_shows_the_folder_and_what_holds_it() {
         let mut controller = OpsCtrl::new(std::env::temp_dir());
         let mut op = fake_active_op(51);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -5079,8 +5114,6 @@ mod tests {
             guards: Vec::new(),
         });
         controller.active_ops.push(op);
-        // Varios `current` en un mismo tick: no se pierde ninguno aunque solo el último quede
-        // como progreso. El vaivén destino/origen del mismo archivo no lo da por terminado.
         for current in ["dst/a.txt", "src/a.txt", "dst/fotos", "dst/fotos/b.jpg"] {
             tx.send(progress_at(current)).unwrap();
         }
@@ -5088,35 +5121,21 @@ mod tests {
         let row =
             &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!(row.kind, 0);
-        assert_eq!(row.recent_finished, vec!["a.txt"]);
         assert_eq!(row.current_file, "b.jpg");
         assert_eq!(row.current_folder, "fotos");
-        // Repetir el mismo archivo en el tick siguiente no agrega nada.
-        tx.send(progress_at("src/fotos/b.jpg")).unwrap();
+        assert_eq!(row.state_note, "", "avanza: no hay nada que avisar");
+        // El vaivén destino/origen del mismo archivo no cambia la carpeta.
         tx.send(progress_at("src/fotos/b.jpg")).unwrap();
         controller.pump_ops();
         let row =
             &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
-        assert_eq!(row.recent_finished, vec!["a.txt"]);
-        tx.send(progress_at("dst/fotos/c.jpg")).unwrap();
-        controller.pump_ops();
+        assert_eq!(row.current_folder, "fotos");
+        // En pausa, la fila dice por qué no avanza.
+        controller.active_ops[0].token.pause();
         let row =
             &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
-        assert_eq!(row.recent_finished, vec!["b.jpg", "a.txt"]);
-
-        // Una operación nueva no hereda la lista de la anterior.
-        let mut other = fake_active_op(52);
-        let (other_tx, other_rx) = std::sync::mpsc::channel();
-        other.rx = Some(other_rx);
-        controller.active_ops.push(other);
-        other_tx.send(progress_at("x/primero.bin")).unwrap();
-        controller.pump_ops();
-        let rows = controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts());
-        let fresh = rows.iter().find(|row| row.index == 52).unwrap();
-        assert!(fresh.recent_finished.is_empty());
-        assert_eq!(fresh.current_file, "primero.bin");
+        assert_eq!(row.state_note, "pausada");
         drop(tx);
-        drop(other_tx);
     }
 
     #[test]

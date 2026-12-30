@@ -5,7 +5,7 @@
 //! Funciones puras que arman una `OpRequest` a partir de las rutas seleccionadas y el
 //! destino. Viven en core (sin UI) para reusarse desde cualquier capa (egui y Slint).
 
-use super::{ConflictPolicy, OpKind, OpRequest};
+use super::{ConflictPolicy, NewFileContent, OpKind, OpRequest};
 use std::path::PathBuf;
 
 /// Copiar/mover `sources` a `dest_dir`.
@@ -63,13 +63,23 @@ pub fn create(dir: PathBuf, name: String, is_dir: bool) -> OpRequest {
         kind: if is_dir {
             OpKind::CreateDir { name }
         } else {
-            OpKind::CreateFile { name }
+            OpKind::CreateFile {
+                name,
+                content: NewFileContent::Empty,
+            }
         },
         sources: vec![],
         dest_dir: Some(dir),
         conflict: ConflictPolicy::Ask,
         guards: Vec::new(),
     }
+}
+
+/// Crear un archivo en `dir` con contenido inicial (menú «Nuevo archivo»).
+pub fn create_file_with(dir: PathBuf, name: String, content: NewFileContent) -> OpRequest {
+    let mut req = create(dir, name.clone(), false);
+    req.kind = OpKind::CreateFile { name, content };
+    req
 }
 
 /// Una línea del cuadro "nueva(s) carpeta(s)" ya validada: el nombre relativo a crear
@@ -182,7 +192,10 @@ mod tests {
         );
         assert_eq!(
             create(PathBuf::from("d"), "x".into(), false).kind,
-            OpKind::CreateFile { name: "x".into() }
+            OpKind::CreateFile {
+                name: "x".into(),
+                content: NewFileContent::Empty
+            }
         );
     }
 

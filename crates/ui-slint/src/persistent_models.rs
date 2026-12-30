@@ -61,6 +61,7 @@ pub(crate) struct PersistentModels {
     pub(crate) inspector_meta: Rc<VecModel<MetaFieldVm>>,
     pub(crate) search_hits: Rc<VecModel<SearchHitVm>>,
     pub(crate) points: Rc<VecModel<PointRowVm>>,
+    pub(crate) new_files: Rc<VecModel<NewFileRowVm>>,
 }
 
 impl PersistentModels {
@@ -85,6 +86,7 @@ impl PersistentModels {
             inspector_meta: Rc::default(),
             search_hits: Rc::default(),
             points: Rc::default(),
+            new_files: Rc::default(),
         }
     }
 

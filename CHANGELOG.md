@@ -7,6 +7,63 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Idiomas
+- **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
+  los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de
+  la Vista previa y los nombres de las pestañas.
+
+## [0.5.16] - 2026-12-30
+
+### Menú contextual
+- **Nuevo submenú «Nuevo archivo»** al hacer clic derecho en un espacio vacío: ofrece los tipos que
+  tus programas registran en Windows (texto, Word, Excel, ZIP…). Pide el nombre antes de crear, usa la
+  plantilla del programa, deja el archivo seleccionado y se puede deshacer.
+- Los submenús ya no se cierran solos al pasar de una fila a otra.
+
+### Rendimiento
+- **El árbol ya no congela la ventana en carpetas con miles de subcarpetas** (por ejemplo, la carpeta
+  temporal de Windows) al abrirlas, al revelar la carpeta activa ni cuando algo cambia dentro.
+
+### Diálogos
+- **Los diálogos que piden un nombre reciben el teclado al abrirse**: con Ctrl+Shift+N, al comprimir o
+  al renombrar en un conflicto se puede escribir de inmediato, sin hacer clic en el campo.
+- Al crear un archivo con un nombre que ya existe, el cuadro lo avisa en vez de fallar sin mensaje. La
+  validez del nombre se revisa con cada tecla: antes «Aceptar» podía seguir deshabilitado tras corregirlo.
+
+### Operaciones
+- **El avance de una copia se ve siempre, por chico que sea el panel**: la fila se llena de color a medida
+  que avanza y el porcentaje va en grande. Antes, con poco alto, la barra quedaba escondida debajo del
+  borde y el historial parecía montado encima.
+- **El historial se guarda cuando falta espacio** y se muestra con el botón «Historial N». Con el panel
+  alto, o sin nada en curso, aparece solo.
+- **Con varias copias a la vez, cada una tiene su fila** con su porcentaje y sus botones; se achican para
+  que se vean todas las posibles. Los demás datos aparecen según el espacio, y ya no se listan los
+  últimos archivos terminados.
+- **Si una operación está en pausa, espera una decisión o verifica la copia, su fila lo dice.**
+
+## [0.5.15] - 2026-12-30
+
+### Ventana
+- **El título de Naygo y el de Configuración muestran el ícono de la app** en vez de uno genérico.
+
+### Barra de herramientas
+- **Los íconos de la barra salen con los colores del set elegido**, como los de los paneles: con un set
+  de colores se veían grises. Los que se perderían contra el fondo se aclaran u oscurecen según el tema.
+- **La barra se actualiza con cualquier cambio de tema**: al elegirlo en la paleta de comandos (Ctrl+P),
+  editarlo o importarlo, los íconos conservaban el color del tema anterior.
+
+## [0.5.14] - 2026-12-29
+
+### Operaciones
+- **La barra llega al 100 % aunque fallen archivos**: su tamaño sale del total, igual que lo saltado.
+  Si nada tiene tamaño, avanza por archivos terminados. «Archivo N de M» también cuenta los fallidos
+  y ya no se adelanta al duplicar. Los fallos se siguen viendo en el historial.
+- **Si una copia falla después de elegir «Renombrar el existente», ese archivo recupera su nombre**;
+  antes quedaba renombrado. Si no se puede (otro programa ocupó el nombre o la unidad se
+  desconectó), el detalle dice cómo quedó llamado y por qué falló la copia.
+- **«Reintentar» funciona aunque en el destino de un archivo haya una carpeta o un enlace**: antes
+  rechazaba todos los demás; ahora pregunta por ese conflicto.
+
 ### Temas
 - **Los diálogos se leen en los temas claros**: el título, la pregunta y los botones de la confirmación
   de borrado, los conflictos, «Nueva carpeta», los avisos y otros diálogos salían en blanco sobre fondo
@@ -35,9 +92,6 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ### Idiomas
 - La pregunta de la confirmación de borrado estaba siempre en español; ahora sale en el idioma elegido.
-- **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
-  los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de
-  la Vista previa y los nombres de las pestañas.
 
 ## [0.5.13] - 2026-12-29
 

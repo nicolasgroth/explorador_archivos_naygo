@@ -594,6 +594,7 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     ctrl.borrow_mut().start_startup_load(waker.clone());
     workspace_ctrl::start_terminal_tools_probe(waker.clone());
+    workspace_ctrl::start_new_file_types_refresh();
     ctrl.borrow_mut().set_folder_shell_waker(waker.clone());
     ctrl.borrow_mut().icons.set_waker(waker.clone());
     let pack_io = Rc::new(RefCell::new(packs::PackIo::new(waker.clone())));
@@ -774,6 +775,8 @@ fn main() -> Result<(), slint::PlatformError> {
         pending_undo: pending_undo.clone(),
     });
     path_window_events::wire(&ui);
+    #[cfg(windows)]
+    path_window_events::wire_config_icon(&cfg_win);
     start_timer();
 
     // `wake`: lo dispara un worker (watcher de carpeta/dispositivos) vía invoke_from_event_loop.
@@ -860,6 +863,10 @@ fn main() -> Result<(), slint::PlatformError> {
     let refresh_toolbar_icons =
         callbacks_refresh::build_refresh_toolbar_icons(ctrl.clone(), ui.as_weak());
     refresh_toolbar_icons();
+    ui.on_toolbar_colors_changed({
+        let refresh_toolbar_icons = refresh_toolbar_icons.clone();
+        move || refresh_toolbar_icons()
+    });
     let render_drives = callbacks_refresh::build_render_drives(ctrl.clone(), ui.as_weak());
     let refresh_drives =
         callbacks_refresh::build_refresh_drives(ctrl.clone(), render_drives.clone(), waker.clone());

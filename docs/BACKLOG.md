@@ -75,9 +75,6 @@ versión siguiente.
 
 Primero lo que nota el usuario:
 
-- **"Nuevo" en el menú contextual.** Solo existe en el menú de *fondo* de carpeta
-  (`IShellFolder::CreateViewObject`). Naygo arma el menú sobre ítems, incluso al hacer clic en
-  zona vacía. Requiere un modo "fondo" en `crates/platform/src/context_menu.rs`: tarea aparte.
 - **Enlaces al copiar/mover.**
   - Copiar un árbol con junctions o symlinks a carpeta informa un fallo por cada enlace. Falta la
     opción de recrear el enlace en el destino (los symlinks exigen privilegio o Modo de
@@ -106,8 +103,6 @@ Primero lo que nota el usuario:
   desconectado" (`listing.rs`). Los demás `Failed` del motor siguen en español (deuda previa); los
   de enlace, publicación e identidad ya tienen código y clave. En una entrega fallida esos motivos
   todavía salen en español aunque la interfaz esté en otro idioma.
-- **Progreso de una operación con un fallo planificado de archivo:** el total de archivos lo
-  cuenta pero el contador de hechos nunca lo suma, así que la barra no llega al total.
 - **Reemplazar una carpeta que contiene un enlace o una subcarpeta ilegible** copia todo el árbol
   a la carpeta temporal y después lo descarta (no publica nada, no se pierde nada). Rechazarlo
   antes de copiar se implementó y se revirtió, porque el primer intento tenía tres defectos que
@@ -239,8 +234,9 @@ Seguridad de datos y operaciones:
   todas las entradas aunque el panel no se vea.
 
 Operaciones y barra de tareas:
-- **«Renombrar el existente» y un error de copia:** si la copia nueva falla (disco lleno, unidad
-  desconectada), el archivo existente queda con su nombre nuevo. Al cancelar o saltar sí lo recupera.
+- **Deshacer con «Renombrar el existente» y un origen que no se pudo borrar:** al mover entre unidades,
+  si el origen está en uso quedan el nuevo, el apartado y el origen. Deshacer no revierte ese archivo
+  y el detalle del fallo no dice cómo quedó llamado el apartado.
 - **Barra de tareas sin el aviso `TaskbarButtonCreated`**: si Explorer se reinicia con una operación
   en curso, el progreso no reaparece solo (se reaplica al mostrar la ventana). Falta un hook en winit.
 - **El porcentaje global excluye las operaciones en cola** y no entiende rutas `\\?\Volume{GUID}\` ni `\\.\`.
@@ -285,7 +281,6 @@ Diseño aprobado el 2026-12-27; por etapas y sin publicar hasta terminar la 3. L
 
 Las mediciones están en [VALIDACION-extensiones-etapa1](evidencia/VALIDACION-extensiones-etapa1.md).
 
-- Validación de Nicolás con la versión interna.
 - Medir un `.obj` pesado en un equipo lento y con archivos reales. Con eso, fijar el máximo del visor
   (20 MB es provisorio) y confirmar los 5 s.
 

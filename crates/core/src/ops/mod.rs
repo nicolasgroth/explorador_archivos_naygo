@@ -9,6 +9,8 @@
 
 pub mod actions;
 pub mod engine;
+#[cfg(test)]
+mod failure_tests;
 pub mod fingerprint;
 pub mod journal;
 pub mod names;
@@ -20,7 +22,8 @@ mod skip_tests;
 pub mod undo;
 
 pub use actions::{
-    batch_rename, create, delete, parse_new_folders, rename, transfer, FolderSpec, NewFolderError,
+    batch_rename, create, create_file_with, delete, parse_new_folders, rename, transfer,
+    FolderSpec, NewFolderError,
 };
 pub use engine::{
     disable_tree_replacement_recovery, recover_tree_replacements_in_parent, run_plan,
@@ -38,6 +41,22 @@ pub use plan_async::{spawn_plan, spawn_resume_plan, PlanMsg};
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+/// Contenido con el que nace un archivo nuevo.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NewFileContent {
+    #[default]
+    Empty,
+    Bytes(Vec<u8>),
+    /// Copia del contenido de esta plantilla (la leen los workers, nunca la UI).
+    Template(PathBuf),
+}
+
+impl NewFileContent {
+    pub fn is_empty(&self) -> bool {
+        matches!(self, NewFileContent::Empty)
+    }
+}
 
 /// Qué operación se pide.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +89,8 @@ pub enum OpKind {
     },
     CreateFile {
         name: String,
+        #[serde(default, skip_serializing_if = "NewFileContent::is_empty")]
+        content: NewFileContent,
     },
     /// Comprimir `sources` en un `.zip` llamado `dest_name`, dentro de `dest_dir` del OpRequest.
     Compress {
@@ -566,7 +587,8 @@ pub fn plain_failure_text(detail: &str) -> std::borrow::Cow<'_, str> {
             "la copia no se verificó y no se pudo borrar; sigue en el destino: {path} ({reason})"
         )),
         Some(OpFailure::DisplacedNotRestored { path, reason }) => Cow::Owned(format!(
-            "la copia se interrumpió y el archivo que ya existía no recuperó su nombre; quedó como: {path} ({reason})"
+            "la copia se interrumpió y el archivo que ya existía no recuperó su nombre; quedó como: {path} ({})",
+            plain_failure_text(reason)
         )),
         None => Cow::Borrowed(detail),
     }
@@ -628,9 +650,13 @@ pub struct OpPlan {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OpProgress {
     pub bytes_done: u64,
-    /// Lo que queda por procesar más lo hecho: los archivos saltados se descuentan.
+    /// Lo que queda por procesar más lo hecho: los archivos saltados y los fallidos se descuentan.
     pub bytes_total: u64,
+    /// Archivos hechos.
     pub files_done: usize,
+    /// Archivos terminados con cualquier resultado: hechos, saltados y fallidos.
+    #[serde(default)]
+    pub files_ended: usize,
     pub files_total: usize,
     pub current: PathBuf,
     /// `true` mientras el motor relee origen y destino para verificar la copia de `current`
@@ -645,6 +671,13 @@ pub struct OpProgress {
     /// si no se puede saltar.
     #[serde(default)]
     pub skip_id: u64,
+}
+
+impl OpProgress {
+    /// Archivos ya terminados. Quien no cuenta los saltados ni los fallidos solo llena `files_done`.
+    pub fn finished_files(&self) -> usize {
+        self.files_done.max(self.files_ended)
+    }
 }
 
 /// Petición de decisión de conflicto que el motor manda a la UI.

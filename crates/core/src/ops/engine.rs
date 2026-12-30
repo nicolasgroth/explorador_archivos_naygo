@@ -10,8 +10,8 @@
 
 use super::journal::{JournalSeed, JournalWriter};
 use super::{
-    ConflictAction, ConflictDecision, ConflictPolicy, ConflictPrompt, DestState, OpItem, OpKind,
-    OpMsg, OpOutcome, OpPlan, OpProgress, OpStep, OpSummary,
+    ConflictAction, ConflictDecision, ConflictPolicy, ConflictPrompt, DestState, NewFileContent,
+    OpItem, OpKind, OpMsg, OpOutcome, OpPlan, OpProgress, OpStep, OpSummary,
 };
 use crate::cancel::CancellationToken;
 use serde::{Deserialize, Serialize};
@@ -141,9 +141,12 @@ pub fn run_plan_with_no_replace_rename(
     let start = std::time::Instant::now();
     let mut summary = OpSummary::default();
     let mut files_done = 0usize;
-    // Lo saltado (por «Saltar» o por la decisión de un conflicto) sale del total: la barra llega
-    // al 100 % sin contar como copiado algo que no se copió.
-    let mut skipped_bytes = 0u64;
+    // Lo saltado (por «Saltar» o por la decisión de un conflicto) y lo fallido sale del total: la
+    // barra llega al 100 % sin contar como copiado algo que no se copió.
+    let mut dropped_bytes = 0u64;
+    let mut files_dropped = 0usize;
+    // Último total avisado: si el último archivo falla, falta avisar el definitivo.
+    let mut announced_total = plan.total_bytes;
     let mut files_skipped = 0usize;
     // Mayor prefijo CONTIGUO de pasos resueltos (Done/Skipped). Solo este avanza el
     // journal: si un paso falla, dejamos de avanzar el cursor para el resto de la op,
@@ -252,8 +255,9 @@ pub fn run_plan_with_no_replace_rename(
                 }
                 let _ = tx.send(OpMsg::Progress(OpProgress {
                     bytes_done: summary.bytes_done,
-                    bytes_total: plan.total_bytes.saturating_sub(skipped_bytes),
+                    bytes_total: plan.total_bytes.saturating_sub(dropped_bytes),
                     files_done,
+                    files_ended: files_done + files_dropped,
                     files_total: plan.total_files,
                     current: root.to.clone(),
                     files_skipped,
@@ -270,7 +274,11 @@ pub fn run_plan_with_no_replace_rename(
             if std::fs::symlink_metadata(&root.to).is_ok() {
                 // Un solo ítem por la carpeta entera: nada de su contenido se tocó.
                 moved_through = tree.end;
-                step_item_indices.resize(tree.end, Some(summary.items.len()));
+                for step in &plan.steps[tree] {
+                    dropped_bytes += step.bytes;
+                    files_dropped += usize::from(!step.is_dir);
+                }
+                step_item_indices.resize(moved_through, Some(summary.items.len()));
                 summary.items.push(OpItem {
                     is_dir: true,
                     ..OpItem::new(
@@ -289,6 +297,8 @@ pub fn run_plan_with_no_replace_rename(
         // carpeta padre conserva este hijo y `remove_empty_move_source` no puede retirarla.
         // Levanta la barrera del journal igual que cualquier otro fallo.
         if let Some(reason) = &original_step.planned_failure {
+            dropped_bytes += original_step.bytes;
+            files_dropped += usize::from(!original_step.is_dir);
             step_item_indices.push(Some(summary.items.len()));
             summary.items.push(OpItem::new(
                 original_step.to.clone(),
@@ -305,6 +315,8 @@ pub fn run_plan_with_no_replace_rename(
             .as_deref()
             .and_then(|from| guard_failure(&guards, from))
         {
+            dropped_bytes += original_step.bytes;
+            files_dropped += usize::from(!original_step.is_dir);
             step_item_indices.push(Some(summary.items.len()));
             summary.items.push(OpItem {
                 skip_reason: Some(reason),
@@ -327,13 +339,15 @@ pub fn run_plan_with_no_replace_rename(
         } else {
             0
         };
-        let bytes_total = plan.total_bytes.saturating_sub(skipped_bytes);
+        let bytes_total = plan.total_bytes.saturating_sub(dropped_bytes);
+        announced_total = bytes_total;
 
         // Progreso antes de tocar este paso.
         let _ = tx.send(OpMsg::Progress(OpProgress {
             bytes_done: summary.bytes_done,
             bytes_total,
             files_done,
+            files_ended: files_done + files_dropped,
             files_total: plan.total_files,
             current: original_step.to.clone(),
             verifying: false,
@@ -355,6 +369,7 @@ pub fn run_plan_with_no_replace_rename(
             prev_bytes: summary.bytes_done,
             bytes_total,
             files_done,
+            files_ended: files_done + files_dropped,
             files_total: plan.total_files,
             files_skipped,
             skip_id,
@@ -390,6 +405,8 @@ pub fn run_plan_with_no_replace_rename(
                 no_replace_rename,
             )
         };
+        let outcome =
+            restore_displaced_after_failure(&record_path, outcome, &mut record, no_replace_rename);
         // Sólo cuenta como «lo saltó el usuario» si el paso terminó de verdad sin hacerse: un clic
         // que llega cuando la copia ya está publicada no cambia nada.
         let skipped_by_user =
@@ -399,8 +416,10 @@ pub fn run_plan_with_no_replace_rename(
         if counts_as_file && matches!(outcome, OpOutcome::Done) {
             files_done += 1;
         }
-        if counts_as_file && outcome == OpOutcome::Skipped {
-            skipped_bytes += step.bytes;
+        if counts_as_file && outcome != OpOutcome::Done {
+            // Un movimiento que copió pero no pudo borrar el origen falla con sus bytes ya sumados.
+            dropped_bytes += step.bytes.saturating_sub(bytes_added);
+            files_dropped += 1;
         }
         if skipped_by_user {
             files_skipped += 1;
@@ -480,6 +499,22 @@ pub fn run_plan_with_no_replace_rename(
             if let Some(w) = journal.as_deref_mut() {
                 w.record(journal_cursor, std::time::Instant::now());
             }
+        }
+    }
+
+    let bytes_total = plan.total_bytes.saturating_sub(dropped_bytes);
+    if bytes_total != announced_total && !token.is_cancelled() {
+        if let Some(last) = plan.steps.last() {
+            let _ = tx.send(OpMsg::Progress(OpProgress {
+                bytes_done: summary.bytes_done,
+                bytes_total,
+                files_done,
+                files_ended: files_done + files_dropped,
+                files_total: plan.total_files,
+                current: last.to.clone(),
+                files_skipped,
+                ..Default::default()
+            }));
         }
     }
 
@@ -2051,6 +2086,8 @@ struct ProgressCtx {
     bytes_total: u64,
     /// Archivos ya terminados.
     files_done: usize,
+    /// Archivos terminados con cualquier resultado.
+    files_ended: usize,
     /// Total de archivos del plan.
     files_total: usize,
     /// Archivos que el usuario ya saltó.
@@ -2088,6 +2125,36 @@ fn interrupted_copy_outcome(
             &error.to_string(),
         )),
     }
+}
+
+/// El paso falló después de renombrar el archivo existente («Renombrar el existente»): se le devuelve
+/// su nombre, salvo que el nuevo ya haya entrado. Si la ruta no quedó libre (o la unidad ya no está),
+/// el fallo dice dónde quedó y lleva dentro el motivo original.
+fn restore_displaced_after_failure(
+    to: &Path,
+    outcome: OpOutcome,
+    record: &mut StepRecord,
+    no_replace_rename: &dyn NoReplaceRename,
+) -> OpOutcome {
+    let OpOutcome::Failed(reason) = outcome else {
+        return outcome;
+    };
+    if reason.starts_with(super::COPIED_SOURCE_KEPT) {
+        return OpOutcome::Failed(reason);
+    }
+    let Some(displaced) = record.displaced.take() else {
+        return OpOutcome::Failed(reason);
+    };
+    OpOutcome::Failed(match no_replace_rename.rename_noreplace(&displaced, to) {
+        Ok(()) => reason,
+        Err(error) => {
+            tracing::warn!(
+                "no se pudo devolver su nombre a {}: {error}",
+                displaced.display()
+            );
+            super::displaced_not_restored_failure(&displaced, &reason)
+        }
+    })
 }
 
 /// Ejecuta un paso individual. Devuelve `(ruta_registrada, resultado, bytes_sumados,
@@ -2183,8 +2250,8 @@ fn exec_step(
                 exec_create_dir(&step.to, name, token, &mut record.dest_state, created_dirs);
             (step.to.clone(), outcome, 0, false)
         }
-        OpKind::CreateFile { .. } => {
-            let outcome = exec_create_file(&step.to, created_dirs);
+        OpKind::CreateFile { content, .. } => {
+            let outcome = exec_create_file(&step.to, content, token, created_dirs);
             (step.to.clone(), outcome, 0, true)
         }
         OpKind::RemoveEmptyDirs => {
@@ -2522,6 +2589,7 @@ fn exec_copy_step(
             bytes_done: progress.prev_bytes + this_file,
             bytes_total: progress.bytes_total,
             files_done: progress.files_done,
+            files_ended: progress.files_ended,
             files_total: progress.files_total,
             current: from.clone(),
             verifying: false,
@@ -2563,6 +2631,7 @@ fn exec_copy_step(
                         bytes_done: progress.prev_bytes + step.bytes,
                         bytes_total: progress.bytes_total,
                         files_done: progress.files_done,
+                        files_ended: progress.files_ended,
                         files_total: progress.files_total,
                         current: from.clone(),
                         verifying: true,
@@ -3378,21 +3447,99 @@ fn exec_create_dir_with_probe(
     }
 }
 
-/// Crea un archivo vacío (falla si ya existe, para no pisar contenido).
-fn exec_create_file(to: &Path, created: &mut CreatedDirs) -> OpOutcome {
+/// Tope de una plantilla de archivo nuevo: las reales pesan pocos KB y se leen enteras a memoria.
+const MAX_TEMPLATE_BYTES: u64 = 64 * 1024 * 1024;
+/// Tramo entre dos consultas de cancelación al leer la plantilla y al escribir el archivo nuevo.
+const NEW_FILE_CHUNK: usize = 256 * 1024;
+
+/// Contenido inicial del archivo nuevo, o `None` si se canceló mientras se leía la plantilla.
+fn read_new_file_content(
+    content: &NewFileContent,
+    token: &CancellationToken,
+) -> std::io::Result<Option<Vec<u8>>> {
+    let path = match content {
+        NewFileContent::Empty => return Ok(Some(Vec::new())),
+        NewFileContent::Bytes(bytes) => return Ok(Some(bytes.clone())),
+        NewFileContent::Template(path) => path,
+    };
+    std::fs::File::open(path)
+        .and_then(|file| read_template(file, token))
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+}
+
+/// Lee la plantilla por tramos: puede estar en un disco lento o de red.
+fn read_template(
+    mut source: impl Read,
+    token: &CancellationToken,
+) -> std::io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    loop {
+        let read = source
+            .by_ref()
+            .take(NEW_FILE_CHUNK as u64)
+            .read_to_end(&mut bytes)?;
+        if token.is_cancelled() {
+            return Ok(None);
+        }
+        if bytes.len() as u64 > MAX_TEMPLATE_BYTES {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        if read == 0 {
+            return Ok(Some(bytes));
+        }
+    }
+}
+
+/// Escribe `bytes` por tramos. `false` si se canceló antes de terminar.
+fn write_new_file(
+    mut out: impl Write,
+    bytes: &[u8],
+    token: &CancellationToken,
+) -> std::io::Result<bool> {
+    for chunk in bytes.chunks(NEW_FILE_CHUNK) {
+        if token.is_cancelled() {
+            return Ok(false);
+        }
+        out.write_all(chunk)?;
+    }
+    Ok(true)
+}
+
+/// Crea `to` sin reemplazar nunca un archivo existente. La plantilla se lee ANTES de crear, para
+/// no dejar un archivo vacío si falta; si la escritura falla o se cancela, se quita lo recién
+/// creado. Cancelar reporta el paso como `Skipped` (la op entera sale como Cancelled).
+fn exec_create_file(
+    to: &Path,
+    content: &NewFileContent,
+    token: &CancellationToken,
+    created: &mut CreatedDirs,
+) -> OpOutcome {
+    let bytes = match read_new_file_content(content, token) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return OpOutcome::Skipped,
+        Err(e) => return OpOutcome::Failed(e.to_string()),
+    };
     if let Some(parent) = to.parent() {
         if let Err(e) = create_dir_all_tracked(parent, created) {
             return OpOutcome::Failed(e.to_string());
         }
     }
-    match std::fs::OpenOptions::new()
+    let mut file = match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(to)
     {
-        Ok(_) => OpOutcome::Done,
+        Ok(file) => file,
+        Err(e) => return OpOutcome::Failed(e.to_string()),
+    };
+    let outcome = match write_new_file(&mut file, &bytes, token) {
+        Ok(true) => return OpOutcome::Done,
+        Ok(false) => OpOutcome::Skipped,
         Err(e) => OpOutcome::Failed(e.to_string()),
-    }
+    };
+    drop(file);
+    let _ = std::fs::remove_file(to);
+    outcome
 }
 
 #[cfg(test)]
@@ -3402,6 +3549,58 @@ mod tests {
     use super::*;
     use std::fs;
     use std::sync::mpsc;
+
+    /// Cancela el token en cuanto entrega (o recibe) el primer tramo.
+    struct CancelaAlUsar(CancellationToken, usize);
+    impl Read for CancelaAlUsar {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0.cancel();
+            self.1 += buf.len();
+            Ok(buf.len())
+        }
+    }
+    impl Write for CancelaAlUsar {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.cancel();
+            self.1 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn cancelar_durante_la_lectura_o_escritura_del_archivo_nuevo_lo_detiene() {
+        let token = CancellationToken::new();
+        let mut fuente = CancelaAlUsar(token.clone(), 0);
+        assert!(read_template(&mut fuente, &token).unwrap().is_none());
+        assert_eq!(fuente.1, NEW_FILE_CHUNK, "se detiene en el primer tramo");
+
+        let token = CancellationToken::new();
+        let mut salida = CancelaAlUsar(token.clone(), 0);
+        let bytes = vec![0; NEW_FILE_CHUNK * 3];
+        assert!(!write_new_file(&mut salida, &bytes, &token).unwrap());
+        assert_eq!(salida.1, NEW_FILE_CHUNK);
+    }
+
+    #[test]
+    fn crear_archivo_cancelado_no_deja_nada_en_el_destino() {
+        let dir = tempfile::tempdir().unwrap();
+        let plantilla = dir.path().join("plantilla.docx");
+        fs::write(&plantilla, b"PK").unwrap();
+        let token = CancellationToken::new();
+        token.cancel();
+        for content in [
+            NewFileContent::Template(plantilla),
+            NewFileContent::Bytes(b"contenido".to_vec()),
+        ] {
+            let to = dir.path().join("sub").join("nuevo.docx");
+            let outcome = exec_create_file(&to, &content, &token, &mut CreatedDirs::default());
+            assert!(matches!(outcome, OpOutcome::Skipped));
+            assert!(!to.exists());
+        }
+    }
 
     fn tree_step(from: &str, to: &str, is_dir: bool) -> OpStep {
         OpStep {

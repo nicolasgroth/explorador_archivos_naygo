@@ -86,8 +86,8 @@ La ventana se divide en:
   separadores finos: navegar (atrás, adelante, inicio, subir); buscar y ver (búsqueda,
   visibilidad, recientes y favoritos); paneles (dividir, intercambiar, clonar, apilar,
   disposiciones y Espacios); crear (nueva carpeta, terminal); y sistema (refrescar, unidades y
-  Configuración, al extremo derecho). Los íconos de la barra son de un solo tono, con el color
-  de la barra, aunque uses un set de íconos multicolor. La barra ya no tiene campo de ruta: la
+  Configuración, al extremo derecho). Los íconos de la barra usan los colores del set elegido;
+  los que no se distinguirían del fondo se aclaran u oscurecen según el tema. La barra ya no tiene campo de ruta: la
   ruta se ve y se edita en la barra de cada panel (ver §3). En modo de solo iconos, los tooltips
   conservan el nombre y la función de cada botón.
 - **Paneles**: el área principal. Empieza con un panel de archivos; puedes dividir
@@ -679,7 +679,7 @@ aviso en vez de operar sobre una parte. Las opciones visibles dependen de Window
 extensiones instaladas. Naygo reenvía al Shell los mensajes de los submenús para que
 **Enviar a**, **Abrir con** y los submenús de extensiones se muestren con sus entradas e íconos
 (implementado; pendiente de validación manual). El submenú **Nuevo** de Windows no aparece en
-este menú: para crear, usa **Ctrl+N / Ctrl+Shift+N**.
+este menú: Naygo tiene el suyo, **Nuevo archivo**, en el menú de la zona vacía (ver más abajo).
 
 **Enlaces (junctions y symlinks):** un junction o symlink a carpeta se lista como carpeta y se
 abre con doble clic o Enter; conserva sus propios atributos, así que un enlace oculto de sistema
@@ -732,16 +732,30 @@ Explorador a la vez: si una está esperando al sistema, vuelve a intentar cuando
 
 **Menú de carpeta (zona vacía):** clic derecho en el **espacio vacío** de un panel
 (donde no hay archivos) abre un menú de la *carpeta*: *Abrir en Explorador de
-Windows*, *Nueva carpeta…*, *Pegar* y las terminales. Un clic en esa zona también
+Windows*, *Nueva carpeta…*, *Nuevo archivo*, *Pegar* y las terminales. Un clic en esa zona también
 le da el **foco** al panel, así las acciones de la toolbar usan su carpeta.
-El submenú **Abrir** aparece al pasar el puntero por esa opción; se abre hacia la izquierda si
-está cerca del borde derecho. Al cerrar una confirmación de operación o un aviso, el panel activo
+Los submenús **Abrir** y **Nuevo archivo** aparecen al pasar el puntero por esa opción; se abren
+hacia la izquierda si están cerca del borde derecho. Al cerrar una confirmación de operación o un aviso, el panel activo
 recupera el teclado cuando no hay otro de esos diálogos abierto.
 La paleta y los diálogos de destinos, consultas, espacios, recetas, comparaciones, entregas y
 reintentos también devuelven el teclado al panel activo al cerrarse. El detalle de una operación
 se puede cerrar con Escape y recupera el foco tras cerrar un reintento superpuesto.
 Si estabas editando una ruta en el panel o en la barra superior, al cerrar el diálogo vuelve el
 foco al editor y se conserva lo escrito y la posición del cursor.
+
+**Nuevo archivo:** el submenú *Nuevo archivo* del menú de carpeta ofrece *Archivo vacío…* (lo mismo
+que `Ctrl+Shift+N`) y los tipos que tus programas registran en Windows: documento de texto, Word,
+Excel, carpeta comprimida y otros. Al elegir uno, Naygo pide el nombre con la extensión ya puesta y
+crea el archivo con la plantilla de ese programa.
+
+- Si borras la extensión, Naygo la repone; si escribes otra, usa la tuya.
+- Nunca reemplaza un archivo: si el nombre ya existe en la carpeta, el cuadro lo avisa y no deja
+  aceptar. El nombre propuesto evita los que ya se ven en la carpeta.
+- El archivo creado queda seleccionado. Deshacer (`Ctrl+Z`) lo manda a la Papelera, salvo que lo hayas
+  modificado.
+- Un programa recién instalado aparece al volver a abrir el menú, a más tardar un minuto después.
+- No aparecen los tipos que abren un asistente o un programa para crearse, como *Acceso directo* o
+  *Contacto*. Los tipos sin traducción propia muestran el nombre que les da Windows.
 
 **Nueva(s) carpeta(s):** el botón **Carpeta** de la toolbar (o *Nueva carpeta…* del
 menú de carpeta) abre un cuadro donde puedes crear **varias a la vez**: una carpeta
@@ -766,33 +780,32 @@ Al crear desde el menú del árbol o breadcrumb se conserva la carpeta elegida, 
 estar disponible; Naygo no reemplaza ese destino por la carpeta de otro panel.
 
 **Panel de Operaciones:** muestra las copias y movimientos en curso. Aparece solo al
-iniciar una operación (también se puede agregar a mano desde el menú **Panel ▾**).
-Tiene cuatro zonas:
+iniciar una operación (también se puede agregar a mano desde el menú **Panel ▾**). Arriba resume
+cuántas hay («1 calculando… · 3 en curso · 2 en espera») y se adapta al espacio que tenga:
 
-- **Calculando…:** antes de copiar una carpeta, Naygo la recorre para saber cuánto pesa.
-  Eso ahora ocurre **en segundo plano** (la aplicación no se congela) y se muestra como
-  *"Calculando… N archivos, M GB"* con su propio botón **Cancelar**.
-  Si el sistema impide enumerar una entrada, la operación se detiene antes de copiar o mover
-  elementos y señala la carpeta afectada; así no se omiten archivos de forma silenciosa.
-- **En curso:** la operación que se está ejecutando, en una tarjeta compacta. La primera línea
-  trae el ícono del tipo, el verbo, el archivo actual y el **porcentaje**, con **Pausar/Reanudar**
-  y **Cancelar** como botones de ícono (con tooltip). Debajo: **«Archivo N de M»** con la carpeta
-  donde está trabajando, la **barra de progreso** y los datos, cada uno en una línea con la
-  etiqueta a la izquierda y el valor a la derecha («Copiado 8,2 GB / 100 GB», velocidad, pico,
-  transcurrido, restante). Al final, **Terminados** lista los últimos tres archivos que ya pasaron
-  (no afirma que hayan salido bien: los fallos se ven en el historial).
-  La disposición depende del **ancho del panel**: con 520 px o más, los cinco datos van en una
-  fila; entre 320 y 520 px, en dos columnas; con menos, como lista de líneas. Al copiar o mover
-  varios archivos, el botón **Saltar** (entre Pausar y Cancelar) deja el archivo en curso y sigue con
-  el siguiente: no queda una copia a medias, el archivo que iba a reemplazar sigue intacto y, al
-  mover, el saltado se queda en su carpeta. No aparece con un solo archivo ni al reemplazar una
-  carpeta completa.
-- **En cola:** las operaciones que esperan su turno.
-- **Historial reciente (N):** las últimas operaciones terminadas con su resultado (cuántos
-  archivos se copiaron, se saltaron o fallaron). Haz clic en el encabezado para **plegarlo** o
-  desplegarlo; plegado, la operación en curso gana el espacio. Si el panel es bajo, el historial
-  conserva al menos unas filas visibles, y una franja difuminada al pie avisa cuando hay más
-  contenido por desplazar. **Solo fallidos** filtra las que tuvieron errores.
+- **En curso:** la fila **se llena de color a medida que avanza** y el **porcentaje** va en grande; los
+  dos se ven a cualquier tamaño del panel. Con una sola operación la cifra crece con el alto; con
+  varias, cada una ocupa su fila. Los botones de ícono (con tooltip) son **Pausar/Reanudar**,
+  **Saltar** y **Cancelar**. Según el espacio se agregan el tamaño copiado, la velocidad y lo que falta;
+  después **«Archivo N de M»** con la carpeta donde está trabajando, la velocidad máxima y el tiempo
+  transcurrido. Si está pausada, espera una decisión o verifica la copia, lo dice ahí mismo.
+  Al copiar o mover varios archivos, **Saltar** deja el archivo en curso y sigue con el siguiente: no
+  queda una copia a medias, el archivo que iba a reemplazar sigue intacto y, al mover, el saltado se
+  queda en su carpeta. No aparece con un solo archivo ni al reemplazar una carpeta completa. Lo saltado
+  y lo que falla sale del total, así que el avance llega al final igual; los fallos se ven en el
+  historial. Si elegiste «Renombrar el existente» y la copia se cancela, se salta o falla, ese archivo
+  recupera su nombre.
+- **Calculando…:** antes de copiar una carpeta, Naygo la recorre para saber cuánto pesa, **en segundo
+  plano** (la aplicación no se congela), y muestra cuántos archivos y cuánto tamaño lleva, con su
+  propio **Cancelar**. Si el sistema impide enumerar una entrada, la operación se detiene antes de
+  copiar o mover elementos y señala la carpeta afectada; así no se omiten archivos de forma silenciosa.
+- **En espera:** las operaciones que aguardan su turno. Si no caben, desplázate con la rueda.
+- **Historial N:** el botón con el reloj muestra u oculta las últimas operaciones terminadas con su
+  resultado (cuántos archivos se copiaron, se saltaron o fallaron). El historial aparece solo cuando el
+  panel tiene alto de sobra o no hay nada en curso; con poco alto queda detrás del botón, para no
+  quitarle espacio a la copia. Si lo abres ahí, la operación se achica pero sigue a la vista, y cada
+  registro ocupa una línea. **Solo fallidos** filtra las que tuvieron errores (con poco alto y algo en
+  curso, el filtro no se muestra).
 
 Cómo se muestra el progreso (panel, ventana modal o ambos) también depende de
 *Configuración → Avanzado → progreso de operaciones* (ver §9).

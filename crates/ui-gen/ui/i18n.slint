@@ -240,24 +240,18 @@ export global Tr {
     in property <string> text-transform-mac-classic: "Mac clásico CR";
 
     // Panel rico de operaciones (en curso / en cola / historial).
-    in property <string> ops-title: "Operaciones";
+    in property <string> ops-idle: "Sin operaciones en curso";
     in property <string> ops-in-progress: "En curso";
-    in property <string> ops-queued: "En cola";
-    in property <string> ops-history: "Historial reciente";
+    in property <string> ops-queued: "en espera";
+    in property <string> ops-history: "Historial";
     in property <string> ops-pause: "Pausar";
     in property <string> ops-resume: "Reanudar";
     in property <string> ops-skip: "Saltar este archivo";
     in property <string> ops-cancel: "Cancelar";
-    in property <string> ops-copied: "Copiado";
-    in property <string> ops-speed: "Velocidad";
-    in property <string> ops-peak: "Pico";
-    in property <string> ops-elapsed: "Transcurrido";
-    in property <string> ops-remaining: "Restante";
     // Tarjeta en curso compacta (V8): rótulo de la lista corta de terminados y tooltips del
     // encabezado plegable del historial. «Archivo N de M» se formatea en Rust (ops.file_position).
-    in property <string> ops-finished-recent: "Terminados";
-    in property <string> ops-history-fold: "Plegar historial";
-    in property <string> ops-history-unfold: "Desplegar historial";
+    in property <string> ops-history-fold: "Ocultar historial";
+    in property <string> ops-history-unfold: "Mostrar historial";
     in property <string> ops-waiting: "en espera";
     in property <string> ops-calculating: "Calculando…";
     // Verbos de operación en gerundio (cabecera de las tarjetas del panel de operaciones).
@@ -354,6 +348,7 @@ export global Tr {
     in property <string> dlg-folder-skip: "Saltar";
     in property <string> dlg-folder-apply-all: "Aplicar a todas las carpetas";
     in property <string> dlg-invalid-name: "Nombre no válido.";
+    in property <string> dlg-name-taken: "Ya existe un elemento con ese nombre.";
     in property <string> dlg-accept: "Aceptar";
     in property <string> dlg-create: "Crear";
     // Etiquetas del modal de pegar (kind==4): imagen vs. texto.
@@ -394,6 +389,7 @@ export global Tr {
     in property <string> ctx-terminal-wt: "Abrir Windows Terminal aquí";
     in property <string> ctx-explorer: "Abrir en Explorador de Windows";
     in property <string> ctx-new-folder: "Nueva carpeta…";
+    in property <string> ctx-new-file: "Nuevo archivo";
     in property <string> ctx-more-windows: "Más opciones de Windows…";
     in property <string> ctx-compress: "Comprimir en .zip…";
     in property <string> ctx-extract-here: "Extraer aquí";

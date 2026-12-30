@@ -19,8 +19,8 @@
 
 use naygo_core::cancel::CancellationToken;
 use naygo_core::ops::{
-    self, plan, run_plan, spawn, ConflictDecision, ConflictPolicy, OpKind, OpMsg, OpOutcome,
-    OpRequest, OpSummary,
+    self, plan, run_plan, spawn, ConflictDecision, ConflictPolicy, NewFileContent, OpKind, OpMsg,
+    OpOutcome, OpRequest, OpSummary,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -382,6 +382,74 @@ fn crear_archivo_vacio_por_el_motor() {
     assert!(f.is_file(), "se creó el archivo");
     assert_eq!(leer(&f).len(), 0, "el archivo nuevo está vacío");
     assert_eq!(summary.count_done(), 1);
+}
+
+#[test]
+fn crear_archivo_con_contenido_y_desde_plantilla() {
+    let dir = tempfile::tempdir().unwrap();
+    let plantilla = dir.path().join("plantilla.docx");
+    fs::write(&plantilla, b"PK plantilla").unwrap();
+    let dest = dir.path().join("destino");
+    fs::create_dir(&dest).unwrap();
+    for (name, content, esperado) in [
+        (
+            "a.rtf",
+            NewFileContent::Bytes(b"{\\rtf1}".to_vec()),
+            &b"{\\rtf1}"[..],
+        ),
+        (
+            "b.docx",
+            NewFileContent::Template(plantilla.clone()),
+            &b"PK plantilla"[..],
+        ),
+    ] {
+        let (_m, summary) = ejecutar(&ops::create_file_with(dest.clone(), name.into(), content));
+        assert_eq!(summary.count_done(), 1);
+        assert_eq!(leer(&dest.join(name)), esperado);
+        assert!(
+            summary.items[0].dest_fingerprint.is_some(),
+            "sin huella no se puede deshacer"
+        );
+    }
+}
+
+#[test]
+fn crear_desde_plantilla_perdida_no_deja_archivo() {
+    let dir = tempfile::tempdir().unwrap();
+    let content = NewFileContent::Template(dir.path().join("no-esta.docx"));
+    let (_m, summary) = ejecutar(&ops::create_file_with(
+        dir.path().to_path_buf(),
+        "b.docx".into(),
+        content,
+    ));
+    assert_eq!(summary.count_failed(), 1);
+    assert!(!dir.path().join("b.docx").exists());
+}
+
+#[test]
+fn crear_con_contenido_nunca_reemplaza_un_archivo() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("a.txt");
+    fs::write(&f, b"del usuario").unwrap();
+    let (_m, summary) = ejecutar(&ops::create_file_with(
+        dir.path().to_path_buf(),
+        "a.txt".into(),
+        NewFileContent::Bytes(b"nuevo".to_vec()),
+    ));
+    assert_eq!(summary.count_failed(), 1);
+    assert_eq!(leer(&f), b"del usuario");
+}
+
+/// Un registro de operación anterior a los tipos con contenido se sigue leyendo.
+#[test]
+fn crear_archivo_sin_contenido_mantiene_el_formato_guardado() {
+    let kind = OpKind::CreateFile {
+        name: "a".into(),
+        content: NewFileContent::Empty,
+    };
+    let json = r#"{"CreateFile":{"name":"a"}}"#;
+    assert_eq!(serde_json::to_string(&kind).unwrap(), json);
+    assert_eq!(serde_json::from_str::<OpKind>(json).unwrap(), kind);
 }
 
 // ──────────────────────── CONFLICTOS (políticas no-interactivas) ────────────────────────

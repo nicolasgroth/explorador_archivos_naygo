@@ -43,6 +43,18 @@ fn stamp(path: &std::path::Path) -> io::Result<Stamp> {
     })
 }
 
+/// Marca de lo que ocupa el destino. Una carpeta o un enlace también valen: el motor pregunta por ese
+/// conflicto, y rechazarlos aquí impediría reintentar todos los demás archivos.
+fn destination_stamp(path: &std::path::Path) -> io::Result<Stamp> {
+    let meta = std::fs::symlink_metadata(path)?;
+    Ok(Stamp {
+        // Un enlace roto no se puede resolver; su propia ruta basta para notar un cambio.
+        canonical: path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
+        bytes: meta.len(),
+        modified: meta.modified()?,
+    })
+}
+
 // Canoniza el ancestro existente sin crear carpetas. Detecta que un padre se
 // redirigió entre revisar y confirmar, incluso si el archivo destino no existe.
 fn destination_parent(path: &std::path::Path) -> io::Result<PathBuf> {
@@ -138,7 +150,7 @@ pub fn review(files: Vec<RetryFile>, token: &CancellationToken) -> io::Result<Re
                 "Repeated destination",
             ));
         }
-        let destination = match stamp(&file.destination) {
+        let destination = match destination_stamp(&file.destination) {
             Ok(dest) if dest.canonical == source.canonical => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,

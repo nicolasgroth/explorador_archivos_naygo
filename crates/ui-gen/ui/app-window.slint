@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { RowData, PaneVm, SplitVm, PickVm, DestinationRadarRowVm, TabVm, OpDialogVm, OpRowVm, OpFileVm, OpFileContextVm, ResumeRowVm, ClipboardHistoryRowVm, ContextMenuVm, ColumnMenuVm, NavRow, DriveRow, LayoutRow, MessageVm, FavTreeRow, PathSeg } from "types.slint";
+import { RowData, PaneVm, SplitVm, PickVm, DestinationRadarRowVm, TabVm, OpDialogVm, OpRowVm, OpFileVm, OpFileContextVm, ResumeRowVm, ClipboardHistoryRowVm, ContextMenuVm, NewFileRowVm, ColumnMenuVm, NavRow, DriveRow, LayoutRow, MessageVm, FavTreeRow, PathSeg } from "types.slint";
 import { TabBar } from "tab-bar.slint";
 import { DragGrip } from "drag-grip.slint";
 import { PathBar } from "path-bar.slint";
@@ -769,6 +769,7 @@ export component AppWindow inherits Window {
     // Menú contextual (clic derecho).
     callback row-context(int, int, length, length);  // (pane-id, pos, x, y)
     in property <ContextMenuVm> ctx-menu;
+    in property <[NewFileRowVm]> ctx-new-file-rows;
     callback ctx-open();
     callback ctx-open-here();        // submenú "Abrir ▸": navegar el panel activo (= doble-clic)
     callback ctx-open-other-pane();  // submenú "Abrir ▸": abrir la carpeta en otro panel
@@ -794,6 +795,7 @@ export component AppWindow inherits Window {
     callback ctx-terminal-wt();
     callback ctx-explorer();
     callback ctx-new-folder();
+    callback ctx-new-file(int);         // índice en `ctx-new-file-rows`
     callback ctx-native();
     callback ctx-synchronize();
     callback ctx-add-basket();
@@ -961,6 +963,13 @@ export component AppWindow inherits Window {
     in property <bool> toolbar-glyph-custom: false;
     in property <color> toolbar-glyph-rgb;
     property <color> toolbar-glyph: root.toolbar-glyph-custom ? root.toolbar-glyph-rgb : Theme.text;
+    // Los PNG de la barra se ajustan a su fondo y a su texto en Rust: avisar en cada cambio de
+    // tema, venga de donde venga (configuración, paleta, editor en vivo, importar).
+    callback toolbar-colors-changed();
+    property <color> shown-toolbar-bg: Theme.toolbar-bg;
+    property <color> shown-text: Theme.text;
+    changed shown-toolbar-bg => { root.toolbar-colors-changed(); }
+    changed shown-text => { root.toolbar-colors-changed(); }
 
     // Alto de la barra superior (path-bar + botones). El área de contenido es el resto.
     property <length> top-bar-h: 34px;
@@ -2109,6 +2118,8 @@ export component AppWindow inherits Window {
         terminal-wt() => { root.ctx-terminal-wt(); }
         explorer() => { root.ctx-explorer(); }
         new-folder() => { root.ctx-new-folder(); }
+        new-file-rows: root.ctx-new-file-rows;
+        new-file(i) => { root.ctx-new-file(i); }
         native() => { root.ctx-native(); }
         synchronize() => { root.ctx-synchronize(); }
         add-to-basket() => { root.ctx-add-basket(); }
