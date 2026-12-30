@@ -1167,7 +1167,7 @@ pub(crate) fn build_sync(
             ui.set_hide_dotfiles(c.config.settings.hide_dotfiles);
             // Operaciones de archivo (F3): modal activo + filas de progreso + retomar.
             ui.set_op_dialog(to_op_dialog_vm(c.op_dialog_vm()));
-            let file_position_template = c.config.t("ops.file_position");
+            let row_texts = OpRowTexts::from_i18n(&c.config.i18n);
             let op_rows: Vec<OpRowVm> = c
                 .ops
                 .op_rows(
@@ -1175,7 +1175,7 @@ pub(crate) fn build_sync(
                     &crate::ops_ctrl::OpStatusTexts::from_i18n(&c.config.i18n),
                 )
                 .into_iter()
-                .map(|row| to_op_row_vm(row, &file_position_template))
+                .map(|row| to_op_row_vm(row, &row_texts))
                 .collect();
             // El panel rico de operaciones consume modelos separados por zona (kind: 0=en curso
             // 1=en cola 2=historial 3=calculando). Separarlos en Rust evita filas-fantasma en Slint.

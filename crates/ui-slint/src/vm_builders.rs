@@ -618,7 +618,7 @@ pub(crate) fn to_op_dialog_vm(d: ops_ctrl::OpDialogVmData) -> OpDialogVm {
     }
 }
 
-/// «Archivo N de M» de la tarjeta en curso. `template` es la cadena traducida con `{n}` y
+/// «Archivo N de M» de la fila en curso. `template` es la cadena traducida con `{n}` y
 /// `{total}`; N ya viene calculado (`ops_ctrl::file_position_n`). Vacío si la op no conoce su
 /// total de archivos (p. ej. aún no llegó el primer progreso).
 pub(crate) fn file_position_text(template: &str, n: i32, files_total: i32) -> String {
@@ -630,22 +630,78 @@ pub(crate) fn file_position_text(template: &str, n: i32, files_total: i32) -> St
         .replace("{total}", &files_total.to_string())
 }
 
-pub(crate) fn to_op_row_vm(r: ops_ctrl::OpRowData, file_position_template: &str) -> OpRowVm {
-    let finished =
-        |i: usize| SharedString::from(r.recent_finished.get(i).map_or("", String::as_str));
-    OpRowVm {
-        file_position: if r.kind == 0 {
-            file_position_text(file_position_template, r.file_position_n, r.files_total).into()
+/// Plantillas traducidas de los datos de la fila en curso. Se arman una vez por refresco.
+pub(crate) struct OpRowTexts {
+    /// Con `{n}` y `{total}`.
+    pub file_position: String,
+    /// Con `{done}` y `{total}`.
+    pub size: String,
+    /// Con `{time}`.
+    pub time_left: String,
+    /// Con `{speed}`.
+    pub peak: String,
+    /// Con `{time}`.
+    pub elapsed: String,
+}
+
+impl OpRowTexts {
+    pub(crate) fn from_i18n(i18n: &naygo_core::i18n::I18n) -> Self {
+        let t = |key: &str| i18n.t(key).to_string();
+        Self {
+            file_position: t("ops.file_position"),
+            size: t("ops.size_progress"),
+            time_left: t("ops.time_left"),
+            peak: t("ops.peak_speed"),
+            elapsed: t("ops.elapsed_time"),
+        }
+    }
+}
+
+/// Une los datos que se conocen con « · »; los vacíos no dejan separador suelto.
+fn join_facts(facts: &[String]) -> SharedString {
+    let known: Vec<&str> = facts
+        .iter()
+        .map(String::as_str)
+        .filter(|fact| !fact.is_empty())
+        .collect();
+    known.join("  ·  ").into()
+}
+
+pub(crate) fn to_op_row_vm(r: ops_ctrl::OpRowData, texts: &OpRowTexts) -> OpRowVm {
+    // Un dato que aún no se conoce no muestra su plantilla vacía («quedan »).
+    let fill = |template: &str, mark: &str, value: &str| {
+        if r.kind != 0 || value.is_empty() {
+            String::new()
         } else {
-            SharedString::new()
-        },
-        current_folder: SharedString::from(r.current_folder.as_str()),
+            template.replace(mark, value)
+        }
+    };
+    let (size_text, activity, detail, extra) = if r.kind == 0 {
+        (
+            fill(&texts.size, "{total}", &r.bytes_total).replace("{done}", &r.bytes_done),
+            join_facts(&[r.speed.clone(), fill(&texts.time_left, "{time}", &r.eta)]),
+            join_facts(&[
+                file_position_text(&texts.file_position, r.file_position_n, r.files_total),
+                r.skipped_note.clone(),
+                r.current_folder.clone(),
+            ]),
+            join_facts(&[
+                fill(&texts.peak, "{speed}", &r.speed_peak),
+                fill(&texts.elapsed, "{time}", &r.elapsed),
+            ]),
+        )
+    } else {
+        Default::default()
+    };
+    OpRowVm {
+        size_text: size_text.into(),
+        activity,
+        detail,
+        extra,
+        state_note: SharedString::from(r.state_note.as_str()),
         skip_id: r.skip_id,
         offers_skip: r.offers_skip,
         skipped_note: SharedString::from(r.skipped_note.as_str()),
-        finished_1: finished(0),
-        finished_2: finished(1),
-        finished_3: finished(2),
         has_errors: r.has_errors,
         index: r.index,
         label: SharedString::from(r.label.as_str()),
@@ -653,15 +709,10 @@ pub(crate) fn to_op_row_vm(r: ops_ctrl::OpRowData, file_position_template: &str)
         status: SharedString::from(r.status.as_str()),
         running: r.running,
         paused: r.paused,
-        bytes_done: SharedString::from(r.bytes_done.as_str()),
-        bytes_total: SharedString::from(r.bytes_total.as_str()),
         files_done: r.files_done,
         files_total: r.files_total,
         current_file: SharedString::from(r.current_file.as_str()),
-        speed: SharedString::from(r.speed.as_str()),
-        speed_peak: SharedString::from(r.speed_peak.as_str()),
         eta: SharedString::from(r.eta.as_str()),
-        elapsed: SharedString::from(r.elapsed.as_str()),
         kind: r.kind,
         op_kind: r.op_kind,
         when: SharedString::from(r.when.as_str()),
@@ -1324,5 +1375,50 @@ mod tests {
         assert_eq!(file_position_text(tpl, 38, 120), "Archivo 38 de 120");
         assert_eq!(file_position_text(tpl, 120, 120), "Archivo 120 de 120");
         assert_eq!(file_position_text(tpl, 0, 0), "");
+    }
+
+    /// Los datos que aún no se conocen no dejan plantillas a medias ni separadores sueltos.
+    #[test]
+    fn la_fila_en_curso_arma_solo_los_datos_conocidos() {
+        let texts = OpRowTexts::from_i18n(&naygo_core::i18n::I18n::embedded(
+            &naygo_core::i18n::LangId::new("es"),
+        ));
+        let known = ops_ctrl::OpRowData {
+            files_total: 120,
+            file_position_n: 38,
+            bytes_done: "8,2 GB".into(),
+            bytes_total: "19,5 GB".into(),
+            speed: "123 MB/s".into(),
+            speed_peak: "126 MB/s".into(),
+            eta: "01:34".into(),
+            elapsed: "01:48".into(),
+            current_folder: "fotos".into(),
+            ..Default::default()
+        };
+        let row = to_op_row_vm(known.clone(), &texts);
+        assert_eq!(row.size_text, "8,2 GB de 19,5 GB");
+        assert_eq!(row.activity, "123 MB/s  ·  quedan 01:34");
+        assert_eq!(row.detail, "Archivo 38 de 120  ·  fotos");
+        assert_eq!(row.extra, "pico 126 MB/s  ·  lleva 01:48");
+
+        let unknown = to_op_row_vm(
+            ops_ctrl::OpRowData {
+                bytes_done: "0 B".into(),
+                ..Default::default()
+            },
+            &texts,
+        );
+        for text in [
+            &unknown.size_text,
+            &unknown.activity,
+            &unknown.detail,
+            &unknown.extra,
+        ] {
+            assert_eq!(text, "");
+        }
+        // En el historial no van datos de la fila en curso.
+        let history = to_op_row_vm(ops_ctrl::OpRowData { kind: 2, ..known }, &texts);
+        assert_eq!(history.size_text, "");
+        assert_eq!(history.detail, "");
     }
 }

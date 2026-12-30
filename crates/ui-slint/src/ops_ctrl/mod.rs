@@ -24,8 +24,8 @@ mod archive;
 mod batch_delete;
 mod chained;
 mod clipboard_io;
+mod current_file;
 mod delivery;
-mod finished;
 mod resume;
 mod undo_run;
 
@@ -235,9 +235,8 @@ pub struct ActiveOp {
     /// que su guard RAII limpie los temporales en un worker; durante planificación/cola/conflicto
     /// mantienen los orígenes disponibles.
     pub staging_guards: Vec<naygo_platform::drop_target::StagedDrop>,
-    /// Últimos archivos terminados de esta op (se derivan de los cambios de `current` en cada
-    /// `OpProgress`; ver `finished.rs`). Es por op: una operación nueva arranca vacía.
-    pub finished: finished::FinishedFiles,
+    /// Archivo que esta op procesa ahora: en qué carpeta va y si ofreció «Saltar».
+    pub current_file: current_file::CurrentFile,
 }
 
 /// Resumen de una op cuyo hilo de trabajo se detuvo sin informar resultado: un único ítem
@@ -987,7 +986,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
-            finished: Default::default(),
+            current_file: Default::default(),
         });
     }
 
@@ -1037,7 +1036,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
-            finished: Default::default(),
+            current_file: Default::default(),
         });
         id
     }
@@ -1085,7 +1084,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
-            finished: Default::default(),
+            current_file: Default::default(),
         });
         id
     }
@@ -1170,7 +1169,7 @@ impl OpsCtrl {
             type_count_cursor: 0,
             type_counts: (0, 0, 0),
             staging_guards,
-            finished: Default::default(),
+            current_file: Default::default(),
         });
     }
 
@@ -1567,10 +1566,10 @@ impl OpsCtrl {
                     };
                     match msg {
                         OpMsg::Progress(p) => {
-                            // Cada `current` (no solo el último del tick) alimenta la lista de
-                            // terminados: en un tick pueden pasar varios archivos chicos.
-                            op.finished.note_current(&p.current, op.request.as_ref());
-                            op.finished.offers_skip |= p.skip_id != 0;
+                            // Cada progreso, no solo el último del tick: basta con que uno de los archivos
+                            // se pueda saltar para que el botón aparezca.
+                            op.current_file.note(&p.current, op.request.as_ref());
+                            op.current_file.offers_skip |= p.skip_id != 0;
                             last_progress = Some(p);
                         }
                         OpMsg::Conflict(prompt) => new_conflict = Some(prompt),
@@ -2384,6 +2383,14 @@ impl OpsCtrl {
             format_duration, format_size, format_speed, format_time, SizeFormat,
         };
         const FMT: SizeFormat = SizeFormat::Auto;
+        // Sin velocidad medida todavía, nada: «0 B/s» parecería que está trabada.
+        let speed_text = |speed: u64| {
+            if speed > 0 {
+                format_speed(speed)
+            } else {
+                String::new()
+            }
+        };
         let mut rows: Vec<OpRowData> = self
             .active_ops
             .iter()
@@ -2501,6 +2508,13 @@ impl OpsCtrl {
                     texts.running.clone()
                 };
 
+                // Lo que la detiene, si algo la detiene: el panel lo pone en el lugar del ritmo.
+                let held = kind == 0
+                    && (paused
+                        || o.awaiting_conflict.is_some()
+                        || o.awaiting_folders.is_some()
+                        || o.progress.as_ref().is_some_and(|p| p.verifying));
+
                 OpRowData {
                     // `index` lleva el id ESTABLE de la op (no su posición): la UI lo guarda y lo
                     // devuelve a los handlers, que resuelven la op por id. Así un clic siempre
@@ -2508,16 +2522,21 @@ impl OpsCtrl {
                     index: o.id as i32,
                     label: o.label.clone(),
                     percent,
+                    state_note: if held { status.clone() } else { String::new() },
                     status,
                     running,
                     paused,
                     bytes_done: format_size(bytes_done, FMT),
-                    bytes_total: format_size(bytes_total, FMT),
+                    bytes_total: if bytes_total > 0 {
+                        format_size(bytes_total, FMT)
+                    } else {
+                        String::new()
+                    },
                     files_done,
                     files_total,
                     current_file,
-                    speed: format_speed(avg_speed),
-                    speed_peak: format_speed(o.peak_speed),
+                    speed: speed_text(avg_speed),
+                    speed_peak: speed_text(o.peak_speed),
                     eta,
                     elapsed: format_duration(elapsed_secs as u64),
                     kind,
@@ -2547,23 +2566,17 @@ impl OpsCtrl {
                     known_files,
                     known_directories,
                     unknown_entries,
-                    // Solo la tarjeta EN CURSO muestra la carpeta del archivo actual y los
-                    // últimos terminados; en las demás filas quedan vacíos.
+                    // Solo la fila EN CURSO muestra la carpeta del archivo actual.
                     current_folder: if kind == 0 {
-                        o.finished.current_folder()
+                        o.current_file.folder()
                     } else {
                         String::new()
-                    },
-                    recent_finished: if kind == 0 {
-                        o.finished.recent_names()
-                    } else {
-                        Vec::new()
                     },
                     skip_id: match &o.progress {
                         Some(p) if kind == 0 => i32::try_from(p.skip_id).unwrap_or(0),
                         _ => 0,
                     },
-                    offers_skip: kind == 0 && o.finished.offers_skip,
+                    offers_skip: kind == 0 && o.current_file.offers_skip,
                     skipped_note: match (&o.summary, &o.progress) {
                         (Some(summary), _) => skipped_names(summary),
                         (None, Some(p)) if p.files_skipped > 0 => Some(p.files_skipped.to_string()),
@@ -3266,16 +3279,20 @@ impl OpStatusTexts {
 
 /// Datos planos de una fila del panel de progreso (espejo de `OpRowVm` de Slint).
 /// Los campos de tamaño/velocidad/tiempo vienen ya formateados como String (listos para la UI).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct OpRowData {
     pub has_errors: bool,
     pub index: i32,
     pub label: String,
     pub percent: f32,
     pub status: String,
+    /// Copia de `status` cuando la op en curso está detenida (pausa, decisión pendiente) o verifica;
+    /// vacío si avanza normalmente.
+    pub state_note: String,
     pub running: bool,
     pub paused: bool,
     pub bytes_done: String,
+    /// Vacío si la op no tiene bytes que medir (borrar, archivos vacíos).
     pub bytes_total: String,
     pub files_done: i32,
     pub files_total: i32,
@@ -3303,18 +3320,15 @@ pub struct OpRowData {
     pub known_directories: i32,
     pub unknown_entries: i32,
     /// Carpeta del archivo en curso, relativa a la raíz de la op ("fotos\2024"); vacía en la raíz
-    /// o fuera de la tarjeta en curso.
+    /// o fuera de la fila en curso.
     pub current_folder: String,
-    /// Últimos archivos terminados (más reciente primero, máx. 3) de la op en curso. "Terminados",
-    /// no "copiados": el resultado por archivo se conoce recién en el resumen final.
-    pub recent_finished: Vec<String>,
     /// N de «Archivo N de M» (ver `file_position_n`); 0 si la op no conoce su total.
     pub file_position_n: i32,
     /// Número del archivo en curso para `skip_op`; 0 si ese archivo no se puede saltar.
     pub skip_id: i32,
     /// Mostrar el botón «Saltar» (apagado mientras `skip_id` sea 0, para que no se corran los otros).
     pub offers_skip: bool,
-    /// «Saltados: 2» en la tarjeta en curso; «Saltados: a.txt, b.txt» en el historial. Vacío si el
+    /// «Saltados: 2» en la fila en curso; «Saltados: a.txt, b.txt» en el historial. Vacío si el
     /// usuario no saltó nada.
     pub skipped_note: String,
 }
@@ -3468,7 +3482,7 @@ pub(crate) fn test_active_op(id: u64) -> ActiveOp {
         type_count_cursor: 0,
         type_counts: (0, 0, 0),
         staging_guards: Vec::new(),
-        finished: Default::default(),
+        current_file: Default::default(),
     }
 }
 
@@ -5087,7 +5101,7 @@ mod tests {
     }
 
     #[test]
-    fn running_row_lists_files_finished_when_current_changes() {
+    fn running_row_shows_the_folder_and_what_holds_it() {
         let mut controller = OpsCtrl::new(std::env::temp_dir());
         let mut op = fake_active_op(51);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -5100,8 +5114,6 @@ mod tests {
             guards: Vec::new(),
         });
         controller.active_ops.push(op);
-        // Varios `current` en un mismo tick: no se pierde ninguno aunque solo el último quede
-        // como progreso. El vaivén destino/origen del mismo archivo no lo da por terminado.
         for current in ["dst/a.txt", "src/a.txt", "dst/fotos", "dst/fotos/b.jpg"] {
             tx.send(progress_at(current)).unwrap();
         }
@@ -5109,35 +5121,21 @@ mod tests {
         let row =
             &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
         assert_eq!(row.kind, 0);
-        assert_eq!(row.recent_finished, vec!["a.txt"]);
         assert_eq!(row.current_file, "b.jpg");
         assert_eq!(row.current_folder, "fotos");
-        // Repetir el mismo archivo en el tick siguiente no agrega nada.
-        tx.send(progress_at("src/fotos/b.jpg")).unwrap();
+        assert_eq!(row.state_note, "", "avanza: no hay nada que avisar");
+        // El vaivén destino/origen del mismo archivo no cambia la carpeta.
         tx.send(progress_at("src/fotos/b.jpg")).unwrap();
         controller.pump_ops();
         let row =
             &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
-        assert_eq!(row.recent_finished, vec!["a.txt"]);
-        tx.send(progress_at("dst/fotos/c.jpg")).unwrap();
-        controller.pump_ops();
+        assert_eq!(row.current_folder, "fotos");
+        // En pausa, la fila dice por qué no avanza.
+        controller.active_ops[0].token.pause();
         let row =
             &controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts())[0];
-        assert_eq!(row.recent_finished, vec!["b.jpg", "a.txt"]);
-
-        // Una operación nueva no hereda la lista de la anterior.
-        let mut other = fake_active_op(52);
-        let (other_tx, other_rx) = std::sync::mpsc::channel();
-        other.rx = Some(other_rx);
-        controller.active_ops.push(other);
-        other_tx.send(progress_at("x/primero.bin")).unwrap();
-        controller.pump_ops();
-        let rows = controller.op_rows(naygo_core::format::DateFormat::default(), &status_texts());
-        let fresh = rows.iter().find(|row| row.index == 52).unwrap();
-        assert!(fresh.recent_finished.is_empty());
-        assert_eq!(fresh.current_file, "primero.bin");
+        assert_eq!(row.state_note, "pausada");
         drop(tx);
-        drop(other_tx);
     }
 
     #[test]

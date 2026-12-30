@@ -240,24 +240,18 @@ export global Tr {
     in property <string> text-transform-mac-classic: "Mac clásico CR";
 
     // Panel rico de operaciones (en curso / en cola / historial).
-    in property <string> ops-title: "Operaciones";
+    in property <string> ops-idle: "Sin operaciones en curso";
     in property <string> ops-in-progress: "En curso";
-    in property <string> ops-queued: "En cola";
-    in property <string> ops-history: "Historial reciente";
+    in property <string> ops-queued: "en espera";
+    in property <string> ops-history: "Historial";
     in property <string> ops-pause: "Pausar";
     in property <string> ops-resume: "Reanudar";
     in property <string> ops-skip: "Saltar este archivo";
     in property <string> ops-cancel: "Cancelar";
-    in property <string> ops-copied: "Copiado";
-    in property <string> ops-speed: "Velocidad";
-    in property <string> ops-peak: "Pico";
-    in property <string> ops-elapsed: "Transcurrido";
-    in property <string> ops-remaining: "Restante";
     // Tarjeta en curso compacta (V8): rótulo de la lista corta de terminados y tooltips del
     // encabezado plegable del historial. «Archivo N de M» se formatea en Rust (ops.file_position).
-    in property <string> ops-finished-recent: "Terminados";
-    in property <string> ops-history-fold: "Plegar historial";
-    in property <string> ops-history-unfold: "Desplegar historial";
+    in property <string> ops-history-fold: "Ocultar historial";
+    in property <string> ops-history-unfold: "Mostrar historial";
     in property <string> ops-waiting: "en espera";
     in property <string> ops-calculating: "Calculando…";
     // Verbos de operación en gerundio (cabecera de las tarjetas del panel de operaciones).

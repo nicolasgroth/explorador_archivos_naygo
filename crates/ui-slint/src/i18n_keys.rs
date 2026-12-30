@@ -274,7 +274,7 @@ where
     tr.set_text_transform_unix(c.t("text_transform.unix").into());
     tr.set_text_transform_mac_classic(c.t("text_transform.mac_classic").into());
     // Panel rico de operaciones.
-    tr.set_ops_title(c.t("ops.title").into());
+    tr.set_ops_idle(c.t("ops.idle").into());
     tr.set_ops_in_progress(c.t("ops.in_progress").into());
     tr.set_ops_queued(c.t("ops.queued").into());
     tr.set_ops_history(c.t("ops.history").into());
@@ -282,12 +282,6 @@ where
     tr.set_ops_resume(c.t("ops.resume").into());
     tr.set_ops_skip(c.t("ops.skip_file").into());
     tr.set_ops_cancel(c.t("ops.cancel").into());
-    tr.set_ops_copied(c.t("ops.copied").into());
-    tr.set_ops_speed(c.t("ops.speed").into());
-    tr.set_ops_peak(c.t("ops.peak").into());
-    tr.set_ops_elapsed(c.t("ops.elapsed").into());
-    tr.set_ops_remaining(c.t("ops.remaining").into());
-    tr.set_ops_finished_recent(c.t("ops.finished_recent").into());
     tr.set_ops_history_fold(c.t("ops.history_fold").into());
     tr.set_ops_history_unfold(c.t("ops.history_unfold").into());
     tr.set_ops_waiting(c.t("ops.waiting").into());

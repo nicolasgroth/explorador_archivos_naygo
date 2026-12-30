@@ -86,7 +86,7 @@ fn detalle_historial_recupera_enter_y_rechaza_identidad_cambiada() {
     });
     pump(&w);
     let mut link_position = None;
-    // Se empieza bajo el encabezado «Historial reciente (N)»: un clic ahí pliega el historial.
+    // Se empieza bajo el encabezado, en la primera fila del historial.
     for y in (64..250).step_by(4) {
         let position = LogicalPosition::new(40.0, y as f32);
         ui.window()
