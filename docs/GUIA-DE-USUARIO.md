@@ -766,35 +766,32 @@ Al crear desde el menú del árbol o breadcrumb se conserva la carpeta elegida, 
 estar disponible; Naygo no reemplaza ese destino por la carpeta de otro panel.
 
 **Panel de Operaciones:** muestra las copias y movimientos en curso. Aparece solo al
-iniciar una operación (también se puede agregar a mano desde el menú **Panel ▾**).
-Tiene cuatro zonas:
+iniciar una operación (también se puede agregar a mano desde el menú **Panel ▾**). Arriba resume
+cuántas hay («1 calculando… · 3 en curso · 2 en espera») y se adapta al espacio que tenga:
 
-- **Calculando…:** antes de copiar una carpeta, Naygo la recorre para saber cuánto pesa.
-  Eso ahora ocurre **en segundo plano** (la aplicación no se congela) y se muestra como
-  *"Calculando… N archivos, M GB"* con su propio botón **Cancelar**.
-  Si el sistema impide enumerar una entrada, la operación se detiene antes de copiar o mover
-  elementos y señala la carpeta afectada; así no se omiten archivos de forma silenciosa.
-- **En curso:** la operación que se está ejecutando, en una tarjeta compacta. La primera línea
-  trae el ícono del tipo, el verbo, el archivo actual y el **porcentaje**, con **Pausar/Reanudar**
-  y **Cancelar** como botones de ícono (con tooltip). Debajo: **«Archivo N de M»** con la carpeta
-  donde está trabajando, la **barra de progreso** y los datos, cada uno en una línea con la
-  etiqueta a la izquierda y el valor a la derecha («Copiado 8,2 GB / 100 GB», velocidad, pico,
-  transcurrido, restante). Al final, **Terminados** lista los últimos tres archivos que ya pasaron
-  (no afirma que hayan salido bien: los fallos se ven en el historial).
-  La disposición depende del **ancho del panel**: con 520 px o más, los cinco datos van en una
-  fila; entre 320 y 520 px, en dos columnas; con menos, como lista de líneas. Al copiar o mover
-  varios archivos, el botón **Saltar** (entre Pausar y Cancelar) deja el archivo en curso y sigue con
-  el siguiente: no queda una copia a medias, el archivo que iba a reemplazar sigue intacto y, al
-  mover, el saltado se queda en su carpeta. No aparece con un solo archivo ni al reemplazar una
-  carpeta completa. Lo saltado y lo que falla sale del total, así que la barra llega al final igual;
-  los fallos se ven en el historial. Si elegiste «Renombrar el existente» y la copia se cancela, se
-  salta o falla, ese archivo recupera su nombre.
-- **En cola:** las operaciones que esperan su turno.
-- **Historial reciente (N):** las últimas operaciones terminadas con su resultado (cuántos
-  archivos se copiaron, se saltaron o fallaron). Haz clic en el encabezado para **plegarlo** o
-  desplegarlo; plegado, la operación en curso gana el espacio. Si el panel es bajo, el historial
-  conserva al menos unas filas visibles, y una franja difuminada al pie avisa cuando hay más
-  contenido por desplazar. **Solo fallidos** filtra las que tuvieron errores.
+- **En curso:** la fila **se llena de color a medida que avanza** y el **porcentaje** va en grande; los
+  dos se ven a cualquier tamaño del panel. Con una sola operación la cifra crece con el alto; con
+  varias, cada una ocupa su fila. Los botones de ícono (con tooltip) son **Pausar/Reanudar**,
+  **Saltar** y **Cancelar**. Según el espacio se agregan el tamaño copiado, la velocidad y lo que falta;
+  después **«Archivo N de M»** con la carpeta donde está trabajando, la velocidad máxima y el tiempo
+  transcurrido. Si está pausada, espera una decisión o verifica la copia, lo dice ahí mismo.
+  Al copiar o mover varios archivos, **Saltar** deja el archivo en curso y sigue con el siguiente: no
+  queda una copia a medias, el archivo que iba a reemplazar sigue intacto y, al mover, el saltado se
+  queda en su carpeta. No aparece con un solo archivo ni al reemplazar una carpeta completa. Lo saltado
+  y lo que falla sale del total, así que el avance llega al final igual; los fallos se ven en el
+  historial. Si elegiste «Renombrar el existente» y la copia se cancela, se salta o falla, ese archivo
+  recupera su nombre.
+- **Calculando…:** antes de copiar una carpeta, Naygo la recorre para saber cuánto pesa, **en segundo
+  plano** (la aplicación no se congela), y muestra cuántos archivos y cuánto tamaño lleva, con su
+  propio **Cancelar**. Si el sistema impide enumerar una entrada, la operación se detiene antes de
+  copiar o mover elementos y señala la carpeta afectada; así no se omiten archivos de forma silenciosa.
+- **En espera:** las operaciones que aguardan su turno. Si no caben, desplázate con la rueda.
+- **Historial N:** el botón con el reloj muestra u oculta las últimas operaciones terminadas con su
+  resultado (cuántos archivos se copiaron, se saltaron o fallaron). El historial aparece solo cuando el
+  panel tiene alto de sobra o no hay nada en curso; con poco alto queda detrás del botón, para no
+  quitarle espacio a la copia. Si lo abres ahí, la operación se achica pero sigue a la vista, y cada
+  registro ocupa una línea. **Solo fallidos** filtra las que tuvieron errores (con poco alto y algo en
+  curso, el filtro no se muestra).
 
 Cómo se muestra el progreso (panel, ventana modal o ambos) también depende de
 *Configuración → Avanzado → progreso de operaciones* (ver §9).

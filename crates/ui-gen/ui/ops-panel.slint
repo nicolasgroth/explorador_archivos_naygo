@@ -2,14 +2,12 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 //
-// Gestor de transferencias (estilo Directory Opus), compacto y adaptable al ancho del panel:
-//   - ZONA ACTIVA (desplazable): Calculando… / EN CURSO (kind==0) / EN COLA (kind==1).
-//     La tarjeta en curso va en una línea de cabecera (ícono, verbo, archivo, %, Pausar/Reanudar,
-//     Saltar si el motor lo permite, Cancelar), «Archivo N de M · carpeta», la barra, las cinco métricas «etiqueta  valor» (una
-//     fila de fichas ≥ 520 px, dos columnas entre 320 y 520 px, lista de líneas < 320 px) y los
-//     últimos archivos terminados.
-//   - HISTORIAL (kind==2), plegable y con su recuento. Con poco alto, ambas zonas comparten el
-//     espacio (cada una conserva un mínimo) y una sombra inferior avisa si queda contenido abajo.
+// Gestor de transferencias que se adapta al alto y al ancho del panel:
+//   - EN CURSO (kind==0): la fila es la barra. El fondo se llena con el avance y el porcentaje va en
+//     grande, a cualquier tamaño. Una sola operación usa el alto disponible; varias, una fila cada
+//     una. Los demás datos aparecen según el espacio. Debajo, Calculando… y EN COLA (kind==1).
+//   - HISTORIAL (kind==2): se muestra solo si sobra alto o no hay nada en curso; si no, tras el botón
+//     «Historial N». Al abrirlo con poco alto, lo que está en curso se achica pero sigue a la vista.
 // Íconos dibujados con Path (NO glifos de fuente: el render por software puede no pintarlos).
 // Todo el texto pasa por Tr (i18n) y los colores por Theme.
 import { ScrollView, CheckBox } from "std-widgets.slint";
@@ -234,9 +232,8 @@ component ExtractIcon inherits Rectangle {
 
 // --- Íconos de RESULTADO (para el historial) ---
 
-// Hecho: un check. Se usa neutro en el historial (color `text-dim`): el VM no distingue hoy
-// éxito/fallo con un bool y no se parsea el `status` traducido, así que el ícono NO afirma resultado;
-// el detalle (hecho / con avisos) va en el propio `status`.
+// Hecho: un check neutro (color `text-dim`) en el historial. Las filas con fallos (`has-errors`)
+// llevan un «!» en su lugar.
 component DoneIcon inherits Rectangle {
     in property <color> tint: Theme.accent;
     in property <length> size: 14px;
@@ -254,27 +251,6 @@ component DoneIcon inherits Rectangle {
         LineTo { x: 5; y: 9; }
         LineTo { x: 9.5; y: 3; }
     }
-}
-
-// Nota: no se declara un ícono de fallo (triángulo/!) porque el VM no expone hoy un `failed: bool`
-// y no se parsea el `status` traducido; el historial usa solo `DoneIcon` en tono neutro. Cuando el
-// VM distinga éxito/fallo se podrá añadir un ícono de aviso aquí.
-
-// Chip cuadrado-redondeado que envuelve el ícono del tipo de operación (identidad visual de la
-// tarjeta). Elige el ícono según `op-kind` (0=copiar 1=mover 2=borrar 3=comprimir 4=extraer 5=otro).
-component OpKindChip inherits Rectangle {
-    in property <int> op-kind;
-    in property <length> box: 30px;
-    width: root.box;
-    height: root.box;
-    border-radius: 8px;
-    background: Theme.selection-bg;
-    if root.op-kind == 0: CopyIcon { tint: Theme.accent; }
-    if root.op-kind == 1: MoveIcon { tint: Theme.accent; }
-    if root.op-kind == 2: DeleteIcon { tint: Theme.accent; }
-    if root.op-kind == 3: CompressIcon { tint: Theme.accent; }
-    if root.op-kind == 4: ExtractIcon { tint: Theme.accent; }
-    if root.op-kind == 5: CopyIcon { tint: Theme.text-dim; }
 }
 
 // Botón de control sin caja (sin borde). `variant`: 0=primario (chip con fondo tenue), 1=secundario
@@ -325,7 +301,7 @@ export component OpButton inherits Rectangle {
     in property <bool> show-play: false;
     in property <bool> show-skip: false;
     in property <bool> show-cancel: false;
-    // Versión baja (22 px) para la cabecera de la tarjeta en curso.
+    // Versión baja (22 px) para las filas del panel.
     in property <bool> compact: false;
     // Tooltip al pasar el mouse (útil en los botones de solo ícono). Vacío: no publica nada.
     in property <string> tip;
@@ -386,13 +362,14 @@ export component OpButton inherits Rectangle {
         alignment: center;
         // El layout estira la caja; el dibujo se centra dentro de ella en ambos ejes.
         if root.show-pause: PauseIcon { width: root.icon-size; height: root.height; tint: Theme.text; }
-        if root.show-play: PlayIcon { width: root.icon-size; height: root.height; tint: Theme.accent; }
+        if root.show-play: PlayIcon { width: root.icon-size; height: root.height; tint: Theme.accent-text; }
         if root.show-skip: SkipIcon {
             width: root.icon-size;
             height: root.height;
             tint: root.enabled ? Theme.text-dim : Theme.text-dim.with-alpha(35%);
         }
-        if root.show-cancel: CancelIcon { width: root.icon-size; height: root.height; tint: Theme.error; }
+        // `error-text` y no `error`: la X cae sobre el avance de la fila, donde el rojo puro se pierde.
+        if root.show-cancel: CancelIcon { width: root.icon-size; height: root.height; tint: Theme.error-text; }
         if root.variant != 2 && root.label != "": Text {
             text: root.label;
             color: root.variant == 1 ? Theme.text-dim : Theme.text;
@@ -446,53 +423,52 @@ component ScanDot inherits Rectangle {
     background: Theme.accent;
 }
 
-// Barra de progreso estilo píldora (sin borde). `percent` en 0..100. `glow` enciende el brillo
-// continuo (solo si el usuario activó animaciones; lo decide el llamador). El relleno se ANIMA al
-// cambiar el % (transición barata: se desliza, no salta; en reposo, 0 costo).
-component ProgressBar inherits Rectangle {
-    in property <float> percent;
-    in property <color> fill: Theme.accent;
-    in property <bool> glow: false;
-    in property <length> bar-height: 6px;
-    height: root.bar-height;
-    background: Theme.inactive-panel-bg;
-    border-radius: self.height / 2;
-    clip: true;
-    fill-rect := Rectangle {
-        x: 0;
-        y: 0;
-        width: parent.width * (max(0, min(100, root.percent)) / 100);
-        height: parent.height;
-        background: root.fill;
-        border-radius: self.height / 2;
-        // Transición barata: al cambiar el % la barra se desliza suave (no salta). Solo redibuja
-        // durante la animación; en reposo, 0 costo.
-        animate width {
-            duration: 200ms;
-            easing: ease-out;
-        }
-    }
+// Ícono del tipo de operación, sin caja (0=copiar 1=mover 2=borrar 3=comprimir 4=extraer 5=otro).
+component OpKindIcon inherits Rectangle {
+    in property <int> op-kind;
+    in property <color> tint: Theme.text;
+    width: 16px;
+    if root.op-kind == 0: CopyIcon { tint: root.tint; }
+    if root.op-kind == 1: MoveIcon { tint: root.tint; }
+    if root.op-kind == 2: DeleteIcon { tint: root.tint; }
+    if root.op-kind == 3: CompressIcon { tint: root.tint; }
+    if root.op-kind == 4: ExtractIcon { tint: root.tint; }
+    if root.op-kind == 5: CopyIcon { tint: Theme.text-dim; }
+}
 
-    // Brillo continuo OPCIONAL: un reflejo claro que recorre el relleno de ida y vuelta. Solo existe
-    // cuando `glow` está encendido (el usuario activó animaciones). CRÍTICO para el bajo consumo:
-    // con `glow == false` (default), el Timer tiene `running: false` (no dispara) y el `if root.glow`
-    // NO instancia el reflejo → cero costo de CPU en reposo.
-    property <bool> glow-phase: false;
-    glow-timer := Timer {
-        interval: 1200ms;
-        running: root.glow;
-        triggered => {
-            root.glow-phase = !root.glow-phase;
-        }
+// Verbo en gerundio según `op-kind` («Copiando», «Moviendo»…).
+global OpText {
+    pure public function verb(op-kind: int) -> string {
+        op-kind == 0 ? Tr.ops-verb-copy
+            : op-kind == 1 ? Tr.ops-verb-move
+            : op-kind == 2 ? Tr.ops-verb-delete
+            : op-kind == 3 ? Tr.ops-verb-compress
+            : op-kind == 4 ? Tr.ops-verb-extract
+            : Tr.ops-verb-other
     }
-    if root.glow: Rectangle {
+    // Une dos datos con « · »; si falta uno, devuelve el otro solo.
+    pure public function join(a: string, b: string) -> string {
+        a + (a != "" && b != "" ? "  ·  " : "") + b
+    }
+}
+
+// Brillo OPCIONAL sobre la línea de avance: un reflejo claro que la recorre de ida y vuelta. El
+// llamador lo instancia SOLO con las animaciones activadas: sin él no hay Timer ni costo en reposo.
+component ProgressGlow inherits Rectangle {
+    property <bool> phase: false;
+    clip: true;
+    Timer {
+        interval: 1200ms;
+        running: true;
+        triggered => { root.phase = !root.phase; }
+    }
+    Rectangle {
         width: 40px;
         height: parent.height;
         y: 0;
-        x: root.glow-phase ? (fill-rect.width - self.width) : 0px;
+        x: root.phase ? (parent.width - self.width) : 0px;
         background: Theme.accent.brighter(40%);
         opacity: 0.35;
-        border-radius: self.height / 2;
         animate x {
             duration: 1200ms;
             easing: ease-in-out;
@@ -500,73 +476,29 @@ component ProgressBar inherits Rectangle {
     }
 }
 
-// Un dato en UNA línea: etiqueta a la izquierda (tenue) y valor a la derecha («Copiado  8,2 GB /
-// 100 GB»). `unit` va tenue tras el valor. `boxed` la pinta como ficha (fondo del panel, ~23 px);
-// sin `boxed` es una línea simple de lista (modo angosto). La etiqueta se recorta antes que el valor.
-component DataCell inherits Rectangle {
-    in property <string> caption;
-    in property <string> value;
-    in property <string> unit;
-    in property <bool> boxed: true;
-    background: root.boxed ? Theme.panel-bg : transparent;
-    border-radius: 6px;
-    HorizontalLayout {
-        padding-left: root.boxed ? 6px : 0px;
-        padding-right: root.boxed ? 6px : 0px;
-        padding-top: root.boxed ? 4px : 1px;
-        padding-bottom: root.boxed ? 4px : 1px;
-        spacing: 6px;
-        Text {
-            text: root.caption;
-            color: Theme.text-dim;
-            font-size: 11px;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Rectangle { horizontal-stretch: 1; }
-        // Valor + unidad juntos (sin el espaciado de la fila).
-        HorizontalLayout {
-            spacing: 0px;
-            horizontal-stretch: 0;
-            Text {
-                text: root.value;
-                color: Theme.text;
-                font-size: 12px;
-                font-weight: 500;
-                vertical-alignment: center;
-                // El valor nunca se recorta: si falta ancho, cede la etiqueta (que se elide).
-                min-width: self.preferred-width;
-            }
-            // El espacio inicial va dentro del texto (como antes de V8): la barra «/» tiene un
-            // apoyo izquierdo negativo y el renderer la recortaba contra el borde de su caja.
-            if root.unit != "": Text {
-                text: " " + root.unit;
-                color: Theme.text-dim;
-                font-size: 11px;
-                vertical-alignment: center;
-                min-width: self.preferred-width;
-            }
-        }
-    }
-}
-
-// Verbo en gerundio de la tarjeta según `op-kind` (0=copiar 1=mover 2=borrar 3=comprimir 4=extraer).
-component OpVerb inherits Text {
-    in property <int> op-kind;
-    text: root.op-kind == 0 ? Tr.ops-verb-copy : root.op-kind == 1 ? Tr.ops-verb-move : root.op-kind == 2 ? Tr.ops-verb-delete : root.op-kind == 3 ? Tr.ops-verb-compress : root.op-kind == 4 ? Tr.ops-verb-extract : Tr.ops-verb-other;
+// Una línea de datos de la fila en curso. Va en `text` y no en `text-dim`: cae sobre el avance, y
+// ahí el tenue baja de 4,5:1 en varios temas.
+component OpDataLine inherits Text {
     color: Theme.text;
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 11px;
+    height: 16px;
     vertical-alignment: center;
-    horizontal-stretch: 0;
+    overflow: elide;
 }
 
-// Tarjeta de una operación EN CURSO, compacta. `mode` sale del ancho del panel:
-// 0 = ancho (≥ 520 px), 1 = medio (320–520 px), 2 = angosto (< 320 px). Sin alturas fijas: el
-// alto es el de su contenido.
-component OpCard inherits Rectangle {
+// Operación EN CURSO: la fila ES la barra. El fondo se llena con el avance y una línea sólida lo
+// remata abajo; el porcentaje va siempre, en grande. Con una sola operación (`hero`) la cifra crece
+// con el alto; con varias, cada una ocupa una fila y suma líneas de datos si hay alto de sobra.
+// La geometría es explícita: los botones son los mismos en todas las formas, así no pierden el foco
+// cuando la fila cambia de tamaño.
+component OpRow inherits Rectangle {
     in property <OpRowVm> op;
-    in property <int> mode: 0;
+    in property <bool> hero: false;
+    // Ancho del panel en tres tramos: angosto (< 380 px), medio y ancho (≥ 520 px).
+    in property <bool> narrow: false;
+    in property <bool> wide: false;
+    // Tope de la cifra grande según el ancho del panel (lo da el panel: medir aquí sería circular).
+    in property <length> percent-max: 44px;
     in property <bool> animations-enabled: false;
     in property <bool> owner-active;
     in property <bool> focus-blocked;
@@ -578,80 +510,269 @@ component OpCard inherits Rectangle {
     callback cancel(int);
     callback show-tip(string, length, length);
 
+    property <float> fraction: max(0, min(100, root.op.percent)) / 100;
+    // El realce avisa la pausa junto con el texto: en algunos temas es igual al acento.
+    property <color> tint: root.op.paused ? Theme.icon-accent : Theme.accent;
+    property <length> radius: 6px;
+    property <length> bar-h: root.hero ? 4px : 3px;
+
+    // --- Medidas ---
+    property <length> name-h: 22px;
+    property <length> line-h: 16px;
+    // Líneas de datos que caben bajo el nombre.
+    property <int> room: max(0, floor((root.height - root.bar-h - root.name-h - 2px) / root.line-h));
+    // Lo que hace la operación: si espera algo (pausa, decisión, verificación), eso; si no, su ritmo.
+    property <string> now: root.op.state-note != "" ? root.op.state-note : root.op.activity;
+    // Angosto: un dato por línea, empezando por lo que hace ahora.
+    property <string> line-1: root.narrow ? root.now : OpText.join(root.op.size-text, root.now);
+    property <string> line-2: !root.narrow ? OpText.join(root.op.detail, root.op.extra)
+        : root.op.size-text != "" ? root.op.size-text : root.op.detail;
+    property <string> line-3: root.narrow && root.op.size-text != "" ? root.op.detail : "";
+    property <int> lines: min(root.room, root.line-3 != "" ? 3 : root.line-2 != "" ? 2 : root.line-1 != "" ? 1 : 0);
+    property <length> block-h: root.name-h + root.lines * root.line-h;
+    property <length> block-y: max(0px, (root.height - root.bar-h / 2 - root.block-h) / 2);
+    property <length> percent-size: root.hero
+        ? min(root.percent-max,
+            root.height >= 90px ? 44px : root.height >= 74px ? 36px : root.height >= 58px ? 32px
+            : root.height >= 44px ? 26px : 17px)
+        : root.height >= 60px ? 30px : root.height >= 42px ? 24px : 17px;
+    property <length> icon-x: percent-text.x + percent-text.width + 8px;
+    property <length> name-x: root.icon-x + 22px;
+    // En la fila los datos siguen al nombre; en la grande bajan desde el ícono y usan todo el ancho.
+    property <length> data-x: root.hero ? root.icon-x : root.name-x;
+    property <length> data-w: (root.hero ? root.width - 8px : buttons.x) - root.data-x;
+
+    border-radius: root.radius;
     background: Theme.row-bg;
-    border-radius: 8px;
 
-    VerticalLayout {
-        padding-left: 8px;
-        padding-right: 6px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 4px;
+    // Avance: una capa sólida del color y, encima, la misma en tono suave que deja ver la línea.
+    // Colores opacos y sin animar la capa grande: repintar solo cuando cambia el porcentaje.
+    fill := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width * root.fraction;
+        height: root.height;
+        background: root.tint;
+        border-top-left-radius: root.radius;
+        border-bottom-left-radius: root.radius;
+        border-top-right-radius: self.width > root.width - root.radius ? root.radius : 0px;
+        border-bottom-right-radius: self.border-top-right-radius;
+    }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: fill.width;
+        height: root.height - root.bar-h;
+        // Más suave en pausa: el realce es claro y la X roja se perdía encima.
+        background: Theme.row-bg.mix(root.tint, root.op.paused ? 0.75 : 0.7);
+        border-top-left-radius: root.radius;
+        border-top-right-radius: fill.border-top-right-radius;
+    }
+    if root.animations-enabled && !root.op.paused: ProgressGlow {
+        x: root.radius;
+        y: root.height - root.bar-h;
+        width: max(0px, fill.width - 2 * root.radius);
+        height: root.bar-h;
+    }
+    // Contorno: en los temas claros la fila y el panel casi no se distinguen.
+    Rectangle {
+        border-radius: root.radius;
+        border-width: 1px;
+        border-color: Theme.control-border.with-alpha(0.55);
+    }
 
-        // Cabecera en una línea: ícono · verbo · archivo actual (se recorta) · % · controles.
-        HorizontalLayout {
-            spacing: 6px;
-            if root.mode != 2: OpKindChip {
-                op-kind: root.op.op-kind;
-                box: 22px;
-            }
-            OpVerb { op-kind: root.op.op-kind; }
-            Text {
-                text: root.op.current-file;
-                color: Theme.text-dim;
-                font-size: 12px;
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-            Text {
-                text: round(root.op.percent) + "%";
-                color: Theme.text;
-                font-size: 12px;
-                font-weight: 600;
-                vertical-alignment: center;
-                horizontal-stretch: 0;
-            }
-            // Pausar / Reanudar (solo ícono; el nombre accesible es la etiqueta).
-            OpButton {
-                owner-active: root.owner-active;
-                focus-blocked: root.focus-blocked;
-                operation-id: root.op.index;
-                focus-owner => { root.focus-owner(); }
-                variant: 2;
-                compact: true;
-                icon-size: 11px;
-                label: root.op.paused ? Tr.ops-resume : Tr.ops-pause;
-                tip: self.label;
-                show-tip(t, x, y) => { root.show-tip(t, x, y); }
-                show-pause: !root.op.paused;
-                show-play: root.op.paused;
-                pressed => {
-                    if (root.op.paused) {
-                        root.resume(root.op.index);
-                    } else {
-                        root.pause(root.op.index);
-                    }
+    // Lectores de pantalla: la fila entera es una barra de progreso con su nombre.
+    Rectangle {
+        accessible-role: progress-indicator;
+        accessible-label: OpText.verb(root.op.op-kind) + " " + root.op.current-file;
+        accessible-value: round(root.op.percent) + "%";
+        accessible-value-minimum: 0;
+        accessible-value-maximum: 100;
+    }
+
+    // Ancho reservado para dos cifras: así el nombre no baila mientras el porcentaje sube.
+    percent-ruler := Text {
+        visible: false;
+        text: "00%";
+        font-size: root.percent-size;
+        font-weight: 700;
+    }
+    percent-text := Text {
+        x: root.hero ? 10px : 8px;
+        y: 0;
+        width: max(self.preferred-width, percent-ruler.preferred-width);
+        height: root.height - root.bar-h / 2;
+        text: round(root.op.percent) + "%";
+        color: Theme.text;
+        font-size: root.percent-size;
+        font-weight: 700;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+    OpKindIcon {
+        x: root.icon-x;
+        y: root.block-y;
+        height: root.name-h;
+        op-kind: root.op.op-kind;
+    }
+    // Archivo en curso; antes del primero, lo que se está haciendo («Copiando»).
+    Text {
+        x: root.name-x;
+        y: root.block-y;
+        width: max(0px, (tail.visible ? tail.x : buttons.x) - self.x - 6px);
+        height: root.name-h;
+        text: root.op.current-file != "" ? root.op.current-file : OpText.verb(root.op.op-kind);
+        color: Theme.text;
+        font-size: 12px;
+        font-weight: root.lines > 0 ? 600 : 400;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // Sin líneas de datos, el dato que más importa va en la misma línea: el estado si espera algo;
+    // si no, el ritmo (ancho) o el tiempo que queda (medio).
+    tail := Text {
+        visible: root.lines == 0 && self.text != "";
+        x: buttons.x - self.width - 4px;
+        y: root.block-y;
+        width: min(self.preferred-width, root.width * 0.4);
+        height: root.name-h;
+        text: root.op.state-note != "" ? root.op.state-note
+            : root.wide ? root.op.activity
+            : root.narrow ? ""
+            : root.op.eta;
+        color: Theme.text;
+        font-size: 11px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.lines >= 1: OpDataLine {
+        x: root.data-x;
+        y: root.block-y + root.name-h;
+        width: root.data-w;
+        text: root.line-1;
+    }
+    if root.lines >= 2: OpDataLine {
+        x: root.data-x;
+        y: root.block-y + root.name-h + root.line-h;
+        width: root.data-w;
+        text: root.line-2;
+    }
+    if root.lines >= 3: OpDataLine {
+        x: root.data-x;
+        y: root.block-y + root.name-h + 2 * root.line-h;
+        width: root.data-w;
+        text: root.line-3;
+    }
+
+    buttons := HorizontalLayout {
+        x: root.width - self.width - 5px;
+        y: root.hero ? root.block-y : (root.height - root.bar-h / 2 - self.height) / 2;
+        width: self.preferred-width;
+        height: 22px;
+        spacing: 0px;
+        // Pausar / Reanudar (solo ícono; el nombre accesible es la etiqueta).
+        OpButton {
+            owner-active: root.owner-active;
+            focus-blocked: root.focus-blocked;
+            operation-id: root.op.index;
+            focus-owner => { root.focus-owner(); }
+            variant: 2;
+            compact: true;
+            icon-size: 11px;
+            label: root.op.paused ? Tr.ops-resume : Tr.ops-pause;
+            tip: self.label;
+            show-tip(t, x, y) => { root.show-tip(t, x, y); }
+            show-pause: !root.op.paused;
+            show-play: root.op.paused;
+            pressed => {
+                if (root.op.paused) {
+                    root.resume(root.op.index);
+                } else {
+                    root.pause(root.op.index);
                 }
             }
-            // Saltar el archivo en curso y seguir con el siguiente (solo ícono). Si el de ahora no
-            // se puede saltar queda apagado: así Pausar no se corre a su lugar.
-            if root.op.offers-skip: OpButton {
-                property <int> armed-file;
-                enabled: root.op.skip-id != 0;
-                armed => { self.armed-file = root.op.skip-id; }
-                owner-active: root.owner-active;
-                focus-blocked: root.focus-blocked;
-                operation-id: root.op.index;
-                focus-owner => { root.focus-owner(); }
-                variant: 2;
-                compact: true;
-                icon-size: 11px;
-                show-skip: true;
-                tip: Tr.ops-skip;
-                show-tip(t, x, y) => { root.show-tip(t, x, y); }
-                pressed => { root.skip(root.op.index, self.armed-file); }
-            }
+        }
+        // Saltar el archivo en curso y seguir con el siguiente (solo ícono). Si el de ahora no
+        // se puede saltar queda apagado: así Pausar no se corre a su lugar.
+        if root.op.offers-skip: OpButton {
+            property <int> armed-file;
+            enabled: root.op.skip-id != 0;
+            armed => { self.armed-file = root.op.skip-id; }
+            owner-active: root.owner-active;
+            focus-blocked: root.focus-blocked;
+            operation-id: root.op.index;
+            focus-owner => { root.focus-owner(); }
+            variant: 2;
+            compact: true;
+            icon-size: 11px;
+            show-skip: true;
+            tip: Tr.ops-skip;
+            show-tip(t, x, y) => { root.show-tip(t, x, y); }
+            pressed => { root.skip(root.op.index, self.armed-file); }
+        }
+        OpButton {
+            owner-active: root.owner-active;
+            focus-blocked: root.focus-blocked;
+            operation-id: root.op.index;
+            focus-owner => { root.focus-owner(); }
+            variant: 2;
+            compact: true;
+            icon-size: 11px;
+            danger: true;
+            show-cancel: true;
+            tip: Tr.ops-cancel;
+            show-tip(t, x, y) => { root.show-tip(t, x, y); }
+            pressed => { root.cancel(root.op.index); }
+        }
+    }
+}
+
+// Operación en fase "Calculando…" (escaneo del plan en segundo plano), en una línea: ícono ·
+// contadores en vivo (op.status, p. ej. "1.234 archivos · 5,6 GB") · punto + "Calculando…" ·
+// Cancelar (aborta el ESCANEO). No hay avance que pintar: aún no se conoce el total.
+component PlanningRow inherits Rectangle {
+    in property <OpRowVm> op;
+    in property <bool> owner-active;
+    in property <bool> focus-blocked;
+    callback focus-owner();
+    callback cancel(int);
+    callback show-tip(string, length, length);
+
+    height: 28px;
+    background: Theme.row-bg;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.control-border.with-alpha(0.55);
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 5px;
+        spacing: 6px;
+        OpKindIcon { op-kind: root.op.op-kind; }
+        // Contadores del escaneo (suben en vivo). Antes del primero, el verbo.
+        Text {
+            text: root.op.status != "" ? root.op.status : OpText.verb(root.op.op-kind);
+            color: Theme.text;
+            font-size: 12px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            ScanDot { dot: 7px; }
+        }
+        Text {
+            text: Tr.ops-calculating;
+            color: Theme.accent-text;
+            font-size: 11px;
+            font-weight: 500;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+        VerticalLayout {
+            alignment: center;
             OpButton {
                 owner-active: root.owner-active;
                 focus-blocked: root.focus-blocked;
@@ -667,200 +788,29 @@ component OpCard inherits Rectangle {
                 pressed => { root.cancel(root.op.index); }
             }
         }
-
-        // «Archivo N de M · Saltados: 2 · carpeta relativa del archivo actual». La carpeta va al
-        // final: es lo que se recorta si no cabe.
-        if root.op.file-position != "" || root.op.current-folder != "": Text {
-            text: root.op.file-position
-                + (root.op.skipped-note != "" ? "  ·  " + root.op.skipped-note : "")
-                + (root.op.file-position != "" && root.op.current-folder != "" ? "  ·  " : "")
-                + root.op.current-folder;
-            color: Theme.text-dim;
-            font-size: 11px;
-            overflow: elide;
-        }
-
-        // Barra (amarilla si pausada, acento si avanza). `glow` solo con animaciones activadas.
-        ProgressBar {
-            bar-height: 4px;
-            percent: root.op.percent;
-            fill: root.op.paused ? Theme.icon-accent : Theme.accent;
-            glow: root.animations-enabled && !root.op.paused;
-        }
-
-        // Métricas — ancho: una fila de cinco fichas.
-        if root.mode == 0: HorizontalLayout {
-            spacing: 4px;
-            DataCell {
-                horizontal-stretch: 2;
-                caption: Tr.ops-copied;
-                value: root.op.bytes-done;
-                unit: "/ " + root.op.bytes-total;
-            }
-            DataCell {
-                horizontal-stretch: 1;
-                caption: Tr.ops-speed;
-                value: root.op.speed != "" ? root.op.speed : "—";
-            }
-            DataCell {
-                horizontal-stretch: 1;
-                caption: Tr.ops-peak;
-                value: root.op.speed-peak != "" ? root.op.speed-peak : "—";
-            }
-            DataCell {
-                horizontal-stretch: 1;
-                caption: Tr.ops-elapsed;
-                value: root.op.elapsed != "" ? root.op.elapsed : "—";
-            }
-            DataCell {
-                horizontal-stretch: 1;
-                caption: Tr.ops-remaining;
-                value: root.op.eta != "" ? root.op.eta : "—";
-            }
-        }
-        // Medio: dos columnas (copiado a lo ancho, luego velocidad·pico y transcurrido·restante).
-        if root.mode == 1: VerticalLayout {
-            spacing: 3px;
-            DataCell {
-                caption: Tr.ops-copied;
-                value: root.op.bytes-done;
-                unit: "/ " + root.op.bytes-total;
-            }
-            HorizontalLayout {
-                spacing: 4px;
-                DataCell {
-                    horizontal-stretch: 1;
-                    caption: Tr.ops-speed;
-                    value: root.op.speed != "" ? root.op.speed : "—";
-                }
-                DataCell {
-                    horizontal-stretch: 1;
-                    caption: Tr.ops-peak;
-                    value: root.op.speed-peak != "" ? root.op.speed-peak : "—";
-                }
-            }
-            HorizontalLayout {
-                spacing: 4px;
-                DataCell {
-                    horizontal-stretch: 1;
-                    caption: Tr.ops-elapsed;
-                    value: root.op.elapsed != "" ? root.op.elapsed : "—";
-                }
-                DataCell {
-                    horizontal-stretch: 1;
-                    caption: Tr.ops-remaining;
-                    value: root.op.eta != "" ? root.op.eta : "—";
-                }
-            }
-        }
-        // Angosto: una lista de líneas, sin fichas.
-        if root.mode == 2: VerticalLayout {
-            spacing: 0px;
-            DataCell {
-                boxed: false;
-                caption: Tr.ops-copied;
-                value: root.op.bytes-done;
-                unit: "/ " + root.op.bytes-total;
-            }
-            DataCell {
-                boxed: false;
-                caption: Tr.ops-speed;
-                value: root.op.speed != "" ? root.op.speed : "—";
-            }
-            DataCell {
-                boxed: false;
-                caption: Tr.ops-peak;
-                value: root.op.speed-peak != "" ? root.op.speed-peak : "—";
-            }
-            DataCell {
-                boxed: false;
-                caption: Tr.ops-elapsed;
-                value: root.op.elapsed != "" ? root.op.elapsed : "—";
-            }
-            DataCell {
-                boxed: false;
-                caption: Tr.ops-remaining;
-                value: root.op.eta != "" ? root.op.eta : "—";
-            }
-        }
-
-        // Últimos archivos terminados (más reciente primero). "Terminados", no "copiados": el
-        // resultado por archivo se conoce al final. Ancho: una línea; medio/angosto: uno por línea.
-        if root.op.finished-1 != "" && root.mode == 0: HorizontalLayout {
-            spacing: 6px;
-            Text {
-                text: Tr.ops-finished-recent;
-                color: Theme.text-dim;
-                font-size: 11px;
-                horizontal-stretch: 0;
-            }
-            Text {
-                text: root.op.finished-1
-                    + (root.op.finished-2 != "" ? "  ·  " + root.op.finished-2 : "")
-                    + (root.op.finished-3 != "" ? "  ·  " + root.op.finished-3 : "");
-                color: Theme.text;
-                font-size: 11px;
-                horizontal-stretch: 1;
-                overflow: elide;
-            }
-        }
-        if root.op.finished-1 != "" && root.mode != 0: VerticalLayout {
-            spacing: 0px;
-            Text {
-                text: Tr.ops-finished-recent;
-                color: Theme.text-dim;
-                font-size: 11px;
-            }
-            Text {
-                text: root.op.finished-1;
-                color: Theme.text;
-                font-size: 11px;
-                overflow: elide;
-            }
-            if root.op.finished-2 != "": Text {
-                text: root.op.finished-2;
-                color: Theme.text;
-                font-size: 11px;
-                overflow: elide;
-            }
-            if root.op.finished-3 != "": Text {
-                text: root.op.finished-3;
-                color: Theme.text;
-                font-size: 11px;
-                overflow: elide;
-            }
-        }
     }
 }
 
-// Tarjeta de una operación en fase "Calculando…" (escaneo del plan en segundo plano), en una
-// línea: ícono · verbo · contadores en vivo (op.status, p. ej. "1.234 archivos · 5,6 GB") · punto
-// + "Calculando…" · Cancelar (aborta el ESCANEO). No hay barra: aún no se conoce el total.
-component PlanningCard inherits Rectangle {
+// Operación EN COLA: ícono tenue + etiqueta + "en espera" + X cancelar.
+component QueuedRow inherits Rectangle {
     in property <OpRowVm> op;
     in property <bool> owner-active;
     in property <bool> focus-blocked;
     callback focus-owner();
     callback cancel(int);
     callback show-tip(string, length, length);
-
-    background: Theme.row-bg;
-    border-radius: 8px;
+    height: 24px;
 
     HorizontalLayout {
         padding-left: 8px;
-        padding-right: 6px;
-        padding-top: 6px;
-        padding-bottom: 6px;
+        padding-right: 5px;
         spacing: 6px;
-        OpKindChip {
+        OpKindIcon {
             op-kind: root.op.op-kind;
-            box: 22px;
+            tint: Theme.text-dim;
         }
-        OpVerb { op-kind: root.op.op-kind; }
-        // Contadores del escaneo (suben en vivo). Si aún no llegó el primer Progress, "—".
         Text {
-            text: root.op.status != "" ? root.op.status : "—";
+            text: OpText.join(root.op.label, Tr.ops-waiting);
             color: Theme.text-dim;
             font-size: 11px;
             vertical-alignment: center;
@@ -869,81 +819,20 @@ component PlanningCard inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
-            ScanDot { dot: 7px; }
-        }
-        Text {
-            text: Tr.ops-calculating;
-            color: Theme.accent-text;
-            font-size: 12px;
-            font-weight: 500;
-            vertical-alignment: center;
-            horizontal-stretch: 0;
-        }
-        OpButton {
-            owner-active: root.owner-active;
-            focus-blocked: root.focus-blocked;
-            operation-id: root.op.index;
-            focus-owner => { root.focus-owner(); }
-            variant: 2;
-            compact: true;
-            icon-size: 11px;
-            danger: true;
-            show-cancel: true;
-            tip: Tr.ops-cancel;
-            show-tip(t, x, y) => { root.show-tip(t, x, y); }
-            pressed => { root.cancel(root.op.index); }
-        }
-    }
-}
-
-// Fila compacta de una op EN COLA: chip de tipo pequeño + etiqueta + "en espera" + X cancelar.
-component QueuedRow inherits Rectangle {
-    in property <OpRowVm> op;
-    in property <bool> owner-active;
-    in property <bool> focus-blocked;
-    callback focus-owner();
-    callback cancel(int);
-    callback show-tip(string, length, length);
-    height: 30px;
-    background: Theme.row-bg;
-    border-radius: 8px;
-
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 6px;
-        spacing: 8px;
-        alignment: center;
-        OpKindChip {
-            op-kind: root.op.op-kind;
-            box: 22px;
-        }
-        Text {
-            text: root.op.label;
-            color: Theme.text;
-            font-size: 12px;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            text: "— " + Tr.ops-waiting;
-            color: Theme.text-dim;
-            font-size: 12px;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-        }
-        OpButton {
-            owner-active: root.owner-active;
-            focus-blocked: root.focus-blocked;
-            operation-id: root.op.index;
-            focus-owner => { root.focus-owner(); }
-            variant: 2;
-            compact: true;
-            icon-size: 11px;
-            danger: true;
-            show-cancel: true;
-            tip: Tr.ops-cancel;
-            show-tip(t, x, y) => { root.show-tip(t, x, y); }
-            pressed => { root.cancel(root.op.index); }
+            OpButton {
+                owner-active: root.owner-active;
+                focus-blocked: root.focus-blocked;
+                operation-id: root.op.index;
+                focus-owner => { root.focus-owner(); }
+                variant: 2;
+                compact: true;
+                icon-size: 11px;
+                danger: true;
+                show-cancel: true;
+                tip: Tr.ops-cancel;
+                show-tip(t, x, y) => { root.show-tip(t, x, y); }
+                pressed => { root.cancel(root.op.index); }
+            }
         }
     }
 }
@@ -1019,15 +908,19 @@ component HistoryRow inherits Rectangle {
     in property <OpRowVm> op;
     in property <bool> owner-active;
     in property <bool> focus-blocked;
+    // Una sola línea de 22 px (historial abierto con poco alto): sin nombres, y el enlace pasa a la
+    // derecha de la línea.
+    in property <bool> compact: false;
+    in property <bool> show-when: true;
     callback focus-pane();
     callback show-files(int);
     // Alto adaptable: 28px si no hay detalle, 44px si hay segunda línea (nombres, enlace o saltados).
-    height: (root.op.files-summary != "" || root.op.has-file-list || root.op.skipped-note != "") ? 44px : 28px;
+    height: root.compact ? 22px : (root.op.files-summary != "" || root.op.has-file-list || root.op.skipped-note != "") ? 44px : 28px;
     VerticalLayout {
         padding-left: 9px;
         padding-right: 9px;
-        padding-top: 4px;
-        padding-bottom: 4px;
+        padding-top: root.compact ? 0px : 4px;
+        padding-bottom: root.compact ? 0px : 4px;
         spacing: 1px;
         HorizontalLayout {
             spacing: 6px;
@@ -1038,7 +931,14 @@ component HistoryRow inherits Rectangle {
                 tint: Theme.text-dim;
                 y: (parent.height - self.height) / 2;
             }
-            if root.op.has-errors: Text { text: "!"; color: Theme.error-text; font-weight: 700; width: 14px; }
+            if root.op.has-errors: Text {
+                text: "!";
+                color: Theme.error-text;
+                font-weight: 700;
+                width: 14px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
             Text {
                 text: root.op.label;
                 color: Theme.text-dim;
@@ -1049,7 +949,7 @@ component HistoryRow inherits Rectangle {
             }
             Text {
                 text: root.op.status;
-                color: Theme.text-dim;
+                color: root.op.has-errors ? Theme.error-text : Theme.text-dim;
                 font-size: 11px;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
@@ -1057,7 +957,16 @@ component HistoryRow inherits Rectangle {
             }
             // Fecha de fin del registro, alineada a la derecha en la MISMA primera línea (no rompe
             // el alto adaptable 28/44). `status` tiene el stretch, así que empuja la fecha al borde.
-            Text {
+            if root.compact && root.op.has-file-list: HistoryLink {
+                horizontal-stretch: 0;
+                owner-active: root.owner-active;
+                focus-blocked: root.focus-blocked;
+                operation-id: root.op.index;
+                focus-owner => { root.focus-pane(); }
+                pressed => { root.show-files(root.op.index); }
+                text: root.op.has-errors ? Tr.retry-review : Tr.ops-view-files;
+            }
+            if root.show-when: Text {
                 text: root.op.when;
                 color: Theme.text-dim;
                 font-size: 11px;
@@ -1067,7 +976,7 @@ component HistoryRow inherits Rectangle {
             }
         }
         // Segunda línea: nombres inline (1-2) o el enlace "Ver N archivos" (3+).
-        if !root.op.has-file-list && (root.op.files-summary != "" || root.op.skipped-note != ""): Text {
+        if !root.compact && !root.op.has-file-list && (root.op.files-summary != "" || root.op.skipped-note != ""): Text {
             text: root.op.files-summary
                 + (root.op.files-summary != "" && root.op.skipped-note != "" ? "  ·  " : "")
                 + root.op.skipped-note;
@@ -1075,7 +984,7 @@ component HistoryRow inherits Rectangle {
             font-size: 11px;
             overflow: elide;
         }
-        if root.op.has-file-list: HistoryLink {
+        if !root.compact && root.op.has-file-list: HistoryLink {
             horizontal-stretch: 1;
             height: 16px;
             owner-active: root.owner-active;
@@ -1093,77 +1002,83 @@ component HistoryRow inherits Rectangle {
     }
 }
 
-// Encabezado de zona ("EN CURSO", "EN COLA", "CALCULANDO…").
-component SectionHeader inherits Text {
-    color: Theme.text-dim;
-    font-size: 10px;
-    font-weight: 700;
-    // letter-spacing no está en todas las versiones de Slint; se omite a propósito.
-}
-
-// Flecha del encabezado plegable: ▾ desplegado, ▸ plegado (Path, sin glifos).
-component FoldChevron inherits Rectangle {
-    in property <bool> folded;
-    in property <color> tint: Theme.text-dim;
-    width: 10px;
-    height: 10px;
-    Path {
-        width: 100%;
-        height: 100%;
-        stroke: root.tint;
-        stroke-width: 1.5px;
-        fill: transparent;
-        viewbox-width: 10;
-        viewbox-height: 10;
-        commands: root.folded ? "M 3.5 2 L 7 5 L 3.5 8" : "M 2 3.5 L 5 7 L 8 3.5";
-    }
-}
-
-// Encabezado «Historial reciente (N)» que pliega/despliega el historial. Publica su tooltip
-// (plegar / desplegar) en el overlay compartido de la ventana. No toma foco de teclado: el
-// lector de pantalla lo activa por su acción por defecto.
-component HistoryToggle inherits Rectangle {
-    in property <bool> folded;
-    in property <string> title;
+// Botón «Historial N» (reloj + recuento) que muestra u oculta el historial. Se alcanza con Tab:
+// con poco alto el historial parte oculto y sin mouse no habría otra forma de verlo.
+component HistoryButton inherits Rectangle {
+    in property <bool> shown;
+    in property <int> count;
+    // Con ancho de sobra dice «Historial»; si no, solo el reloj y el número.
+    in property <bool> words: true;
+    in property <bool> focus-blocked;
     callback toggle();
+    callback focus-owner();
     callback tip(string, length, length);
     accessible-role: button;
-    accessible-label: root.folded ? Tr.ops-history-unfold : Tr.ops-history-fold;
+    accessible-label: root.shown ? Tr.ops-history-fold : Tr.ops-history-unfold;
     accessible-action-default => { root.toggle(); }
-    height: 22px;
+    forward-focus: button-focus;
+    height: 20px;
     horizontal-stretch: 0;
-    width: toggle-row.preferred-width;
-    border-radius: 6px;
-    background: toggle-touch.has-hover ? Theme.selection-bg : transparent;
+    width: button-row.preferred-width;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: root.shown || button-focus.has-focus ? Theme.accent : Theme.control-border;
+    background: root.shown ? Theme.selection-bg : button-touch.has-hover ? Theme.hover-bg : transparent;
     function publish-tip() {
         root.tip(
-            toggle-touch.has-hover ? (root.folded ? Tr.ops-history-unfold : Tr.ops-history-fold) : "",
+            button-touch.has-hover ? (root.shown ? Tr.ops-history-fold : Tr.ops-history-unfold) : "",
             root.absolute-position.x + root.width / 2,
             root.absolute-position.y + root.height);
     }
-    // Al plegar/desplegar con el mouse encima, el texto del tooltip cambia (plegar ↔ desplegar).
-    changed folded => {
-        if toggle-touch.has-hover {
+    // Al mostrar/ocultar con el mouse encima, el texto del tooltip cambia.
+    changed shown => {
+        if button-touch.has-hover {
             root.publish-tip();
         }
     }
-    toggle-row := HorizontalLayout {
-        padding-left: 4px;
-        padding-right: 6px;
+    button-row := HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 7px;
         spacing: 5px;
-        VerticalLayout {
-            alignment: center;
-            FoldChevron { folded: root.folded; }
+        Rectangle {
+            width: 12px;
+            Path {
+                width: 12px;
+                height: 12px;
+                x: 0;
+                y: (parent.height - self.height) / 2;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                stroke: Theme.text;
+                stroke-width: 1.4px;
+                fill: transparent;
+                commands: "M 8 2 A 6 6 0 1 1 8 14 A 6 6 0 1 1 8 2 Z M 8 4.5 L 8 8 L 10.8 9.5";
+            }
         }
         Text {
-            text: root.title;
-            color: Theme.text-dim;
+            text: (root.words ? Tr.ops-history + " " : "") + root.count;
+            color: Theme.text;
             font-size: 11px;
-            font-weight: 700;
             vertical-alignment: center;
         }
     }
-    toggle-touch := TouchArea {
+    button-focus := FocusScope {
+        changed has-focus => {
+            if self.has-focus {
+                root.focus-owner();
+            }
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") && !root.focus-blocked {
+                if !event.repeat {
+                    root.toggle();
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+    button-touch := TouchArea {
         mouse-cursor: pointer;
         changed has-hover => { root.publish-tip(); }
         clicked => { root.toggle(); }
@@ -1182,8 +1097,6 @@ export component OpsPanel inherits Rectangle {
     in property <bool> focus-blocked: false;
     callback focus-pane();
     property <bool> failures-only: false;
-    // Historial plegado por el usuario (encabezado «Historial reciente (N)»).
-    in-out property <bool> history-folded: false;
     // Tres modelos ya separados por zona en Rust (evita filas-fantasma y espaciados sobrantes):
     // EN CURSO (kind==0), EN COLA (kind==1) e HISTORIAL (kind==2).
     in property <[OpRowVm]> running-rows;
@@ -1196,12 +1109,12 @@ export component OpsPanel inherits Rectangle {
     in property <int> queued-count: 0;
     in property <int> history-count: 0;
     in property <int> planning-count: 0;
-    // Activa las animaciones costosas del panel (brillo continuo de la barra). Lo gobierna el flag
-    // global `animations_enabled` de config (default false). Se propaga a cada OpCard.
+    // Activa las animaciones costosas del panel (brillo continuo del avance). Lo gobierna el flag
+    // global `animations_enabled` de config (default false). Se propaga a cada OpRow.
     in property <bool> animations-enabled: false;
     callback pause(int);
     callback resume(int);
-    // Saltar: operación y número del archivo que la tarjeta mostraba (`skip-id`).
+    // Saltar: operación y número del archivo que la fila mostraba (`skip-id`).
     callback skip(int, int);
     callback cancel(int);
     // Cancelar TODAS las operaciones en curso de un golpe (botón del header). La UI abre primero un
@@ -1213,23 +1126,46 @@ export component OpsPanel inherits Rectangle {
     callback hover-tip(string, length, length);
     in property <string> shown-tip;
 
-    // Título del encabezado plegable del historial: «Historial reciente (N)».
-    out property <string> history-title: Tr.ops-history + " (" + root.history-count + ")";
-
-    // Disposición de la tarjeta en curso según el ancho del panel (ver OpCard.mode).
-    property <int> layout-mode: root.width >= 520px ? 0 : root.width >= 320px ? 1 : 2;
     property <int> active-count: root.planning-count + root.running-count + root.queued-count;
-    // Mínimo que conserva cada zona cuando el alto no alcanza para las dos. El historial guarda
-    // ~3 filas (84 px) y, en paneles bajos, al menos una (44 px); la zona activa se queda con el
-    // resto (lo que el usuario está mirando), sin bajar de 60 px. `reserved` suma lo que no es
-    // zona activa: márgenes (2×8), encabezado del panel, 4 espaciados de 6 px, encabezado del
-    // historial y su mínimo. Así, hasta ~200 px de alto siguen a la vista el encabezado del
-    // historial y una fila (o la sombra que avisa del scroll).
-    property <length> history-header-h: 28px;
-    property <length> history-min: max(44px, min(84px, (root.height - 100px) / 3));
-    property <length> reserved: 16px + panel-header.preferred-height + 24px + root.history-header-h
-        + root.history-min;
-    property <length> active-min: max(60px, root.height - root.reserved);
+
+    // --- Historial: a la vista si no molesta ---
+    // Con alto de sobra, o sin nada en curso, se muestra solo; con poco alto se guarda tras su botón.
+    // `history-choice` recuerda lo que pidió el usuario cuando difiere de eso (0=automático,
+    // 1=mostrar, 2=ocultar).
+    property <bool> tall: root.height >= 280px;
+    property <int> history-choice: 0;
+    property <bool> history-auto: root.tall || root.active-count == 0;
+    out property <bool> history-shown: root.history-count > 0
+        && (root.history-choice == 0 ? root.history-auto : root.history-choice == 1);
+    function toggle-history() {
+        root.history-choice = root.history-shown == root.history-auto ? (root.history-shown ? 2 : 1) : 0;
+    }
+    // Historial abierto con poco alto y algo en curso: filas de una línea, sin filtro, y la
+    // operación se achica a su mínimo (pero nunca sale de la vista).
+    property <bool> history-compact: root.history-shown && !root.tall && root.active-count > 0;
+
+    // --- Reparto del alto ---
+    property <length> pad: 5px;
+    property <length> gap: root.height < 160px ? 3px : 5px;
+    property <length> header-h: 22px;
+    property <length> body-h: max(0px, root.height - 2 * root.pad - root.header-h - root.gap);
+    // Lo que se guarda para el historial cuando comparte el panel con algo en curso.
+    property <length> history-min: !root.history-shown ? 0px
+        : root.tall ? max(104px, root.body-h * 0.36)
+        : min(52px, root.body-h * 0.4);
+    property <length> active-room: max(26px,
+        root.body-h - (root.history-shown ? root.history-min + 2 * root.gap + 1px : 0px));
+    property <length> waiting-h: root.planning-count * (28px + root.gap) + root.queued-count * (24px + root.gap);
+    property <length> run-room: root.active-room - root.waiting-h;
+    // Una sola operación: crece hasta 98 px. Varias: el alto que toque a cada una, en tres escalones;
+    // el más bajo cede hasta 22 px (lo que miden los botones) para que se vean todas las posibles.
+    property <length> run-each: (root.run-room + root.gap) / max(1, root.running-count) - root.gap;
+    property <length> run-h: root.running-count == 1
+        ? (root.history-compact ? min(50px, root.active-room) : max(min(50px, root.active-room), min(98px, root.run-room)))
+        : root.history-compact || root.run-each < 44px
+            ? max(22px, min(28px, (root.active-room + root.gap) / max(1, root.running-count) - root.gap))
+        : root.run-each < 62px ? 44px
+        : 62px;
 
     // Arbitraje del tooltip propio: publicar siempre; borrar solo si lo mostrado sigue siendo el
     // nuestro (nunca borra el de otro elemento que acaba de publicar el suyo).
@@ -1243,159 +1179,177 @@ export component OpsPanel inherits Rectangle {
             root.hover-tip("", 0px, 0px);
         }
     }
-    // Si el encabezado desaparece con el mouse encima (se vació el historial), no deja huérfano.
+    // Si el botón desaparece con el mouse encima (se vació el historial), no deja huérfano.
     changed history-count => {
         if root.history-count == 0 {
             root.publish-tip("", 0px, 0px);
         }
     }
-    // Una tarjeta puede desaparecer con el mouse sobre su botón (la op terminó): se borra el
+    // Una fila puede desaparecer con el mouse sobre su botón (la op terminó): se borra el
     // tooltip propio al cambiar las ops activas; reaparece al volver a pasar el mouse.
     changed active-count => { root.publish-tip("", 0px, 0px); }
 
     background: Theme.active-panel-bg;
+    clip: true;
 
-    VerticalLayout {
-        padding: 8px;
+    // Encabezado: resumen «1 calculando · 3 en curso · 2 en espera», historial y cancelar todo. Sin
+    // título: ya lo dice la barra del panel.
+    HorizontalLayout {
+        x: root.pad + 1px;
+        y: root.pad;
+        width: root.width - 2 * root.pad - 2px;
+        height: root.header-h;
         spacing: 6px;
-
-        // Encabezado del panel: título + chip-contador con el resumen + X "cancelar todo".
-        panel-header := HorizontalLayout {
-            spacing: 8px;
-            Text {
-                text: Tr.ops-title;
-                color: Theme.text;
-                font-size: 13px;
-                font-weight: 800;
-                vertical-alignment: center;
-            }
-            // Chip-contador: resumen compacto "[K calculando · ]N en curso · M en cola". El tramo
-            // "calculando" solo aparece si hay alguna op escaneando su plan.
-            Rectangle {
-                background: Theme.selection-bg;
-                border-radius: 20px;
-                height: 22px;
-                horizontal-stretch: 0;
-                y: (parent.height - self.height) / 2;
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    Text {
-                        text: (root.planning-count > 0 ? root.planning-count + " " + Tr.ops-calculating + " · " : "") + root.running-count + " " + Tr.ops-in-progress + " · " + root.queued-count + " " + Tr.ops-queued;
-                        color: Theme.text-dim;
-                        font-size: 11px;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            // "Cancelar todo": visible solo cuando hay ALGO activo (calculando / en curso / en cola).
-            // La confirmación la abre Rust (modal MessageModal de 2 botones) antes de cancelar.
-            if root.active-count > 0: OpButton {
-                owner-active: root.active;
+        Text {
+            property <string> planning: root.planning-count > 0
+                ? root.planning-count + " " + Tr.ops-calculating.to-lowercase() : "";
+            property <string> running: root.running-count > 0
+                ? root.running-count + " " + Tr.ops-in-progress.to-lowercase() : "";
+            property <string> queued: root.queued-count > 0
+                ? root.queued-count + " " + Tr.ops-queued.to-lowercase() : "";
+            text: root.active-count == 0 ? Tr.ops-idle
+                : OpText.join(OpText.join(self.planning, self.running), self.queued);
+            color: root.active-count == 0 ? Theme.text-dim : Theme.text;
+            font-size: 11px;
+            font-weight: root.active-count == 0 ? 400 : 700;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.history-count > 0: VerticalLayout {
+            alignment: center;
+            HistoryButton {
+                shown: root.history-shown;
+                count: root.history-count;
+                words: root.width > 330px;
                 focus-blocked: root.focus-blocked;
                 focus-owner => { root.focus-pane(); }
-                variant: 2;
-                danger: true;
-                show-cancel: true;
-                tip: Tr.ops-cancel-all;
-                show-tip(t, x, y) => { root.publish-tip(t, x, y); }
-                pressed => { root.cancel-all(); }
-            }
-        }
-
-        // ZONA ACTIVA (calculando / en curso / en cola), desplazable. Mide lo que su contenido y,
-        // si el alto no alcanza, comparte el espacio con el historial sin bajar de `active-min`.
-        if root.active-count > 0: Rectangle {
-            vertical-stretch: 1;
-            min-height: min(active-list.preferred-height, root.active-min);
-            preferred-height: active-list.preferred-height;
-            max-height: active-list.preferred-height;
-            active-scroll := ScrollView {
-                width: 100%;
-                height: 100%;
-                active-list := VerticalLayout {
-                    spacing: 6px;
-
-                    // ZONA CALCULANDO… (escaneo del plan en segundo plano, antes de copiar).
-                    if root.planning-count > 0: SectionHeader { text: Tr.ops-calculating; }
-                    for r in root.planning-rows: PlanningCard {
-                        op: r;
-                        owner-active: root.active;
-                        focus-blocked: root.focus-blocked;
-                        focus-owner => { root.focus-pane(); }
-                        cancel(i) => { root.cancel(i); }
-                        show-tip(t, x, y) => { root.publish-tip(t, x, y); }
-                    }
-
-                    // ZONA EN CURSO.
-                    if root.running-count > 0: SectionHeader { text: Tr.ops-in-progress; }
-                    for r in root.running-rows: OpCard {
-                        op: r;
-                        mode: root.layout-mode;
-                        owner-active: root.active;
-                        focus-blocked: root.focus-blocked;
-                        focus-owner => { root.focus-pane(); }
-                        animations-enabled: root.animations-enabled;
-                        pause(i) => { root.pause(i); }
-                        resume(i) => { root.resume(i); }
-                        skip(i, file) => { root.skip(i, file); }
-                        cancel(i) => { root.cancel(i); }
-                        show-tip(t, x, y) => { root.publish-tip(t, x, y); }
-                    }
-
-                    // ZONA EN COLA.
-                    if root.queued-count > 0: SectionHeader { text: Tr.ops-queued; }
-                    for r in root.queued-rows: QueuedRow {
-                        op: r;
-                        owner-active: root.active;
-                        focus-blocked: root.focus-blocked;
-                        focus-owner => { root.focus-pane(); }
-                        cancel(i) => { root.cancel(i); }
-                        show-tip(t, x, y) => { root.publish-tip(t, x, y); }
-                    }
-                }
-            }
-            if active-scroll.viewport-y + active-scroll.viewport-height > active-scroll.visible-height + 1px: ScrollFade {
-                x: 0;
-                y: parent.height - self.height;
-                width: parent.width;
-            }
-        }
-
-        // HISTORIAL: encabezado plegable «Historial reciente (N)» + filtro de fallidos.
-        if root.history-count > 0: HorizontalLayout {
-            spacing: 6px;
-            height: root.history-header-h;
-            HistoryToggle {
-                folded: root.history-folded;
-                title: root.history-title;
-                toggle => { root.history-folded = !root.history-folded; }
+                toggle => { root.toggle-history(); }
                 tip(text, x, y) => { root.publish-tip(text, x, y); }
             }
-            Rectangle { horizontal-stretch: 1; }
-            if !root.history-folded: CheckBox {
+        }
+        // "Cancelar todo": solo con más de una operación activa (con una, su propia X hace lo
+        // mismo). La confirmación la abre Rust (modal MessageModal de 2 botones) antes de cancelar.
+        if root.active-count > 1: OpButton {
+            owner-active: root.active;
+            focus-blocked: root.focus-blocked;
+            focus-owner => { root.focus-pane(); }
+            variant: 2;
+            compact: true;
+            icon-size: 11px;
+            danger: true;
+            show-cancel: true;
+            tip: Tr.ops-cancel-all;
+            show-tip(t, x, y) => { root.publish-tip(t, x, y); }
+            pressed => { root.cancel-all(); }
+        }
+    }
+
+    // ZONA ACTIVA (calculando / en curso / en cola), desplazable: mide lo que su contenido, hasta el
+    // alto que le toca.
+    active-zone := Rectangle {
+        x: root.pad;
+        y: root.pad + root.header-h + root.gap;
+        width: root.width - 2 * root.pad;
+        height: root.active-count > 0 ? min(root.active-room, active-list.preferred-height) : 0px;
+        active-scroll := ScrollView {
+            width: 100%;
+            height: 100%;
+            active-list := VerticalLayout {
+                spacing: root.gap;
+                alignment: start;
+                // Primero lo que avanza: con poco alto es lo que debe quedar a la vista.
+                for r in root.running-rows: OpRow {
+                    height: root.run-h;
+                    op: r;
+                    hero: root.running-count == 1;
+                    narrow: root.width < 380px;
+                    wide: root.width >= 520px;
+                    percent-max: root.width * 0.14;
+                    owner-active: root.active;
+                    focus-blocked: root.focus-blocked;
+                    focus-owner => { root.focus-pane(); }
+                    animations-enabled: root.animations-enabled;
+                    pause(i) => { root.pause(i); }
+                    resume(i) => { root.resume(i); }
+                    skip(i, file) => { root.skip(i, file); }
+                    cancel(i) => { root.cancel(i); }
+                    show-tip(t, x, y) => { root.publish-tip(t, x, y); }
+                }
+                for r in root.planning-rows: PlanningRow {
+                    op: r;
+                    owner-active: root.active;
+                    focus-blocked: root.focus-blocked;
+                    focus-owner => { root.focus-pane(); }
+                    cancel(i) => { root.cancel(i); }
+                    show-tip(t, x, y) => { root.publish-tip(t, x, y); }
+                }
+                for r in root.queued-rows: QueuedRow {
+                    op: r;
+                    owner-active: root.active;
+                    focus-blocked: root.focus-blocked;
+                    focus-owner => { root.focus-pane(); }
+                    cancel(i) => { root.cancel(i); }
+                    show-tip(t, x, y) => { root.publish-tip(t, x, y); }
+                }
+            }
+        }
+        // Con muy poco alto no hay sombra: taparía el avance de la última fila visible.
+        if root.height >= 160px && active-scroll.viewport-y + active-list.preferred-height > active-zone.height + 1px: ScrollFade {
+            x: 0;
+            y: parent.height - self.height;
+            width: parent.width;
+        }
+    }
+
+    // HISTORIAL: una línea lo separa de lo que está en curso; arriba, el filtro de fallidos.
+    if root.history-shown: history-box := Rectangle {
+        property <length> divider-h: root.active-count > 0 ? 1px + root.gap : 0px;
+        property <length> filter-h: root.history-compact ? 0px : 26px;
+        property <bool> filtering: root.failures-only && !root.history-compact;
+        x: root.pad;
+        y: active-zone.y + active-zone.height + (root.active-count > 0 ? root.gap : 0px);
+        width: root.width - 2 * root.pad;
+        height: max(0px, root.height - self.y - root.pad);
+        clip: true;
+        if root.active-count > 0: Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 1px;
+            background: Theme.divider;
+        }
+        if !root.history-compact: HorizontalLayout {
+            x: 0;
+            y: history-box.divider-h;
+            width: parent.width;
+            height: history-box.filter-h;
+            alignment: end;
+            CheckBox {
                 text: Tr.retry-filter;
                 checked <=> root.failures-only;
             }
         }
-        if root.history-count > 0 && !root.history-folded: Rectangle {
-            vertical-stretch: 1;
-            min-height: min(history-list.preferred-height, root.history-min);
-            preferred-height: history-list.preferred-height;
-            max-height: history-list.preferred-height;
+        history-zone := Rectangle {
+            x: 0;
+            y: history-box.divider-h + history-box.filter-h;
+            width: parent.width;
+            height: max(0px, parent.height - self.y);
             history-scroll := ScrollView {
                 width: 100%;
                 height: 100%;
                 history-list := VerticalLayout {
                     spacing: 0px;
+                    alignment: start;
                     for r in root.history-rows: Rectangle {
-                        height: !root.failures-only || r.has-errors ? history-row.height : 0px;
-                        visible: !root.failures-only || r.has-errors;
+                        height: !history-box.filtering || r.has-errors ? history-row.height : 0px;
+                        visible: !history-box.filtering || r.has-errors;
                         history-row := HistoryRow {
                             width: parent.width;
                             op: r;
+                            compact: root.history-compact;
+                            // Angosto: el resultado importa más que la fecha.
+                            show-when: root.width >= (root.history-compact ? 380px : 300px);
                             owner-active: root.active;
                             focus-blocked: root.focus-blocked;
                             focus-pane => { root.focus-pane(); }
@@ -1404,14 +1358,11 @@ export component OpsPanel inherits Rectangle {
                     }
                 }
             }
-            if history-scroll.viewport-y + history-scroll.viewport-height > history-scroll.visible-height + 1px: ScrollFade {
+            if !root.history-compact && history-scroll.viewport-y + history-list.preferred-height > history-zone.height + 1px: ScrollFade {
                 x: 0;
                 y: parent.height - self.height;
                 width: parent.width;
             }
         }
-
-        // Lo que sobra de alto queda abajo (las zonas no se estiran más que su contenido).
-        Rectangle { vertical-stretch: 1; }
     }
 }
