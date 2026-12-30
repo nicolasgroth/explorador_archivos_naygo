@@ -7,6 +7,9 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Ventana
+- **El título de Naygo y el de Configuración muestran el ícono de la app** en vez de uno genérico.
+
 ## [0.5.14] - 2026-12-29
 
 ### Operaciones

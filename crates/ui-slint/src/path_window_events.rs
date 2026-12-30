@@ -1,4 +1,4 @@
-// Naygo — eventos nativos: AltGr del editor, despertar y repintar por visibilidad, sin filesystem.
+// Naygo — eventos nativos: AltGr del editor, ícono, despertar y repintar por visibilidad, sin filesystem.
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 
@@ -24,7 +24,11 @@ pub(crate) fn wire(ui: &AppWindow) {
 
     let weak = ui.as_weak();
     let mut held = [false; 4]; // ControlLeft, ControlRight, AltLeft, AltRight
+    #[cfg(windows)]
+    let mut icon = crate::win_helpers::WindowIcon::default();
     ui.window().on_winit_window_event(move |window, event| {
+        #[cfg(windows)]
+        icon.ensure(window);
         if matches!(
             event,
             WindowEvent::Focused(_) | WindowEvent::Resized(_) | WindowEvent::Occluded(_)
@@ -95,6 +99,18 @@ pub(crate) fn wire(ui: &AppWindow) {
             }
             _ => {}
         }
+        EventResult::Propagate
+    });
+}
+
+/// La ventana de Configuración solo necesita su ícono.
+#[cfg(windows)]
+pub(crate) fn wire_config_icon(config: &crate::ConfigWindow) {
+    use i_slint_backend_winit::{EventResult, WinitWindowAccessor};
+
+    let mut icon = crate::win_helpers::WindowIcon::default();
+    config.window().on_winit_window_event(move |window, _| {
+        icon.ensure(window);
         EventResult::Propagate
     });
 }

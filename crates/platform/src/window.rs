@@ -312,6 +312,80 @@ pub fn set_taskbar_visible(hwnd: isize, visible: bool) {
 #[cfg(not(windows))]
 pub fn set_taskbar_visible(_hwnd: isize, _visible: bool) {}
 
+/// Pone en `hwnd` el ícono embebido en el `.exe` (título, Alt+Tab y barra de tareas). winit crea
+/// la ventana sin ícono y Windows dibuja uno genérico en el título; el de la barra de tareas sí
+/// salía porque se toma del ejecutable. Devuelve `false` si no hay ventana o el ejecutable no
+/// trae ícono (los de pruebas, por ejemplo).
+#[cfg(windows)]
+pub fn set_app_icon(hwnd: isize) -> bool {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SendMessageW, ICON_BIG, ICON_SMALL, SM_CXICON, SM_CXSMICON, WM_SETICON,
+    };
+
+    // Un par de íconos por proceso: la ventana no toma posesión de ellos y viven hasta el cierre.
+    static ICONS: std::sync::OnceLock<Option<(isize, isize)>> = std::sync::OnceLock::new();
+
+    if hwnd == 0 {
+        return false;
+    }
+    let icons =
+        ICONS.get_or_init(|| Some((load_app_icon(SM_CXSMICON)?, load_app_icon(SM_CXICON)?)));
+    let Some((small, big)) = *icons else {
+        return false;
+    };
+    let hwnd = HWND(hwnd as *mut core::ffi::c_void);
+    for (kind, icon) in [(ICON_SMALL, small), (ICON_BIG, big)] {
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(kind as usize)),
+                Some(LPARAM(icon)),
+            );
+        }
+    }
+    true
+}
+
+/// Carga el ícono del ejecutable en el tamaño que Windows usa para `metric`. El `.ico` trae varias
+/// medidas, así que se elige la que corresponde en vez de achicar una grande.
+#[cfg(windows)]
+fn load_app_icon(
+    metric: windows::Win32::UI::WindowsAndMessaging::SYSTEM_METRICS_INDEX,
+) -> Option<isize> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, LoadImageW, IMAGE_ICON, LR_DEFAULTCOLOR,
+    };
+
+    /// Id del ícono de la app: el que asigna `winresource::set_icon` en `ui-slint/build.rs`.
+    const APP_ICON_ID: usize = 1;
+
+    unsafe {
+        let module = GetModuleHandleW(PCWSTR::null()).ok()?;
+        let size = GetSystemMetrics(metric);
+        // Sin LR_SHARED: con él Windows devuelve el primer tamaño cargado aunque se pida otro.
+        LoadImageW(
+            Some(module.into()),
+            PCWSTR(APP_ICON_ID as *const u16),
+            IMAGE_ICON,
+            size,
+            size,
+            LR_DEFAULTCOLOR,
+        )
+        .ok()
+        .map(|handle| handle.0 as isize)
+    }
+}
+
+/// Stub no-Windows: el ícono de la ventana lo define cada escritorio.
+#[cfg(not(windows))]
+pub fn set_app_icon(_hwnd: isize) -> bool {
+    false
+}
+
 /// Estado del progreso sobre el botón de la ventana en la barra de tareas. Los porcentajes van
 /// de 0 a 100. Es un valor plano (sin COM) para que la capa UI decida y compare estados sin
 /// tocar Windows.
@@ -417,6 +491,13 @@ impl TaskbarList {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Los ejecutables de prueba no llevan el ícono de la app: debe avisarlo, no fallar.
+    #[test]
+    fn sin_ventana_o_sin_icono_embebido_no_hace_nada() {
+        assert!(!set_app_icon(0));
+        assert!(!set_app_icon(-1));
+    }
 
     /// HWND nulo → `None` (sin tocar el SO; evita pasar un handle inválido a Win32).
     #[test]
