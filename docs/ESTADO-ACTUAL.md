@@ -9,13 +9,13 @@ Solo lo vigente. El historial de entregas, gates y hashes anteriores está en el
 
 ## Versión
 
-- **Publicada:** 0.5.15 (tag `v0.5.15`, 2026-12-30), en GitHub Releases. Las versiones 0.4.0 a 0.5.6
+- **Publicada:** 0.5.16 (tag `v0.5.16`, 2026-12-30), en GitHub Releases. Las versiones 0.4.0 a 0.5.6
   fueron builds locales; sus novedades están en el [CHANGELOG](../CHANGELOG.md).
 - **En desarrollo:** lo nuevo va a `## [Sin publicar]` del CHANGELOG. La versión siguiente se crea
   con `scripts\bump.ps1 -Level patch` (sin `-Level`, el script infiere el nivel desde el último
   tag). Después se suben solo `main` y el tag nuevo (`git push origin main v<versión>`): `-Push`
   también subiría los tags locales `archive/*`.
-- Rama única: `main`. Los PR #2 a #24 y #26 a #30 están fusionados.
+- Rama única: `main`. Los PR #2 a #24 y #26 a #32 están fusionados.
 
 ## Resumen del lote 0.5.7
 
@@ -34,7 +34,8 @@ Solo lo vigente. El historial de entregas, gates y hashes anteriores está en el
    4 remotos).
 6. Abrir archivos, terminal y Explorador corre en un hilo propio: ya no bloquea la interfaz.
 7. Menú contextual nativo completo ("Enviar a", "Abrir con", íconos de extensiones; implementado,
-   pendiente de validación manual). "Nuevo" no aparece: va al backlog.
+   pendiente de validación manual). "Nuevo" no aparece ahí: desde 0.5.16 está el submenú propio
+   «Nuevo archivo».
 8. Rendimiento: modelos persistentes en la sincronización de la UI y `RowsModel` por tramos en
    listados grandes. Build: el código Slint generado vive en el crate `naygo-ui-gen` y el release
    usa `debug = "line-tables-only"`.
