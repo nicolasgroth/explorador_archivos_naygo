@@ -2251,7 +2251,7 @@ fn exec_step(
             (step.to.clone(), outcome, 0, false)
         }
         OpKind::CreateFile { content, .. } => {
-            let outcome = exec_create_file(&step.to, content, created_dirs);
+            let outcome = exec_create_file(&step.to, content, token, created_dirs);
             (step.to.clone(), outcome, 0, true)
         }
         OpKind::RemoveEmptyDirs => {
@@ -3447,35 +3447,76 @@ fn exec_create_dir_with_probe(
     }
 }
 
-/// Crea un archivo vacío (falla si ya existe, para no pisar contenido).
 /// Tope de una plantilla de archivo nuevo: las reales pesan pocos KB y se leen enteras a memoria.
 const MAX_TEMPLATE_BYTES: u64 = 64 * 1024 * 1024;
+/// Tramo entre dos consultas de cancelación al leer la plantilla y al escribir el archivo nuevo.
+const NEW_FILE_CHUNK: usize = 256 * 1024;
 
-fn read_new_file_content(content: &NewFileContent) -> std::io::Result<Vec<u8>> {
+/// Contenido inicial del archivo nuevo, o `None` si se canceló mientras se leía la plantilla.
+fn read_new_file_content(
+    content: &NewFileContent,
+    token: &CancellationToken,
+) -> std::io::Result<Option<Vec<u8>>> {
     let path = match content {
-        NewFileContent::Empty => return Ok(Vec::new()),
-        NewFileContent::Bytes(bytes) => return Ok(bytes.clone()),
+        NewFileContent::Empty => return Ok(Some(Vec::new())),
+        NewFileContent::Bytes(bytes) => return Ok(Some(bytes.clone())),
         NewFileContent::Template(path) => path,
     };
-    let with_path =
-        |e: std::io::Error| std::io::Error::new(e.kind(), format!("{}: {e}", path.display()));
-    let mut bytes = Vec::new();
     std::fs::File::open(path)
-        .map_err(with_path)?
-        .take(MAX_TEMPLATE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(with_path)?;
-    if bytes.len() as u64 > MAX_TEMPLATE_BYTES {
-        return Err(with_path(std::io::ErrorKind::FileTooLarge.into()));
+        .and_then(|file| read_template(file, token))
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+}
+
+/// Lee la plantilla por tramos: puede estar en un disco lento o de red.
+fn read_template(
+    mut source: impl Read,
+    token: &CancellationToken,
+) -> std::io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    loop {
+        let read = source
+            .by_ref()
+            .take(NEW_FILE_CHUNK as u64)
+            .read_to_end(&mut bytes)?;
+        if token.is_cancelled() {
+            return Ok(None);
+        }
+        if bytes.len() as u64 > MAX_TEMPLATE_BYTES {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        if read == 0 {
+            return Ok(Some(bytes));
+        }
     }
-    Ok(bytes)
+}
+
+/// Escribe `bytes` por tramos. `false` si se canceló antes de terminar.
+fn write_new_file(
+    mut out: impl Write,
+    bytes: &[u8],
+    token: &CancellationToken,
+) -> std::io::Result<bool> {
+    for chunk in bytes.chunks(NEW_FILE_CHUNK) {
+        if token.is_cancelled() {
+            return Ok(false);
+        }
+        out.write_all(chunk)?;
+    }
+    Ok(true)
 }
 
 /// Crea `to` sin reemplazar nunca un archivo existente. La plantilla se lee ANTES de crear, para
-/// no dejar un archivo vacío si falta; si la escritura falla, se quita lo recién creado.
-fn exec_create_file(to: &Path, content: &NewFileContent, created: &mut CreatedDirs) -> OpOutcome {
-    let bytes = match read_new_file_content(content) {
-        Ok(bytes) => bytes,
+/// no dejar un archivo vacío si falta; si la escritura falla o se cancela, se quita lo recién
+/// creado. Cancelar reporta el paso como `Skipped` (la op entera sale como Cancelled).
+fn exec_create_file(
+    to: &Path,
+    content: &NewFileContent,
+    token: &CancellationToken,
+    created: &mut CreatedDirs,
+) -> OpOutcome {
+    let bytes = match read_new_file_content(content, token) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return OpOutcome::Skipped,
         Err(e) => return OpOutcome::Failed(e.to_string()),
     };
     if let Some(parent) = to.parent() {
@@ -3483,21 +3524,22 @@ fn exec_create_file(to: &Path, content: &NewFileContent, created: &mut CreatedDi
             return OpOutcome::Failed(e.to_string());
         }
     }
-    match std::fs::OpenOptions::new()
+    let mut file = match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(to)
     {
-        Ok(mut file) => match file.write_all(&bytes) {
-            Ok(()) => OpOutcome::Done,
-            Err(e) => {
-                drop(file);
-                let _ = std::fs::remove_file(to);
-                OpOutcome::Failed(e.to_string())
-            }
-        },
+        Ok(file) => file,
+        Err(e) => return OpOutcome::Failed(e.to_string()),
+    };
+    let outcome = match write_new_file(&mut file, &bytes, token) {
+        Ok(true) => return OpOutcome::Done,
+        Ok(false) => OpOutcome::Skipped,
         Err(e) => OpOutcome::Failed(e.to_string()),
-    }
+    };
+    drop(file);
+    let _ = std::fs::remove_file(to);
+    outcome
 }
 
 #[cfg(test)]
@@ -3507,6 +3549,58 @@ mod tests {
     use super::*;
     use std::fs;
     use std::sync::mpsc;
+
+    /// Cancela el token en cuanto entrega (o recibe) el primer tramo.
+    struct CancelaAlUsar(CancellationToken, usize);
+    impl Read for CancelaAlUsar {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0.cancel();
+            self.1 += buf.len();
+            Ok(buf.len())
+        }
+    }
+    impl Write for CancelaAlUsar {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.cancel();
+            self.1 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn cancelar_durante_la_lectura_o_escritura_del_archivo_nuevo_lo_detiene() {
+        let token = CancellationToken::new();
+        let mut fuente = CancelaAlUsar(token.clone(), 0);
+        assert!(read_template(&mut fuente, &token).unwrap().is_none());
+        assert_eq!(fuente.1, NEW_FILE_CHUNK, "se detiene en el primer tramo");
+
+        let token = CancellationToken::new();
+        let mut salida = CancelaAlUsar(token.clone(), 0);
+        let bytes = vec![0; NEW_FILE_CHUNK * 3];
+        assert!(!write_new_file(&mut salida, &bytes, &token).unwrap());
+        assert_eq!(salida.1, NEW_FILE_CHUNK);
+    }
+
+    #[test]
+    fn crear_archivo_cancelado_no_deja_nada_en_el_destino() {
+        let dir = tempfile::tempdir().unwrap();
+        let plantilla = dir.path().join("plantilla.docx");
+        fs::write(&plantilla, b"PK").unwrap();
+        let token = CancellationToken::new();
+        token.cancel();
+        for content in [
+            NewFileContent::Template(plantilla),
+            NewFileContent::Bytes(b"contenido".to_vec()),
+        ] {
+            let to = dir.path().join("sub").join("nuevo.docx");
+            let outcome = exec_create_file(&to, &content, &token, &mut CreatedDirs::default());
+            assert!(matches!(outcome, OpOutcome::Skipped));
+            assert!(!to.exists());
+        }
+    }
 
     fn tree_step(from: &str, to: &str, is_dir: bool) -> OpStep {
         OpStep {
