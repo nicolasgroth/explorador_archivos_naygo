@@ -600,7 +600,7 @@ impl WorkspaceCtrl {
             if outcome.report {
                 self.report_shell_result(outcome.result);
             } else if let Err(error) = outcome.result {
-                crate::logging::log_line(&format!("operación Shell falló: {error}"));
+                crate::logging::log_line(&format!("operación Shell falló: {error:?}"));
             }
         }
     }

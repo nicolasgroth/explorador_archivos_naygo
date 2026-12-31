@@ -18,6 +18,21 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
   los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de
   la Vista previa y los nombres de las pestañas.
+- **Alemán, francés, italiano, portugués, japonés, coreano, chino e hindi quedan completos**: las
+  ayudas de Configuración, las recetas, los puntos de comparación y los espacios de trabajo, unos 140
+  textos por idioma, todavía aparecían en inglés.
+- También siguen al idioma elegido los motivos de error al copiar, mover y usar la Papelera, los tipos
+  de archivo de los cuadros Abrir y Guardar, la ayuda de `--help` y el aviso de cierre inesperado.
+- El menú del ícono junto al reloj cambia de idioma y de atajos al momento, sin volver a abrir Naygo.
+
+### Ícono junto al reloj
+- **El menú muestra la versión de Naygo**: «Acerca de Naygo X.Y.Z…» abre esa sección de Configuración.
+
+### Unidades de red
+- **Una unidad de red caída ya no impide abrir archivos de tus discos**: las acciones sobre la red van
+  por separado.
+- Si algo no responde en 10 segundos, lo que pediste después se descarta con un aviso. Antes quedaba en
+  espera y se abría todo junto cuando volvía la conexión.
 
 ## [0.5.16] - 2026-12-30
 

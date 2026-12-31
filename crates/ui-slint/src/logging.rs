@@ -77,6 +77,29 @@ static TZ_OFFSET_MIN: OnceLock<i32> = OnceLock::new();
 /// Las líneas ordinarias van a un worker con cola acotada: una llamada desde un callback o tick
 /// nunca abre/escribe el archivo ni espera a que un volumen lento responda.
 static LOG_WRITER: OnceLock<Option<SyncSender<LogMessage>>> = OnceLock::new();
+/// Título y cuerpo del aviso de cierre inesperado, en el idioma activo. Se dejan listos de antemano:
+/// durante un panic no se puede leer la configuración.
+static CRASH_TEXTS: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+pub fn set_crash_texts(title: String, body: String) {
+    if let Ok(mut texts) = CRASH_TEXTS.lock() {
+        *texts = Some((title, body));
+    }
+}
+
+/// Los textos preparados o, si el fallo llegó antes, los del catálogo incluido en el programa.
+fn crash_texts() -> (String, String) {
+    let ready = CRASH_TEXTS.try_lock().ok().and_then(|texts| texts.clone());
+    ready.unwrap_or_else(|| {
+        use naygo_core::i18n::{I18n, LangId};
+        let i18n = I18n::embedded(&LangId::new("es"));
+        (
+            i18n.t("crash.title").to_string(),
+            i18n.t("crash.body").to_string(),
+        )
+    })
+}
+
 static DROPPED_LOG_LINES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 enum LogMessage {
@@ -370,15 +393,11 @@ fn install_panic_hook() {
         // Diálogo nativo: el usuario VE que pasó algo y dónde está el log, en vez de un
         // cierre fantasma. (rfd ya es dependencia; el diálogo es síncrono y bloqueante.)
         let log = log_path();
+        let (title, body) = crash_texts();
         let _ = rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("Naygo — error inesperado")
-            .set_description(format!(
-                "Naygo se cerró por un error inesperado.\n\nGuardamos un registro \
-                 técnico en:\n{}\n\nSi el problema se repite, ese archivo ayuda a \
-                 diagnosticarlo.",
-                log.display()
-            ))
+            .set_title(title)
+            .set_description(body.replace("{path}", &log.display().to_string()))
             .set_buttons(rfd::MessageButtons::Ok)
             .show();
 

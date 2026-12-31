@@ -692,6 +692,12 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
                                 ui.invoke_open_config();
                             }
                         }
+                        tray::TrayMsg::OpenAbout => {
+                            if let Some(ui) = ui_weak.upgrade() {
+                                restore_window(&ui);
+                                ui.invoke_open_about();
+                            }
+                        }
                         tray::TrayMsg::CenterWindow => {
                             // Rescatar una ventana "perdida": restaurar (mostrar, devolver
                             // botón de barra, des-minimizar, al frente) y reposicionar a una

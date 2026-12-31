@@ -804,6 +804,52 @@ pub(crate) struct OpDetailTexts {
     pub skipped_by_user: String,
     /// Los que nombran a los programas que tienen el archivo.
     pub in_use: ops_ctrl::InUseTexts,
+    /// Antecede a un motivo: la carpeta nueva ya está en el destino.
+    pub tree_published: String,
+    /// Motivos que el motor y la Papelera escriben en español: `(como lo escriben, traducido)`.
+    pub reasons: Vec<(String, String)>,
+}
+
+/// Claves de los motivos de fallo que se guardan como texto en español. Su valor en `es.json` es,
+/// letra por letra, el texto que escriben `core::ops` y `platform::trash`: así se reconocen también
+/// los de registros anteriores. Lo que sigue al motivo (`: detalle`) se conserva.
+pub(crate) const REASON_KEYS: [&str; 26] = [
+    "ops.reason.source_not_removed",
+    "ops.reason.dir_source_kept",
+    "ops.reason.attributes",
+    "ops.reason.rename_existing",
+    "ops.reason.folder_permissions",
+    "ops.reason.source_recheck",
+    "ops.reason.source_changed",
+    "ops.reason.source_kept",
+    "ops.reason.source_folder_kept",
+    "ops.reason.exists",
+    "ops.reason.appeared",
+    "ops.reason.destination_link",
+    "ops.reason.not_folder",
+    "ops.reason.replace_overlap",
+    "ops.reason.replace_busy",
+    "ops.reason.replace_backup",
+    "ops.reason.replace_staging",
+    "ops.reason.replace_set_aside",
+    "ops.reason.replace_publish",
+    "ops.reason.trash_still_there",
+    "ops.reason.trash_duplicate",
+    "ops.reason.trash_result",
+    "ops.reason.trash_occupied",
+    "ops.reason.trash_gone",
+    "ops.reason.trash_not_returned",
+    "ops.reason.trash_not_restored",
+];
+
+fn reason_texts(config: &crate::config_ctrl::ConfigCtrl) -> Vec<(String, String)> {
+    use naygo_core::i18n::{I18n, LangId};
+    static WRITTEN: std::sync::LazyLock<I18n> =
+        std::sync::LazyLock::new(|| I18n::embedded(&LangId::new("es")));
+    REASON_KEYS
+        .iter()
+        .map(|key| (WRITTEN.t(key).to_string(), config.t(key)))
+        .collect()
 }
 
 impl OpDetailTexts {
@@ -832,6 +878,8 @@ impl OpDetailTexts {
             displaced_not_restored: config.t("ops.failed.displaced_not_restored"),
             skipped_by_user: config.t("ops.skipped.by_user"),
             in_use: ops_ctrl::InUseTexts::from_i18n(&config.i18n),
+            tree_published: config.t("ops.reason.tree_published"),
+            reasons: reason_texts(config),
         }
     }
 
@@ -920,8 +968,23 @@ impl OpDetailTexts {
             Some(OpFailure::DestinationOccupied { path }) => {
                 self.destination_occupied.replace("{path}", path)
             }
-            None => detail.to_string(),
+            None => self.localize_reason(detail),
         }
+    }
+
+    /// Traduce un motivo escrito en español por Naygo; un texto de Windows queda igual.
+    fn localize_reason(&self, detail: &str) -> String {
+        // «árbol publicado; » antecede a otro motivo.
+        if let Some(rest) = detail.strip_prefix("árbol publicado; ") {
+            return format!("{}. {}", self.tree_published, self.localize_reason(rest));
+        }
+        self.reasons
+            .iter()
+            .find_map(|(written, translated)| {
+                let rest = detail.strip_prefix(written.as_str())?;
+                (rest.is_empty() || rest.starts_with(':')).then(|| format!("{translated}{rest}"))
+            })
+            .unwrap_or_else(|| detail.to_string())
     }
 }
 
@@ -1203,6 +1266,8 @@ mod tests {
             in_use: ops_ctrl::InUseTexts::from_i18n(&naygo_core::i18n::I18n::embedded(
                 &naygo_core::i18n::LangId::new("es"),
             )),
+            tree_published: "T-TREE".into(),
+            reasons: Vec::new(),
         }
     }
 
@@ -1388,6 +1453,53 @@ mod tests {
         ] {
             assert_ne!(text, key, "falta la clave {key}");
         }
+    }
+
+    /// Los motivos se reconocen por su texto: si alguien cambia uno en el motor, esto avisa.
+    #[test]
+    fn los_motivos_en_espanol_siguen_escritos_igual_donde_nacen() {
+        use naygo_core::i18n::{I18n, LangId};
+        // El código parte los textos largos con `\\` al final de línea.
+        let sources = [
+            include_str!("../../core/src/ops/engine.rs"),
+            include_str!("../../core/src/ops/mod.rs"),
+            include_str!("../../platform/src/trash.rs"),
+        ]
+        .map(|source| {
+            let lines = source.lines().map(str::trim).collect::<Vec<_>>();
+            lines.join("\n").replace("\\\n", "")
+        });
+        let es = I18n::embedded(&LangId::new("es"));
+        for key in REASON_KEYS {
+            let written = es.t(key);
+            assert_ne!(written, key, "falta la clave {key}");
+            assert!(
+                sources.iter().any(|source| source.contains(written)),
+                "{key}: nadie escribe «{written}»"
+            );
+        }
+    }
+
+    #[test]
+    fn los_motivos_del_motor_se_traducen_y_conservan_el_detalle() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = crate::config_ctrl::ConfigCtrl::new(dir.path().to_path_buf());
+        config.set_language(naygo_core::i18n::LangId::new("en"));
+        let texts = OpDetailTexts::from_config(&config);
+        assert_eq!(
+            texts.localize("copiado pero no se borró el origen: os error 5"),
+            "copied, but the original was not deleted: os error 5"
+        );
+        assert_eq!(
+            texts.localize("árbol publicado; no se retiró el origen: os error 5"),
+            "The new folder is already at the destination. the original was not removed: os error 5"
+        );
+        assert_eq!(
+            texts.localize("el destino ya existe"),
+            "the destination already exists"
+        );
+        // Lo que no escribió Naygo queda igual.
+        assert_eq!(texts.localize("Access is denied."), "Access is denied.");
     }
 
     #[test]

@@ -154,11 +154,12 @@ pub(crate) fn wire_panes(ui: &AppWindow, ctx: &WireCtx) {
             let Some(root) = root_dialog.pick_folder() else {
                 return;
             };
+            let filter = ctrl.borrow().config.t("filter.list");
             let text = ctrl.borrow().basket_naygolist_json(Some(root)).ok();
             if let (Some(text), Some(path)) = (
                 text,
                 rfd::FileDialog::new()
-                    .add_filter("Naygo list", &["naygolist"])
+                    .add_filter(filter, &["naygolist"])
                     .set_file_name("bandeja.naygolist")
                     .save_file(),
             ) {
@@ -173,8 +174,9 @@ pub(crate) fn wire_panes(ui: &AppWindow, ctx: &WireCtx) {
         let sync_layout = sync_layout.clone();
         let start_timer = start_timer.clone();
         ui.on_basket_open_list(move || {
+            let filter = ctrl.borrow().config.t("filter.list");
             let Some(path) = rfd::FileDialog::new()
-                .add_filter("Naygo list", &["naygolist"])
+                .add_filter(filter, &["naygolist"])
                 .pick_file()
             else {
                 return;

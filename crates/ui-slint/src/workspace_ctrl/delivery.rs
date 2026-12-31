@@ -367,6 +367,8 @@ mod failure_message_tests {
             in_use: crate::ops_ctrl::InUseTexts::from_i18n(&naygo_core::i18n::I18n::embedded(
                 &naygo_core::i18n::LangId::new("es"),
             )),
+            tree_published: String::new(),
+            reasons: Vec::new(),
         };
         let summary = naygo_core::ops::OpSummary {
             items: vec![naygo_core::ops::OpItem::new(
