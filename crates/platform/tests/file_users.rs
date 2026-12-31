@@ -121,8 +121,10 @@ fn nombra_al_programa_cuyo_ejecutable_se_quiere_borrar() {
         std::fs::remove_file(&program).unwrap_err().raw_os_error(),
         Some(5)
     );
+    // Un antivirus lento puede seguir revisando la copia: es un servicio y va después.
     let users = ask(&program, true);
-    assert_eq!(users.len(), 1, "{users:?}");
+    let programs = users.iter().filter(|user| !user.service).count();
+    assert_eq!(programs, 1, "{users:?}");
     assert!(!users[0].name.is_empty() && !users[0].service, "{users:?}");
     drop(helper);
 }

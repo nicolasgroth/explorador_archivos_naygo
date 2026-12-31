@@ -12,7 +12,8 @@ use naygo_core::CancellationToken;
 
 /// Programas que tienen abiertas las rutas, cada uno una sola vez y los servicios al final. Vacío
 /// si nadie las tiene, si no se pudo saber, si están en la red o si se canceló. No incluye a este
-/// mismo ejecutable: su vista previa puede tener el archivo abierto sin ser la causa.
+/// mismo ejecutable (su vista previa puede tener el archivo abierto sin ser la causa) ni a un
+/// servicio que lo soltó enseguida, como el antivirus mientras lo revisa.
 pub fn users_of(targets: &[UserTarget], token: &CancellationToken) -> Vec<FileUser> {
     #[cfg(windows)]
     {
@@ -48,12 +49,49 @@ mod windows_impl {
     /// Cada cuánto se revisa si se canceló una consulta en curso.
     const CANCEL_POLL: Duration = Duration::from_millis(50);
 
+    /// Cuánto esperar antes de volver a preguntar si un servicio sigue con el archivo.
+    const SERVICE_RECHECK: Duration = Duration::from_millis(500);
+
     pub(super) fn users_of(targets: &[UserTarget], token: &CancellationToken) -> Vec<FileUser> {
         let files = files_to_query(targets, token);
-        if files.is_empty() || token.is_cancelled() {
+        if files.is_empty() {
             return Vec::new();
         }
-        match processes_using(&files, token) {
+        let users = without_passing_services(
+            || query(&files, token),
+            || {
+                let started = std::time::Instant::now();
+                while !token.is_cancelled() && started.elapsed() < SERVICE_RECHECK {
+                    std::thread::sleep(CANCEL_POLL);
+                }
+            },
+        );
+        if token.is_cancelled() {
+            return Vec::new();
+        }
+        users
+    }
+
+    /// Pregunta quién tiene los archivos y, si hay un servicio, vuelve a preguntar tras `wait`:
+    /// queda solo quien siga ahí. Sin servicios basta una pregunta.
+    fn without_passing_services(
+        mut ask: impl FnMut() -> Vec<FileUser>,
+        wait: impl FnOnce(),
+    ) -> Vec<FileUser> {
+        let mut users = ask();
+        if users.iter().any(|user| user.service) {
+            wait();
+            let still = ask();
+            users.retain(|user| still.contains(user));
+        }
+        users
+    }
+
+    fn query(files: &[PathBuf], token: &CancellationToken) -> Vec<FileUser> {
+        if token.is_cancelled() {
+            return Vec::new();
+        }
+        match processes_using(files, token) {
             Ok(processes) if !token.is_cancelled() => distinct_users(&processes),
             Ok(_) => Vec::new(),
             Err(error) => {
@@ -295,6 +333,46 @@ mod windows_impl {
             Some(PathBuf::from(std::ffi::OsString::from_wide(
                 &buffer[..length as usize],
             )))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn user(name: &str, service: bool) -> FileUser {
+            FileUser {
+                name: name.into(),
+                service,
+            }
+        }
+
+        #[test]
+        fn un_servicio_de_paso_no_se_nombra() {
+            let word = user("Word", false);
+            let antivirus = user("Antivirus", true);
+            let apache = user("Apache", true);
+            let settle = |answers: &[Vec<FileUser>]| {
+                let mut asked = 0;
+                let users = without_passing_services(
+                    || {
+                        asked += 1;
+                        answers[asked - 1].clone()
+                    },
+                    || {},
+                );
+                (users, asked)
+            };
+            let first = vec![word.clone(), antivirus.clone()];
+            assert_eq!(
+                settle(&[first, vec![word.clone()]]),
+                (vec![word.clone()], 2)
+            );
+            assert_eq!(settle(&[vec![antivirus], Vec::new()]), (Vec::new(), 2));
+            let stays = vec![apache];
+            assert_eq!(settle(&[stays.clone(), stays.clone()]), (stays, 2));
+            // Un programa no hace esperar.
+            assert_eq!(settle(&[vec![word.clone()]]), (vec![word], 1));
         }
     }
 }

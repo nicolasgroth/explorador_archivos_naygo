@@ -46,7 +46,9 @@ Windows 10 19045, sin administrador, con otras compilaciones corriendo.
   1000 archivos) y el nombre aparece solo en la fila del historial.
 - Carpeta: se consultan los archivos que contiene, con el mismo tope.
 - Varios procesos del mismo programa cuentan como uno. Se nombran hasta 3 y «y N más».
-- Los servicios se marcan «(servicio)».
+- Los servicios se marcan «(servicio)». Si aparece uno, se vuelve a preguntar medio segundo después
+  y solo se nombra a quien siga ahí: el antivirus abre cada archivo un instante para revisarlo.
+- Naygo no se nombra a sí mismo: su vista previa puede tener el archivo abierto sin ser la causa.
 - Sin respuesta, con error, en rutas de red o fuera de Windows: el mensaje queda como hoy.
 
 ## 4. Aspecto
