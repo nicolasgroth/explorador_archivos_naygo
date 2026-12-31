@@ -1,7 +1,7 @@
 # ¿Quién usa este archivo?
 
-Diseño del 30 de diciembre de 2026. **Estado: propuesto, espera la aprobación de Nicolás.** Nada
-de esto está programado.
+Diseño del 30 de diciembre de 2026. **Estado: aprobado por Nicolás el 31 de diciembre de 2026.** Plan:
+`docs/superpowers/plans/2026-12-31-archivo-en-uso.md`.
 
 Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 SPDX-License-Identifier: MIT

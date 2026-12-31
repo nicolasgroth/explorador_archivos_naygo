@@ -12,6 +12,7 @@ pub mod engine;
 #[cfg(test)]
 mod failure_tests;
 pub mod fingerprint;
+pub mod in_use;
 pub mod journal;
 pub mod names;
 pub mod plan;
@@ -228,6 +229,10 @@ pub const SKIPPED_BY_USER: &str = "naygo:skipped-by-user";
 /// El hilo de trabajo de una operación terminó sin informar su resultado (p. ej. un panic). La
 /// UI lo muestra como fallo: el estado del destino es incierto. Sin campos.
 pub const WORKER_STOPPED_FAILURE: &str = "naygo:worker-stopped";
+
+/// Comienzo del fallo de un elemento que la Papelera rechazó; le sigue el HRESULT entre
+/// paréntesis. Lo arma `platform` y lo reconoce [`in_use`].
+pub const TRASH_DELETE_FAILED: &str = "DeleteItem falló ";
 
 /// Prefijos de los textos previos (journals y resúmenes 0.5.x sin código), que se siguen
 /// reconociendo como fallos de enlace para excluirlos de "Reintentar".

@@ -1004,7 +1004,7 @@ impl windows::Win32::UI::Shell::IFileOperationProgressSink_Impl for ProgressSink
                 recycled_path,
                 failure: hrresult
                     .is_err()
-                    .then(|| format!("DeleteItem falló ({hrresult})")),
+                    .then(|| format!("{}({hrresult})", naygo_core::ops::TRASH_DELETE_FAILED)),
                 #[cfg(test)]
                 newly_created_present: newly_created.as_ref().is_some(),
                 #[cfg(test)]
