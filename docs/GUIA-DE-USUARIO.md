@@ -719,7 +719,9 @@ ilegible, no se reemplaza nada. La vista profunda también avisa cuando su recor
 incompleto.
 
 **Unidades de red:** una unidad de red o un recurso compartido que no responde no deja esperando
-a los listados de los discos locales; sus carpetas esperan turno aparte.
+a los listados de los discos locales; sus carpetas esperan turno aparte. Abrir un archivo de tus
+discos tampoco espera a la red. Si algo de la red no responde en 10 segundos, lo que pediste después no
+se abre y Naygo lo avisa.
 
 **Abrir terminal aquí:** clic derecho → *Abrir PowerShell / CMD / Windows Terminal
 aquí* (abre en la carpeta seleccionada o, si no hay, la del panel). Desde la
@@ -1035,6 +1037,9 @@ por la esquina inferior derecha (el contenido se adapta al tamaño) y se cierra 
   salir)**, **atajo global** para mostrar/ocultar Naygo (ver §1), y **Restablecer
   todo** (en dos pasos).
 - **Acerca de**: autoría, licencia, stack, enlace al repo (y un pequeño easter egg).
+
+**Menú del ícono junto al reloj:** clic derecho ofrece Abrir, Nuevo panel, Configuración, Centrar
+ventana, **Acerca de Naygo** con la versión instalada, y Salir.
 
 **Pie de panel (en Avanzado):** controla la barra de información al pie de cada panel
 (ver §2):

@@ -85,13 +85,8 @@ Primero lo que nota el usuario:
   `folder_conflicts`) sigue comparando por texto: puede pedir conflicto para el mismo archivo y,
   con Reemplazar, abortar el plan. Con la política de conflicto "Renombrar", copiar sobre el
   mismo archivo ahora se omite en vez de crear "x (1)": confirmar que es lo deseado.
-- **Acciones del Shell.** Hay un único hilo para abrir archivos, terminal y Explorador: un
-  manejador colgado retrasa las acciones siguientes (la UI no se congela). Posible timeout o pool.
 - **Shares caídos.** Hasta que llega la primera tabla de unidades, los listados con letra usan el
   cupo remoto.
-- **Cola de acciones del Shell sin límite de edad.** Un manejador colgado (archivo en un share
-  caído) retiene las órdenes siguientes y todas se ejecutan juntas al destrabarse, quizá un minuto
-  después. Falta descartar las órdenes viejas con un aviso, o separar local y remoto.
 - **Papelera.** Si el Shell no informa la ruta de aterrizaje, una restauración con colisión se
   informa como éxito (sin pérdida). Comparar por identidad y no por texto evitaría falsos "otro
   nombre" con rutas 8.3, `subst` o `\\?\`.
@@ -99,10 +94,13 @@ Primero lo que nota el usuario:
   consumidores fuera de Windows: las entregas ya usan el copiador de plataforma) aplica todos los
   bits de atributo del origen (incluidos OFFLINE/PINNED de OneDrive); conviene limitarla a solo
   lectura, oculto, sistema y archivo. La creación no se conserva igual en todos los caminos.
-- **Textos sin clave i18n:** los detalles técnicos de `TrashError::Failed` y "worker de listado
-  desconectado" (`listing.rs`). Los demás `Failed` del motor siguen en español (deuda previa); los
-  de enlace, publicación e identidad ya tienen código y clave. En una entrega fallida esos motivos
-  todavía salen en español aunque la interfaz esté en otro idioma.
+- **Motivos de fallo sin traducir.** Los habituales del motor y de la Papelera se reconocen por su
+  texto (`REASON_KEYS` en `vm_builders.rs`). Siguen en español los de recuperación de un reemplazo
+  interrumpido, los de identidad de la Papelera y "worker de listado desconectado" (`listing.rs`).
+  En una entrega fallida todos salen en español aunque la interfaz esté en otro idioma.
+- **Dos servidores de red a la vez.** Todas las acciones sobre la red comparten un hilo: si un
+  servidor no responde, abrir algo de otro que sí funciona espera y se descarta a los 10 s con aviso.
+- **Revisión por hablantes nativos** de los textos en los ocho idiomas distintos de español e inglés.
 - **Reemplazar una carpeta que contiene un enlace o una subcarpeta ilegible** copia todo el árbol
   a la carpeta temporal y después lo descarta (no publica nada, no se pierde nada). Rechazarlo
   antes de copiar se implementó y se revirtió, porque el primer intento tenía tres defectos que
@@ -353,9 +351,6 @@ Las etiquetas (T-4, RP-…, E-…, secciones A, B, D y E) son las del
 - **Plan de usabilidad 2026-09-04, etapas 0–7:** el histórico las deja sin marcar, casi todas con
   "validación instalada pendiente" (DPI, Narrador, red caída, cancelación de archivos grandes). No
   hay evidencia de su cierre ni de que sigan vigentes.
-- **Traducción editorial** de las claves que se agregaron con respaldo en inglés en ocho idiomas
-  (entregas de septiembre). El lote 0.5.7 tradujo sus claves nuevas en los 10 idiomas, pero no
-  revisó las anteriores.
 - Fuera de las secciones A, B, D y E, el histórico deja abiertos W-07, W-12 remoto, W-13–W-14
   ([plan](plans/2026-10-13-mejoras-y-ejecucion-luna.md)) y el port a Linux L-00–L-14
   ([plan](plans/2026-10-13-linux-ubuntu-luna.md)).
