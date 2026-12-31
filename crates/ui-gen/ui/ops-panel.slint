@@ -997,6 +997,7 @@ component HistoryRow inherits Rectangle {
                         + (root.op.known-files > 0 ? " " + root.op.known-files + " " + (root.op.known-files == 1 ? Tr.ops-file-singular : Tr.ops-files-word) : "")
                         + (root.op.known-directories > 0 ? (root.op.known-files > 0 ? " · " : " ") + root.op.known-directories + " " + (root.op.known-directories == 1 ? Tr.ops-folder-singular : Tr.ops-folders-word) : "")
                         + (root.op.unknown-entries > 0 ? (root.op.known-files > 0 || root.op.known-directories > 0 ? " · " : " ") + root.op.unknown-entries + " " + (root.op.unknown-entries == 1 ? Tr.ops-entry-singular : Tr.ops-entries-word) : ""))
+                        + (root.op.in-use-note != "" ? " · " + root.op.in-use-note : "")
                         + (root.op.skipped-note != "" ? " · " + root.op.skipped-note : "");
         }
     }

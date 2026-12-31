@@ -952,6 +952,12 @@ pub(crate) fn build_start_timer(deps: TickDeps) -> Rc<dyn Fn()> {
             ctrl.borrow_mut().note_history_panel();
             // Drenar el progreso de las operaciones de archivo (F3).
             let ops_done = ctrl.borrow_mut().ops.pump_ops();
+            // Llegó el nombre del programa que tiene un archivo: la fila del historial lo toma en
+            // `sync_rows`; «Elementos de la operación», solo si está abierto con esa operación.
+            let named = ctrl.borrow_mut().ops.take_file_users_updated();
+            if let Some(ui) = ui_weak.upgrade().filter(|_| !named.is_empty()) {
+                crate::callbacks_ops::refresh_open_file_list(&ui, &ctrl.borrow(), &named);
+            }
             // Avisos del deshacer (arrancó, bloqueado, quedaron pasos sin deshacer…). En sentencia
             // aparte: el texto se arma con `ctrl` y el toast necesita la ventana.
             let undo_toast = ctrl.borrow_mut().take_undo_toast();

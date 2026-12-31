@@ -7,6 +7,13 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Operaciones
+- **Si un archivo está en uso, Naygo dice qué programa lo tiene**: cuando borrar, mover, renombrar o
+  copiar encima falla por eso, la fila del historial y «Elementos de la operación» muestran, por
+  ejemplo, «En uso por Microsoft Word. Ciérralo y vuelve a intentarlo.» en vez del código de Windows.
+  Con una carpeta, nombra a quien tiene abierto algo de adentro. Solo informa: no cierra programas ni
+  consulta en unidades de red.
+
 ### Idiomas
 - **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
   los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de

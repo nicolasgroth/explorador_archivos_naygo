@@ -428,6 +428,8 @@ export struct OpRowVm {
     offers-skip: bool,      // mostrar «Saltar» (apagado mientras skip-id sea 0)
     // «Saltados: 2» (en curso) o «Saltados: a.txt, b.txt» (historial); vacío si no hubo.
     skipped-note: string,
+    // «En uso por Microsoft Word» (historial), si la op falló por eso y ya se sabe; si no, vacío.
+    in-use-note: string,
 }
 
 // Una fila del popup "Archivos de la operación": ruta relativa + tamaño + estado (PUNTO 3).

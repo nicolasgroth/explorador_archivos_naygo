@@ -26,10 +26,12 @@ mod chained;
 mod clipboard_io;
 mod current_file;
 mod delivery;
+mod file_users;
 mod resume;
 mod undo_run;
 
 pub use chained::ChainedOp;
+pub(crate) use file_users::InUseTexts;
 pub use undo_run::{MergeQuestion, UndoNotice, UndoStatus};
 
 pub(crate) use clipboard_io::ClipboardNotice;
@@ -368,6 +370,8 @@ pub struct OpsCtrl {
     last_skip: Option<(i32, std::time::Instant)>,
     /// Deshacer: validez del historial (en worker) y ejecución por fases (ver `undo_run.rs`).
     pub(crate) undo: undo_run::UndoCoordinator,
+    /// Qué programas tienen los archivos de las ops que fallaron (ver `file_users.rs`).
+    file_users: file_users::FileUsers,
 }
 
 /// Escritura exclusivamente en worker. `create_new` arbitra colisiones concurrentes;
@@ -452,6 +456,7 @@ impl OpsCtrl {
             held_chained: Vec::new(),
             last_skip: None,
             undo: Default::default(),
+            file_users: Default::default(),
         }
     }
 
@@ -1784,6 +1789,9 @@ impl OpsCtrl {
                         journal::remove(&self.config_dir, &jid);
                     }
                 }
+                // Averiguar en un worker quién tiene los archivos que fallaron por estar en uso. La
+                // falla se muestra ya; el nombre se agrega cuando llega.
+                self.file_users.look_up(op_id, &summary, &kind);
                 self.active_ops[i].summary = Some(summary);
                 self.active_ops[i].finished_epoch_secs = Some(now_epoch_secs());
                 self.active_ops[i].rx = None;
@@ -1923,7 +1931,9 @@ impl OpsCtrl {
         // que el modal siga vivo y la decisión se procese al volver. La escritura async de un
         // pegado (`paste_write_rx`) también mantiene el timer hasta entregar su resultado.
         let counts_pending = self.pump_type_counts();
+        let users_pending = self.pump_file_users();
         !counts_pending
+            && !users_pending
             && self.undo.idle()
             && self.resume_scan_rx.is_none()
             && self.resume_found.is_empty()
@@ -2584,6 +2594,7 @@ impl OpsCtrl {
                     }
                     .map(|list| texts.skipped_list.replace("{list}", &list))
                     .unwrap_or_default(),
+                    in_use_note: texts.in_use.note(self.file_users.of_op(o.id)),
                     file_position_n: file_position_n(
                         o.progress.as_ref().map_or(0, |p| p.finished_files()),
                         files_total,
@@ -2739,7 +2750,8 @@ impl OpsCtrl {
         summary
             .items
             .iter()
-            .map(|item| {
+            .enumerate()
+            .map(|(index, item)| {
                 let path = &item.dest;
                 let name = path
                     .file_name()
@@ -2777,6 +2789,7 @@ impl OpsCtrl {
                     size,
                     status,
                     detail,
+                    users: self.file_users.of_item(op_id, index).to_vec(),
                 }
             })
             .collect()
@@ -2966,6 +2979,8 @@ pub struct OpFileEntry {
     pub status: i32,
     /// Motivo del fallo (solo cuando status==2); vacío en los demás casos.
     pub detail: String,
+    /// Programas que tienen abierto el archivo, si falló por eso y ya se sabe.
+    pub users: Vec<naygo_core::ops::in_use::FileUser>,
 }
 
 /// Contexto de una operación terminada para el encabezado del popup (PUNTO 3): tipo (Copiar/Mover/
@@ -3258,6 +3273,8 @@ pub struct OpStatusTexts {
     pub verifying: String,
     /// «Saltados: …», con `{list}`: cuántos van (en curso) o cuáles fueron (historial).
     pub skipped_list: String,
+    /// «En uso por …», para las ops que fallaron por eso.
+    pub in_use: InUseTexts,
 }
 
 impl OpStatusTexts {
@@ -3273,6 +3290,7 @@ impl OpStatusTexts {
             running: t("ops.status.running"),
             skipped_list: t("ops.status.skipped_list"),
             verifying: t("ops.status.verifying"),
+            in_use: InUseTexts::from_i18n(i18n),
         }
     }
 }
@@ -3331,6 +3349,8 @@ pub struct OpRowData {
     /// «Saltados: 2» en la fila en curso; «Saltados: a.txt, b.txt» en el historial. Vacío si el
     /// usuario no saltó nada.
     pub skipped_note: String,
+    /// «En uso por Microsoft Word», si la op falló por eso y ya se sabe; vacío si no.
+    pub in_use_note: String,
 }
 
 /// N de «Archivo N de M»: el archivo que se procesa ahora, o sea los terminados (con cualquier

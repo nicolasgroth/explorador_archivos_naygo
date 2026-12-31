@@ -734,6 +734,7 @@ pub(crate) fn to_op_row_vm(r: ops_ctrl::OpRowData, texts: &OpRowTexts) -> OpRowV
         skip_id: r.skip_id,
         offers_skip: r.offers_skip,
         skipped_note: SharedString::from(r.skipped_note.as_str()),
+        in_use_note: SharedString::from(r.in_use_note.as_str()),
         has_errors: r.has_errors,
         index: r.index,
         label: SharedString::from(r.label.as_str()),
@@ -801,6 +802,8 @@ pub(crate) struct OpDetailTexts {
     pub displaced_not_restored: String,
     /// Texto fijo: el usuario pulsó «Saltar» mientras se copiaba.
     pub skipped_by_user: String,
+    /// Los que nombran a los programas que tienen el archivo.
+    pub in_use: ops_ctrl::InUseTexts,
 }
 
 impl OpDetailTexts {
@@ -828,6 +831,7 @@ impl OpDetailTexts {
             verify_discard_failed: config.t("ops.failed.verify_discard_failed"),
             displaced_not_restored: config.t("ops.failed.displaced_not_restored"),
             skipped_by_user: config.t("ops.skipped.by_user"),
+            in_use: ops_ctrl::InUseTexts::from_i18n(&config.i18n),
         }
     }
 
@@ -922,7 +926,9 @@ impl OpDetailTexts {
 }
 
 pub(crate) fn to_op_file_vm(e: ops_ctrl::OpFileEntry, texts: &OpDetailTexts) -> OpFileVm {
-    let detail = texts.localize(&e.detail);
+    let detail = texts
+        .in_use
+        .explain(texts.localize(&e.detail), &e.detail, &e.users);
     OpFileVm {
         name: SharedString::from(e.name.as_str()),
         rel_path: SharedString::from(e.rel_path.as_str()),
@@ -1194,6 +1200,9 @@ mod tests {
             verify_discard_failed: "T-VERIFY-LEFT {path} {reason}".into(),
             displaced_not_restored: "T-DISPLACED {path} {reason}".into(),
             skipped_by_user: "T-USER-SKIP".into(),
+            in_use: ops_ctrl::InUseTexts::from_i18n(&naygo_core::i18n::I18n::embedded(
+                &naygo_core::i18n::LangId::new("es"),
+            )),
         }
     }
 
@@ -1204,6 +1213,7 @@ mod tests {
             size: String::new(),
             status: 2,
             detail: detail.into(),
+            users: Vec::new(),
         }
     }
 

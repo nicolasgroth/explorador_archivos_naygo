@@ -86,9 +86,7 @@ pub fn lock_failure(detail: &str) -> Option<LockFailure<'_>> {
     let start = detail.len().checked_sub(message.len())?;
     Some(LockFailure {
         kind,
-        reason: detail
-            .get(start..)
-            .filter(|end| *end == message.as_str())?,
+        reason: detail.get(start..).filter(|end| *end == message.as_str())?,
     })
 }
 
@@ -262,10 +260,7 @@ mod tests {
 
     #[test]
     fn una_carpeta_que_no_se_pudo_leer_es_un_permiso() {
-        assert_eq!(
-            lock_failure(&unreadable_folder_failure(&os_error(5))),
-            None
-        );
+        assert_eq!(lock_failure(&unreadable_folder_failure(&os_error(5))), None);
     }
 
     #[test]

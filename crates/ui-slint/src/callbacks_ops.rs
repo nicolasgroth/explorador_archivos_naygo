@@ -13,8 +13,37 @@ use crate::ops_ctrl;
 use crate::vm_builders::*;
 use crate::wire::WireCtx;
 use crate::*;
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
+
+/// Filas de «Elementos de la operación» de la op `id`.
+fn op_file_vms(ctrl: &crate::workspace_ctrl::WorkspaceCtrl, id: u64) -> Vec<OpFileVm> {
+    let texts = OpDetailTexts::from_config(&ctrl.config);
+    ctrl.ops
+        .op_file_list(id)
+        .into_iter()
+        .map(|row| to_op_file_vm(row, &texts))
+        .collect()
+}
+
+/// Actualiza «Elementos de la operación» si muestra una de las ops `changed`. Cambia solo las filas
+/// distintas: reemplazar la lista perdería la posición y el filtro.
+pub(crate) fn refresh_open_file_list(
+    ui: &AppWindow,
+    ctrl: &crate::workspace_ctrl::WorkspaceCtrl,
+    changed: &[u64],
+) {
+    let id = ui.get_op_file_id() as u64;
+    if !ui.get_op_file_list_open() || !changed.contains(&id) {
+        return;
+    }
+    let shown = ui.get_op_file_list();
+    for (index, row) in op_file_vms(ctrl, id).into_iter().enumerate() {
+        if shown.row_data(index).is_some_and(|current| current != row) {
+            shown.set_row_data(index, row);
+        }
+    }
+}
 
 /// Registra los callbacks de operaciones de archivo y sus diálogos modales.
 pub(crate) fn wire_ops(ui: &AppWindow, ctx: &WireCtx) {
@@ -567,10 +596,10 @@ pub(crate) fn wire_ops(ui: &AppWindow, ctx: &WireCtx) {
         let ctrl = ctrl.clone();
         let ui_weak = ui.as_weak();
         ui.on_op_show_files(move |id| {
-            let (rows, label, context, can_retry, detail_texts) = {
+            let (vms, label, context, can_retry) = {
                 let c = ctrl.borrow();
                 let id = id as u64;
-                let rows = c.ops.op_file_list(id);
+                let vms = op_file_vms(&c, id);
                 // Contexto del encabezado (tipo/origen/destino/estadísticas) — PUNTO 3.
                 let context = c.ops.op_file_context(id);
                 let label = c
@@ -580,19 +609,9 @@ pub(crate) fn wire_ops(ui: &AppWindow, ctx: &WireCtx) {
                     .find(|o| o.id == id)
                     .map(|o| o.label.clone())
                     .unwrap_or_default();
-                (
-                    rows,
-                    label,
-                    context,
-                    c.ops.retry_files(id).is_some(),
-                    OpDetailTexts::from_config(&c.config),
-                )
+                (vms, label, context, c.ops.retry_files(id).is_some())
             };
             if let Some(ui) = ui_weak.upgrade() {
-                let vms: Vec<OpFileVm> = rows
-                    .into_iter()
-                    .map(|row| to_op_file_vm(row, &detail_texts))
-                    .collect();
                 ui.set_op_file_list(ModelRc::from(Rc::new(VecModel::from(vms))));
                 ui.set_op_file_list_label(SharedString::from(label.as_str()));
                 ui.set_op_file_context(to_op_file_context_vm(context));

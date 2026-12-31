@@ -364,6 +364,9 @@ mod failure_message_tests {
             verify_discard_failed: String::new(),
             displaced_not_restored: String::new(),
             skipped_by_user: String::new(),
+            in_use: crate::ops_ctrl::InUseTexts::from_i18n(&naygo_core::i18n::I18n::embedded(
+                &naygo_core::i18n::LangId::new("es"),
+            )),
         };
         let summary = naygo_core::ops::OpSummary {
             items: vec![naygo_core::ops::OpItem::new(
