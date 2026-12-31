@@ -1,0 +1,149 @@
+// Naygo — Configuración → General.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { Theme } from "theme.slint";
+import { Tr } from "i18n.slint";
+import { Cfg } from "cfg-state.slint";
+import { CfgSection, CfgTitle, CfgBox, CfgRow, CfgSwitch, CfgCombo, CfgInput, CfgButton } from "cfg-widgets.slint";
+
+export component GeneralSection inherits CfgSection {
+    CfgTitle { text: Tr.cfg-grp-panels; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-show-parent;
+            tip: Tr.cfg-tip-show-parent;
+            CfgSwitch { label: Tr.cfg-show-parent; checked: Cfg.vm.show-parent; toggled(v) => { Cfg.set-show-parent(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-size-no-subdirs;
+            tip: Tr.cfg-tip-size-no-subdirs;
+            CfgSwitch { label: Tr.cfg-size-no-subdirs; checked: Cfg.vm.size-no-subdirs; toggled(v) => { Cfg.set-size-no-subdirs(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-new-items-at-end;
+            tip: Tr.cfg-tip-new-items-at-end;
+            CfgSwitch { label: Tr.cfg-new-items-at-end; checked: Cfg.vm.new-items-at-end; toggled(v) => { Cfg.set-new-items-at-end(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-home-dir;
+            tip: Tr.cfg-tip-home-dir;
+            CfgInput {
+                width: root.narrow ? 156px : 200px;
+                text: Cfg.home-dir;
+                placeholder-text: Tr.cfg-home-dir-empty;
+                accessible-label: Tr.cfg-home-dir;
+                edited(t) => { Cfg.set-home-dir(t); }
+            }
+            CfgButton { label: Tr.cfg-home-dir-browse; clicked => { Cfg.browse-home(); } }
+        }
+        CfgRow {
+            label: Tr.cfg-default-table;
+            note: Cfg.vm.default-table-on ? Tr.cfg-default-table-on : Tr.cfg-default-table-off;
+            tip: Tr.cfg-tip-default-table;
+            CfgButton { label: Tr.cfg-default-table-save; clicked => { Cfg.save-default-table(); } }
+            CfgButton {
+                label: Tr.cfg-default-table-clear;
+                enabled: Cfg.vm.default-table-on;
+                clicked => { Cfg.clear-default-table(); }
+            }
+        }
+    }
+
+    CfgTitle { text: Tr.cfg-grp-bar; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-icon-only;
+            tip: Tr.cfg-tip-icon-only;
+            CfgSwitch { label: Tr.cfg-icon-only; checked: Cfg.vm.icon-only; toggled(v) => { Cfg.set-icon-only(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-bar-position;
+            tip: Tr.cfg-tip-bar-position;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-bar-position;
+                model: [Tr.cfg-bar-top, Tr.cfg-bar-side];
+                current-index: Cfg.vm.bar-position;
+                selected => { Cfg.set-bar-position(self.current-index); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-drive-usage;
+            tip: Tr.cfg-tip-drive-usage;
+            CfgSwitch { label: Tr.cfg-drive-usage; checked: Cfg.vm.show-drive-usage; toggled(v) => { Cfg.set-show-drive-usage(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-drive-low;
+            tip: Tr.cfg-tip-drive-low;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-drive-low;
+                // Mismo orden que core::config::DRIVE_LOW_PERCENTS.
+                model: [Tr.cfg-drive-low-off, "5 %", "10 %", "15 %", "20 %"];
+                current-index: Cfg.vm.drive-low-index;
+                selected => { Cfg.set-drive-low(self.current-index); }
+            }
+        }
+    }
+
+    CfgTitle { text: Tr.cfg-grp-window; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-window-title;
+            tip: Tr.cfg-tip-window-title;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-window-title;
+                model: [Tr.cfg-title-app, Tr.cfg-title-app-path, Tr.cfg-title-path, Tr.cfg-title-folder-app];
+                current-index: Cfg.vm.window-title-mode;
+                selected => { Cfg.set-window-title-mode(self.current-index); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-autostart;
+            tip: Tr.cfg-tip-autostart;
+            CfgSwitch { label: Tr.cfg-autostart; checked: Cfg.vm.autostart; toggled(v) => { Cfg.set-autostart(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-autostart-minimized;
+            tip: Tr.cfg-tip-autostart-minimized;
+            enabled: Cfg.vm.autostart;
+            CfgSwitch {
+                label: Tr.cfg-autostart-minimized;
+                enabled: Cfg.vm.autostart;
+                checked: Cfg.vm.autostart-minimized;
+                toggled(v) => { Cfg.set-autostart-minimized(v); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-tray-enabled;
+            tip: Tr.cfg-tip-tray-enabled;
+            CfgSwitch { label: Tr.cfg-tray-enabled; checked: Cfg.vm.tray-enabled; toggled(v) => { Cfg.set-tray-enabled(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-close-to-tray;
+            tip: Tr.cfg-tip-close-to-tray;
+            CfgSwitch { label: Tr.cfg-close-to-tray; checked: Cfg.vm.close-to-tray; toggled(v) => { Cfg.set-close-to-tray(v); } }
+        }
+    }
+
+    CfgTitle { text: Tr.cfg-language; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-language;
+            tip: Tr.cfg-tip-language;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-language;
+                // Nombres nativos; el código sale por índice, en el mismo orden.
+                model: Cfg.vm.languages;
+                current-index: Cfg.vm.language-index;
+                selected => { Cfg.set-language(Cfg.vm.language-codes[self.current-index]); }
+            }
+        }
+    }
+}

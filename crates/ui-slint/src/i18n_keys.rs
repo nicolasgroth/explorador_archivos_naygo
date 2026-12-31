@@ -18,12 +18,14 @@ where
     Tr<'a>: Global<'a, W>,
     TextUtil<'a>: Global<'a, W>,
 {
-    use naygo_core::keymap::Action;
-    // Respaldo del `contains` que Slint no expone: el buscador de opciones de la config lo usa para
-    // un match de subcadena case-insensitive (los strings llegan ya en minúsculas desde Slint). Se
-    // (re)liga en cada apply; basta con un contains plano de `&str`.
+    use naygo_core::{
+        keymap::Action,
+        text_match::{contains_folded, fold_for_match},
+    };
+    // Respaldo del `contains` que Slint no expone, para el buscador de Configuración: sin distinguir
+    // mayúsculas ni tildes. Se (re)liga en cada apply.
     ui.global::<TextUtil>()
-        .on_contains(|haystack, needle| haystack.as_str().contains(needle.as_str()));
+        .on_contains(|haystack, needle| contains_folded(&haystack, &fold_for_match(needle.trim())));
     let tr = ui.global::<Tr>();
     tr.set_fonts_title(c.t("fonts.title").into());
     tr.set_fonts_help(c.t("fonts.help").into());
@@ -563,8 +565,34 @@ where
     tr.set_cfg_cat_advanced(c.t("slint.cfg.cat_advanced").into());
     tr.set_cfg_cat_preview(c.t("slint.cfg.cat_preview").into());
     tr.set_cfg_search(c.t("slint.cfg.search").into());
-    tr.set_cfg_preview_hint(c.t("slint.cfg.preview_hint").into());
-    tr.set_cfg_preview_ext(c.t("slint.cfg.preview_ext").into());
+    tr.set_cfg_nav_interface(c.t("slint.cfg.nav.interface").into());
+    tr.set_cfg_nav_files(c.t("slint.cfg.nav.files").into());
+    tr.set_cfg_nav_system(c.t("slint.cfg.nav.system").into());
+    tr.set_cfg_grp_panels(c.t("slint.cfg.grp.panels").into());
+    tr.set_cfg_grp_bar(c.t("slint.cfg.grp.bar").into());
+    tr.set_cfg_grp_window(c.t("slint.cfg.grp.window").into());
+    tr.set_cfg_grp_listing(c.t("slint.cfg.grp.listing").into());
+    tr.set_cfg_grp_performance(c.t("slint.cfg.grp.performance").into());
+    tr.set_cfg_grp_by_extension(c.t("slint.cfg.grp.by_extension").into());
+    tr.set_cfg_grp_copy(c.t("slint.cfg.grp.copy").into());
+    tr.set_cfg_grp_confirm(c.t("slint.cfg.grp.confirm").into());
+    tr.set_cfg_grp_progress(c.t("slint.cfg.grp.progress").into());
+    tr.set_cfg_grp_text(c.t("slint.cfg.grp.text").into());
+    tr.set_cfg_grp_image(c.t("slint.cfg.grp.image").into());
+    tr.set_cfg_grp_anywhere(c.t("slint.cfg.grp.anywhere").into());
+    tr.set_cfg_grp_inside(c.t("slint.cfg.grp.inside").into());
+    tr.set_cfg_grp_transfer(c.t("slint.cfg.grp.transfer").into());
+    tr.set_cfg_grp_power(c.t("slint.cfg.grp.power").into());
+    tr.set_cfg_grp_history(c.t("slint.cfg.grp.history").into());
+    tr.set_cfg_grp_data(c.t("slint.cfg.grp.data").into());
+    tr.set_cfg_footer_custom(c.t("slint.cfg.footer_custom").into());
+    tr.set_cfg_filter_ext(c.t("slint.cfg.filter_ext").into());
+    tr.set_cfg_filter_object(c.t("slint.cfg.filter_object").into());
+    tr.set_cfg_preview_remove(c.t("slint.cfg.preview_remove").into());
+    tr.set_cfg_export(c.t("slint.cfg.export").into());
+    tr.set_theme_delete_confirm(c.t("slint.theme.delete_confirm").into());
+    tr.set_fonts_other(c.t("fonts.other").into());
+    tr.set_cfg_filter_action(c.t("settings.shortcuts.search").into());
     tr.set_cfg_preview_on(c.t("slint.cfg.preview_on").into());
     tr.set_cfg_preview_as(c.t("slint.cfg.preview_as").into());
     tr.set_cfg_preview_add(c.t("slint.cfg.preview_add").into());
@@ -740,7 +768,6 @@ where
     tr.set_theme_tok_error(c.t("slint.theme.tok.error").into());
     tr.set_theme_tok_highlight(c.t("slint.theme.tok.highlight").into());
     tr.set_theme_tok_icon_accent(c.t("slint.theme.tok.icon_accent").into());
-    tr.set_icons_open_settings(c.t("slint.icons.open_settings").into());
     tr.set_theme_tok_border(c.t("slint.theme.tok.border").into());
     tr.set_theme_tok_row_inactive_bg(c.t("slint.theme.tok.row_inactive_bg").into());
     tr.set_theme_tok_active_panel_bg(c.t("slint.theme.tok.active_panel_bg").into());
@@ -756,12 +783,9 @@ where
     tr.set_cfg_language(c.t("slint.cfg.language").into());
     tr.set_cfg_icon_set(c.t("slint.cfg.icon_set").into());
     tr.set_cfg_system_file_icons(c.t("slint.cfg.system_file_icons").into());
-    tr.set_cfg_shortcuts_hint(c.t("slint.cfg.shortcuts_hint").into());
     tr.set_cfg_capturing(c.t("settings.shortcuts.capturing").into());
     tr.set_cfg_press(c.t("slint.cfg.press").into());
     tr.set_cfg_no_shortcut(c.t("settings.shortcuts.none").into());
-    tr.set_cfg_sc_action(c.t("slint.cfg.sc_action").into());
-    tr.set_cfg_sc_combo(c.t("slint.cfg.sc_combo").into());
     tr.set_cfg_change(c.t("slint.cfg.change").into());
     tr.set_cfg_reset(c.t("slint.cfg.reset").into());
     tr.set_cfg_reset_all(c.t("settings.shortcuts.reset_all").into());
@@ -778,7 +802,6 @@ where
     tr.set_cfg_ie_icons(c.t("slint.cfg.ie_icons").into());
     tr.set_cfg_ie_config(c.t("slint.cfg.ie_config").into());
     tr.set_cfg_config_dir(c.t("settings.config_dir").into());
-    tr.set_cfg_version(c.t("settings.version").into());
     // Pestaña "Íconos" en la ventana de configuración.
     tr.set_cfg_cat_icons(c.t("slint.cfg.cat_icons").into());
     tr.set_ext_title(c.t("extensions.title").into());
@@ -800,11 +823,8 @@ where
     tr.set_ext_copied(c.t("extensions.copied").into());
     tr.set_ext_types_type(c.t("extensions.types.type").into());
     tr.set_ext_types_viewer(c.t("extensions.types.viewer").into());
-    tr.set_icons_section_base(c.t("settings.icons.section_base").into());
     tr.set_icons_section_objects(c.t("settings.icons.section_objects").into());
-    tr.set_icons_section_custom(c.t("settings.icons.section_custom").into());
     tr.set_icons_change(c.t("settings.icons.change").into());
-    tr.set_icons_override_badge(c.t("settings.icons.override_badge").into());
     tr.set_icons_user_png(c.t("settings.icons.user_png").into());
     tr.set_icons_reset(c.t("settings.icons.reset").into());
     tr.set_icons_import(c.t("settings.icons.import").into());
@@ -814,7 +834,6 @@ where
     tr.set_icons_export_ok(c.t("settings.icons.export_ok").into());
     tr.set_icons_group_actions(c.t("settings.icons.group_actions").into());
     tr.set_icons_group_files(c.t("settings.icons.group_files").into());
-    tr.set_icons_personalize(c.t("settings.icons.personalize").into());
     // Tooltips de ayuda (?) de las opciones de Configuración. Una clave por opción documentada.
     tr.set_cfg_tip_language(c.t("slint.cfg.tip.language").into());
     tr.set_cfg_tip_show_parent(c.t("slint.cfg.tip.show_parent").into());
@@ -837,7 +856,6 @@ where
     tr.set_cfg_tip_paste_name(c.t("slint.cfg.tip.paste_name").into());
     tr.set_cfg_tip_paste_ext(c.t("slint.cfg.tip.paste_ext").into());
     tr.set_cfg_tip_theme(c.t("slint.cfg.tip.theme").into());
-    tr.set_cfg_tip_icon_set(c.t("slint.cfg.tip.icon_set").into());
     tr.set_cfg_tip_system_file_icons(c.t("slint.cfg.tip.system_file_icons").into());
     tr.set_cfg_tip_animations(c.t("slint.cfg.tip.animations").into());
     tr.set_cfg_tip_date_format(c.t("slint.cfg.tip.date_format").into());
@@ -869,7 +887,6 @@ where
     tr.set_cfg_tip_preview_table(c.t("slint.cfg.tip.preview_table").into());
     tr.set_cfg_tip_icon_set_base(c.t("slint.cfg.tip.icon_set_base").into());
     tr.set_cfg_tip_icon_objects(c.t("slint.cfg.tip.icon_objects").into());
-    tr.set_cfg_tip_icon_custom(c.t("slint.cfg.tip.icon_custom").into());
     tr.set_splash_subtitle(c.t("splash.subtitle").into());
 }
 

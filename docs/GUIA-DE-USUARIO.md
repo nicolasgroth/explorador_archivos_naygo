@@ -99,7 +99,7 @@ operaciones) actúa sobre el panel activo.
 
 **Título de la ventana y barra de tareas:** por defecto el título muestra la carpeta del panel
 activo y el nombre de la aplicación, por ejemplo «Documentos — Naygo» (en la raíz de un disco,
-«D:\ — Naygo»). En *Configuración → Avanzado → Título de la ventana* puedes elegir otro modo:
+«D:\ — Naygo»). En *Configuración → General → Título de la ventana* puedes elegir otro modo:
 solo Naygo, Naygo + ruta del panel, solo la ruta o carpeta + Naygo.
 Mientras copias o mueves, el título lleva delante el porcentaje total («42 % · Documentos —
 Naygo») y el botón de Naygo en la barra de tareas de Windows muestra el progreso sobre el ícono:
@@ -128,13 +128,13 @@ el atajo global registrado. Para salir desde la bandeja, haz **clic derecho**
 en el ícono y elige **Salir**. Si no existe una vía de retorno (por ejemplo,
 porque el tray no pudo crearse y no hay atajo global), la X guarda la sesión y
 cierra Naygo para no dejar un proceso oculto inaccesible. Puedes cambiar esta
-opción en *Configuración → Avanzado → "Cerrar a la bandeja (no salir)"*.
+opción en *Configuración → General → "Cerrar a la bandeja (no salir)"*.
 
 **Atajo global (Ctrl+Alt+Z):** funciona **desde cualquier aplicación**, no
 solo con Naygo en primer plano: siempre muestra la ventana y la trae al
 frente (para esconderla, cierra con la X con «cerrar a la bandeja» activo).
 La combinación se puede cambiar o desactivar en
-*Configuración → Avanzado*. La tecla Windows no se puede usar (la reserva el
+*Configuración → Atajos*. La tecla Windows no se puede usar (la reserva el
 sistema); si al capturar una combinación nueva Windows la rechaza —por
 ejemplo porque otra aplicación ya la tiene tomada—, Naygo te avisa y conserva
 la combinación anterior.
@@ -346,7 +346,7 @@ espacio libre/total del disco de su unidad. Se muestra u oculta y se da formato 
   los elementos nuevos. Si reemplazas un archivo que ya existía, la selección no cambia.
 - Los elementos nuevos se agregan al final en el orden en que Naygo los detecta. Siguen ahí
   cuando desaparece el resaltado, hasta que actualices u ordenes la lista. Puedes desactivar
-  **Archivos nuevos al final del listado** en **Configuración → Avanzado**.
+  **Archivos nuevos al final del listado** en **Configuración → General**.
 - **Tab**: cambia el panel de archivos activo.
 - **Tipeo rápido (typeahead):** escribe las primeras letras de un nombre y el foco
   salta a ese ítem. Si haces una pausa (~½ segundo), empieza una búsqueda nueva.
@@ -366,7 +366,7 @@ tiene tres botones de navegación que actúan sobre el panel activo:
   del panel. Se **atenúan** (se deshabilitan) cuando no hay a dónde ir hacia atrás o
   hacia adelante.
 - **Inicio** (ícono de casa, **Alt+Inicio**) lleva a la carpeta de inicio. Esa carpeta
-  se define en **Configuración → Avanzado → "Carpeta de inicio (Home)"**; si la dejas
+  se define en **Configuración → General → "Carpeta de inicio (Home)"**; si la dejas
   vacía, se usa tu carpeta personal (la de tu perfil de usuario).
 
 **Barra de ruta (breadcrumbs):** cada panel de archivos tiene su barra de ruta en tres zonas. A
@@ -431,8 +431,8 @@ espacio para mostrarlas directamente.
 
 **Historial de carpetas:** el ícono de reloj en la barra de herramientas despliega un
 menú con las carpetas visitadas recientemente; al elegir una, el panel activo navega a
-ella. En **Configuración → Avanzado** puedes ajustar cuántas carpetas recordar (1–100,
-por defecto 50).
+ella. En **Configuración → Avanzado** puedes ajustar cuántas carpetas recordar (1–1000,
+por defecto 200).
 
 **Vista profunda (recursiva):** el botón de la barra del panel (tres líneas
 escalonadas) activa un modo que muestra, en una sola lista, todo el contenido de la
@@ -573,7 +573,7 @@ botón de acciones que lo tenía, siempre que la Bandeja siga siendo el panel ac
 
 Toda operación larga es **cancelable** y queda en el **Historial de acciones** con
 opción de deshacer. Pegar un **texto** o una **imagen** del portapapeles crea un
-archivo (formato y nombre configurables en *Configuración → Pegado / Avanzado*).
+archivo (formato y nombre configurables en *Configuración → Pegado*).
 El panel de Operaciones abierto automáticamente recupera su ubicación anterior cuando la
 disposición no cambió y se oculta al terminar sin errores ni elementos omitidos. Puedes desactivar
 este cierre en **Configuración → Operaciones**; los paneles abiertos manualmente y los resultados
@@ -810,7 +810,7 @@ cuántas hay («1 calculando… · 3 en curso · 2 en espera») y se adapta al e
   curso, el filtro no se muestra).
 
 Cómo se muestra el progreso (panel, ventana modal o ambos) también depende de
-*Configuración → Avanzado → progreso de operaciones* (ver §9).
+*Configuración → Operaciones → Progreso* (ver §9).
 Si aparece un diálogo mientras usas un botón de Operaciones, el botón recupera el teclado al
 cerrarlo cuando la misma operación continúa visible y el panel sigue activo.
 
@@ -977,66 +977,68 @@ El botón **Layouts** de la toolbar guarda y aplica disposiciones de paneles:
 
 ## 9. Configuración
 
-Se abre desde la toolbar. Es **arrastrable** por su encabezado, **redimensionable**
-por la esquina inferior derecha (el contenido se adapta al tamaño) y se cierra con la
-**✕**. Secciones:
+Se abre con el botón **Configurar** de la barra. Es una ventana aparte: puedes moverla,
+agrandarla y dejarla abierta mientras usas Naygo. Los cambios se aplican al momento.
 
-- **General**: fila "..", botones solo-ícono (desactívalo para ver icono y etiqueta), uso y aviso
-  de poco espacio en los botones de disco, posición de la barra, tamaño sin
-  subcarpetas, iniciar con Windows, iniciar minimizado en la bandeja (requiere "iniciar
-  con Windows" y el ícono de bandeja activos), e **Idioma** en su propia sección: **diez
-  idiomas** de fábrica, cada uno mostrado con su nombre nativo en el selector.
-- **Operaciones**: cola vs. paralelo, confirmar papelera, resumen al terminar.
-- **Pegado**: todo lo del portapapeles en un solo lugar — confirmar nombre al pegar,
-  plantilla/extensión del texto pegado, nombre del archivo de imagen pegada, **formato
-  de imagen (PNG/JPG)** y **calidad JPG** (escala 1–100).
-- **Previsualización**: modo económico, lectura máxima de texto, tamaño máximo de imagen,
-  interruptor **"Resaltar código automáticamente"** (la presentación
-  seleccionable actual prioriza copia parcial; ver §2) y **reglas por
-  extensión** para forzar un modo de vista a una extensión concreta (estas reglas
-  tienen prioridad sobre el resaltado automático).
-- **Apariencia**: el **tema** se elige en una galería de tarjetas (cada una muestra
-  sus colores; la activa lleva borde de acento y ★). Vienen **quince temas de fábrica**
-  (`dark-blue`, `commander`, `solarized-dark`, `paper`, `dracula`, `winxp`,
-  `green-on-blue`, `high-contrast`, `neon-retro`, Nieve, Perla, Arena, Salvia, Bruma
-  y Grafito claro) y puedes crear los tuyos con el **editor de temas** (ver abajo). Si tienes
-  temas o sets propios, pueden aparecer unos instantes después de que abra la ventana mientras
-  Naygo termina de descubrirlos; los assets de fábrica se muestran durante esa carga.
-  El pie de los paneles de archivos usa un matiz del tema para distinguirlo del título,
-  también al utilizar temas personalizados anteriores; sus leyendas usan el texto principal del tema.
-  Los temas de fábrica se ajustaron para mejorar la legibilidad del texto secundario sobre filas,
-  selecciones y superficies comunes.
-  **Abrir ajustes de íconos** lleva a la única galería, en Íconos, sin cambiar el set
-  elegido. También: formato de fecha y tamaño, densidad de fila. Todo se aplica
-  en caliente. Fuentes por función: interfaz (sistema), listados/árbol/bandeja (heredan
-  interfaz) y preview (Consolas). Usa familias instaladas, sin descargarlas; una familia
-  inexistente utiliza el reemplazo disponible del toolkit.
-  En Windows puedes activar **Usar íconos del sistema para archivos** para mostrar el icono
-  asociado a cada extensión. Viene desactivado; las asociaciones se consultan en segundo plano
-  y se limita el cache a 512 tipos. Si Windows no devuelve un icono, se conserva el icono de Naygo.
-- **Íconos**: grilla con **todos los objetos** con ícono (carpetas, discos, acciones de
-  la barra…); cada uno se puede cambiar por el de otro set instalado o por un **PNG
-  propio**. Diez sets: Lucide, Fluent, Tabler, Material, Flat Color, Mono, Outline,
-  Tiles, Vivid y Pastel. Un set personalizado se comparte como pack `.naygoset`.
-  La galería de sets está sólo aquí, junto a la personalización de objetos.
-  El editor de temas distingue **Énfasis de íconos y texto** del **Fondo de archivos
-  recién añadidos**; cambiar uno no altera el otro. Los temas antiguos mantienen su
-  aspecto: si no incluyen el nuevo color, se usa su color de resaltado anterior.
-- **Atajos**: editor de atajos por acción (cambiar / restablecer / restablecer todo),
-  con detección de conflictos.
-- **Importar/Exportar**: idioma, temas, íconos y configuración se exportan e importan
-  **por separado**, cada uno con su propia extensión (`.naygolang`, `.naygotheme`,
-  `.naygoset`, `.naygoconf`). Al importar ajustes creados en otro sistema, Naygo conserva
-  los keybindings y las rutas compatibles; en Linux omite las rutas de inicio/recientes que
-  no sean absolutas POSIX, el autoinicio y el atajo global si venían activados, y muestra
-  cuáles omitió. El pack no guarda preferencias de terminal.
-- **Avanzado**: **Carpeta de inicio (Home)** (destino del botón Inicio / Alt+Inicio;
-  vacío = tu carpeta personal), **Pie de panel** (ver abajo), progreso de operaciones
-  (panel/modal/siempre), modo de bajo consumo, archivos nuevos al final, historial de
-  carpetas a recordar (1–100), **bandeja del sistema**, **cerrar a la bandeja (no
-  salir)**, **atajo global** para mostrar/ocultar Naygo (ver §1), y **Restablecer
-  todo** (en dos pasos).
-- **Acerca de**: autoría, licencia, stack, enlace al repo (y un pequeño easter egg).
+A la izquierda está el **menú**, con las secciones en tres grupos (Interfaz, Archivos y Sistema) y
+**Acerca de** abajo, junto a la versión. En una ventana angosta quedan solo los íconos y su nombre
+aparece al pasar el mouse. Arriba, el **buscador** deja en el menú las secciones que tienen lo que
+escribes, sin distinguir mayúsculas ni tildes. El **?** junto a una opción explica qué hace.
+
+Todo se puede usar con el teclado: **Tab** pasa al siguiente control, **Espacio** o **Intro** lo
+activa, y las flechas cambian el valor de las listas.
+
+- **General**
+  - *Paneles:* fila «..», tamaño sin subcarpetas, archivos nuevos al final, **carpeta de inicio**
+    (destino del botón Inicio y de **Alt+Inicio**; vacía = tu carpeta personal) y tabla
+    predeterminada para los paneles nuevos.
+  - *Barra y discos:* solo íconos, posición de la barra, uso de los discos y aviso de poco espacio.
+  - *Ventana e inicio:* título de la ventana, iniciar con Windows, iniciar minimizado (requiere
+    «iniciar con Windows» y el ícono de bandeja), **ícono en la bandeja** y **cerrar a la bandeja**.
+  - *Idioma:* **diez idiomas** de fábrica, cada uno con su nombre nativo.
+- **Apariencia**
+  - Arriba, una **muestra** con un panel y una vista previa: cambia al elegir tema, fuente, densidad
+    o formato.
+  - *Tema:* **quince temas de fábrica**, primero los oscuros; después, los tuyos. El activo lleva
+    borde y una marca. **Personalizar** abre el editor (ver abajo). Tus temas pueden aparecer unos
+    instantes después de abrir la ventana, mientras Naygo termina de buscarlos.
+  - *Fuentes:* interfaz, listados (heredan la de la interfaz) y vista previa (Consolas). Elige una de
+    la lista o **Escribir otra…** para poner el nombre de cualquier fuente instalada. Naygo no
+    descarga fuentes; si no existe, usa otra disponible.
+  - *Listado:* densidad de las filas y formatos de fecha y tamaño.
+- **Íconos**
+  - Diez **sets**: Lucide, Fluent, Tabler, Material, Flat Color, Mono, Outline, Tiles, Vivid y
+    Pastel. **Importar** y **Exportar** usan packs `.naygoset`.
+  - En Windows, **Usar íconos del sistema para archivos** muestra el ícono asociado a cada extensión.
+    Viene apagado. Las asociaciones se consultan en segundo plano y se recuerdan hasta 512 tipos; si
+    Windows no entrega un ícono, se usa el de Naygo.
+  - *Íconos por objeto:* cambia uno solo por el de otro set o por un **PNG propio**. El filtro
+    encuentra el objeto por su nombre.
+- **Previsualización**
+  - *Rendimiento:* modo económico, lectura máxima de texto, tamaño máximo de imagen y **Resaltar
+    código automáticamente** (la presentación seleccionable actual prioriza la copia parcial; ver §2).
+  - *Por extensión:* si se previsualiza y cómo se muestra cada tipo. Estas reglas tienen prioridad
+    sobre el resaltado automático.
+- **Operaciones**
+  - *Copiar y mover:* en cola o en paralelo, y verificar después de copiar.
+  - *Confirmaciones:* al enviar a la Papelera, al soltar entre paneles y al soltar desde otros
+    programas.
+  - *Progreso:* dónde se muestra (panel, ventana o siempre visible), resumen al terminar, ocultar el
+    panel al terminar y animaciones.
+- **Pegado:** confirmar el nombre; nombre y extensión del texto pegado; nombre, **formato (PNG/JPG)**
+  y **calidad JPG** (1 a 100) de la imagen pegada.
+- **Atajos:** el **atajo global** para traer Naygo desde cualquier programa (ver §1) y los de dentro
+  de Naygo, con filtro. Cada uno se puede cambiar o restablecer, y hay aviso de conflictos.
+- **Importar / Exportar:** idioma, temas, íconos y configuración, **por separado**, cada uno con su
+  extensión (`.naygolang`, `.naygotheme`, `.naygoset`, `.naygoconf`). Al importar ajustes creados en
+  otro sistema, Naygo conserva los atajos y las rutas compatibles; en Linux omite las rutas de inicio
+  o recientes que no sean absolutas POSIX, el autoinicio y el atajo global si venían activados, y
+  muestra cuáles omitió. El pack no guarda preferencias de terminal.
+- **Avanzado:** modo de bajo consumo, historial de carpetas (cuántas recordar, de 1 a 1000, y cuántas
+  frecuentes, de 1 a 50), **pie de panel** (ver abajo), la carpeta donde Naygo guarda sus datos y
+  **Restablecer todo**, que pide un segundo clic.
+- **Acerca de:** versión, autoría, licencia, novedades y enlace al repositorio (y una pequeña
+  sorpresa).
 
 **Menú del ícono junto al reloj:** clic derecho ofrece Abrir, Nuevo panel, Configuración, Centrar
 ventana, **Acerca de Naygo** con la versión instalada, y Salir.
@@ -1044,7 +1046,7 @@ ventana, **Acerca de Naygo** con la versión instalada, y Salir.
 **Pie de panel (en Avanzado):** controla la barra de información al pie de cada panel
 (ver §2):
 
-- Una **casilla** para mostrarlo u ocultarlo.
+- Un **interruptor** para mostrarlo u ocultarlo.
 - Un **combo de plantilla** con formatos predefinidos: *Compacta*, *Completa*,
   *Solo disco*, *Solo selección* y **"Personalizada…"**.
 - Si eliges **"Personalizada…"**, aparece un campo para escribir tu plantilla con
@@ -1057,13 +1059,15 @@ ventana, **Acerca de Naygo** con la versión instalada, y Salir.
 
 **Editor de temas (en Apariencia):** crea un tema a tu medida sin tocar los de fábrica.
 
-- En cada tarjeta de tema de fábrica hay un botón **"Personalizar"** que crea una copia
-  editable (los nueve originales quedan intactos). Tus temas propios muestran además
-  **"Editar"** y **"Eliminar"**.
-- El editor lista los **once colores** del tema (acento, fondo del panel, fila, texto,
-  selección, borde, etc.). Al tocar uno se abre un **selector tipo paleta**: una grilla
-  de presets, una fila de colores estándar, y **"Más colores…"** para ajustar el valor
-  exacto con tres barras **R/G/B** (0–255) y ver el **hex**.
+- **Personalizar**, junto al título *Tema*, crea una copia editable del tema activo; el de fábrica
+  queda intacto. Si el tema activo es tuyo, ahí mismo aparecen **Editar** y **Eliminar**. Eliminar
+  pide un segundo clic, porque borra el archivo del tema.
+- El editor se abre bajo las miniaturas, con los colores por grupos: superficies, filas, texto,
+  interacción y alertas. Al tocar uno se abre un **selector**: una grilla de presets, una fila de
+  colores estándar y **«Más colores…»** para ajustar el valor exacto con tres barras **R/G/B**
+  (0–255) y ver el **hex**.
+- **Énfasis de íconos y texto** es un color aparte. Los temas antiguos que no lo incluyen usan su
+  color de resaltado anterior.
 - El cambio se **aplica a toda la aplicación en vivo** mientras editas, así ves el
   resultado real. **Guardar** conserva el tema (queda activo y disponible en la galería),
   **Cancelar** revierte al tema que tenías, y **Restaurar de fábrica** vuelve los colores

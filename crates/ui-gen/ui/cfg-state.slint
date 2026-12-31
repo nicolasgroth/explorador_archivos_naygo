@@ -1,0 +1,169 @@
+// Naygo — estado y acciones de la ventana de Configuración. Cada sección es un archivo que lee de
+// aquí y Rust lo llena (`callbacks_refresh.rs`, `callbacks_config.rs`). Sin lógica de negocio: cada
+// control avisa el valor nuevo y Rust lo guarda y lo aplica.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import {
+    SettingsVm, ShortcutRowVm, PreviewRuleVm, ThemeCardVm, NewsSection, IconRowVm, SampleRowVm,
+} from "types.slint";
+
+// Listas acotadas por un texto (sin mayúsculas ni tildes). Lo resuelve Rust: `config_filter.rs`.
+export global ConfigFilter {
+    pure callback shortcuts([ShortcutRowVm], string) -> [ShortcutRowVm];
+    pure callback rules([PreviewRuleVm], string) -> [PreviewRuleVm];
+    pure callback icons([IconRowVm], string) -> [IconRowVm];
+}
+
+export global Cfg {
+    in-out property <SettingsVm> vm;
+    in-out property <[ShortcutRowVm]> shortcuts;
+    in-out property <[ThemeCardVm]> theme-cards;
+    in-out property <[SampleRowVm]> sample-rows;   // filas de la muestra de Apariencia
+    in-out property <string> config-dir;
+    in-out property <string> app-version;
+    in-out property <string> version-short;        // la del menú lateral, sin la compilación
+    in-out property <string> license-text;
+    in-out property <[NewsSection]> release-notes;
+
+    // Acción cuyo atajo se está capturando («» = ninguna). ConfigWindow toma el teclado.
+    in-out property <string> capturing;
+    in-out property <int> capture-serial;
+    public function capture(key: string) {
+        self.capturing = key;
+        self.shortcut-capture(key);
+        self.capture-serial += 1;
+    }
+
+    // Paneles
+    callback set-show-parent(bool);
+    callback set-size-no-subdirs(bool);
+    callback set-new-items-at-end(bool);
+    in-out property <string> home-dir;             // vacío = carpeta personal
+    callback set-home-dir(string);
+    callback browse-home();
+    callback save-default-table();
+    callback clear-default-table();
+    // Barra y discos
+    callback set-icon-only(bool);
+    callback set-bar-position(int);
+    callback set-show-drive-usage(bool);
+    callback set-drive-low(int);
+    // Ventana e inicio
+    callback set-window-title-mode(int);
+    callback set-autostart(bool);
+    callback set-autostart-minimized(bool);
+    callback set-tray-enabled(bool);
+    callback set-close-to-tray(bool);
+    callback set-language(string);
+
+    // Operaciones
+    callback set-ops-mode(int);
+    callback set-verify-after-copy(bool);
+    callback set-confirm-trash(bool);
+    callback set-confirm-drop-between-panes(bool);
+    callback set-confirm-external-drops(bool);
+    callback set-skip-external-drop-confirmation-session(bool);
+    callback set-ops-display(int);
+    callback set-show-op-summary(bool);
+    callback set-auto-hide-operations(bool);
+    in-out property <bool> animations-enabled;
+    callback set-animations-enabled(bool);
+
+    // Pegado
+    callback set-paste-confirm(bool);
+    callback set-paste-text-name(string);
+    callback set-paste-text-ext(string);
+    callback set-paste-image-name(string);
+    callback set-paste-image-fmt(int);
+    callback set-paste-jpg-quality(int);
+
+    // Apariencia
+    callback set-theme(string);
+    callback set-font(int, string);
+    callback set-date-format(int);
+    callback set-size-format(int);
+    callback set-row-density(int);
+    in-out property <bool> theme-is-builtin: true; // el tema activo es de fábrica
+    callback theme-customize(string);              // duplica uno de fábrica y lo edita
+    callback theme-edit(string);
+    callback theme-delete(string);
+    // Tema en edición: nombre, base (0 = oscuro, 1 = claro) y los 16 colores, como texto y por canal
+    // (el selector de color no interpreta texto).
+    in-out property <bool> editing-active;
+    in-out property <string> editing-name;
+    in-out property <int> editing-base-index;
+    in-out property <[string]> editing-token-hex;
+    in-out property <[int]> editing-token-r;
+    in-out property <[int]> editing-token-g;
+    in-out property <[int]> editing-token-b;
+    in-out property <bool> editing-flat-inactive;
+    in-out property <bool> editing-use-inactive-row-color: true;
+    callback theme-set-name(string);
+    callback theme-set-base(int);
+    callback theme-set-token(int, string);         // (índice del color, "#rrggbb"): se ve en vivo
+    callback theme-set-flat-inactive(bool);
+    callback theme-set-use-inactive-row-color(bool);
+    callback theme-save();
+    callback theme-restore();
+    callback theme-cancel();
+
+    // Íconos
+    callback set-icon-set(string);
+    callback set-system-file-icons(bool);
+    callback open-icon-picker(string);
+    callback close-icon-picker();
+    callback set-icon-override(string, string);    // (objeto, set)
+    callback set-icon-override-png(string);
+    callback reset-icon-overrides();
+    callback import-icon-set();
+    callback export-icon-set();
+
+    // Previsualización
+    in-out property <bool> preview-economical;
+    callback set-preview-economical(bool);
+    in-out property <int> preview-text-limit-index: 1;
+    callback set-preview-text-limit(int);
+    in-out property <int> preview-image-limit-index;
+    callback set-preview-image-limit(int);
+    in-out property <bool> auto-highlight-code: true;
+    callback set-auto-highlight-code(bool);
+    in-out property <[PreviewRuleVm]> preview-rules;
+    in-out property <[string]> lang-names;         // lenguajes, en el orden de CodeLang::all()
+    callback preview-toggle(string);
+    callback preview-set-view-mode(string, int);   // 0 = automático, 1 = texto, 2 = imagen, 3 = código
+    callback preview-set-view-lang(string, int);
+    callback preview-remove(string);
+    callback preview-add(string);
+
+    // Atajos
+    callback set-global-hotkey-enabled(bool);
+    callback shortcut-capture(string);
+    callback shortcut-reset(string);
+    callback shortcuts-reset-all();
+
+    // Importar y exportar
+    callback export-language();
+    callback import-language();
+    callback export-theme();
+    callback import-theme();
+    callback export-config();
+    callback import-config();
+
+    // Avanzado
+    callback set-low-power-mode(int);
+    in-out property <int> recent-limit: 200;
+    callback recent-limit-changed(int);
+    in-out property <int> frequent-dirs-limit: 10;
+    callback frequent-dirs-limit-changed(int);
+    in-out property <bool> footer-enabled: true;
+    callback set-footer-enabled(bool);
+    in-out property <int> footer-preset-index;     // 0 a 3 fijas, 4 = personalizada
+    callback set-footer-preset-index(int);
+    in-out property <string> footer-custom-template;
+    callback set-footer-custom-template(string);
+    in-out property <string> footer-preview;
+    callback factory-reset();
+
+    // Acerca de
+    callback open-repo();
+}

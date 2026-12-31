@@ -330,9 +330,18 @@ export struct ThemeCardVm {
     is-builtin: bool,
     sw-panel: color,
     sw-accent: color,
-    sw-row: color,
+    sw-toolbar: color,
     sw-text: color,
-    sw-highlight: color,
+    sw-dim: color,
+    sw-icon: color,
+}
+
+// Fila de la muestra en vivo de Configuración → Apariencia.
+export struct SampleRowVm {
+    icon: image,
+    name: string,
+    size: string,
+    date: string,
 }
 
 // Estado del modal "carpeta no encontrada" (USB desconectado / red caída / carpeta borrada).

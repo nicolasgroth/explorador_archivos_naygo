@@ -66,6 +66,20 @@ export global Theme {
     in property <color> accent-text: accent;
     in property <color> accent-text-marked: text;
     in property <color> icon-accent-text: icon-accent;
+    // Ventana de Configuración: los calcula Rust por tema (core::theme::settings_colors), así sirven
+    // también para los temas del usuario. `cfg-dim`, `cfg-accent-text` y `cfg-error-text` se leen
+    // sobre cualquiera de esos fondos, también con el cursor encima.
+    in property <color> cfg-page: panel-bg;
+    in property <color> cfg-group: row-bg;
+    in property <color> cfg-menu: toolbar-bg;
+    in property <color> cfg-menu-active: selection-bg;
+    in property <color> cfg-menu-hover: selection-bg;
+    in property <color> cfg-hover: selection-bg;
+    in property <color> cfg-hairline: border;
+    in property <color> cfg-control-border: control-border;
+    in property <color> cfg-dim: text-dim;
+    in property <color> cfg-accent-text: accent-text;
+    in property <color> cfg-error-text: error-text;
     // Las carpetas deben distinguirse sin competir con selección/errores. `highlight` queda
     // reservado para ítems recién aparecidos y otros avisos temporales.
     in property <color> folder-text: text;

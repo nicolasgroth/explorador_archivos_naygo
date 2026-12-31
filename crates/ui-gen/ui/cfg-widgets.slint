@@ -1,0 +1,415 @@
+// Naygo — piezas de la ventana de Configuración: título, grupo, fila, interruptor, botones y campos.
+// Todos los controles se usan también con el teclado. Fondos planos y bordes: el renderer por
+// software no dibuja sombras ni recorta con esquinas redondeadas.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { ThemeCombo } from "theme-combo.slint";
+
+// Globo de ayuda activo. El «?» escribe aquí al pasar el mouse y ConfigWindow lo dibuja encima de
+// todo. Coordenadas de la ventana: centro y borde inferior de quien lo pide.
+export global CfgTip {
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+}
+
+// Dibujo de línea en una caja de 24 × 24 (íconos Lucide y propios).
+export component LineIcon inherits Rectangle {
+    in property <string> commands;
+    in property <color> tint: Theme.text;
+    in property <length> size: 17px;
+    in property <length> stroke: 1.4px;
+    min-width: root.size;
+    min-height: root.size;
+    horizontal-stretch: 0;
+    Path {
+        width: root.size;
+        height: root.size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke: root.tint;
+        stroke-width: root.stroke;
+        fill: transparent;
+        commands: root.commands;
+    }
+}
+
+export component HelpIcon inherits Rectangle {
+    in property <string> tip;
+    property <color> ink: touch.has-hover ? Theme.cfg-accent-text : Theme.cfg-dim;
+    width: 15px;
+    height: 15px;
+    border-radius: 7.5px;
+    border-width: 1px;
+    border-color: touch.has-hover ? root.ink : Theme.cfg-control-border;
+    Text {
+        text: "?";
+        color: root.ink;
+        font-size: 10px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        changed has-hover => {
+            CfgTip.text = self.has-hover ? root.tip : "";
+            CfgTip.x = root.absolute-position.x + root.width / 2;
+            CfgTip.y = root.absolute-position.y + root.height;
+        }
+    }
+}
+
+// Título de un grupo. Lo que se ponga dentro queda a la derecha (acciones del grupo).
+export component CfgTitle inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> tip;
+    padding-top: 13px;
+    padding-bottom: 5px;
+    spacing: 7px;
+    title := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: 13.5px;
+        font-weight: 600;
+        height: 26px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.tip != "": VerticalLayout {
+        alignment: center;
+        HelpIcon { tip: root.tip; }
+    }
+    Rectangle { horizontal-stretch: 1; }
+    @children
+}
+
+// Grupo con borde: adentro van `CfgRow`.
+export component CfgBox inherits Rectangle {
+    background: Theme.cfg-group;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: 7px;
+    VerticalLayout {
+        padding: 1px;
+        @children
+    }
+}
+
+export component CfgHairline inherits Rectangle {
+    height: 1px;
+    background: Theme.cfg-hairline;
+}
+
+// Etiqueta y «?» a la izquierda, control a la derecha.
+export component CfgRow inherits Rectangle {
+    in property <string> label;
+    in property <string> note;
+    in property <string> tip;
+    in property <bool> first;            // sin línea arriba
+    in property <bool> enabled: true;
+    // La etiqueta cortada se lee completa en su ayuda.
+    property <string> full-tip: name.width < name.preferred-width ? root.label + "\n" + root.tip : root.tip;
+    min-height: 37px;
+    if !root.first: CfgHairline {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 7px;
+            name := Text {
+                text: root.label;
+                color: root.enabled ? Theme.text : Theme.cfg-dim;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.note != "": Text {
+                text: root.note;
+                color: Theme.cfg-dim;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            if root.tip != "": VerticalLayout {
+                alignment: center;
+                HelpIcon { tip: root.full-tip; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        VerticalLayout {
+            alignment: center;
+            padding-top: 3px;
+            padding-bottom: 3px;
+            HorizontalLayout {
+                spacing: 6px;
+                @children
+            }
+        }
+    }
+}
+
+export component CfgSwitch inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled(bool);
+    // Lo que se ve. `checked` no se escribe desde aquí: sigue enlazado al valor guardado, y si este
+    // cambia por otra vía (restablecer, importar) el interruptor se pone al día.
+    property <bool> shown: root.checked;
+    changed checked => { root.shown = root.checked; }
+    function flip() {
+        root.shown = !root.shown;
+        root.toggled(root.shown);
+    }
+
+    width: 40px;
+    height: 28px;
+    border-radius: 14px;
+    border-width: scope.has-focus ? 2px : 0px;
+    border-color: Theme.cfg-accent-text;
+    opacity: root.enabled ? 1 : 0.5;
+    Rectangle {
+        x: 3px;
+        y: 4.5px;
+        width: 34px;
+        height: 19px;
+        border-radius: 9.5px;
+        background: root.shown ? Theme.accent : Theme.cfg-page;
+        border-width: 1px;
+        border-color: root.shown ? Theme.accent : Theme.cfg-control-border;
+        Rectangle {
+            x: root.shown ? parent.width - self.width - 3.5px : 3.5px;
+            y: 3.5px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: root.shown ? Theme.on-accent : Theme.cfg-dim;
+        }
+    }
+    scope := FocusScope {
+        enabled: root.enabled;
+        accessible-role: switch;
+        accessible-label: root.label;
+        accessible-checkable: true;
+        accessible-checked: root.shown;
+        accessible-enabled: root.enabled;
+        accessible-action-default => { root.flip(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") && !event.repeat {
+                root.flip();
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            scope.focus();
+            root.flip();
+        }
+    }
+}
+
+export component CfgButton inherits Rectangle {
+    in property <string> label;
+    in property <string> description: root.label;   // nombre para lectores de pantalla
+    in property <bool> danger;
+    in property <bool> marked;                      // acción en curso (capturando un atajo)
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 28px;
+    // Ninguna traducción se corta: el mínimo es el del texto.
+    min-width: max(64px, text.preferred-width + 24px);
+    max-width: self.min-width;
+    border-radius: 4px;
+    border-width: scope.has-focus ? 2px : 1px;
+    border-color: scope.has-focus || root.marked ? Theme.cfg-accent-text : Theme.cfg-control-border;
+    background: touch.has-hover ? Theme.cfg-hover : Theme.cfg-page;
+    opacity: root.enabled ? 1 : 0.5;
+    text := Text {
+        text: root.label;
+        color: root.danger ? Theme.cfg-error-text : Theme.text;
+        font-size: 12px;
+        x: (parent.width - self.width) / 2;
+        vertical-alignment: center;
+    }
+    scope := FocusScope {
+        enabled: root.enabled;
+        accessible-role: button;
+        accessible-label: root.description;
+        accessible-enabled: root.enabled;
+        accessible-action-default => { root.clicked(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") && !event.repeat {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+// Acción de un grupo, junto a su título: solo texto (y un dibujo opcional) en color de acento.
+export component CfgLink inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> danger;
+    callback clicked();
+    property <color> ink: root.danger ? Theme.cfg-error-text : Theme.cfg-accent-text;
+    height: 26px;
+    min-width: line.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: 4px;
+    border-width: scope.has-focus ? 2px : 0px;
+    border-color: Theme.cfg-accent-text;
+    background: touch.has-hover ? Theme.cfg-hover : transparent;
+    line := HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 6px;
+        if root.icon != "": LineIcon {
+            commands: root.icon;
+            tint: root.ink;
+            size: 14px;
+        }
+        Text {
+            text: root.label;
+            color: root.ink;
+            font-size: 12.5px;
+            vertical-alignment: center;
+        }
+    }
+    scope := FocusScope {
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-action-default => { root.clicked(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") && !event.repeat {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component CfgCombo inherits ThemeCombo {
+    field-bg: Theme.cfg-page;
+    field-border: Theme.cfg-control-border;
+    focus-border: Theme.cfg-accent-text;
+    horizontal-stretch: 0;
+}
+
+// Dos o tres opciones cortas a la vista.
+export component CfgSegments inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    in property <string> label;
+    callback selected(int);
+    height: 28px;
+    min-width: line.preferred-width;
+    horizontal-stretch: 0;
+    border-radius: 4px;
+    border-width: scope.has-focus ? 2px : 1px;
+    border-color: scope.has-focus ? Theme.cfg-accent-text : Theme.cfg-control-border;
+    background: Theme.cfg-page;
+    line := HorizontalLayout {
+        padding: 2px;
+        for option[i] in root.options: Rectangle {
+            border-radius: 3px;
+            background: i == root.current ? Theme.accent : (touch.has-hover ? Theme.cfg-hover : transparent);
+            min-width: text.preferred-width + 22px;
+            text := Text {
+                text: option;
+                color: i == root.current ? Theme.on-accent : Theme.text;
+                font-size: 12px;
+                x: (parent.width - self.width) / 2;
+                vertical-alignment: center;
+            }
+            touch := TouchArea {
+                clicked => {
+                    scope.focus();
+                    root.selected(i);
+                }
+            }
+        }
+    }
+    scope := FocusScope {
+        // Detrás de los botones: solo para el teclado.
+        width: 0px;
+        height: 0px;
+        accessible-role: combobox;
+        accessible-label: root.label;
+        accessible-value: root.options[root.current];
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow && root.current > 0 {
+                root.selected(root.current - 1);
+                return accept;
+            }
+            if event.text == Key.RightArrow && root.current < root.options.length - 1 {
+                root.selected(root.current + 1);
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component CfgInput inherits LineEdit {
+    height: 28px;
+    horizontal-stretch: 0;
+}
+
+// Entero de 1 a `maximum`: lo que no sea un número válido no se aplica, y lo que se pasa se corrige.
+export component CfgNumber inherits Rectangle {
+    in property <int> value;
+    in property <int> maximum;
+    in property <string> label;
+    callback changed-to(int);
+    width: 90px;
+    height: 28px;
+    CfgInput {
+        width: 100%;
+        text: root.value + "";
+        accessible-label: root.label;
+        placeholder-text: "1–" + root.maximum;
+        edited(t) => {
+            if t.to-float() >= 1 {
+                self.text = min(root.maximum, Math.round(t.to-float())) + "";
+                root.changed-to(min(root.maximum, Math.round(t.to-float())));
+            }
+        }
+    }
+}
+
+// Lo que comparten las secciones: el ancho de los controles y el alto que queda para las listas.
+export component CfgSection inherits VerticalLayout {
+    in property <bool> narrow;
+    in property <length> view-height;
+    out property <length> ctl-w: root.narrow ? 176px : 232px;
+    alignment: start;
+}

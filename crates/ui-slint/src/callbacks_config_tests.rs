@@ -29,6 +29,8 @@ struct Setup {
     /// Veces que se despertó al tick y que se rehicieron las pestañas.
     wakes: Rc<Cell<usize>>,
     layouts: Rc<Cell<usize>>,
+    /// Veces que se repintaron las filas de los paneles.
+    rows: Rc<Cell<usize>>,
 }
 
 impl Setup {
@@ -45,10 +47,10 @@ impl Setup {
             let cell = cell.clone();
             Rc::new(move || cell.set(cell.get() + 1))
         };
-        let (wakes, layouts) = Default::default();
+        let (wakes, layouts, rows) = Default::default();
         let ctx = WireCtx {
             ctrl: ctrl.clone(),
-            sync_rows: Rc::new(|| {}),
+            sync_rows: count(&rows),
             sync_layout: count(&layouts),
             start_timer: count(&wakes),
             area_of: Rc::new(|| Rect {
@@ -90,6 +92,7 @@ impl Setup {
             pack_result,
             wakes,
             layouts,
+            rows,
         }
     }
 
@@ -139,9 +142,27 @@ impl Setup {
 fn changing_the_language_wakes_the_tick() {
     let setup = Setup::new();
     let other = setup.other_language();
-    setup.cfg_win.invoke_set_language(other.into());
+    setup
+        .cfg_win
+        .global::<Cfg>()
+        .invoke_set_language(other.into());
     setup.assert_speaks(other);
     assert_eq!(setup.wakes.get(), 1);
+}
+
+/// Las filas guardan el ícono ya teñido y los textos ya formateados: hay que rehacerlas al momento.
+#[test]
+fn what_the_rows_show_changes_right_away() {
+    let setup = Setup::new();
+    let actions = setup.cfg_win.global::<Cfg>();
+    actions.invoke_set_theme("isgroth-nieve".into());
+    assert_eq!(setup.rows.get(), 1);
+    actions.invoke_set_icon_set("fluent".into());
+    assert_eq!(setup.rows.get(), 2);
+    actions.invoke_set_date_format(1);
+    assert_eq!(setup.rows.get(), 3);
+    actions.invoke_set_size_format(1);
+    assert_eq!(setup.rows.get(), 4);
 }
 
 #[test]
@@ -154,7 +175,7 @@ fn a_factory_reset_also_changes_the_language() {
         .borrow_mut()
         .config
         .set_language(LangId::new("de"));
-    setup.cfg_win.invoke_factory_reset();
+    setup.cfg_win.global::<Cfg>().invoke_factory_reset();
     setup.assert_speaks(default.as_str());
     assert_eq!(setup.wakes.get(), 1);
 }

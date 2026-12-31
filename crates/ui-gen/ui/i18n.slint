@@ -586,9 +586,35 @@ export global Tr {
     in property <string> cfg-cat-preview: "Previsualización";
     // Placeholder del buscador de opciones del sidebar de configuración.
     in property <string> cfg-search: "Buscar opción…";
+    in property <string> cfg-nav-interface;
+    in property <string> cfg-nav-files;
+    in property <string> cfg-nav-system;
+    in property <string> cfg-grp-panels;
+    in property <string> cfg-grp-bar;
+    in property <string> cfg-grp-window;
+    in property <string> cfg-grp-listing;
+    in property <string> cfg-grp-performance;
+    in property <string> cfg-grp-by-extension;
+    in property <string> cfg-grp-copy;
+    in property <string> cfg-grp-confirm;
+    in property <string> cfg-grp-progress;
+    in property <string> cfg-grp-text;
+    in property <string> cfg-grp-image;
+    in property <string> cfg-grp-anywhere;
+    in property <string> cfg-grp-inside;
+    in property <string> cfg-grp-transfer;
+    in property <string> cfg-grp-power;
+    in property <string> cfg-grp-history;
+    in property <string> cfg-grp-data;
+    in property <string> cfg-footer-custom;
+    in property <string> cfg-filter-ext;
+    in property <string> cfg-filter-object;
+    in property <string> cfg-preview-remove;
+    in property <string> cfg-export;
+    in property <string> theme-delete-confirm;
+    in property <string> fonts-other;
+    in property <string> cfg-filter-action;
     // Sección Previsualización (C3).
-    in property <string> cfg-preview-hint: "Qué extensiones se previsualizan y con qué modo de vista mostrarlas.";
-    in property <string> cfg-preview-ext: "Extensión";
     in property <string> cfg-preview-on: "Vista previa";
     in property <string> cfg-preview-as: "Modo de vista";
     in property <string> cfg-preview-add: "Agregar";
@@ -754,7 +780,6 @@ export global Tr {
     in property <string> theme-tok-error: "Error";
     in property <string> theme-tok-highlight: "Resaltado";
     in property <string> theme-tok-icon-accent;
-    in property <string> icons-open-settings;
     in property <string> theme-tok-border: "Borde";
     in property <string> theme-tok-row-inactive-bg: "Fila de panel inactivo";
     in property <string> theme-tok-active-panel-bg: "Fondo del panel activo";
@@ -783,12 +808,9 @@ export global Tr {
     in property <string> cfg-date-iso: "2026-06-15";
     in property <string> cfg-date-dmy-min: "15-06-2026 18:48";
     in property <string> cfg-date-dmy: "15-06-2026";
-    in property <string> cfg-shortcuts-hint: "Cambiá un atajo con «Cambiar» y presioná la nueva combinación.";
     in property <string> cfg-capturing: "Presioná la combinación… (Esc cancela)";
     in property <string> cfg-press: "presioná…";
     in property <string> cfg-no-shortcut: "(sin atajo)";
-    in property <string> cfg-sc-action: "Acción";
-    in property <string> cfg-sc-combo: "Atajo";
     in property <string> cfg-change: "Cambiar";
     in property <string> cfg-reset: "Reset";
     in property <string> cfg-reset-all: "Restaurar todo";
@@ -805,7 +827,6 @@ export global Tr {
     in property <string> cfg-ie-icons: "Íconos";
     in property <string> cfg-ie-config: "Configuración";
     in property <string> cfg-config-dir: "Configuración:";
-    in property <string> cfg-version: "Versión:";
 
     // Pestaña "Íconos" en la ventana de configuración.
     in property <string> cfg-cat-icons: "Íconos";
@@ -829,11 +850,8 @@ export global Tr {
     in property <string> ext-copied: "Copiado";
     in property <string> ext-types-type: "Tipo";
     in property <string> ext-types-viewer: "Se abre con";
-    in property <string> icons-section-base: "Set base";
     in property <string> icons-section-objects: "Íconos por objeto";
-    in property <string> icons-section-custom: "Set personalizado";
     in property <string> icons-change: "Cambiar";
-    in property <string> icons-override-badge: "personalizado";
     in property <string> icons-user-png: "PNG propio…";
     in property <string> icons-reset: "Restablecer al set base";
     in property <string> icons-import: "Importar set (.naygoset)…";
@@ -843,7 +861,6 @@ export global Tr {
     in property <string> icons-export-ok: "Set exportado correctamente.";
     in property <string> icons-group-actions: "Acciones de la barra";
     in property <string> icons-group-files: "Tipos de archivo";
-    in property <string> icons-personalize: "Personalizar";
 
     // --- Tooltips de ayuda (?) de las opciones de Configuración ---
     // Cada clave describe qué hace una opción y sus condiciones/sintaxis. El ícono "?" de la fila
@@ -872,7 +889,6 @@ export global Tr {
     in property <string> cfg-tip-paste-ext: "Extensión del archivo creado al pegar texto (por ejemplo: txt, md).";
     // Apariencia (cat 3).
     in property <string> cfg-tip-theme: "Elige el tema de colores. Se aplica en caliente. «Personalizar» abre el editor para crear el tuyo.";
-    in property <string> cfg-tip-icon-set: "Elige el set de íconos. Se aplica en caliente. «Personalizar» salta a la pestaña Íconos.";
     in property <string> cfg-tip-system-file-icons: "Usa el ícono asociado por Windows a cada extensión. La consulta se hace en segundo plano y se limita a 512 tipos; desactivado por defecto.";
     in property <string> cfg-tip-animations: "Activa animaciones adicionales (como el brillo de la barra de progreso del panel de operaciones). Consumen un poco más de CPU.";
     in property <string> cfg-tip-date-format: "Formato con que se muestran las fechas de los archivos en los paneles.";
@@ -909,7 +925,6 @@ export global Tr {
     // Íconos (cat 9).
     in property <string> cfg-tip-icon-set-base: "El set de íconos base de la app. Un clic lo aplica en caliente a todos los objetos.";
     in property <string> cfg-tip-icon-objects: "Cambia el ícono de un objeto concreto. «Cambiar» elige otro set o un PNG propio solo para ese objeto.";
-    in property <string> cfg-tip-icon-custom: "Importa o exporta un set de íconos completo (.naygoset), o restablece todos los íconos al set base.";
 }
 
 // Utilidades de texto que Slint no expone como builtin. `contains` lo respalda Rust (ver

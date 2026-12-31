@@ -95,10 +95,16 @@ pub(crate) fn build_refresh_config_vm(
             let active_theme = c.config.settings.theme.clone();
             let col =
                 |tc: naygo_core::theme::ThemeColor| slint::Color::from_rgb_u8(tc.r, tc.g, tc.b);
-            let theme_cards: Vec<ThemeCardVm> = c
-                .config
-                .themes
-                .available()
+            // Primero los de fábrica, oscuros y claros; al final los del usuario.
+            let mut theme_ids = c.config.themes.available().to_vec();
+            theme_ids.sort_by_key(|id| {
+                if !naygo_core::theme::is_builtin_id(id.as_str()) {
+                    2
+                } else {
+                    i32::from(c.config.themes.get(id).base == naygo_core::theme::ThemeBase::Light)
+                }
+            });
+            let theme_cards: Vec<ThemeCardVm> = theme_ids
                 .iter()
                 .map(|id| {
                     let t = c.config.themes.get(id);
@@ -109,9 +115,10 @@ pub(crate) fn build_refresh_config_vm(
                         is_builtin: naygo_core::theme::is_builtin_id(id.as_str()),
                         sw_panel: col(t.panel_bg),
                         sw_accent: col(t.accent),
-                        sw_row: col(t.row_bg),
+                        sw_toolbar: col(t.toolbar_bg),
                         sw_text: col(t.text),
-                        sw_highlight: col(t.highlight),
+                        sw_dim: col(t.text_dim),
+                        sw_icon: col(t.icon_accent),
                     }
                 })
                 .collect();
@@ -187,7 +194,7 @@ pub(crate) fn build_refresh_config_vm(
                 .iter()
                 .map(|(_, label, _)| SharedString::from(label.as_str()))
                 .collect();
-            // Descripción de la fuente de un ícono: "(base)" o "· override".
+            // De dónde sale cada ícono: el set activo («base»), otro set o una imagen propia.
             let active_label = icon_catalog_info
                 .iter()
                 .find(|(id, _, _)| id == &icon_set_id)
@@ -206,7 +213,7 @@ pub(crate) fn build_refresh_config_vm(
                                     .find(|(id, _, _)| id == set_id)
                                     .map(|(_, l, _)| l.as_str())
                                     .unwrap_or(set_id.as_str());
-                                format!("{lbl} · override").into()
+                                lbl.into()
                             }
                             Some(naygo_core::icon_source::IconSource::UserPng { .. }) => {
                                 c.config.t("settings.icons.origin_user_png").into()
@@ -265,6 +272,56 @@ pub(crate) fn build_refresh_config_vm(
             ModelRc::from(Rc::new(VecModel::from(cards)))
         };
 
+        // Fase 2c: archivos inventados de la muestra de Apariencia, con los íconos y formatos en uso.
+        let sample_rows_vm: ModelRc<SampleRowVm> = {
+            use naygo_core::format::{format_size, format_time};
+            use naygo_core::icon_kind::{FileCategory, IconKey};
+            const DAY: i64 = 86_400;
+            const NOON: i64 = 1_767_182_400; // 2025-12-31 12:00
+            let mut c = ctrl.borrow_mut();
+            let (size_format, date_format) =
+                (c.config.settings.size_format, c.config.settings.date_format);
+            let rows: Vec<SampleRowVm> = [
+                ("src", IconKey::Folder, None, NOON),
+                (
+                    "README.md",
+                    IconKey::File(FileCategory::Document),
+                    Some(4_812),
+                    NOON - 5 * DAY,
+                ),
+                (
+                    "cube.obj",
+                    IconKey::File(FileCategory::Model3D),
+                    Some(1_310_720),
+                    NOON - 33 * DAY,
+                ),
+                (
+                    "IMG_0412.png",
+                    IconKey::File(FileCategory::Image),
+                    Some(3_565_158),
+                    NOON - 90 * DAY,
+                ),
+                (
+                    "main.rs",
+                    IconKey::File(FileCategory::Code),
+                    Some(18_944),
+                    NOON + 5_400,
+                ),
+            ]
+            .into_iter()
+            .map(|(name, key, size, when)| SampleRowVm {
+                icon: c.icons.get(key),
+                name: name.into(),
+                size: size
+                    .map(|bytes| format_size(bytes, size_format))
+                    .unwrap_or_default()
+                    .into(),
+                date: format_time(Some(when), date_format).into(),
+            })
+            .collect();
+            ModelRc::new(VecModel::from(rows))
+        };
+
         // Fase 3: volcar todo a la UI. El SettingsVm se emite con los campos de íconos ya
         // rellenos antes de llamar a set_vm / set_settings_vm.
         let mut settings_vm = settings_vm;
@@ -290,7 +347,8 @@ pub(crate) fn build_refresh_config_vm(
         let Some(cfg) = cfg_weak.upgrade() else {
             return;
         };
-        cfg.set_vm(settings_vm);
+        let state = cfg.global::<Cfg>();
+        state.set_vm(settings_vm);
         cfg.global::<Theme>()
             .set_interface_font(fonts.interface.as_str().into());
         cfg.global::<Theme>()
@@ -298,47 +356,52 @@ pub(crate) fn build_refresh_config_vm(
         cfg.global::<Theme>()
             .set_preview_font(fonts.preview_family().into());
         // Poblar el campo de límite de recientes (no está en SettingsVm).
-        cfg.set_recent_limit(recent_limit);
-        cfg.set_frequent_dirs_limit(frequent_dirs_limit);
-        cfg.set_preview_text_limit_index(preview_text_limit_index);
+        state.set_recent_limit(recent_limit);
+        state.set_frequent_dirs_limit(frequent_dirs_limit);
+        state.set_preview_text_limit_index(preview_text_limit_index);
         // Auto-resaltado de código + footer (mostrar/plantilla/template/preview) + Home:
         // campos que no viven en SettingsVm; se vuelcan directo a las props de la ventana.
-        cfg.set_auto_highlight_code(auto_hl);
-        cfg.set_preview_economical(ctrl.borrow().config.settings.preview_economical);
-        cfg.set_preview_image_limit_index(ctrl.borrow().config.preview_image_limit_index());
-        cfg.set_animations_enabled(anim_enabled);
-        cfg.set_footer_enabled(footer_en);
-        cfg.set_footer_preset_index(footer_preset);
-        cfg.set_footer_custom_template(footer_tpl.into());
-        cfg.set_footer_preview(footer_prev.into());
-        cfg.set_home_dir(home_dir.into());
-        cfg.set_shortcuts(ModelRc::from(Rc::new(VecModel::from(shortcut_rows))));
+        state.set_auto_highlight_code(auto_hl);
+        state.set_preview_economical(ctrl.borrow().config.settings.preview_economical);
+        state.set_preview_image_limit_index(ctrl.borrow().config.preview_image_limit_index());
+        state.set_animations_enabled(anim_enabled);
+        state.set_footer_enabled(footer_en);
+        state.set_footer_preset_index(footer_preset);
+        state.set_footer_custom_template(footer_tpl.into());
+        state.set_footer_preview(footer_prev.into());
+        state.set_home_dir(home_dir.into());
+        state.set_shortcuts(ModelRc::from(Rc::new(VecModel::from(shortcut_rows))));
         // Reglas de previsualización (C3).
-        cfg.set_preview_rules(ModelRc::from(Rc::new(VecModel::from(prev_rules))));
+        state.set_preview_rules(ModelRc::from(Rc::new(VecModel::from(prev_rules))));
         // Nombres legibles de los lenguajes de código para el combobox (orden de CodeLang::all()).
         let lang_names: Vec<SharedString> = naygo_core::preview::CodeLang::all()
             .iter()
             .map(|l| SharedString::from(code_lang_label(*l)))
             .collect();
-        cfg.set_lang_names(ModelRc::from(Rc::new(VecModel::from(lang_names))));
+        state.set_lang_names(ModelRc::from(Rc::new(VecModel::from(lang_names))));
         // Tarjetas de tema para la galería de selección (config → Apariencia).
-        cfg.set_theme_cards(ModelRc::from(Rc::new(VecModel::from(theme_cards))));
+        state.set_theme_is_builtin(naygo_core::theme::is_builtin_id(
+            ctrl.borrow().config.settings.theme.as_str(),
+        ));
+        state.set_sample_rows(sample_rows_vm);
+        state.set_theme_cards(ModelRc::from(Rc::new(VecModel::from(theme_cards))));
         // Estado del editor de temas (config → Apariencia). Cuando hay un tema en edición se
         // vuelcan su nombre/base, el flag "paneles inactivos planos" y los 16 tokens (hex +
         // r/g/b por canal, para inicializar el color-picker, que no parsea hex).
-        cfg.set_editing_active(editing_active);
-        cfg.set_editing_name(editing_name.into());
-        cfg.set_editing_base_index(editing_base_index);
-        cfg.set_editing_flat_inactive(editing_flat_inactive);
-        cfg.set_editing_use_inactive_row_color(editing_use_inactive_row_color);
-        cfg.set_editing_token_hex(ModelRc::from(Rc::new(VecModel::from(editing_hexes))));
-        cfg.set_editing_token_r(ModelRc::from(Rc::new(VecModel::from(editing_rs))));
-        cfg.set_editing_token_g(ModelRc::from(Rc::new(VecModel::from(editing_gs))));
-        cfg.set_editing_token_b(ModelRc::from(Rc::new(VecModel::from(editing_bs))));
-        cfg.set_config_dir(config_dir_str.into());
-        cfg.set_app_version(naygo_full_version().into());
+        state.set_editing_active(editing_active);
+        state.set_editing_name(editing_name.into());
+        state.set_editing_base_index(editing_base_index);
+        state.set_editing_flat_inactive(editing_flat_inactive);
+        state.set_editing_use_inactive_row_color(editing_use_inactive_row_color);
+        state.set_editing_token_hex(ModelRc::from(Rc::new(VecModel::from(editing_hexes))));
+        state.set_editing_token_r(ModelRc::from(Rc::new(VecModel::from(editing_rs))));
+        state.set_editing_token_g(ModelRc::from(Rc::new(VecModel::from(editing_gs))));
+        state.set_editing_token_b(ModelRc::from(Rc::new(VecModel::from(editing_bs))));
+        state.set_config_dir(config_dir_str.into());
+        state.set_version_short(env!("CARGO_PKG_VERSION").into());
+        state.set_app_version(naygo_full_version().into());
         // Única fuente legal, embebida en compilación: sin I/O en el hilo de UI.
-        cfg.set_license_text(include_str!("../../../LICENSE").into());
+        state.set_license_text(include_str!("../../../LICENSE").into());
         // Sección "Novedades": parsear el CHANGELOG embebido y volcar las notas de la
         // versión actual. Se setea una sola vez (no cambia en runtime).
         {
@@ -359,7 +422,7 @@ pub(crate) fn build_refresh_config_vm(
                         .collect()
                 })
                 .unwrap_or_default();
-            cfg.set_release_notes(ModelRc::new(VecModel::from(sections)));
+            state.set_release_notes(ModelRc::new(VecModel::from(sections)));
         }
         // El relleno, el aviso y el tooltip de los discos dependen de los ajustes y del idioma.
         if let Some(ui) = ui_weak.upgrade() {

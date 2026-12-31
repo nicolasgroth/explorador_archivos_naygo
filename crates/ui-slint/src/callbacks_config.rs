@@ -46,6 +46,7 @@ pub(crate) fn wire_config(
     let crate::wire::WireCtx {
         ctrl, sync_layout, ..
     } = ctx;
+    let actions = cfg_win.global::<Cfg>();
     {
         let ctrl = ctrl.clone();
         let ui_weak = ui.as_weak();
@@ -246,13 +247,12 @@ pub(crate) fn wire_config(
     let capturing_global_hotkey: Rc<std::cell::Cell<bool>> = Rc::new(std::cell::Cell::new(false));
 
     // Toggles/combos/text que solo persisten (no requieren refrescar la vista de paneles).
-    // Todos los handlers se registran ahora en la ventana de configuración (`cfg_win`), no en la
-    // AppWindow: los callbacks viven en ConfigWindow SIN el prefijo `cfg-`.
+    // Las acciones viven en el global `Cfg` de la ventana de configuración (`cfg-state.slint`).
     macro_rules! cfg_setter {
         ($on:ident, $arg:ty, $method:ident) => {{
             let ctrl = ctrl.clone();
             let refresh = refresh_config_vm.clone();
-            cfg_win.$on(move |v: $arg| {
+            actions.$on(move |v: $arg| {
                 ctrl.borrow_mut().config.$method(v);
                 refresh();
             });
@@ -262,7 +262,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_font(move |role, family| {
+        actions.on_set_font(move |role, family| {
             ctrl.borrow_mut().config.set_font(role, family.as_str());
             refresh();
         });
@@ -271,7 +271,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_ops_mode(move |v| {
+        actions.on_set_ops_mode(move |v| {
             {
                 let mut c = ctrl.borrow_mut();
                 c.config.set_ops_mode(v);
@@ -286,7 +286,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
-        cfg_win.on_theme_set_use_inactive_row_color(move |v| {
+        actions.on_theme_set_use_inactive_row_color(move |v| {
             ctrl.borrow_mut()
                 .config
                 .set_editing_use_inactive_row_color(v);
@@ -306,7 +306,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_frequent_dirs_limit_changed(move |v| {
+        actions.on_frequent_dirs_limit_changed(move |v| {
             ctrl.borrow_mut().set_frequent_dirs_limit(v as usize);
             refresh();
         });
@@ -333,7 +333,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_verify_after_copy(move |v| {
+        actions.on_set_verify_after_copy(move |v| {
             {
                 let mut c = ctrl.borrow_mut();
                 c.config.set_verify_after_copy(v);
@@ -351,7 +351,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
         let sync_rows = ctx.sync_rows.clone();
-        cfg_win.on_set_system_file_icons(move |enabled| {
+        actions.on_set_system_file_icons(move |enabled| {
             {
                 let mut c = ctrl.borrow_mut();
                 c.config.set_use_system_file_icons(enabled);
@@ -365,9 +365,22 @@ pub(crate) fn wire_config(
     cfg_setter!(on_set_size_no_subdirs, bool, set_size_no_subdirs);
     cfg_setter!(on_set_autostart, bool, set_autostart);
     cfg_setter!(on_set_autostart_minimized, bool, set_autostart_minimized);
-    cfg_setter!(on_set_date_format, i32, set_date_format);
-    cfg_setter!(on_set_size_format, i32, set_size_format);
     cfg_setter!(on_set_row_density, i32, set_row_density);
+    // Los formatos cambian el texto de las filas ya listadas.
+    macro_rules! row_setter {
+        ($on:ident, $method:ident) => {{
+            let ctrl = ctrl.clone();
+            let refresh = refresh_config_vm.clone();
+            let sync_rows = ctx.sync_rows.clone();
+            actions.$on(move |v| {
+                ctrl.borrow_mut().config.$method(v);
+                sync_rows();
+                refresh();
+            });
+        }};
+    }
+    row_setter!(on_set_date_format, set_date_format);
+    row_setter!(on_set_size_format, set_size_format);
     // Avanzado (F3c).
     cfg_setter!(on_set_ops_display, i32, set_ops_display);
     cfg_setter!(on_set_paste_image_fmt, i32, set_paste_image_fmt);
@@ -376,7 +389,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
         let sync_rows = ctx.sync_rows.clone();
-        cfg_win.on_set_new_items_at_end(move |enabled| {
+        actions.on_set_new_items_at_end(move |enabled| {
             {
                 let mut c = ctrl.borrow_mut();
                 c.config.set_new_items_at_end(enabled);
@@ -401,7 +414,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let rearm = rearm_hotkey.clone();
         let ui_weak = ui.as_weak();
-        cfg_win.on_set_global_hotkey_enabled(move |on| {
+        actions.on_set_global_hotkey_enabled(move |on| {
             ctrl.borrow_mut().config.set_global_hotkey_enabled(on);
             if on {
                 if let Err(e) = rearm() {
@@ -421,7 +434,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_paste_text_name(move |v| {
+        actions.on_set_paste_text_name(move |v| {
             ctrl.borrow_mut().config.set_paste_text_name(v.to_string());
             refresh();
         });
@@ -429,7 +442,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_paste_text_ext(move |v| {
+        actions.on_set_paste_text_ext(move |v| {
             ctrl.borrow_mut().config.set_paste_text_ext(v.to_string());
             refresh();
         });
@@ -437,7 +450,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_paste_image_name(move |v| {
+        actions.on_set_paste_image_name(move |v| {
             ctrl.borrow_mut().config.set_paste_image_name(v.to_string());
             refresh();
         });
@@ -445,7 +458,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_paste_jpg_quality(move |v| {
+        actions.on_set_paste_jpg_quality(move |v| {
             // El VM entrega un int; lo clampamos a 1–100 antes de guardar como u8
             // (el codificador JPEG no acepta 0: eleva a 1).
             ctrl.borrow_mut()
@@ -458,7 +471,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_recent_limit_changed(move |v| {
+        actions.on_recent_limit_changed(move |v| {
             ctrl.borrow_mut().set_recent_limit(v as usize);
             refresh();
         });
@@ -469,7 +482,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let sync = sync_layout.clone();
         let start = ctx.start_timer.clone();
-        cfg_win.on_set_preview_economical(move |v| {
+        actions.on_set_preview_economical(move |v| {
             {
                 let mut c = ctrl.borrow_mut();
                 c.config.set_preview_economical(v);
@@ -486,7 +499,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let sync = sync_layout.clone();
         let start = ctx.start_timer.clone();
-        cfg_win.on_set_preview_text_limit(move |index| {
+        actions.on_set_preview_text_limit(move |index| {
             {
                 let mut c = ctrl.borrow_mut();
                 c.config.set_preview_text_limit_index(index);
@@ -504,7 +517,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let sync = sync_layout.clone();
         let start = ctx.start_timer.clone();
-        cfg_win.on_set_preview_image_limit(move |index| {
+        actions.on_set_preview_image_limit(move |index| {
             {
                 let mut c = ctrl.borrow_mut();
                 c.config.set_preview_image_limit_index(index);
@@ -520,7 +533,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_auto_highlight_code(move |v| {
+        actions.on_set_auto_highlight_code(move |v| {
             ctrl.borrow_mut().config.set_auto_highlight_code(v);
             refresh();
         });
@@ -533,7 +546,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
         let ui_weak = ui.as_weak();
-        cfg_win.on_set_animations_enabled(move |v| {
+        actions.on_set_animations_enabled(move |v| {
             ctrl.borrow_mut().config.set_animations_enabled(v);
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_op_animations_enabled(v);
@@ -545,7 +558,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_footer_enabled(move |v| {
+        actions.on_set_footer_enabled(move |v| {
             ctrl.borrow_mut().config.set_footer_enabled(v);
             refresh();
         });
@@ -554,7 +567,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_footer_preset_index(move |idx| {
+        actions.on_set_footer_preset_index(move |idx| {
             ctrl.borrow_mut().config.set_footer_preset_index(idx);
             refresh();
         });
@@ -563,7 +576,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_footer_custom_template(move |t| {
+        actions.on_set_footer_custom_template(move |t| {
             ctrl.borrow_mut()
                 .config
                 .set_footer_custom_template(t.to_string());
@@ -574,7 +587,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_set_home_dir(move |dir| {
+        actions.on_set_home_dir(move |dir| {
             ctrl.borrow_mut().config.set_home_dir(dir.to_string());
             refresh();
         });
@@ -584,7 +597,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
         let cfg_weak = cfg_win.as_weak();
-        cfg_win.on_browse_home(move || {
+        actions.on_browse_home(move || {
             let Some(config_window) = cfg_weak.upgrade() else {
                 return;
             };
@@ -608,7 +621,7 @@ pub(crate) fn wire_config(
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
         let start = ctx.start_timer.clone();
-        cfg_win.on_set_language(move |code| {
+        actions.on_set_language(move |code| {
             let lang = naygo_core::i18n::LangId::new(&code);
             ctrl.borrow_mut().config.set_language(lang);
             let c = ctrl.borrow();
@@ -638,7 +651,8 @@ pub(crate) fn wire_config(
         let refresh_icons = refresh_toolbar_icons.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
-        cfg_win.on_set_theme(move |id| {
+        let sync_rows = ctx.sync_rows.clone();
+        actions.on_set_theme(move |id| {
             ctrl.borrow_mut()
                 .config
                 .set_theme(naygo_core::theme::ThemeId::new(&id));
@@ -658,6 +672,8 @@ pub(crate) fn wire_config(
                 theme_apply::apply(&cfg, c.config.active_theme());
             }
             drop(c);
+            // Las filas y el árbol guardan el ícono ya teñido: sin esto quedan con el color anterior.
+            sync_rows();
             refresh_icons();
             refresh();
         });
@@ -670,7 +686,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
-        cfg_win.on_theme_customize(move |id| {
+        actions.on_theme_customize(move |id| {
             ctrl.borrow_mut().config.duplicate_theme(&id);
             let c = ctrl.borrow();
             if let Some(t) = c.config.editing_theme() {
@@ -690,7 +706,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
-        cfg_win.on_theme_edit(move |id| {
+        actions.on_theme_edit(move |id| {
             ctrl.borrow_mut().config.edit_user_theme(&id);
             let c = ctrl.borrow();
             if let Some(t) = c.config.editing_theme() {
@@ -711,7 +727,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let pack_io = pack_io.clone();
         let ui_weak = ui.as_weak();
-        cfg_win.on_theme_delete(move |id| {
+        actions.on_theme_delete(move |id| {
             if naygo_core::theme::is_builtin_id(&id) {
                 return;
             }
@@ -727,14 +743,14 @@ pub(crate) fn wire_config(
     // Nombre del tema en edición (no re-aplica preview: el nombre no es un color).
     {
         let ctrl = ctrl.clone();
-        cfg_win.on_theme_set_name(move |name| {
+        actions.on_theme_set_name(move |name| {
             ctrl.borrow_mut().config.set_editing_name(name.to_string());
         });
     }
     // Base oscuro/claro del tema en edición.
     {
         let ctrl = ctrl.clone();
-        cfg_win.on_theme_set_base(move |idx| {
+        actions.on_theme_set_base(move |idx| {
             ctrl.borrow_mut().config.set_editing_base(idx);
         });
     }
@@ -745,7 +761,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
-        cfg_win.on_theme_set_token(move |idx, hex| {
+        actions.on_theme_set_token(move |idx, hex| {
             ctrl.borrow_mut()
                 .config
                 .set_token_color(idx.max(0) as usize, &hex);
@@ -768,7 +784,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
-        cfg_win.on_theme_set_flat_inactive(move |v| {
+        actions.on_theme_set_flat_inactive(move |v| {
             ctrl.borrow_mut().config.set_editing_flat_inactive(v);
             let c = ctrl.borrow();
             if let Some(t) = c.config.editing_theme() {
@@ -788,7 +804,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let pack_io = pack_io.clone();
         let ui_weak = ui.as_weak();
-        cfg_win.on_theme_save(move || {
+        actions.on_theme_save(move || {
             let prepared = match ctrl.borrow().config.prepare_theme_save() {
                 Ok(Some(prepared)) => prepared,
                 Ok(None) => return,
@@ -815,7 +831,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
-        cfg_win.on_theme_restore(move || {
+        actions.on_theme_restore(move || {
             ctrl.borrow_mut().config.restore_factory_editing();
             let c = ctrl.borrow();
             if let Some(t) = c.config.editing_theme() {
@@ -837,7 +853,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
-        cfg_win.on_theme_cancel(move || {
+        actions.on_theme_cancel(move || {
             // Cancelar solo descarta el tema en edición: el tema ACTIVO nunca cambió (el editor solo
             // hacía preview en vivo, no persistía). No volver a llamar `set_theme` (evita una
             // escritura redundante de settings.json en el hilo de UI); el `apply(active_theme())` de
@@ -854,15 +870,15 @@ pub(crate) fn wire_config(
             refresh();
         });
     }
-    // Cambio de set de íconos en caliente: persiste + apunta el IconCache al set nuevo. Las
-    // filas repintan en el próximo tick (sync_rows consulta el cache, que decodifica el set
-    // nuevo on-demand). El refresh re-snapshotea el VM de config para reflejar la selección.
+    // Cambio de set de íconos en caliente: persiste + apunta el IconCache al set nuevo y repinta las
+    // filas (sync_rows consulta el cache, que decodifica el set nuevo on-demand). El refresh re-snapshotea el VM de config para reflejar la selección.
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
         let refresh_icons = refresh_toolbar_icons.clone();
         let refresh_drives = refresh_drives.clone();
-        cfg_win.on_set_icon_set(move |id| {
+        let sync_rows = ctx.sync_rows.clone();
+        actions.on_set_icon_set(move |id| {
             {
                 let mut c = ctrl.borrow_mut();
                 c.config.set_icon_set(id.to_string());
@@ -876,36 +892,8 @@ pub(crate) fn wire_config(
                 c.icons.set_overrides(overrides);
                 c.icons.set_tint(tintable, rgb);
             }
+            sync_rows();
             // Repintar los íconos de la toolbar y de la tira de discos con el set nuevo.
-            refresh_icons();
-            refresh_drives();
-            refresh();
-        });
-    }
-    // Personalizar set de íconos: activa el set en caliente Y salta a la pestaña Íconos (cat 9).
-    // Mismo flujo que on_set_icon_set, más el jump de categoría en la ventana de config.
-    {
-        let ctrl = ctrl.clone();
-        let refresh = refresh_config_vm.clone();
-        let refresh_icons = refresh_toolbar_icons.clone();
-        let refresh_drives = refresh_drives.clone();
-        let cfg_weak = cfg_win.as_weak();
-        cfg_win.on_personalize_icon_set(move |id| {
-            {
-                let mut c = ctrl.borrow_mut();
-                c.config.set_icon_set(id.to_string());
-                let active = c.config.settings.icon_set.clone();
-                c.icons.set_active(active.clone());
-                let tintable = c.config.icon_sets.is_tintable(&active);
-                let overrides = c.config.settings.icon_overrides.clone();
-                let rgb = theme_text_rgb(&c.config.settings, &c.config.themes);
-                c.icons.set_overrides(overrides);
-                c.icons.set_tint(tintable, rgb);
-            }
-            // Saltar a la pestaña Íconos (cat 9) en la ventana de configuración.
-            if let Some(cfg) = cfg_weak.upgrade() {
-                cfg.set_cat(9);
-            }
             refresh_icons();
             refresh_drives();
             refresh();
@@ -918,7 +906,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let cfg_weak = cfg_win.as_weak();
         let ui_weak = ui.as_weak();
-        cfg_win.on_open_icon_picker(move |key| {
+        actions.on_open_icon_picker(move |key| {
             let Some(cfg) = cfg_weak.upgrade() else {
                 return;
             };
@@ -954,14 +942,14 @@ pub(crate) fn wire_config(
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_settings_vm(vm.clone());
             }
-            cfg.set_vm(vm);
+            cfg.global::<Cfg>().set_vm(vm);
         });
     }
     // Cerrar el selector: basta con hacer refresh (build_settings_vm devuelve icon_picker_key=""
     // por defecto, lo que cierra el overlay).
     {
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_close_icon_picker(move || {
+        actions.on_close_icon_picker(move || {
             refresh();
         });
     }
@@ -971,7 +959,7 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let refresh_icons = refresh_toolbar_icons.clone();
         let refresh_drives = refresh_drives.clone();
-        cfg_win.on_set_icon_override(move |key, set_id| {
+        actions.on_set_icon_override(move |key, set_id| {
             {
                 let mut c = ctrl.borrow_mut();
                 c.config.settings.icon_overrides.insert(
@@ -995,7 +983,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let pack_io = pack_io.clone();
         let ui_weak = ui.as_weak();
-        cfg_win.on_set_icon_override_png(move |key| {
+        actions.on_set_icon_override_png(move |key| {
             let Some(src_path) = rfd::FileDialog::new()
                 .add_filter("PNG", &["png"])
                 .pick_file()
@@ -1020,32 +1008,13 @@ pub(crate) fn wire_config(
             }
         });
     }
-    // Quitar el override de un ícono concreto: vuelve al set base.
-    {
-        let ctrl = ctrl.clone();
-        let refresh = refresh_config_vm.clone();
-        let refresh_icons = refresh_toolbar_icons.clone();
-        let refresh_drives = refresh_drives.clone();
-        cfg_win.on_clear_icon_override(move |key| {
-            {
-                let mut c = ctrl.borrow_mut();
-                c.config.settings.icon_overrides.remove(key.as_str());
-                c.config.save();
-                let overrides = c.config.settings.icon_overrides.clone();
-                c.icons.set_overrides(overrides);
-            }
-            refresh_icons();
-            refresh_drives();
-            refresh();
-        });
-    }
     // Resetear todos los overrides: vuelve al set base para todos los íconos.
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
         let refresh_icons = refresh_toolbar_icons.clone();
         let refresh_drives = refresh_drives.clone();
-        cfg_win.on_reset_icon_overrides(move || {
+        actions.on_reset_icon_overrides(move || {
             {
                 let mut c = ctrl.borrow_mut();
                 c.config.settings.icon_overrides.clear();
@@ -1062,7 +1031,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let pack_io = pack_io.clone();
         let ui_weak = ui.as_weak();
-        cfg_win.on_import_icon_set(move || {
+        actions.on_import_icon_set(move || {
             let filter = ctrl.borrow().config.t("filter.icons");
             let Some(path) = rfd::FileDialog::new()
                 .add_filter(filter, &["naygoset"])
@@ -1092,7 +1061,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let ui_weak = ui.as_weak();
         let pack_io = pack_io.clone();
-        cfg_win.on_export_icon_set(move || {
+        actions.on_export_icon_set(move || {
             let (set_id, overrides, data_dir, legacy_config_dir) = {
                 let c = ctrl.borrow();
                 (
@@ -1131,7 +1100,7 @@ pub(crate) fn wire_config(
     {
         let capturing = capturing_action.clone();
         let capturing_hotkey = capturing_global_hotkey.clone();
-        cfg_win.on_shortcut_capture(move |key| {
+        actions.on_shortcut_capture(move |key| {
             if key == GLOBAL_HOTKEY_CAPTURE_KEY {
                 capturing_hotkey.set(true);
                 *capturing.borrow_mut() = None;
@@ -1208,7 +1177,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_shortcut_reset(move |key| {
+        actions.on_shortcut_reset(move |key| {
             if let Some(action) = config_ctrl::ConfigCtrl::action_from_key(&key) {
                 ctrl.borrow_mut().config.reset_shortcut(action);
                 refresh();
@@ -1218,7 +1187,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_shortcuts_reset_all(move || {
+        actions.on_shortcuts_reset_all(move || {
             ctrl.borrow_mut().config.reset_all_shortcuts();
             refresh();
         });
@@ -1229,7 +1198,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let pack_io = pack_io.clone();
         let ui_weak = ui.as_weak();
-        cfg_win.on_export_language(move || {
+        actions.on_export_language(move || {
             let (code, config_dir) = {
                 let c = ctrl.borrow();
                 (
@@ -1258,7 +1227,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let pack_io = pack_io.clone();
         let ui_weak = ui.as_weak();
-        cfg_win.on_export_theme(move || {
+        actions.on_export_theme(move || {
             let (id, config_dir, data_dir) = {
                 let c = ctrl.borrow();
                 (
@@ -1289,7 +1258,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let pack_io = pack_io.clone();
         let ui_weak = ui.as_weak();
-        cfg_win.on_export_config(move || {
+        actions.on_export_config(move || {
             let config_dir = ctrl.borrow().config.config_dir.clone();
             // El archivo es un .zip por dentro; solo cambia la extensión visible a .naygoconf.
             let filter = ctrl.borrow().config.t("filter.config");
@@ -1315,7 +1284,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let ui_weak = ui.as_weak();
         let pack_io = pack_io.clone();
-        cfg_win.on_import_language(move || {
+        actions.on_import_language(move || {
             let filter = ctrl.borrow().config.t("filter.lang");
             let Some(path) = rfd::FileDialog::new()
                 .add_filter(filter, &["naygolang"])
@@ -1330,7 +1299,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let ui_weak = ui.as_weak();
         let pack_io = pack_io.clone();
-        cfg_win.on_import_theme(move || {
+        actions.on_import_theme(move || {
             let filter = ctrl.borrow().config.t("filter.theme");
             let Some(path) = rfd::FileDialog::new()
                 .add_filter(filter, &["naygotheme"])
@@ -1345,7 +1314,7 @@ pub(crate) fn wire_config(
         let ctrl = ctrl.clone();
         let ui_weak = ui.as_weak();
         let pack_io = pack_io.clone();
-        cfg_win.on_import_config(move || {
+        actions.on_import_config(move || {
             let filter = ctrl.borrow().config.t("filter.config");
             let Some(path) = rfd::FileDialog::new()
                 .add_filter(filter, &["naygoconf"])
@@ -1364,7 +1333,7 @@ pub(crate) fn wire_config(
         let start = ctx.start_timer.clone();
         let ui_weak = ui.as_weak();
         let cfg_weak = cfg_win.as_weak();
-        cfg_win.on_factory_reset(move || {
+        actions.on_factory_reset(move || {
             ctrl.borrow_mut().config.factory_reset();
             let c = ctrl.borrow();
             if let Some(ui) = ui_weak.upgrade() {
@@ -1387,7 +1356,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_save_default_table(move || {
+        actions.on_save_default_table(move || {
             ctrl.borrow_mut().save_default_table_from_active();
             refresh();
         });
@@ -1396,7 +1365,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_clear_default_table(move || {
+        actions.on_clear_default_table(move || {
             ctrl.borrow_mut().clear_default_table();
             refresh();
         });
@@ -1405,7 +1374,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_preview_toggle(move |ext| {
+        actions.on_preview_toggle(move |ext| {
             ctrl.borrow_mut().preview_rule_toggle(ext.as_str());
             refresh();
         });
@@ -1413,7 +1382,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_preview_set_view_mode(move |ext, idx| {
+        actions.on_preview_set_view_mode(move |ext, idx| {
             ctrl.borrow_mut()
                 .preview_rule_set_view_mode(ext.as_str(), idx);
             refresh();
@@ -1422,7 +1391,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_preview_set_view_lang(move |ext, idx| {
+        actions.on_preview_set_view_lang(move |ext, idx| {
             ctrl.borrow_mut()
                 .preview_rule_set_view_lang(ext.as_str(), idx);
             refresh();
@@ -1431,7 +1400,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_preview_remove(move |ext| {
+        actions.on_preview_remove(move |ext| {
             ctrl.borrow_mut().preview_rule_remove(ext.as_str());
             refresh();
         });
@@ -1439,7 +1408,7 @@ pub(crate) fn wire_config(
     {
         let ctrl = ctrl.clone();
         let refresh = refresh_config_vm.clone();
-        cfg_win.on_preview_add(move |ext| {
+        actions.on_preview_add(move |ext| {
             ctrl.borrow_mut().preview_rule_add(ext.as_str());
             refresh();
         });
@@ -1447,7 +1416,7 @@ pub(crate) fn wire_config(
     // Acerca de: abrir el repositorio en el navegador por defecto.
     {
         let ctrl = ctrl.clone();
-        cfg_win.on_open_repo(move || {
+        actions.on_open_repo(move || {
             ctrl.borrow_mut()
                 .submit_shell_silent(naygo_platform::open::ShellJob::Open(
                     std::path::PathBuf::from(

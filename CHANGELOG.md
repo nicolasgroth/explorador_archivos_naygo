@@ -7,6 +7,24 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Configuración
+- **Ventana de Configuración renovada**: menú con íconos en tres grupos, buscador siempre a la vista
+  y opciones ordenadas en grupos. Sigue los colores del tema activo y se puede usar completa con el
+  teclado.
+- **Muestra en vivo en Apariencia**: ves cómo quedan el tema, las fuentes, la densidad y los formatos
+  de fecha y tamaño en un panel de ejemplo.
+- Los temas se eligen en miniaturas, primero los oscuros. **Eliminar un tema tuyo pide un segundo
+  clic**; antes lo borraba al primero.
+- Las listas largas (atajos, íconos por objeto y extensiones de la vista previa) tienen filtro.
+- El buscador ya no distingue tildes: «boton» encuentra «botón».
+- **Los íconos de los paneles y del árbol cambian al momento con el tema**: al pasar de claro a oscuro
+  quedaban con el color anterior y casi no se veían. Lo mismo con el set de íconos y los formatos de
+  fecha y tamaño.
+- «Novedades» ya no muestra los asteriscos del formato.
+- **Algunas opciones cambiaron de sección.** De Avanzado a General: archivos nuevos al final, carpeta
+  de inicio, ícono en la bandeja y cerrar a la bandeja. De Avanzado a Operaciones: dónde se muestra el
+  progreso. De Avanzado a Atajos: el atajo global. De Apariencia a Íconos: los íconos del sistema.
+
 ### Idiomas
 - **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
   los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de

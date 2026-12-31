@@ -95,11 +95,11 @@ pub fn text_on(bg: ThemeColor) -> ThemeColor {
 const DANGER_TINTS: [f64; 2] = [0.18, 0.28];
 
 /// Objetivo al ajustar un color de texto: un margen sobre 4,5:1 que absorbe el redondeo a u8.
-const TEXT_SEARCH_TARGET: f64 = 4.6;
+pub(super) const TEXT_SEARCH_TARGET: f64 = 4.6;
 
 /// `color` acercado a `text` lo MÍNIMO para alcanzar `target` sobre todos los `backgrounds`; si ya lo
 /// alcanza, vuelve intacto. Conserva el tono (rojo, acento) mientras sea posible.
-fn readable_tint(
+pub(super) fn readable_tint(
     color: ThemeColor,
     text: ThemeColor,
     backgrounds: &[ThemeColor],

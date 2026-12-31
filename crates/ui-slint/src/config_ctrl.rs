@@ -1613,17 +1613,13 @@ mod tests {
     /// lo ofrece. Los otros 15 tokens siguen, cada uno una vez; el índice 9 sigue en el tema.
     #[test]
     fn el_editor_de_temas_oculta_highlight_y_muestra_los_demas() {
-        let src = include_str!("../../ui-gen/ui/config-window.slint");
-        let start = src
-            .find("property <[int]> token-order: [")
-            .expect("token-order en config-window.slint");
-        let body = &src[start..];
-        let body = &body[body.find(": [").unwrap() + 3..body.find("];").unwrap()];
-        let mut order: Vec<usize> = body
+        let src = include_str!("../../ui-gen/ui/cfg-theme-editor.slint");
+        let mut order: Vec<usize> = src
             .lines()
-            .map(|line| line.split("//").next().unwrap_or(""))
-            .flat_map(|line| line.split(','))
-            .filter_map(|tok| tok.trim().parse().ok())
+            .filter(|line| line.contains("Tr.theme-group-"))
+            .filter_map(|line| line.split("tokens: [").nth(1)?.split(']').next())
+            .flat_map(|tokens| tokens.split(','))
+            .map(|token| token.trim().parse().expect("índice de color"))
             .collect();
         assert!(!order.contains(&9), "highlight no se ofrece en el editor");
         order.sort_unstable();
