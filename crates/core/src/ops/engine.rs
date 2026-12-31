@@ -396,6 +396,7 @@ pub fn run_plan_with_no_replace_rename(
                 &mut created_dirs,
                 staged_move,
                 plan.verify_after_copy,
+                &plan.links,
                 conflict,
                 token,
                 tx,
@@ -482,7 +483,11 @@ pub fn run_plan_with_no_replace_rename(
             dest_fingerprint,
             fingerprint_unreadable,
             displaced,
-            skip_reason: skipped_by_user.then(|| super::SKIPPED_BY_USER.to_string()),
+            skip_reason: if skipped_by_user {
+                Some(super::SKIPPED_BY_USER.to_string())
+            } else {
+                record.skip_reason.take()
+            },
             ..OpItem::new(record_path, outcome, original_step.from.clone())
         });
 
@@ -527,7 +532,10 @@ pub fn run_plan_with_no_replace_rename(
                     .get(*idx)
                     .and_then(|item_idx| *item_idx)
                     .and_then(|item_idx| summary.items.get(item_idx))
-                    .is_some_and(|item| matches!(item.outcome, OpOutcome::Done))
+                    .is_some_and(|item| {
+                        // Un enlace que el usuario pidió omitir no deja el árbol incompleto.
+                        matches!(item.outcome, OpOutcome::Done) || is_skipped_link(item)
+                    })
             });
 
         if !staged_ok {
@@ -772,8 +780,8 @@ fn guard_failure(
 /// ¿Los pasos `Done` de este tipo de operación dejan un archivo publicado en su destino? Sólo para
 /// ellos se toma la huella (un borrado no deja nada que leer).
 /// Qué dejó en `path` un paso que no es de carpeta: `(huella, no_verificable, es_carpeta)`.
-/// - Una carpeta de verdad (renombrar una carpeta) o un enlace (symlink o junction) trasladado por
-///   Move/Rename: la huella del elemento mismo ([`super::DestFingerprint::read_moved_node`]).
+/// - Una carpeta de verdad (renombrar una carpeta) o un enlace (symlink o junction) trasladado o
+///   recreado: la huella del elemento mismo ([`super::DestFingerprint::read_moved_node`]).
 ///   Deshacer los devuelve con un rename que nunca reemplaza, sin tocar lo enlazado.
 /// - Lo demás: la huella del archivo; si no se puede leer, queda no verificable (fail-closed).
 ///
@@ -784,7 +792,7 @@ fn published_state(kind: &OpKind, path: &Path) -> (Option<super::DestFingerprint
         OpKind::Move | OpKind::MoveAs { .. } | OpKind::Rename { .. } | OpKind::BatchRename { .. }
     );
     match std::fs::symlink_metadata(path) {
-        Ok(metadata) if super::plan::is_link_like(&metadata) && moves_in_place => {
+        Ok(metadata) if super::plan::is_link_like(&metadata) => {
             (super::DestFingerprint::read_moved_node(path), false, false)
         }
         Ok(metadata) if metadata.is_dir() && !super::plan::is_link_like(&metadata) => {
@@ -796,6 +804,15 @@ fn published_state(kind: &OpKind, path: &Path) -> (Option<super::DestFingerprint
             (fingerprint, unreadable, false)
         }
     }
+}
+
+fn is_skipped_link(item: &OpItem) -> bool {
+    item.outcome == OpOutcome::Skipped
+        && item
+            .skip_reason
+            .as_deref()
+            .and_then(super::parse_failure)
+            .is_some_and(|reason| matches!(reason, super::OpFailure::LinkSkipped { .. }))
 }
 
 fn kind_publishes_files(kind: &OpKind) -> bool {
@@ -1999,6 +2016,19 @@ fn remove_published_move_sources(
         if !super::plan::path_starts_with_ci(source, &replacement.source) {
             continue;
         }
+        let as_link = |path: &Path| {
+            std::fs::symlink_metadata(path).is_ok_and(|m| super::plan::is_link_like(&m))
+        };
+        // Un enlace no se compara por contenido: basta con que el recreado esté publicado.
+        if as_link(source) && as_link(&steps[idx].to) {
+            if let Err(error) = super::links::remove_link(source) {
+                summary.items[item_idx].outcome = OpOutcome::Failed(format!(
+                    "{}no se retiró el origen: {error}",
+                    super::PUBLISHED_TREE_SOURCE_KEPT
+                ));
+            }
+            continue;
+        }
         let equal = match files_equal_content(source, &steps[idx].to, token) {
             Ok(Some(equal)) => equal,
             Ok(None) => return,
@@ -2172,6 +2202,7 @@ fn exec_step(
     created_dirs: &mut CreatedDirs,
     durable_copy: bool,
     verify: bool,
+    links: &super::LinkPlan,
     conflict: ConflictPolicy,
     token: &CancellationToken,
     tx: &Sender<OpMsg>,
@@ -2190,6 +2221,7 @@ fn exec_step(
             false,
             durable_copy,
             verify,
+            links,
             tx,
             conflict_rx,
             applied_all,
@@ -2205,6 +2237,7 @@ fn exec_step(
             true,
             true,
             verify,
+            links,
             tx,
             conflict_rx,
             applied_all,
@@ -2382,6 +2415,7 @@ fn exec_copy_step(
     is_move: bool,
     durable: bool,
     verify: bool,
+    links: &super::LinkPlan,
     tx: &Sender<OpMsg>,
     conflict_rx: &Receiver<ConflictDecision>,
     applied_all: &mut Option<ConflictAction>,
@@ -2418,29 +2452,22 @@ fn exec_copy_step(
         }
     };
 
-    // Los enlaces (symlink/junction) nunca se copian por contenido ni se borran a través de ellos:
-    // un Move los renombra como enlace y, si no se puede (otro volumen), el paso falla y el
-    // enlace queda en el origen. Un Copy no recrea enlaces (backlog): falla el paso.
-    // Excepción: en Copy, un enlace a ARCHIVO (p. ej. el origen seleccionado, que se sigue una vez)
-    // se copia leyendo su contenido: leer a través de él no puede borrar nada.
-    if let Ok(meta) = std::fs::symlink_metadata(&from) {
-        let copia_de_enlace_a_archivo = !is_move
-            && std::fs::metadata(&from)
-                .map(|m| m.is_file())
-                .unwrap_or(false);
-        if super::plan::is_link_like(&meta) && !copia_de_enlace_a_archivo {
+    // Los enlaces (symlink/junction) nunca se borran a través de ellos. Mover los traslada como enlace
+    // (entre unidades: lo recrea y quita el original). En Copiar manda lo que eligió el usuario; sin
+    // elección, un enlace a archivo se copia leyendo su contenido y uno a carpeta falla. El origen que
+    // el usuario seleccionó se copia siempre por contenido.
+    let is_link =
+        std::fs::symlink_metadata(&from).is_ok_and(|meta| super::plan::is_link_like(&meta));
+    let as_link = is_link
+        && (is_move || (links.mode == super::LinkMode::Recreate && !links.is_selected(&from)));
+    if is_link && !as_link {
+        if links.mode == super::LinkMode::Skip && !links.is_selected(&from) {
+            record.skip_reason = Some(super::link_skipped_reason(&from));
+            return (step.to.clone(), OpOutcome::Skipped, 0, true);
+        }
+        if !std::fs::metadata(&from).is_ok_and(|meta| meta.is_file()) {
             let outcome = if token.is_item_interrupted() {
                 OpOutcome::Skipped
-            } else if is_move {
-                if let Some(parent) = step.to.parent() {
-                    let _ = create_dir_all_tracked(parent, created_dirs);
-                }
-                match no_replace_rename.rename_noreplace(&from, &step.to) {
-                    Ok(()) => OpOutcome::Done,
-                    Err(error) => {
-                        OpOutcome::Failed(super::link_not_moved_failure(&from, &error.to_string()))
-                    }
-                }
             } else {
                 OpOutcome::Failed(super::link_not_copied_failure(&from))
             };
@@ -2457,8 +2484,23 @@ fn exec_copy_step(
     // mapeada vs UNC, nombre 8.3), publicar y luego borrar el origen destruiría el único contenido.
     // Fail-closed: si el destino existe y no se puede saber si es el mismo archivo, el paso falla
     // en vez de arriesgarse a sobrescribirlo o a borrar el origen.
+    // Un enlace se compara por el enlace mismo (misma carpeta y nombre), no por lo que enlaza: dos
+    // enlaces al mismo lugar son elementos distintos.
+    let same_element = || match (from.parent(), step.to.parent()) {
+        (Some(source_dir), Some(dest_dir)) if as_link => {
+            let same_name = from
+                .file_name()
+                .map(|name| name.to_string_lossy().to_lowercase())
+                == step
+                    .to
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_lowercase());
+            Ok(same_name && super::same_identity(source_dir, dest_dir)?)
+        }
+        _ => super::same_identity(&from, &step.to),
+    };
     if step.to.exists() {
-        match super::same_identity(&from, &step.to) {
+        match same_element() {
             Ok(true) => return (step.to.clone(), OpOutcome::Skipped, 0, true),
             Ok(false) => {}
             Err(error) => {
@@ -2545,6 +2587,44 @@ fn exec_copy_step(
         if let Err(e) = create_dir_all_tracked(parent, created_dirs) {
             return (to.clone(), OpOutcome::Failed(e.to_string()), 0, true);
         }
+    }
+
+    if as_link {
+        // Las comprobaciones de arriba pueden preguntar o tardar: vale lo que se pidió mientras tanto.
+        if token.is_item_interrupted() {
+            let outcome = interrupted_copy_outcome(&to, record, no_replace_rename);
+            return (to, outcome, 0, true);
+        }
+        let placed = place_link(
+            &from,
+            &to,
+            overwrite_destination,
+            is_move,
+            links,
+            no_replace_rename,
+        );
+        let outcome = match placed {
+            Ok(()) => {
+                if overwrite_destination {
+                    record.dest_state = DestState::Replaced;
+                }
+                OpOutcome::Done
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                OpOutcome::Failed(super::destination_occupied_failure(&to))
+            }
+            // Ya trae su propio código: dice dónde quedó el elemento que había.
+            Err(error) if super::parse_failure(&error.to_string()).is_some() => {
+                OpOutcome::Failed(error.to_string())
+            }
+            Err(error) if is_move => {
+                OpOutcome::Failed(super::link_not_moved_failure(&from, &error.to_string()))
+            }
+            Err(error) => {
+                OpOutcome::Failed(super::link_not_recreated_failure(&from, &error.to_string()))
+            }
+        };
+        return (to, outcome, 0, true);
     }
 
     // Mover en el mismo volumen: rename rápido, con NOREPLACE cuando el usuario no autorizó
@@ -2716,6 +2796,87 @@ fn exec_copy_step(
     }
 }
 
+/// Deja en `to` el enlace `from`: lo renombra (Mover en la misma unidad) o crea uno equivalente y, si
+/// es un Move, quita el original. Nunca toca aquello a lo que apunta. Con `overwrite` reemplaza un
+/// archivo u otro enlace, pero jamás una carpeta de verdad (`AlreadyExists`): lo anterior se aparta al
+/// lado y vuelve a su nombre si algo falla.
+fn place_link(
+    from: &Path,
+    to: &Path,
+    overwrite: bool,
+    is_move: bool,
+    links: &super::LinkPlan,
+    platform: &dyn NoReplaceRename,
+) -> std::io::Result<()> {
+    let previous = match optional_symlink_metadata(to)? {
+        None => None,
+        Some(metadata)
+            if overwrite && (!metadata.is_dir() || super::plan::is_link_like(&metadata)) =>
+        {
+            let mut name = std::ffi::OsString::from(".naygo-anterior-");
+            name.push(to.file_name().unwrap_or_default());
+            let aside = super::dedup_name(&to.with_file_name(name), &|path: &Path| {
+                std::fs::symlink_metadata(path).is_ok()
+            });
+            platform.rename_noreplace(to, &aside)?;
+            Some((aside, super::plan::is_link_like(&metadata)))
+        }
+        Some(_) => return Err(std::io::ErrorKind::AlreadyExists.into()),
+    };
+    if let Err(error) = place_link_in_free_path(from, to, is_move, links, platform) {
+        if let Some((aside, _)) = &previous {
+            if let Err(restore) = platform.rename_noreplace(aside, to) {
+                tracing::warn!(
+                    "no se pudo devolver su nombre a {}: {restore}",
+                    aside.display()
+                );
+                return Err(std::io::Error::other(
+                    super::displaced_not_restored_failure(aside, &error.to_string()),
+                ));
+            }
+        }
+        return Err(error);
+    }
+    if let Some((aside, was_link)) = previous {
+        let removed = if was_link {
+            super::links::remove_link(&aside)
+        } else {
+            clear_readonly(&aside);
+            std::fs::remove_file(&aside)
+        };
+        if let Err(error) = removed {
+            // El enlace ya está en su lugar: sólo sobra el elemento apartado.
+            tracing::warn!("no se pudo quitar {}: {error}", aside.display());
+        }
+    }
+    Ok(())
+}
+
+fn place_link_in_free_path(
+    from: &Path,
+    to: &Path,
+    is_move: bool,
+    links: &super::LinkPlan,
+    platform: &dyn NoReplaceRename,
+) -> std::io::Result<()> {
+    if is_move {
+        match platform.rename_noreplace(from, to) {
+            Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {}
+            result => return result,
+        }
+    }
+    let target = super::links::target_for_copy(from, &links.roots)?;
+    platform.recreate_link(from, &target, to)?;
+    if is_move {
+        if let Err(error) = super::links::remove_link(from) {
+            // No se pudo mover de verdad: queda como estaba, no duplicado.
+            let _ = super::links::remove_link(to);
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
 /// Resultado de comparar origen y destino tras copiar.
 #[derive(Debug, PartialEq, Eq)]
 enum VerifyVerdict {
@@ -2786,6 +2947,8 @@ struct StepRecord {
     dest_state: DestState,
     /// «Renombrar el existente»: dónde quedó apartado el archivo que ocupaba el destino.
     displaced: Option<PathBuf>,
+    /// Motivo codificado de un paso omitido.
+    skip_reason: Option<String>,
 }
 
 /// Carpetas de una ejecución del motor: las que creó (en orden de creación) y las que ya se
@@ -3129,6 +3292,14 @@ pub trait NoReplaceRename: Send + Sync {
             sync_parent_dir(from);
         }
         Ok(())
+    }
+
+    /// Crea en `to` (libre; si no, falla) un enlace del mismo tipo que `from`, apuntando a `target`.
+    ///
+    /// Por defecto crea un symlink; `platform` lo reemplaza en Windows para recrear una junction como
+    /// junction, que a diferencia del symlink no pide permisos.
+    fn recreate_link(&self, from: &Path, target: &Path, to: &Path) -> std::io::Result<()> {
+        super::links::symlink_like(from, target, to)
     }
 
     /// Copia `from` a un temporal junto a `to` y lo publica en `to` solo al terminar.
@@ -3619,6 +3790,7 @@ mod tests {
             total_files: 0,
             allow_directory_rename: true,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         }
@@ -3678,50 +3850,6 @@ mod tests {
         drop(tx);
         let msgs: Vec<OpMsg> = rx.into_iter().collect();
         (msgs, summary)
-    }
-
-    #[test]
-    fn move_entre_volumenes_no_borra_a_traves_de_junction() {
-        struct SiempreOtroVolumen;
-        impl NoReplaceRename for SiempreOtroVolumen {
-            fn rename_noreplace(&self, _from: &Path, _to: &Path) -> std::io::Result<()> {
-                Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
-            }
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let t = dir.path().join("T");
-        fs::create_dir(&t).unwrap();
-        fs::write(t.join("f.txt"), b"real").unwrap();
-        let a = dir.path().join("A");
-        fs::create_dir(&a).unwrap();
-        fs::write(a.join("propio.txt"), b"mio").unwrap();
-        let j = a.join("j");
-        if !super::super::make_junction(&j, &t) {
-            return;
-        }
-        let dest = dir.path().join("dest");
-        fs::create_dir(&dest).unwrap();
-        let request = super::super::transfer(true, vec![a.clone()], dest);
-        let plan = plan(&request).unwrap();
-        let token = CancellationToken::new();
-        let (tx, _rx) = mpsc::channel();
-        let (_ctx, crx) = mpsc::channel::<ConflictDecision>();
-        let summary = run_plan_with_no_replace_rename(
-            &plan,
-            &request.kind,
-            request.conflict,
-            &token,
-            &tx,
-            &crx,
-            None,
-            &SiempreOtroVolumen,
-        );
-        assert_eq!(fs::read(t.join("f.txt")).unwrap(), b"real");
-        assert!(
-            fs::symlink_metadata(&j).is_ok(),
-            "el enlace sigue en el origen"
-        );
-        assert_eq!(summary.count_failed(), 1, "{summary:?}");
     }
 
     #[test]
@@ -5242,6 +5370,7 @@ mod tests {
             // El origen entero, marcado (erróneamente) para borrar antes de copiar.
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: vec![origen.clone()],
             guards: Vec::new(),
         };
@@ -5289,6 +5418,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: vec![],
             guards: Vec::new(),
         };
@@ -5377,6 +5507,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: vec![ancestro.clone()],
             guards: Vec::new(),
         };
@@ -5440,6 +5571,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: vec![origen_otra_grafia],
             guards: Vec::new(),
         };
@@ -6157,6 +6289,7 @@ mod tests {
             total_files: 3,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
@@ -8093,8 +8226,11 @@ mod tests {
             Some(super::super::FingerprintKind::Link)
         );
         assert!(!unreadable && !is_dir);
-        // Fuera de Move/Rename un enlace no es algo que la op haya trasladado: fail-closed.
-        assert_eq!(published_state(&OpKind::Copy, &link), (None, true, false));
+        // Una copia puede recrear enlaces: también llevan su huella.
+        assert_eq!(
+            published_state(&OpKind::Copy, &link),
+            published_state(&OpKind::Move, &link)
+        );
         let _ = fs::remove_dir(&link);
     }
 

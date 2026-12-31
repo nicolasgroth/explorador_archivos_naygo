@@ -568,6 +568,7 @@ pub fn execute_tracked(
         total_files: plan.entries.iter().filter(|e| !e.is_dir()).count(),
         allow_directory_rename: false,
         verify_after_copy: verify,
+        links: Default::default(),
         pre_delete: Vec::new(),
         guards: Vec::new(),
     };

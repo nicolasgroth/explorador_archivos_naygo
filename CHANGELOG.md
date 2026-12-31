@@ -7,6 +7,15 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Enlaces al copiar y mover
+- **Al copiar algo que tiene enlaces dentro, Naygo pregunta qué hacer con ellos**: recrearlos en la
+  copia, omitirlos o copiar su contenido. El cuadro muestra a dónde apuntan, cuánto se copia en cada
+  caso y cuántos no se podrán crear. Antes cada enlace a carpeta era un error.
+- Un enlace recreado que apunta a algo de adentro queda apuntando a la copia; los demás, al mismo lugar.
+- **Mover una carpeta a otra unidad ya se lleva sus enlaces**, sin tocar aquello a lo que apuntan. Antes
+  quedaban en el origen.
+- Si en el destino ya hay algo con el nombre de un enlace, se pregunta como con cualquier archivo.
+
 ### Idiomas
 - **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
   los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de

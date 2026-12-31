@@ -149,6 +149,73 @@ component ConflictCol inherits Rectangle {
     }
 }
 
+// Una opción del cuadro de enlaces: nombre, tecla, explicación y (a la derecha) cuánto se copia.
+component LinkChoice inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut;
+    in property <string> info;
+    in property <string> size;
+    in property <string> notice;
+    in property <bool> is-default: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    border-radius: 6px;
+    border-width: root.is-default ? 2px : 1px;
+    border-color: root.is-default ? Theme.accent : Theme.border;
+    background: !root.enabled
+        ? Theme.panel-bg
+        : (root.is-default || touch.has-hover ? Theme.selection-bg : Theme.row-bg);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-description: root.info;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    VerticalLayout {
+        padding: 10px;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: root.label;
+                color: root.enabled ? Theme.text : Theme.text-dim;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: "(" + root.shortcut + ")";
+                color: root.enabled && (root.is-default || touch.has-hover) ? Theme.text : Theme.text-dim;
+                font-size: 11px;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: root.size;
+                color: root.enabled ? Theme.text : Theme.text-dim;
+                font-size: 12px;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+            }
+        }
+        Text {
+            text: root.info;
+            // Sobre la selección el texto atenuado no se lee.
+            color: root.enabled && (root.is-default || touch.has-hover) ? Theme.text : Theme.text-dim;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        if root.notice != "": Text {
+            text: root.notice;
+            color: root.is-default || touch.has-hover ? Theme.text : Theme.error-text;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component OpDialogs inherits Rectangle {
     in property <OpDialogVm> vm;
     in property <[ResumeRowVm]> resume-rows;
@@ -165,7 +232,9 @@ export component OpDialogs inherits Rectangle {
     callback conflict-rename();
     // Conflicto de CARPETA (P3): decision 0=fusionar 1=reemplazar 2=saltar; all=aplicar a todas.
     callback folder-conflict-decide(int, bool);
-    // Conflicto de carpeta: cancelar TODA la operación (cierra el modal y aborta).
+    // Enlaces de una copia: 0=recrear 1=omitir 2=copiar su contenido.
+    callback links-decide(int);
+    // Conflicto de carpeta o enlaces: cancelar TODA la operación (cierra el modal y aborta).
     callback folder-conflict-cancel();
     // Pedir nombre:
     callback name-changed(string);   // para revalidar mientras se escribe
@@ -199,6 +268,7 @@ export component OpDialogs inherits Rectangle {
         if (root.vm.kind == 2) { return 4; }   // [Cancelar todo, Saltar, Renombrar, Sobrescribir]
         if (root.vm.kind == 4) { return 2; }   // [Cancelar, Crear]
         if (root.vm.kind == 6) { return 4; }   // [Cancelar todo, Saltar, Fusionar, Reemplazar]
+        if (root.vm.kind == 8) { return 4; }   // [Recrear, Omitir, Copiar su contenido, Cancelar]
         return 0;
     }
     // Dispara la acción del botón en `focus-idx` para el kind activo (lo usa ENTER).
@@ -224,6 +294,11 @@ export component OpDialogs inherits Rectangle {
             if (root.focus-idx == 2) { root.folder-conflict-decide(0, root.folder-apply-all); }
             if (root.focus-idx == 3) { root.folder-conflict-decide(1, root.folder-apply-all); }
         }
+        if (root.vm.kind == 8) {
+            if (root.focus-idx < 2) { root.links-decide(root.focus-idx); }
+            if (root.focus-idx == 2 && root.vm.links-content-state == 1) { root.links-decide(2); }
+            if (root.focus-idx == 3) { root.folder-conflict-cancel(); }
+        }
     }
 
     // Solo visible si hay un modal activo.
@@ -237,6 +312,7 @@ export component OpDialogs inherits Rectangle {
             if (root.vm.kind == 2) { root.conflict-decide(1, false); } // fuera = saltar este archivo
             if (root.vm.kind == 3) { root.name-cancel(); }
             if (root.vm.kind == 4) { root.paste-cancel(); }
+            if (root.vm.kind == 8) { root.folder-conflict-cancel(); }
             if (root.vm.kind == 6) { root.folder-conflict-cancel(); } // fuera = cancelar la operación
             if (root.vm.kind == 7) { root.clipboard-history-cancel(); }
         }
@@ -250,7 +326,7 @@ export component OpDialogs inherits Rectangle {
         y: (parent.height - self.height) / 2;
         // El conflicto de archivo (kind==2) usa una tarjeta MÁS ANCHA para las dos columnas
         // comparativas lado a lado ("Existente" | "Nuevo"); el resto mantiene 380px.
-        width: root.vm.kind == 2 ? 560px : 380px;
+        width: root.vm.kind == 2 ? 560px : (root.vm.kind == 8 ? 500px : 380px);
         height: card.preferred-height + 32px;
         background: Theme.panel-bg;
         border-color: Theme.accent.with-alpha(0.4);
@@ -555,6 +631,76 @@ export component OpDialogs inherits Rectangle {
                 }
             }
 
+            // --- 8: Enlaces dentro de lo que se copia ---
+            if root.vm.kind == 8: VerticalLayout {
+                spacing: 10px;
+                Text {
+                    text: Tr.dlg-links-title;
+                    color: Theme.text;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: Tr.dlg-links-found + " " + root.vm.links-count;
+                        color: Theme.text;
+                        font-size: 12px;
+                    }
+                    Text {
+                        text: root.vm.links-samples;
+                        color: Theme.text-dim;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                    if root.vm.links-more > 0: Text {
+                        text: "… +" + root.vm.links-more;
+                        color: Theme.text-dim;
+                        font-size: 12px;
+                    }
+                }
+                // Orden de TAB: [0]=Recrear (default/Enter), [1]=Omitir, [2]=Contenido, [3]=Cancelar.
+                LinkChoice {
+                    label: Tr.dlg-links-recreate; shortcut: "R";
+                    info: Tr.dlg-links-recreate-info;
+                    size: root.vm.links-base-size;
+                    notice: root.vm.links-uncreatable > 0
+                        ? Tr.dlg-links-uncreatable + " " + root.vm.links-uncreatable : "";
+                    is-default: root.focus-idx == 0;
+                    clicked => { root.links-decide(0); }
+                }
+                LinkChoice {
+                    label: Tr.dlg-links-skip; shortcut: "O";
+                    info: Tr.dlg-links-skip-info;
+                    size: root.vm.links-base-size;
+                    is-default: root.focus-idx == 1;
+                    clicked => { root.links-decide(1); }
+                }
+                LinkChoice {
+                    label: Tr.dlg-links-content; shortcut: "C";
+                    enabled: root.vm.links-content-state == 1;
+                    info: root.vm.links-content-state == 0 ? Tr.dlg-links-measuring
+                        : (root.vm.links-content-state == 2 ? Tr.dlg-links-too-large
+                        : (root.vm.links-content-state == 3 ? Tr.dlg-links-unavailable
+                        : Tr.dlg-links-content-info));
+                    size: root.vm.links-content-state == 1
+                        ? Tr.dlg-links-total + " " + root.vm.links-content-size + " (+" + root.vm.links-content-extra + ")"
+                        : root.vm.links-content-size;
+                    notice: root.vm.links-content-refused > 0
+                        ? Tr.dlg-links-refused + " " + root.vm.links-content-refused : "";
+                    is-default: root.focus-idx == 2;
+                    clicked => { root.links-decide(2); }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    DlgBtn {
+                        label: Tr.dlg-cancel; shortcut: "Esc";
+                        is-default: root.focus-idx == 3;
+                        clicked => { root.folder-conflict-cancel(); }
+                    }
+                }
+            }
+
             // --- 3: Pedir nombre ---
             if root.vm.kind == 3: VerticalLayout {
                 spacing: 12px;
@@ -733,7 +879,7 @@ export component OpDialogs inherits Rectangle {
             if (root.vm.kind == 2) { root.focus-idx = 1; }
             if (root.vm.kind == 4) { root.focus-idx = 1; }
             if (root.vm.kind == 6) { root.focus-idx = 1; }
-            if (root.vm.kind == 7) { root.focus-idx = 0; }
+            if (root.vm.kind == 7 || root.vm.kind == 8) { root.focus-idx = 0; }
         }
     }
 
@@ -755,7 +901,7 @@ export component OpDialogs inherits Rectangle {
                 if (root.vm.kind == 2) { root.conflict-decide(1, false); } // Esc = saltar este archivo
                 if (root.vm.kind == 3) { root.name-cancel(); }
                 if (root.vm.kind == 4) { root.paste-cancel(); }
-                if (root.vm.kind == 6) { root.folder-conflict-cancel(); }
+                if (root.vm.kind == 6 || root.vm.kind == 8) { root.folder-conflict-cancel(); }
                 if (root.vm.kind == 7) { root.clipboard-history-cancel(); }
                 return accept;
             }
@@ -783,6 +929,13 @@ export component OpDialogs inherits Rectangle {
             if (root.vm.kind == 7 && event.text == Key.UpArrow) {
                 root.focus-idx = max(0, root.focus-idx - 1);
                 return accept;
+            }
+            if (root.vm.kind == 8) {
+                if (event.text == Key.DownArrow) { root.focus-idx = min(3, root.focus-idx + 1); return accept; }
+                if (event.text == Key.UpArrow) { root.focus-idx = max(0, root.focus-idx - 1); return accept; }
+                if (event.text == "r" || event.text == "R") { root.links-decide(0); return accept; }
+                if (event.text == "o" || event.text == "O") { root.links-decide(1); return accept; }
+                if ((event.text == "c" || event.text == "C") && root.vm.links-content-state == 1) { root.links-decide(2); return accept; }
             }
             // Letras de atajo (comparación en minúscula, fija, independiente del idioma).
             if (root.vm.kind == 1) {
