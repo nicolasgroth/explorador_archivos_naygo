@@ -77,6 +77,46 @@ pub fn quit_after_persistence(tickets: Vec<naygo_core::config::SaveTicket>) {
     }
 }
 
+/// Etiquetas del menú, en orden: Abrir, Nuevo panel, Configuración, Centrar ventana, Acerca de
+/// y Salir.
+pub type MenuLabels = [String; 6];
+
+/// Arma las etiquetas en el idioma activo. Cada opción muestra su atajo a la derecha: en los menús
+/// nativos de Windows, un `\t` alinea a la derecha lo que le sigue. Centrar, Acerca de y Salir no
+/// tienen un atajo configurable. «Acerca de» lleva la versión, sin el número de build.
+pub fn menu_labels(config: &crate::config_ctrl::ConfigCtrl) -> MenuLabels {
+    use naygo_core::keymap::Action;
+    let with_shortcut = |key: &str, shortcut: String| {
+        let label = config.t(key);
+        if shortcut.is_empty() {
+            label
+        } else {
+            format!("{label}\t{shortcut}")
+        }
+    };
+    let open_shortcut = if config.settings.global_hotkey_enabled {
+        crate::config_ctrl::ConfigCtrl::chord_to_text(&config.settings.global_hotkey)
+    } else {
+        String::new()
+    };
+    [
+        with_shortcut("slint.tray.open", open_shortcut),
+        with_shortcut(
+            "slint.tray.new_pane",
+            config.chord_text_for(Action::SplitPanel),
+        ),
+        with_shortcut(
+            "slint.tray.config",
+            config.chord_text_for(Action::OpenConfig),
+        ),
+        config.t("slint.tray.center"),
+        config
+            .t("slint.tray.about")
+            .replace("{v}", env!("CARGO_PKG_VERSION")),
+        config.t("slint.tray.exit"),
+    ]
+}
+
 /// Mensajes del tray hacia la app (drenados en el tick).
 pub enum TrayMsg {
     /// Mostrar + enfocar la ventana principal (clic en el ícono o menú "Abrir").
@@ -85,6 +125,8 @@ pub enum TrayMsg {
     NewPane,
     /// Abrir la ventana de configuración.
     OpenConfig,
+    /// Abrir la ventana de configuración en la sección «Acerca de».
+    OpenAbout,
     /// Re-centrar la ventana en la pantalla y traerla al frente: rescata una ventana que el
     /// usuario "perdió" (arrastrada fuera de la pantalla, minimizada, o tapada).
     CenterWindow,
@@ -109,6 +151,8 @@ pub struct Tray {
     config_item: MenuItem,
     #[cfg(windows)]
     center_item: MenuItem,
+    #[cfg(windows)]
+    about_item: MenuItem,
     #[cfg(windows)]
     exit_item: MenuItem,
     #[cfg(target_os = "linux")]
@@ -154,14 +198,15 @@ impl Tray {
     }
 
     /// Actualiza las etiquetas/atajos al aplicar idioma y keymap persistidos desde el worker.
-    pub fn set_labels(&self, labels: [String; 5]) {
+    pub fn set_labels(&self, labels: MenuLabels) {
         #[cfg(windows)]
         {
             self.open_item.set_text(&labels[0]);
             self.new_pane_item.set_text(&labels[1]);
             self.config_item.set_text(&labels[2]);
             self.center_item.set_text(&labels[3]);
-            self.exit_item.set_text(&labels[4]);
+            self.about_item.set_text(&labels[4]);
+            self.exit_item.set_text(&labels[5]);
         }
         #[cfg(target_os = "linux")]
         self.backend.set_labels(labels);
@@ -188,28 +233,23 @@ impl Tray {
 /// Crea el ícono de bandeja con su menú. Tolerante: `None` si algo falla (la app sigue normal,
 /// solo sin tray). `waker` despierta la UI cuando llega un evento del tray. Re-instala los
 /// handlers globales para que apunten al canal de ESTA instancia.
-pub fn create(
-    open_label: &str,
-    new_pane_label: &str,
-    config_label: &str,
-    center_label: &str,
-    exit_label: &str,
-    waker: Waker,
-) -> Option<Tray> {
+pub fn create(labels: MenuLabels, waker: Waker) -> Option<Tray> {
     #[cfg(windows)]
     {
         let icon = load_icon()?;
         let menu = Menu::new();
-        let open_item = MenuItem::new(open_label, true, None);
-        let new_pane_item = MenuItem::new(new_pane_label, true, None);
-        let config_item = MenuItem::new(config_label, true, None);
-        let center_item = MenuItem::new(center_label, true, None);
-        let exit_item = MenuItem::new(exit_label, true, None);
+        let open_item = MenuItem::new(&labels[0], true, None);
+        let new_pane_item = MenuItem::new(&labels[1], true, None);
+        let config_item = MenuItem::new(&labels[2], true, None);
+        let center_item = MenuItem::new(&labels[3], true, None);
+        let about_item = MenuItem::new(&labels[4], true, None);
+        let exit_item = MenuItem::new(&labels[5], true, None);
         menu.append(&open_item).ok()?;
         menu.append(&new_pane_item).ok()?;
         menu.append(&config_item).ok()?;
         menu.append(&center_item).ok()?;
         menu.append(&PredefinedMenuItem::separator()).ok()?;
+        menu.append(&about_item).ok()?;
         menu.append(&exit_item).ok()?;
 
         let tray = TrayIconBuilder::new()
@@ -246,11 +286,12 @@ pub fn create(
             }
         }));
 
-        // Menú contextual: Abrir / Nuevo panel / Centrar ventana / Salir.
+        // Menú contextual: cada entrada manda su mensaje; el tick los atiende.
         let open_id = open_item.id().clone();
         let new_pane_id = new_pane_item.id().clone();
         let config_id = config_item.id().clone();
         let center_id = center_item.id().clone();
+        let about_id = about_item.id().clone();
         let exit_id = exit_item.id().clone();
         MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
             let msg = if event.id == open_id {
@@ -261,6 +302,8 @@ pub fn create(
                 Some(TrayMsg::OpenConfig)
             } else if event.id == center_id {
                 Some(TrayMsg::CenterWindow)
+            } else if event.id == about_id {
+                Some(TrayMsg::OpenAbout)
             } else if event.id == exit_id {
                 Some(TrayMsg::Exit)
             } else {
@@ -278,34 +321,19 @@ pub fn create(
             new_pane_item,
             config_item,
             center_item,
+            about_item,
             exit_item,
             rx,
         })
     }
     #[cfg(target_os = "linux")]
     {
-        let (backend, rx) = linux::create(
-            [
-                open_label.to_string(),
-                new_pane_label.to_string(),
-                config_label.to_string(),
-                center_label.to_string(),
-                exit_label.to_string(),
-            ],
-            waker,
-        )?;
+        let (backend, rx) = linux::create(labels, waker)?;
         Some(Tray { backend, rx })
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
-        let _ = (
-            open_label,
-            new_pane_label,
-            config_label,
-            center_label,
-            exit_label,
-            waker,
-        );
+        let _ = (labels, waker);
         None
     }
 }
@@ -353,5 +381,16 @@ mod tests {
         assert!(!should_quit_on_close(true, false, true));
         // Sin ambos, salir evita dejar una instancia oculta e inaccesible.
         assert!(should_quit_on_close(true, false, false));
+    }
+
+    #[test]
+    fn el_menu_muestra_la_version_sin_build_y_sigue_al_idioma() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = crate::config_ctrl::ConfigCtrl::new(dir.path().to_path_buf());
+        for (language, about) in [("es", "Acerca de Naygo"), ("en", "About Naygo")] {
+            config.set_language(naygo_core::i18n::LangId::new(language));
+            let labels = super::menu_labels(&config);
+            assert_eq!(labels[4], format!("{about} {}…", env!("CARGO_PKG_VERSION")));
+        }
     }
 }

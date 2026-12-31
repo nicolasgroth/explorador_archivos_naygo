@@ -169,14 +169,20 @@ Contratos del motor de copiar/mover (`core/ops/plan.rs`, `core/ops/engine.rs`):
 
 ### Acciones del Shell fuera del hilo de UI
 
-`ui-slint/src/shell_exec.rs`: `ShellExecutor` con un único hilo `naygo-shell` que inicializa COM
-STA una vez (`platform::open::shell_job_runner`) y ejecuta `ShellJob` (Open, OpenWith,
-RunAsAdministrator, Folder). Ese hilo no bombea mensajes, así que `platform/open.rs` llama a
-`ShellExecuteExW` con `SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI`: las activaciones DDE o delegadas
-terminan antes de volver. `submit` nunca bloquea; los resultados vuelven por canal y despiertan
-la UI con un waker compartido. Cada orden corre en `catch_unwind` y una orden idéntica ya encolada
-se descarta. `WorkspaceCtrl::submit_shell` muestra el error por el toast existente. Un manejador
-colgado retrasa las órdenes siguientes, pero la UI no se congela.
+`ui-slint/src/shell_exec.rs`: `ShellExecutor` con dos carriles, disco local (`naygo-shell`) y red
+(`naygo-shell-net`). Cada uno tiene un hilo que inicializa COM STA una vez
+(`platform::open::shell_job_runner`) y ejecuta sus `ShellJob` (Open, OpenWith, RunAsAdministrator,
+Folder) de a uno. `WorkspaceCtrl::submit_shell` elige el carril con la tabla de unidades ya leída, así
+que una unidad de red caída no detiene lo local. Esos hilos no bombean mensajes, así que
+`platform/open.rs` llama a `ShellExecuteExW` con `SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI`: las
+activaciones DDE o delegadas terminan antes de volver. `submit` nunca bloquea; los resultados vuelven
+por canal y despiertan la UI con un waker compartido. Cada orden corre en `catch_unwind`, una orden
+idéntica ya encolada se descarta y los errores se muestran con el toast existente.
+
+Si la orden en curso lleva 10 s (`STALL_LIMIT`), las que esperan detrás se descartan con un aviso: si
+no, al volver la red se abriría todo junto. Lo vigila un hilo `naygo-shell-watch` que solo existe
+mientras hay algo en espera. «Abrir con…» y «Ejecutar como administrador» no cuentan como atasco,
+porque pueden estar esperando a la persona.
 
 Entregas, espacios, consultas, puntos y recetas ya tienen guías específicas. No sustituirlos
 por scripts automáticos ni modificar originales al importar un archivo de configuración.

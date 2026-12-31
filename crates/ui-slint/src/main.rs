@@ -133,19 +133,6 @@ fn os_version_string() -> String {
     std::env::consts::OS.to_string()
 }
 
-/// Texto de ayuda para `--help`: uso de la línea de comandos en español neutral.
-fn cli_help_text() -> String {
-    "Uso: naygo.exe [carpeta] [opciones]\n\
-     \n\
-     [carpeta]          Abre esa carpeta en el panel activo.\n\
-     --theme <id>       Usa ese tema solo en esta ejecución (no se guarda).\n\
-     --layout <nombre>  Usa esa plantilla de disposición solo en esta ejecución.\n\
-     --shutdown         Cierra una instancia de Naygo que ya esté ejecutándose.\n\
-     --help             Muestra esta ayuda y sale.\n\
-     --version          Muestra la versión y sale."
-        .to_string()
-}
-
 fn main() -> Result<(), slint::PlatformError> {
     // Internal readers must dispatch before logging, UI, settings, tray or single-instance.
     // They only accept bounded stdin IPC, never a file path interpreted as a shell command.
@@ -196,10 +183,12 @@ fn main() -> Result<(), slint::PlatformError> {
     let cli_args =
         naygo_core::cli::parse_args_os_real(&std::env::args_os().skip(1).collect::<Vec<_>>());
     if cli_args.help {
+        let language = naygo_core::config::load_settings(&app_dirs.config).language;
+        let i18n = naygo_core::i18n::I18n::load(&app_dirs.config, &language);
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Info)
-            .set_title("Naygo — opciones")
-            .set_description(cli_help_text())
+            .set_title(i18n.t("cli.help.title"))
+            .set_description(i18n.t("cli.help.body"))
             .set_buttons(rfd::MessageButtons::Ok)
             .show();
         return Ok(());
@@ -664,40 +653,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let tray: Rc<Option<tray::Tray>> = Rc::new(if ctrl.borrow().config.settings.tray_enabled {
         let t = {
             let c = ctrl.borrow();
-            // Cada opción del menú muestra su atajo a la derecha (didáctico). En los menús nativos de
-            // Windows, un `\t` alinea el texto que le sigue a la derecha. Componemos el atajo aquí
-            // (donde está el keymap + el hotkey global), no en tray.rs, que solo recibe los labels.
-            // Reusamos los formateadores ya existentes: `chord_to_text` (para el hotkey global) y
-            // `chord_text_for` (primer chord de una acción del keymap; vacío si no tiene atajo).
-            let with_shortcut = |label: String, shortcut: &str| -> String {
-                if shortcut.is_empty() {
-                    label
-                } else {
-                    format!("{label}\t{shortcut}")
-                }
-            };
-            // Abrir → hotkey global (restaura la ventana), solo si está habilitado.
-            let open_shortcut = if c.config.settings.global_hotkey_enabled {
-                config_ctrl::ConfigCtrl::chord_to_text(&c.config.settings.global_hotkey)
-            } else {
-                String::new()
-            };
-            // Nuevo panel → Action::SplitPanel; Configuración → Action::OpenConfig. Centrar ventana y
-            // Salir no tienen acción con chord configurable, así que van sin atajo (solo el label).
-            let new_pane_shortcut = c
-                .config
-                .chord_text_for(naygo_core::keymap::Action::SplitPanel);
-            let config_shortcut = c
-                .config
-                .chord_text_for(naygo_core::keymap::Action::OpenConfig);
-            tray::create(
-                &with_shortcut(c.config.t("slint.tray.open"), &open_shortcut),
-                &with_shortcut(c.config.t("slint.tray.new_pane"), &new_pane_shortcut),
-                &with_shortcut(c.config.t("slint.tray.config"), &config_shortcut),
-                &c.config.t("slint.tray.center"),
-                &c.config.t("slint.tray.exit"),
-                waker.clone(),
-            )
+            tray::create(tray::menu_labels(&c.config), waker.clone())
         };
         // Si el tray estaba pedido pero no se pudo crear, dejar constancia en el log; el cierre
         // respetará close_to_tray solo si otra vía real de retorno sigue activa.
@@ -859,6 +815,18 @@ fn main() -> Result<(), slint::PlatformError> {
     // en `callbacks_refresh.rs` y se llaman una vez aquí para poblar la UI al arrancar.
     let refresh_config_vm =
         callbacks_refresh::build_refresh_config_vm(ctrl.clone(), ui.as_weak(), cfg_win.as_weak());
+    // Lo que vive fuera de las ventanas también sigue al idioma y a los atajos.
+    let refresh_config_vm: Rc<dyn Fn()> = Rc::new({
+        let (ctrl, tray) = (ctrl.clone(), tray.clone());
+        move || {
+            refresh_config_vm();
+            let c = ctrl.borrow();
+            logging::set_crash_texts(c.config.t("crash.title"), c.config.t("crash.body"));
+            if let Some(tray) = tray.as_ref() {
+                tray.set_labels(tray::menu_labels(&c.config));
+            }
+        }
+    });
     refresh_config_vm();
     let refresh_toolbar_icons =
         callbacks_refresh::build_refresh_toolbar_icons(ctrl.clone(), ui.as_weak());
@@ -933,31 +901,6 @@ fn main() -> Result<(), slint::PlatformError> {
                         );
                     }
                     tray_active.set(enabled && visible);
-                    let with_shortcut = |label: String, shortcut: &str| {
-                        if shortcut.is_empty() {
-                            label
-                        } else {
-                            format!("{label}\t{shortcut}")
-                        }
-                    };
-                    let open_shortcut = if c.config.settings.global_hotkey_enabled {
-                        config_ctrl::ConfigCtrl::chord_to_text(&c.config.settings.global_hotkey)
-                    } else {
-                        String::new()
-                    };
-                    let new_pane_shortcut = c
-                        .config
-                        .chord_text_for(naygo_core::keymap::Action::SplitPanel);
-                    let config_shortcut = c
-                        .config
-                        .chord_text_for(naygo_core::keymap::Action::OpenConfig);
-                    tray.set_labels([
-                        with_shortcut(c.config.t("slint.tray.open"), &open_shortcut),
-                        with_shortcut(c.config.t("slint.tray.new_pane"), &new_pane_shortcut),
-                        with_shortcut(c.config.t("slint.tray.config"), &config_shortcut),
-                        c.config.t("slint.tray.center"),
-                        c.config.t("slint.tray.exit"),
-                    ]);
                 } else {
                     tray_active.set(false);
                 }

@@ -364,6 +364,8 @@ mod failure_message_tests {
             verify_discard_failed: String::new(),
             displaced_not_restored: String::new(),
             skipped_by_user: String::new(),
+            tree_published: String::new(),
+            reasons: Vec::new(),
         };
         let summary = naygo_core::ops::OpSummary {
             items: vec![naygo_core::ops::OpItem::new(

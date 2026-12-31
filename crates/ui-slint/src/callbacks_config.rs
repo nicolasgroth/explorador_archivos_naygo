@@ -1063,8 +1063,9 @@ pub(crate) fn wire_config(
         let pack_io = pack_io.clone();
         let ui_weak = ui.as_weak();
         cfg_win.on_import_icon_set(move || {
+            let filter = ctrl.borrow().config.t("filter.icons");
             let Some(path) = rfd::FileDialog::new()
-                .add_filter("Set de íconos (.naygoset)", &["naygoset"])
+                .add_filter(filter, &["naygoset"])
                 .pick_file()
             else {
                 return;
@@ -1101,8 +1102,9 @@ pub(crate) fn wire_config(
                     c.config.config_dir.clone(),
                 )
             };
+            let filter = ctrl.borrow().config.t("filter.icons");
             let Some(path) = rfd::FileDialog::new()
-                .add_filter("Set de íconos (.naygoset)", &["naygoset"])
+                .add_filter(filter, &["naygoset"])
                 .set_file_name(format!("{set_id}.naygoset"))
                 .save_file()
             else {
@@ -1236,8 +1238,9 @@ pub(crate) fn wire_config(
                 )
             };
             // El archivo es un .zip por dentro; solo cambia la extensión visible a .naygolang.
+            let filter = ctrl.borrow().config.t("filter.lang");
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Idioma Naygo", &["naygolang"])
+                .add_filter(filter, &["naygolang"])
                 .set_file_name(format!("{code}.naygolang"))
                 .save_file()
             {
@@ -1265,8 +1268,9 @@ pub(crate) fn wire_config(
                 )
             };
             // El archivo es un .zip por dentro; solo cambia la extensión visible a .naygotheme.
+            let filter = ctrl.borrow().config.t("filter.theme");
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Tema Naygo", &["naygotheme"])
+                .add_filter(filter, &["naygotheme"])
                 .set_file_name(format!("{id}.naygotheme"))
                 .save_file()
             {
@@ -1288,8 +1292,9 @@ pub(crate) fn wire_config(
         cfg_win.on_export_config(move || {
             let config_dir = ctrl.borrow().config.config_dir.clone();
             // El archivo es un .zip por dentro; solo cambia la extensión visible a .naygoconf.
+            let filter = ctrl.borrow().config.t("filter.config");
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Configuración Naygo", &["naygoconf"])
+                .add_filter(filter, &["naygoconf"])
                 .set_file_name("config.naygoconf")
                 .save_file()
             {
@@ -1311,8 +1316,9 @@ pub(crate) fn wire_config(
         let ui_weak = ui.as_weak();
         let pack_io = pack_io.clone();
         cfg_win.on_import_language(move || {
+            let filter = ctrl.borrow().config.t("filter.lang");
             let Some(path) = rfd::FileDialog::new()
-                .add_filter("Idioma Naygo", &["naygolang"])
+                .add_filter(filter, &["naygolang"])
                 .pick_file()
             else {
                 return;
@@ -1325,8 +1331,9 @@ pub(crate) fn wire_config(
         let ui_weak = ui.as_weak();
         let pack_io = pack_io.clone();
         cfg_win.on_import_theme(move || {
+            let filter = ctrl.borrow().config.t("filter.theme");
             let Some(path) = rfd::FileDialog::new()
-                .add_filter("Tema Naygo", &["naygotheme"])
+                .add_filter(filter, &["naygotheme"])
                 .pick_file()
             else {
                 return;
@@ -1339,8 +1346,9 @@ pub(crate) fn wire_config(
         let ui_weak = ui.as_weak();
         let pack_io = pack_io.clone();
         cfg_win.on_import_config(move || {
+            let filter = ctrl.borrow().config.t("filter.config");
             let Some(path) = rfd::FileDialog::new()
-                .add_filter("Configuración Naygo", &["naygoconf"])
+                .add_filter(filter, &["naygoconf"])
                 .pick_file()
             else {
                 return;
@@ -1476,18 +1484,27 @@ pub(crate) fn wire_config(
         let refresh = refresh_config_vm.clone();
         let cfg_weak = cfg_win.as_weak();
         let ctrl = ctrl.clone();
-        ui.on_open_config(move || {
+        let open = Rc::new(move |section: Option<i32>| {
             crate::logging::breadcrumb("abrir configuración");
             refresh();
             // La ventana de config es otra ventana y roba el foco: el `key-released` no vuelve al
             // panel. Limpiamos los modificadores para no dejar Ctrl/Shift pegados al volver.
             ctrl.borrow_mut().clear_modifiers();
             if let Some(cfg) = cfg_weak.upgrade() {
+                if let Some(section) = section {
+                    cfg.set_cat(section);
+                }
                 let _ = cfg.show();
             }
         });
+        let open_section = open.clone();
+        ui.on_open_config(move || open(None));
+        ui.on_open_about(move || open_section(Some(ABOUT_SECTION)));
     }
 }
+
+/// Índice interno de «Acerca de» en la ventana de Configuración (el `cat` de `config-window.slint`).
+const ABOUT_SECTION: i32 = 8;
 
 /// Oculta la ventana sin destruirla. Lo que estaba a medio aceptar se descarta: no debe reaparecer
 /// cuando la vuelvan a abrir.
