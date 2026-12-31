@@ -73,6 +73,7 @@ mod sync;
 mod taskbar_progress;
 mod theme_apply;
 mod tick;
+mod toolbar_fit;
 mod tray;
 mod tree_rows_model;
 mod vm_builders;
@@ -271,6 +272,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     // Cuántas carpetas caben en el breadcrumb de cada panel (lo decide naygo-core).
     breadcrumb_fit::install(&ui);
+    toolbar_fit::install(&ui);
     metrics::init();
     // Título de la ventana limpio: solo "Naygo". El id de build (p. ej. "0.3.0+build.202607021614")
     // se muestra en el Acerca de (vía `set_app_version`) y en el splash de arranque, no en la barra
@@ -1297,58 +1299,32 @@ mod responsive_toolbar_tests {
     }
 
     #[test]
-    fn responsive_toolbar_breakpoint_tracks_width_and_icon_label_preference() {
+    fn toolbar_folds_with_width_and_keeps_the_label_preference() {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
         let ui = AppWindow::new().unwrap();
+        crate::toolbar_fit::install(&ui);
         let mut settings = ui.get_settings_vm();
         settings.icon_only = false;
         ui.set_settings_vm(settings);
         ui.show().unwrap();
 
-        // El umbral sale del contenido (`toolbar-wide-need`), no de una constante: con etiquetas
-        // pide más ancho que solo con íconos, y la barra pasa a compacta un píxel por debajo.
         resize_and_render(&ui, &window, 1600);
-        let labeled = ui.get_toolbar_wide_need().ceil() as u32;
-        assert!(
-            labeled > 600,
-            "the wide toolbar needs real width: {labeled}"
-        );
-        resize_and_render(&ui, &window, labeled);
-        assert!(
-            !ui.get_toolbar_compact(),
-            "wide labeled toolbar stays expanded at {}px (icon_only={})",
-            ui.window().size().width,
-            ui.get_settings_vm().icon_only
-        );
-        resize_and_render(&ui, &window, labeled - 1);
-        assert!(ui.get_toolbar_compact(), "narrow labeled toolbar uses More");
-        assert_eq!(
-            ui.get_toolbar_wide_need().ceil() as u32,
-            labeled,
-            "the wide need does not change when the toolbar folds"
-        );
+        assert!(ui.get_toolbar_fit().labels, "con espacio se ve el texto");
+        resize_and_render(&ui, &window, 900);
+        let fit = ui.get_toolbar_fit();
+        assert!(!fit.labels && fit.folded == 0, "primero cede el texto");
+        assert!(!ui.get_settings_vm().icon_only, "la preferencia no cambia");
+        resize_and_render(&ui, &window, 560);
+        assert!(ui.get_toolbar_fit().folded > 0, "después se guardan grupos");
+        resize_and_render(&ui, &window, 1600);
+        assert!(ui.get_toolbar_fit().labels, "el texto vuelve solo");
 
         let mut settings = ui.get_settings_vm();
         settings.icon_only = true;
         ui.set_settings_vm(settings);
-        resize_and_render(&ui, &window, labeled - 1);
-        let icons = ui.get_toolbar_wide_need().ceil() as u32;
-        assert!(
-            icons < labeled,
-            "icon-only toolbar uses its smaller breakpoint"
-        );
-        resize_and_render(&ui, &window, icons);
-        assert!(
-            !ui.get_toolbar_compact(),
-            "icon-only breakpoint is inclusive"
-        );
-        resize_and_render(&ui, &window, icons - 1);
-        assert!(
-            ui.get_toolbar_compact(),
-            "very narrow icon-only toolbar uses More"
-        );
-
+        resize_and_render(&ui, &window, 1600);
+        assert!(!ui.get_toolbar_fit().labels, "solo íconos por preferencia");
         ui.hide().unwrap();
     }
 }

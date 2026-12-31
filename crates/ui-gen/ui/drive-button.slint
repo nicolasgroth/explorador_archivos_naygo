@@ -20,7 +20,11 @@ export component DriveBtn inherits Rectangle {
     // El ▾ (o el clic derecho) pide abrir el menú de expulsión; pasa la x de anclaje (centro
     // del ▾, en coords de ventana) para que la AppWindow posicione el menú flotante.
     callback eject-menu(length);
-    width: drive-row.preferred-width + 10px;
+    // Ancho fijo por tipo de unidad, para que la barra sepa cuántas caben sin medirlas una a una.
+    // `label-w`: botón con letra; un nombre largo (punto de montaje) se recorta con «…».
+    in property <length> label-w;
+    property <bool> long-label: root.label.character-count > 3;
+    width: (root.long-label ? 122px : root.label-w) + (root.removable ? 17px : 0px);
     background: dtouch.has-hover ? Theme.hover-bg : Theme.surface-raised;
     border-radius: Theme.radius-md;
     border-width: 1px;
@@ -111,6 +115,8 @@ export component DriveBtn inherits Rectangle {
             color: Theme.text;
             font-size: Theme.font-md;
             vertical-alignment: center;
+            overflow: elide;
+            max-width: 84px;
             // La acción principal es un nodo hermano del chevron accesible, no el contenedor padre:
             // así los lectores de pantalla pueden descubrir navegación y expulsión por separado.
             accessible-role: button;

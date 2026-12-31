@@ -7,6 +7,15 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Barra de herramientas
+- **Las unidades y Configuración quedan siempre a la derecha**, junto a Refrescar; el resto sigue a la
+  izquierda y el espacio libre queda al medio.
+- **La barra se pliega de a poco al achicar la ventana.** Antes, bajo cierto ancho desaparecían de una vez
+  las acciones de paneles, las unidades y Configuración. Ahora ceden primero los textos, después las
+  unidades que sobran y al final las acciones menos usadas; Configuración no se esconde nunca.
+- **Nuevo botón «+N» para las unidades que no caben**: muestra su ocupación, permite entrar en ellas y
+  expulsar las extraíbles, y avisa con un punto rojo si a alguna le queda poco espacio.
+
 ### Idiomas
 - **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
   los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de

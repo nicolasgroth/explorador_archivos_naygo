@@ -116,7 +116,8 @@ where
     tr.set_pathbar_more_tip(c.t("slint.pathbar.more_tip").into());
     tr.set_drive_eject_tip(c.t("slint.drive.eject_tip").into());
     tr.set_drive_eject(c.t("slint.drive.eject").into());
-    tr.set_toolbar_refresh_drives(tip("slint.toolbar.refresh_drives", Action::RefreshDrives));
+    tr.set_drive_more(c.t("slint.drive.more").into());
+    tr.set_drive_all(c.t("slint.drive.all").into());
     tr.set_drive_eject_ok(c.t("slint.drive.eject_ok").into());
     tr.set_drive_eject_in_use(c.t("slint.drive.eject_in_use").into());
     tr.set_drive_eject_failed(c.t("slint.drive.eject_failed").into());
