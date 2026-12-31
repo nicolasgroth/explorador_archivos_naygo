@@ -209,7 +209,9 @@ mod tests {
         let target = source.join("..").join("otra");
         if std::os::windows::fs::symlink_dir(&target, &link).is_ok() {
             let roots = [(source.clone(), dir.path().join("dest"))];
-            assert_eq!(target_for_copy(&link, &roots).unwrap(), target);
+            // Windows puede guardar el destino ya sin los puntos.
+            let result = normalize(&target_for_copy(&link, &roots).unwrap());
+            assert_eq!(result, dir.path().join("otra"));
         }
         let roots = [(PathBuf::from(r"C:\Src"), PathBuf::from(r"D:\Src"))];
         assert_eq!(
