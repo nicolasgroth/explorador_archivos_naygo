@@ -1100,14 +1100,13 @@ export component AppWindow inherits Window {
         // Barra de herramientas. Qué se pliega cuando falta espacio lo decide `toolbar-fit`.
         Rectangle {
             height: root.top-bar-h;
-            // La ventana se puede achicar hasta el último paso del plegado, no hasta el actual.
-            min-width: root.toolbar-metrics.fixed + root.toolbar-metrics.more + root.toolbar-metrics.all-drives;
+            min-width: 0px;
             background: Theme.toolbar-bg;
             // Medidas de texto que usa `toolbar-metrics`; no se dibujan.
             letter-probe := Text { visible: false; text: "D:"; font-size: Theme.font-md; }
             count-probe := Text { visible: false; text: "+" + root.drives.length; font-size: Theme.font-md; }
             // Con `x` explícita su tamaño no pasa a la ventana: sería un bucle, porque el plegado
-            // depende del ancho de la ventana. El mínimo lo pone `min-width`, aquí arriba.
+            // depende del ancho de la ventana.
             HorizontalLayout {
                 x: 0px;
                 width: parent.width;
@@ -1115,306 +1114,310 @@ export component AppWindow inherits Window {
                 padding-right: 6px;
                 padding-top: 2px;
                 padding-bottom: 2px;
-                // IZQUIERDA: navegar, buscar y ver, paneles, Layouts y Espacios, crear. Los grupos
-                // que se pliegan quedan con ancho 0 y ocultos (también para accesibilidad).
-                left-row := HorizontalLayout {
-                    HorizontalLayout {
-                        spacing: 1px;
-                        // --- Grupo NAVEGACIÓN ---
-                        // Atrás / Adelante / Inicio / Subir: navegación tipo navegador. Cada botón pinta el
-                        // ícono del set activo (prop tb-*). Atrás/Adelante se atenúan (y no responden) cuando
-                        // no hay historial en esa dirección.
-                        ToolBtn {
-                            icon: root.tb-back;
-                            icon-only: true;
-                            enabled: root.can-go-back;
-                            tip: Tr.nav-back-tip;
-                            btn-width: 34px;
-                            clicked => { root.go-back(); }
-                            hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                        }
-                        // ▾ del historial hacia atrás (lista las carpetas anteriores del panel activo).
-                        HistoryCaret {
-                            enabled: root.can-go-back;
-                            tip: Tr.nav-back-history-tip;
-                            clicked(x) => { root.open-back-history(x); }
-                            hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                        }
-                        ToolBtn {
-                            icon: root.tb-forward;
-                            icon-only: true;
-                            enabled: root.can-go-forward;
-                            tip: Tr.nav-forward-tip;
-                            btn-width: 34px;
-                            clicked => { root.go-forward(); }
-                            hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                        }
-                        // ▾ del historial hacia adelante (lista las carpetas posteriores del panel activo).
-                        HistoryCaret {
-                            enabled: root.can-go-forward;
-                            tip: Tr.nav-forward-history-tip;
-                            clicked(x) => { root.open-forward-history(x); }
-                            hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                        }
-                        ToolBtn {
-                            icon: root.tb-home;
-                            icon-only: true;
-                            tip: Tr.nav-home-tip;
-                            btn-width: 34px;
-                            clicked => { root.go-home(); }
-                            hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                        }
-                        // Subir un nivel (carpeta padre). Ícono del set activo (tb-up).
-                        up-btn := ToolBtn {
-                            label: Tr.toolbar-up;
-                            tip: Tr.toolbar-up-tip;
-                            icon: root.tb-up;
-                            icon-only: !root.toolbar-fit.labels;
-                            btn-width: 34px;
-                            clicked => { root.go-up(); }
-                            hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                        }
-                    }
-                    ToolSep { }
-                    HorizontalLayout {
-                        spacing: 1px;
-                        // --- Grupo VISTA / BUSCAR ---
-                        // Herramientas para ver y encontrar: buscar, visibilidad de archivos, recientes,
-                        // favoritos. Todas operan sobre lo que se muestra; van juntas (Buscar ya no está
-                        // junto a Config).
-                        // Buscar en la carpeta y subcarpetas (Ctrl+F). La lupa abre/cierra el panel.
-                        ToolBtn {
-                            icon: root.tb-search;
-                            icon-only: true;
-                            tip: Tr.search-tip;
-                            btn-width: 34px;
-                            clicked => { root.search-toggle(); }
-                            hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                        }
-                        // Visibilidad: el ojo abre un menú flotante con 3 casillas (ocultos / sistema /
-                        // dotfiles). Se ancla al botón (su x de centro). Estilo combobox: resalta abierto.
-                        view-btn := ToolBtn {
-                            icon: root.tb-show-hidden;
-                            icon-only: true;
-                            tip: Tr.view-hidden-tip;
-                            btn-width: 30px;
-                            has-menu: true;
-                            highlight: root.view-menu-open;
-                            clicked => {
-                                root.open-view-menu(view-btn.absolute-position.x + view-btn.width / 2);
-                            }
-                            hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                        }
-                        // Historial de carpetas recientes: ícono de reloj abre menú flotante.
-                        history-btn := ToolBtn {
-                            icon: root.tb-history;
-                            icon-only: true;
-                            tip: Tr.history;
-                            btn-width: 30px;
-                            has-menu: true;
-                            highlight: root.history-menu-open;
-                            clicked => {
-                                root.history-open(history-btn.absolute-position.x + history-btn.width / 2);
-                            }
-                            hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                        }
-                        // Favoritos: estrella ▾ abre menú flotante con el ÁRBOL de favoritos (solo navega).
-                        fav-btn := ToolBtn {
-                            icon: root.tb-favorites;
-                            icon-only: true;
-                            tip: Tr.fav-menu-tip;
-                            btn-width: 32px;
-                            has-menu: true;
-                            highlight: root.fav-menu-open;
-                            clicked => {
-                                // Cerrar otros menús flotantes para no tener dos abiertos a la vez.
-                                root.history-menu-open = false;
-                                root.back-history-menu-open = false;
-                                root.fwd-history-menu-open = false;
-                                root.drive-menu-path = "";
-                                root.view-menu-open = false;
-                                root.fav-menu-x = fav-btn.absolute-position.x + fav-btn.width / 2;
-                                root.fav-menu-open = !root.fav-menu-open;
-                            }
-                            hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                        }
-                    }
-                    ToolSep { }
-                    // --- Grupo PANELES: dividir, panel, intercambiar, clonar, apilar ---
-                    Rectangle {
-                        visible: root.toolbar-fit.folded == 0;
-                        clip: true;
-                        width: self.visible ? panels-row.preferred-width + 1px : 0px;
-                        panels-row := HorizontalLayout {
-                            x: 0px;
-                            width: self.preferred-width;
-                            spacing: 1px;
-                            split-btn := ToolBtn {
-                                // Dividir el panel en dos: nuevo panel de archivos. Ícono "panel partido"
-                                // del set activo (tb-split; antes era un "+" ambiguo que parecía "nuevo").
-                                label: "";
-                                icon: root.tb-split;
-                                tip: Tr.toolbar-add-tip;
-                                highlight: root.dir-menu-open;
-                                btn-width: 30px;
-                                has-menu: true;
-                                clicked => {
-                                    // Anclar el menú al botón: capturar su x de centro antes de abrir.
-                                    root.dir-menu-x = split-btn.absolute-position.x + split-btn.width / 2;
-                                    root.dir-menu-open = !root.dir-menu-open;
-                                }
-                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                            }
-                            panel-btn := ToolBtn {
-                                label: Tr.toolbar-panel;
-                                tip: Tr.toolbar-panel-tip;
-                                icon: root.tb-panel;
-                                icon-only: !root.toolbar-fit.labels;
-                                btn-width: 30px;
-                                has-menu: true;
-                                highlight: root.add-menu-open;
-                                clicked => {
-                                    root.add-menu-x = panel-btn.absolute-position.x + panel-btn.width / 2;
-                                    root.add-menu-open = !root.add-menu-open;
-                                }
-                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                            }
-                            swap-btn := ToolBtn {
-                                label: Tr.toolbar-swap;
-                                tip: Tr.toolbar-swap-tip;
-                                icon: root.tb-swap;
-                                icon-only: !root.toolbar-fit.labels;
-                                btn-width: 34px;
-                                clicked => { root.swap-panes(); }
-                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                            }
-                            clone-btn := ToolBtn {
-                                label: Tr.toolbar-clone;
-                                tip: Tr.toolbar-clone-tip;
-                                icon: root.tb-clone;
-                                icon-only: !root.toolbar-fit.labels;
-                                btn-width: 34px;
-                                clicked => { root.clone-pane(); }
-                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                            }
-                            tabs-btn := ToolBtn {
-                                label: Tr.toolbar-tabs;
-                                tip: Tr.toolbar-tabs-tip;
-                                icon: root.tb-tabs;
-                                icon-only: !root.toolbar-fit.labels;
-                                btn-width: 34px;
-                                clicked => { root.stack-pane(); }
-                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                            }
-                        }
-                    }
-                    Rectangle {
-                        visible: root.toolbar-fit.folded < 2;
-                        clip: true;
-                        width: self.visible ? spaces-row.preferred-width : 0px;
-                        spaces-row := HorizontalLayout {
-                            x: 0px;
-                            width: self.preferred-width;
-                            spacing: 1px;
-                            // Las plantillas y los espacios son conceptos distintos: cada uno tiene acceso propio,
-                            // pero pertenecen al mismo grupo (organizan paneles) y quedan visibles en compacto.
-                            layouts-btn := ToolBtn {
-                                label: Tr.toolbar-layouts;
-                                tip: Tr.toolbar-layouts-tip;
-                                icon: root.tb-layouts;
-                                icon-only: !root.toolbar-fit.labels;
-                                btn-width: 30px;
-                                has-menu: true;
-                                highlight: root.layout-menu-open;
-                                clicked => {
-                                    // Anclar el menú al botón: capturar su x de centro antes de abrir.
-                                    root.layout-menu-x = layouts-btn.absolute-position.x + layouts-btn.width / 2;
-                                    root.layout-menu-open = !root.layout-menu-open;
-                                }
-                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                            }
-                            spaces-btn := ToolBtn {
-                                label: Tr.spaces-title;
-                                tip: Tr.spaces-title + (root.spaces-name == "" ? "" : "\n" + root.spaces-name);
-                                // Capas apiladas: ícono propio (antes reutilizaba el de clonar).
-                                glyph: "M8 2 L14.5 5.2 L8 8.4 L1.5 5.2 Z M1.5 8.2 L8 11.4 L14.5 8.2 M1.5 11.2 L8 14.4 L14.5 11.2";
-                                glyph-color: root.toolbar-glyph;
-                                icon-only: !root.toolbar-fit.labels;
-                                btn-width: 34px;
-                                clicked => { root.spaces-action(0, ""); }
-                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                            }
-                            ToolSep { }
-                        }
-                    }
-                    Rectangle {
-                        visible: root.toolbar-fit.folded == 0;
-                        clip: true;
-                        width: self.visible ? create-row.preferred-width : 0px;
-                        create-row := HorizontalLayout {
-                            x: 0px;
-                            width: self.preferred-width;
-                            spacing: 1px;
-                            // --- Grupo CREAR ---
-                            folder-btn := ToolBtn {
-                                label: Tr.toolbar-new-folder;
-                                tip: Tr.toolbar-new-folder-tip;
-                                icon: root.tb-new-folder;
-                                icon-only: !root.toolbar-fit.labels;
-                                btn-width: 34px;
-                                clicked => { root.new-folder-toolbar(); }
-                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                            }
-                            term-btn := ToolBtn {
-                                label: Tr.toolbar-terminal;
-                                tip: Tr.toolbar-terminal-tip;
-                                icon: root.tb-terminal;
-                                icon-only: !root.toolbar-fit.labels;
-                                btn-width: 30px;
-                                has-menu: true;
-                                highlight: root.term-menu-open;
-                                clicked => {
-                                    root.term-menu-x = term-btn.absolute-position.x + term-btn.width / 2;
-                                    root.term-menu-open = !root.term-menu-open;
-                                }
-                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                            }
-                        }
-                    }
-                    // «Más opciones»: tres puntos dibujados; el texto queda en el tooltip.
-                    Rectangle {
-                        visible: root.toolbar-fit.folded > 0;
-                        clip: true;
-                        width: self.visible ? more-btn.btn-width : 0px;
-                        more-btn := ToolBtn {
-                            tip: Tr.dlg-more-options;
-                            glyph-color: root.toolbar-glyph;
-                            glyph: "M2 8 A1.6 1.6 0 1 1 5.2 8 A1.6 1.6 0 1 1 2 8 Z M6.4 8 A1.6 1.6 0 1 1 9.6 8 A1.6 1.6 0 1 1 6.4 8 Z M10.8 8 A1.6 1.6 0 1 1 14 8 A1.6 1.6 0 1 1 10.8 8 Z";
-                            glyph-filled: true;
-                            icon-only: true;
-                            btn-width: 30px;
-                            has-menu: true;
-                            highlight: root.more-menu-open;
-                            clicked => {
-                                root.layout-menu-open = false;
-                                root.fav-menu-open = false;
-                                root.history-menu-open = false;
-                                root.back-history-menu-open = false;
-                                root.fwd-history-menu-open = false;
-                                root.drive-menu-path = "";
-                                root.view-menu-open = false;
-                                root.drives-menu-open = false;
-                                root.more-menu-x = more-btn.absolute-position.x + more-btn.width / 2;
-                                root.more-menu-open = !root.more-menu-open;
-                            }
-                            hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
-                        }
-                    }
-                }
-                // MEDIO: hueco que separa el trabajo (izquierda) del equipo (derecha).
+                // Se lleva todo el ancho sobrante, que es el hueco del MEDIO. En una ventana más
+                // angosta que el último paso se recorta aquí, nunca en Configuración.
                 Rectangle {
                     min-width: 0px;
                     horizontal-stretch: 1;
+                    clip: true;
+                    // IZQUIERDA: navegar, buscar y ver, paneles, Layouts y Espacios, crear. Los grupos
+                    // que se pliegan quedan con ancho 0 y ocultos (también para accesibilidad).
+                    left-row := HorizontalLayout {
+                        x: 0px;
+                        width: self.preferred-width;
+                        HorizontalLayout {
+                            spacing: 1px;
+                            // --- Grupo NAVEGACIÓN ---
+                            // Atrás / Adelante / Inicio / Subir: navegación tipo navegador. Cada botón pinta el
+                            // ícono del set activo (prop tb-*). Atrás/Adelante se atenúan (y no responden) cuando
+                            // no hay historial en esa dirección.
+                            ToolBtn {
+                                icon: root.tb-back;
+                                icon-only: true;
+                                enabled: root.can-go-back;
+                                tip: Tr.nav-back-tip;
+                                btn-width: 34px;
+                                clicked => { root.go-back(); }
+                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                            }
+                            // ▾ del historial hacia atrás (lista las carpetas anteriores del panel activo).
+                            HistoryCaret {
+                                enabled: root.can-go-back;
+                                tip: Tr.nav-back-history-tip;
+                                clicked(x) => { root.open-back-history(x); }
+                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                            }
+                            ToolBtn {
+                                icon: root.tb-forward;
+                                icon-only: true;
+                                enabled: root.can-go-forward;
+                                tip: Tr.nav-forward-tip;
+                                btn-width: 34px;
+                                clicked => { root.go-forward(); }
+                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                            }
+                            // ▾ del historial hacia adelante (lista las carpetas posteriores del panel activo).
+                            HistoryCaret {
+                                enabled: root.can-go-forward;
+                                tip: Tr.nav-forward-history-tip;
+                                clicked(x) => { root.open-forward-history(x); }
+                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                            }
+                            ToolBtn {
+                                icon: root.tb-home;
+                                icon-only: true;
+                                tip: Tr.nav-home-tip;
+                                btn-width: 34px;
+                                clicked => { root.go-home(); }
+                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                            }
+                            // Subir un nivel (carpeta padre). Ícono del set activo (tb-up).
+                            up-btn := ToolBtn {
+                                label: Tr.toolbar-up;
+                                tip: Tr.toolbar-up-tip;
+                                icon: root.tb-up;
+                                icon-only: !root.toolbar-fit.labels;
+                                btn-width: 34px;
+                                clicked => { root.go-up(); }
+                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                            }
+                        }
+                        ToolSep { }
+                        HorizontalLayout {
+                            spacing: 1px;
+                            // --- Grupo VISTA / BUSCAR ---
+                            // Herramientas para ver y encontrar: buscar, visibilidad de archivos, recientes,
+                            // favoritos. Todas operan sobre lo que se muestra; van juntas (Buscar ya no está
+                            // junto a Config).
+                            // Buscar en la carpeta y subcarpetas (Ctrl+F). La lupa abre/cierra el panel.
+                            ToolBtn {
+                                icon: root.tb-search;
+                                icon-only: true;
+                                tip: Tr.search-tip;
+                                btn-width: 34px;
+                                clicked => { root.search-toggle(); }
+                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                            }
+                            // Visibilidad: el ojo abre un menú flotante con 3 casillas (ocultos / sistema /
+                            // dotfiles). Se ancla al botón (su x de centro). Estilo combobox: resalta abierto.
+                            view-btn := ToolBtn {
+                                icon: root.tb-show-hidden;
+                                icon-only: true;
+                                tip: Tr.view-hidden-tip;
+                                btn-width: 30px;
+                                has-menu: true;
+                                highlight: root.view-menu-open;
+                                clicked => {
+                                    root.open-view-menu(view-btn.absolute-position.x + view-btn.width / 2);
+                                }
+                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                            }
+                            // Historial de carpetas recientes: ícono de reloj abre menú flotante.
+                            history-btn := ToolBtn {
+                                icon: root.tb-history;
+                                icon-only: true;
+                                tip: Tr.history;
+                                btn-width: 30px;
+                                has-menu: true;
+                                highlight: root.history-menu-open;
+                                clicked => {
+                                    root.history-open(history-btn.absolute-position.x + history-btn.width / 2);
+                                }
+                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                            }
+                            // Favoritos: estrella ▾ abre menú flotante con el ÁRBOL de favoritos (solo navega).
+                            fav-btn := ToolBtn {
+                                icon: root.tb-favorites;
+                                icon-only: true;
+                                tip: Tr.fav-menu-tip;
+                                btn-width: 32px;
+                                has-menu: true;
+                                highlight: root.fav-menu-open;
+                                clicked => {
+                                    // Cerrar otros menús flotantes para no tener dos abiertos a la vez.
+                                    root.history-menu-open = false;
+                                    root.back-history-menu-open = false;
+                                    root.fwd-history-menu-open = false;
+                                    root.drive-menu-path = "";
+                                    root.view-menu-open = false;
+                                    root.fav-menu-x = fav-btn.absolute-position.x + fav-btn.width / 2;
+                                    root.fav-menu-open = !root.fav-menu-open;
+                                }
+                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                            }
+                        }
+                        ToolSep { }
+                        // --- Grupo PANELES: dividir, panel, intercambiar, clonar, apilar ---
+                        Rectangle {
+                            visible: root.toolbar-fit.folded == 0;
+                            clip: true;
+                            width: self.visible ? panels-row.preferred-width + 1px : 0px;
+                            panels-row := HorizontalLayout {
+                                x: 0px;
+                                width: self.preferred-width;
+                                spacing: 1px;
+                                split-btn := ToolBtn {
+                                    // Dividir el panel en dos: nuevo panel de archivos. Ícono "panel partido"
+                                    // del set activo (tb-split; antes era un "+" ambiguo que parecía "nuevo").
+                                    label: "";
+                                    icon: root.tb-split;
+                                    tip: Tr.toolbar-add-tip;
+                                    highlight: root.dir-menu-open;
+                                    btn-width: 30px;
+                                    has-menu: true;
+                                    clicked => {
+                                        // Anclar el menú al botón: capturar su x de centro antes de abrir.
+                                        root.dir-menu-x = split-btn.absolute-position.x + split-btn.width / 2;
+                                        root.dir-menu-open = !root.dir-menu-open;
+                                    }
+                                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                                }
+                                panel-btn := ToolBtn {
+                                    label: Tr.toolbar-panel;
+                                    tip: Tr.toolbar-panel-tip;
+                                    icon: root.tb-panel;
+                                    icon-only: !root.toolbar-fit.labels;
+                                    btn-width: 30px;
+                                    has-menu: true;
+                                    highlight: root.add-menu-open;
+                                    clicked => {
+                                        root.add-menu-x = panel-btn.absolute-position.x + panel-btn.width / 2;
+                                        root.add-menu-open = !root.add-menu-open;
+                                    }
+                                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                                }
+                                swap-btn := ToolBtn {
+                                    label: Tr.toolbar-swap;
+                                    tip: Tr.toolbar-swap-tip;
+                                    icon: root.tb-swap;
+                                    icon-only: !root.toolbar-fit.labels;
+                                    btn-width: 34px;
+                                    clicked => { root.swap-panes(); }
+                                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                                }
+                                clone-btn := ToolBtn {
+                                    label: Tr.toolbar-clone;
+                                    tip: Tr.toolbar-clone-tip;
+                                    icon: root.tb-clone;
+                                    icon-only: !root.toolbar-fit.labels;
+                                    btn-width: 34px;
+                                    clicked => { root.clone-pane(); }
+                                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                                }
+                                tabs-btn := ToolBtn {
+                                    label: Tr.toolbar-tabs;
+                                    tip: Tr.toolbar-tabs-tip;
+                                    icon: root.tb-tabs;
+                                    icon-only: !root.toolbar-fit.labels;
+                                    btn-width: 34px;
+                                    clicked => { root.stack-pane(); }
+                                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: root.toolbar-fit.folded < 2;
+                            clip: true;
+                            width: self.visible ? spaces-row.preferred-width : 0px;
+                            spaces-row := HorizontalLayout {
+                                x: 0px;
+                                width: self.preferred-width;
+                                spacing: 1px;
+                                // Las plantillas y los espacios son conceptos distintos: cada uno tiene acceso propio,
+                                // pero pertenecen al mismo grupo (organizan paneles) y quedan visibles en compacto.
+                                layouts-btn := ToolBtn {
+                                    label: Tr.toolbar-layouts;
+                                    tip: Tr.toolbar-layouts-tip;
+                                    icon: root.tb-layouts;
+                                    icon-only: !root.toolbar-fit.labels;
+                                    btn-width: 30px;
+                                    has-menu: true;
+                                    highlight: root.layout-menu-open;
+                                    clicked => {
+                                        // Anclar el menú al botón: capturar su x de centro antes de abrir.
+                                        root.layout-menu-x = layouts-btn.absolute-position.x + layouts-btn.width / 2;
+                                        root.layout-menu-open = !root.layout-menu-open;
+                                    }
+                                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                                }
+                                spaces-btn := ToolBtn {
+                                    label: Tr.spaces-title;
+                                    tip: Tr.spaces-title + (root.spaces-name == "" ? "" : "\n" + root.spaces-name);
+                                    // Capas apiladas: ícono propio (antes reutilizaba el de clonar).
+                                    glyph: "M8 2 L14.5 5.2 L8 8.4 L1.5 5.2 Z M1.5 8.2 L8 11.4 L14.5 8.2 M1.5 11.2 L8 14.4 L14.5 11.2";
+                                    glyph-color: root.toolbar-glyph;
+                                    icon-only: !root.toolbar-fit.labels;
+                                    btn-width: 34px;
+                                    clicked => { root.spaces-action(0, ""); }
+                                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                                }
+                                ToolSep { }
+                            }
+                        }
+                        Rectangle {
+                            visible: root.toolbar-fit.folded == 0;
+                            clip: true;
+                            width: self.visible ? create-row.preferred-width : 0px;
+                            create-row := HorizontalLayout {
+                                x: 0px;
+                                width: self.preferred-width;
+                                spacing: 1px;
+                                // --- Grupo CREAR ---
+                                folder-btn := ToolBtn {
+                                    label: Tr.toolbar-new-folder;
+                                    tip: Tr.toolbar-new-folder-tip;
+                                    icon: root.tb-new-folder;
+                                    icon-only: !root.toolbar-fit.labels;
+                                    btn-width: 34px;
+                                    clicked => { root.new-folder-toolbar(); }
+                                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                                }
+                                term-btn := ToolBtn {
+                                    label: Tr.toolbar-terminal;
+                                    tip: Tr.toolbar-terminal-tip;
+                                    icon: root.tb-terminal;
+                                    icon-only: !root.toolbar-fit.labels;
+                                    btn-width: 30px;
+                                    has-menu: true;
+                                    highlight: root.term-menu-open;
+                                    clicked => {
+                                        root.term-menu-x = term-btn.absolute-position.x + term-btn.width / 2;
+                                        root.term-menu-open = !root.term-menu-open;
+                                    }
+                                    hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                                }
+                            }
+                        }
+                        // «Más opciones»: tres puntos dibujados; el texto queda en el tooltip.
+                        Rectangle {
+                            visible: root.toolbar-fit.folded > 0;
+                            clip: true;
+                            width: self.visible ? more-btn.btn-width : 0px;
+                            more-btn := ToolBtn {
+                                tip: Tr.dlg-more-options;
+                                glyph-color: root.toolbar-glyph;
+                                glyph: "M2 8 A1.6 1.6 0 1 1 5.2 8 A1.6 1.6 0 1 1 2 8 Z M6.4 8 A1.6 1.6 0 1 1 9.6 8 A1.6 1.6 0 1 1 6.4 8 Z M10.8 8 A1.6 1.6 0 1 1 14 8 A1.6 1.6 0 1 1 10.8 8 Z";
+                                glyph-filled: true;
+                                icon-only: true;
+                                btn-width: 30px;
+                                has-menu: true;
+                                highlight: root.more-menu-open;
+                                clicked => {
+                                    root.layout-menu-open = false;
+                                    root.fav-menu-open = false;
+                                    root.history-menu-open = false;
+                                    root.back-history-menu-open = false;
+                                    root.fwd-history-menu-open = false;
+                                    root.drive-menu-path = "";
+                                    root.view-menu-open = false;
+                                    root.drives-menu-open = false;
+                                    root.more-menu-x = more-btn.absolute-position.x + more-btn.width / 2;
+                                    root.more-menu-open = !root.more-menu-open;
+                                }
+                                hover-tip(t, x, y) => { root.hovered-tip = t; root.hovered-tip-x = x; root.hovered-tip-src-h = 30px; root.hovered-tip-y = y; }
+                            }
+                        }
+                    }
                 }
                 // DERECHA: refrescar, unidades y Configuración. Siempre a la vista.
                 right-row := HorizontalLayout {

@@ -1,7 +1,7 @@
 # Barra de herramientas y ventana de Configuración
 
-Diseño del 30 de diciembre de 2026. **Estado: aspecto aprobado por Nicolás sobre la maqueta; este
-documento espera su revisión.**
+Diseño del 30 de diciembre de 2026. **Estado: aprobado por Nicolás el 31 de diciembre de
+2026.** La barra horizontal (PR 1) está implementada.
 
 Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 SPDX-License-Identifier: MIT

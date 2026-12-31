@@ -544,7 +544,7 @@ fn toolbar_groups_colors_and_folding() {
             let mode = if icon_only { "iconos" } else { "etiquetas" };
             for drives in [4, 6] {
                 set_drives(&ui, &mut cache, drives);
-                for width in [1920, 1500, 1000, 700, 520] {
+                for width in [1920, 1500, 1000, 700, 520, 300] {
                     let pixels = render(&ui, &window, width);
                     let name = format!("{stage}-{theme_id}-{mode}-{drives}unidades-{width}.png");
                     save(&out.join(name), &pixels, width);
