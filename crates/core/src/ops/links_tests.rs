@@ -16,6 +16,8 @@ use std::sync::mpsc;
 struct Links {
     other_volume: bool,
     denied: bool,
+    /// Otro programa cambia el original justo después de recrearlo: pasa a apuntar aquí.
+    retarget: Option<PathBuf>,
 }
 
 impl NoReplaceRename for Links {
@@ -29,15 +31,19 @@ impl NoReplaceRename for Links {
         fs::rename(from, to)
     }
 
-    fn recreate_link(&self, _from: &Path, target: &Path, to: &Path) -> io::Result<()> {
+    fn recreate_link(&self, from: &Path, target: &Path, to: &Path) -> io::Result<()> {
         if self.denied {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         if fs::symlink_metadata(to).is_ok() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        make_junction(to, target)
-            .then_some(())
+        let mut made = make_junction(to, target);
+        if let Some(other) = &self.retarget {
+            links::remove_link(from)?;
+            made &= make_junction(from, other);
+        }
+        made.then_some(())
             .ok_or_else(|| io::Error::other("mklink falló"))
     }
 }
@@ -259,6 +265,7 @@ fn mover_sin_poder_recrear_conserva_el_enlace_en_el_origen() {
     let platform = Links {
         other_volume: true,
         denied: true,
+        ..Default::default()
     };
     let summary = run_with(&plan(&req).unwrap(), &req, &platform);
     assert!(is_link(&f.source.join("afuera")));
@@ -368,6 +375,42 @@ fn mover_reemplazando_la_carpeta_retira_los_enlaces_del_origen() {
 }
 
 #[test]
+fn mover_no_quita_un_enlace_que_cambio_mientras_se_movia() {
+    for replace in [false, true] {
+        let Some(f) = fixture() else { return };
+        let other = f.dest.join("otra");
+        fs::create_dir(&other).unwrap();
+        let copy = f.dest.join("proyecto");
+        let req = transfer(true, vec![f.source.clone()], f.dest.clone());
+        if replace {
+            fs::create_dir(&copy).unwrap();
+        }
+        let mut plan = plan(&req).unwrap();
+        if replace {
+            apply_folder_decision(&mut plan, &copy, FolderDecision::Replace);
+        }
+        let platform = Links {
+            other_volume: true,
+            retarget: Some(other.clone()),
+            ..Default::default()
+        };
+        let summary = run_with(&plan, &req, &platform);
+        for name in ["adentro", "afuera"] {
+            let link = f.source.join(name);
+            assert_eq!(
+                fs::read_link(&link).unwrap(),
+                other,
+                "{replace}: {summary:?}"
+            );
+            assert!(
+                matches!(item(&summary, &link).outcome, OpOutcome::Failed(_)),
+                "{replace}: {summary:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn si_un_enlace_no_se_puede_crear_reemplazar_deja_origen_y_destino_como_estaban() {
     let Some(f) = fixture() else { return };
     let copy = f.dest.join("proyecto");
@@ -379,6 +422,7 @@ fn si_un_enlace_no_se_puede_crear_reemplazar_deja_origen_y_destino_como_estaban(
     let platform = Links {
         other_volume: true,
         denied: true,
+        ..Default::default()
     };
     let summary = run_with(&plan, &req, &platform);
     assert!(summary.count_failed() > 0, "{summary:?}");

@@ -34,7 +34,7 @@ pub struct LinkQuestion {
     details_rx: Option<Receiver<(Vec<String>, usize)>>,
     content: LinkContent,
     content_rx: Option<Receiver<PlanMsg>>,
-    /// Corta la medición al decidir o al cerrar.
+    /// Corta la medición y la lectura de los enlaces al decidir o al cerrar.
     token: CancellationToken,
 }
 
@@ -59,10 +59,13 @@ impl LinkQuestion {
             .clone()
             .or_else(|| Some(request.sources.first()?.parent()?.to_path_buf()))
             .unwrap_or_default();
+        let token = CancellationToken::new();
+        let details_token = token.clone();
         let (tx, details_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let samples = shown
                 .into_iter()
+                .take_while(|_| !details_token.is_cancelled())
                 .map(|(link, label)| match std::fs::read_link(&link) {
                     Ok(target) => {
                         let target = target.display().to_string();
@@ -72,12 +75,12 @@ impl LinkQuestion {
                     Err(_) => label,
                 })
                 .collect();
-            let _ = tx.send((
-                samples,
-                naygo_platform::links::count_uncreatable(&links, &dest_dir),
-            ));
+            if let Some(uncreatable) =
+                naygo_platform::links::count_uncreatable(&links, &dest_dir, &details_token)
+            {
+                let _ = tx.send((samples, uncreatable));
+            }
         });
-        let token = CancellationToken::new();
         let (content_rx, _handle) =
             naygo_core::ops::spawn_plan_following_links(request.clone(), token.clone());
         Self {

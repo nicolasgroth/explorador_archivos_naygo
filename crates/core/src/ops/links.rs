@@ -60,7 +60,8 @@ pub(super) fn target_for_copy(link: &Path, roots: &[(PathBuf, PathBuf)]) -> io::
         return Err(io::Error::from_raw_os_error(50));
     }
     if plain.is_absolute() {
-        return Ok(rebase(&plain, roots).unwrap_or(raw));
+        // Sin resolver los `..`, `origen\..\otra` parecería estar dentro del origen.
+        return Ok(rebase(&normalize(&plain), roots).unwrap_or(raw));
     }
     let parent = link.parent().unwrap_or(Path::new(""));
     if !plain.has_root() {
@@ -75,6 +76,13 @@ pub(super) fn target_for_copy(link: &Path, roots: &[(PathBuf, PathBuf)]) -> io::
     let real_parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
     let resolved = normalize(&strip_verbatim(&real_parent).join(&plain));
     Ok(rebase(&resolved, roots).unwrap_or(resolved))
+}
+
+/// ¿`link` sigue apuntando a lo mismo que cuando se creó su copia, que apunta a `copied`? Se mira justo
+/// antes de quitar el original: otro programa pudo cambiarlo mientras se movía el resto.
+pub(super) fn still_matches(link: &Path, copied: &Path, roots: &[(PathBuf, PathBuf)]) -> bool {
+    let plain = |path: &Path| normalize(&strip_verbatim(path));
+    target_for_copy(link, roots).is_ok_and(|now| plain(&now) == plain(copied))
 }
 
 /// Origen más específico que contiene `path`, por índice.
@@ -188,6 +196,39 @@ mod tests {
         assert!(is_volume_guid(&strip_verbatim(Path::new(
             r"\\?\Volume{01234567-0000-0000-0000-100000000000}\"
         ))));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn un_destino_absoluto_que_sale_con_puntos_no_se_apunta_a_la_copia() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("src");
+        std::fs::create_dir(&source).unwrap();
+        let link = source.join("enlace");
+        // `symlink_dir` pide permisos; una junction guarda la ruta ya resuelta y no sirve de caso.
+        let target = source.join("..").join("otra");
+        if std::os::windows::fs::symlink_dir(&target, &link).is_ok() {
+            let roots = [(source.clone(), dir.path().join("dest"))];
+            assert_eq!(target_for_copy(&link, &roots).unwrap(), target);
+        }
+        let roots = [(PathBuf::from(r"C:\Src"), PathBuf::from(r"D:\Src"))];
+        assert_eq!(
+            rebase(&normalize(Path::new(r"C:\Src\..\otra")), &roots),
+            None
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_destino_absoluto_que_sale_con_puntos_no_se_apunta_a_la_copia() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("src");
+        std::fs::create_dir(&source).unwrap();
+        let link = source.join("enlace");
+        let target = source.join("..").join("otra");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let roots = [(source, dir.path().join("dest"))];
+        assert_eq!(target_for_copy(&link, &roots).unwrap(), target);
     }
 
     #[test]

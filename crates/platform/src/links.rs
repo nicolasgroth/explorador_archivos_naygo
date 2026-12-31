@@ -6,6 +6,7 @@
 //! Modo de desarrollador. Por eso la copia conserva el TIPO de cada enlace, y la UI puede avisar antes
 //! de copiar cuántos quedarían fuera ([`count_uncreatable`]).
 
+use naygo_core::cancel::CancellationToken;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -36,14 +37,18 @@ fn unsupported() -> io::Error {
 }
 
 /// Cuántos de estos enlaces no se podrían recrear en `dest_dir` desde esta cuenta. Hace E/S (y crea un
-/// symlink de prueba en la carpeta temporal): se llama desde un worker.
-pub fn count_uncreatable(links: &[PathBuf], dest_dir: &Path) -> usize {
+/// symlink de prueba en la carpeta temporal): se llama desde un worker. `None` si se canceló.
+pub fn count_uncreatable(
+    links: &[PathBuf],
+    dest_dir: &Path,
+    token: &CancellationToken,
+) -> Option<usize> {
     #[cfg(windows)]
     {
         // FAT32 y exFAT, lo habitual en un pendrive, no admiten ningún tipo de enlace. Si no se pudo
         // consultar no se anticipa nada: la copia informará lo que pase.
         if win::volume_supports_links(dest_dir).is_ok_and(|supported| !supported) {
-            return links.len();
+            return Some(links.len());
         }
         use windows::Win32::System::SystemServices::{
             IO_REPARSE_TAG_MOUNT_POINT, IO_REPARSE_TAG_SYMLINK,
@@ -51,6 +56,10 @@ pub fn count_uncreatable(links: &[PathBuf], dest_dir: &Path) -> usize {
         let mut symlinks = 0;
         let mut unsupported = 0;
         for link in links {
+            // Son miles de aperturas, quizá por red: cerrar el cuadro las corta.
+            if token.is_cancelled() {
+                return None;
+            }
             match win::reparse_tag(link) {
                 Ok(IO_REPARSE_TAG_MOUNT_POINT) => {}
                 Ok(IO_REPARSE_TAG_SYMLINK) => symlinks += 1,
@@ -60,12 +69,12 @@ pub fn count_uncreatable(links: &[PathBuf], dest_dir: &Path) -> usize {
         if symlinks > 0 && !win::can_create_symlinks() {
             unsupported += symlinks;
         }
-        unsupported
+        Some(unsupported)
     }
     #[cfg(not(windows))]
     {
-        let _ = (links, dest_dir);
-        0
+        let _ = (links, dest_dir, token);
+        Some(0)
     }
 }
 
@@ -254,10 +263,11 @@ mod tests {
             std::fs::read_link(at("segunda")).unwrap(),
             at("otra carpeta")
         );
-        assert_eq!(
-            count_uncreatable(&[at("primera"), at("segunda")], dir.path()),
-            0
-        );
+        let both = [at("primera"), at("segunda")];
+        let token = CancellationToken::new();
+        assert_eq!(count_uncreatable(&both, dir.path(), &token), Some(0));
+        token.cancel();
+        assert_eq!(count_uncreatable(&both, dir.path(), &token), None);
     }
 
     #[test]

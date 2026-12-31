@@ -669,6 +669,7 @@ pub fn run_plan_with_no_replace_rename(
                     &step_indices,
                     &step_item_indices,
                     &mut summary,
+                    &plan.links,
                     token,
                 );
             }
@@ -716,6 +717,7 @@ pub fn run_plan_with_no_replace_rename(
                 &step_indices,
                 &step_item_indices,
                 &mut summary,
+                &plan.links,
                 token,
             );
         }
@@ -849,10 +851,19 @@ fn finalize_published_move_replacement(
     indices: &[usize],
     item_indices: &[Option<usize>],
     summary: &mut OpSummary,
+    links: &super::LinkPlan,
     token: &CancellationToken,
 ) {
     sync_published_tree(replacement, steps, indices);
-    remove_published_move_sources(replacement, steps, indices, item_indices, summary, token);
+    remove_published_move_sources(
+        replacement,
+        steps,
+        indices,
+        item_indices,
+        summary,
+        links,
+        token,
+    );
     mark_kept_published_move_sources(
         steps,
         indices,
@@ -1998,6 +2009,7 @@ fn remove_published_move_sources(
     indices: &[usize],
     item_indices: &[Option<usize>],
     summary: &mut OpSummary,
+    links: &super::LinkPlan,
     token: &CancellationToken,
 ) {
     for idx in indices.iter().copied().filter(|idx| !steps[*idx].is_dir) {
@@ -2019,8 +2031,17 @@ fn remove_published_move_sources(
         let as_link = |path: &Path| {
             std::fs::symlink_metadata(path).is_ok_and(|m| super::plan::is_link_like(&m))
         };
-        // Un enlace no se compara por contenido: basta con que el recreado esté publicado.
+        // Un enlace no se compara por contenido, sino por a dónde apunta.
         if as_link(source) && as_link(&steps[idx].to) {
+            let same = std::fs::read_link(&steps[idx].to)
+                .is_ok_and(|copied| super::links::still_matches(source, &copied, &links.roots));
+            if !same {
+                summary.items[item_idx].outcome = OpOutcome::Failed(format!(
+                    "{}el origen cambió durante el movimiento y se conserva",
+                    super::PUBLISHED_TREE_SOURCE_KEPT
+                ));
+                continue;
+            }
             if let Err(error) = super::links::remove_link(source) {
                 summary.items[item_idx].outcome = OpOutcome::Failed(format!(
                     "{}no se retiró el origen: {error}",
@@ -2868,7 +2889,14 @@ fn place_link_in_free_path(
     let target = super::links::target_for_copy(from, &links.roots)?;
     platform.recreate_link(from, &target, to)?;
     if is_move {
-        if let Err(error) = super::links::remove_link(from) {
+        let removed = if super::links::still_matches(from, &target, &links.roots) {
+            super::links::remove_link(from)
+        } else {
+            Err(std::io::Error::other(
+                "el origen cambió durante el movimiento y se conserva",
+            ))
+        };
+        if let Err(error) = removed {
             // No se pudo mover de verdad: queda como estaba, no duplicado.
             let _ = super::links::remove_link(to);
             return Err(error);
