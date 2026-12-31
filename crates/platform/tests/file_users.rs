@@ -61,11 +61,21 @@ fn ask(path: &Path, contents: bool) -> Vec<FileUser> {
     users_of(&[target], &CancellationToken::new())
 }
 
-fn powershell_user() -> Vec<FileUser> {
-    vec![FileUser {
-        name: "Windows PowerShell".into(),
-        service: false,
-    }]
+/// Los programas que nombra, sin servicios: un antivirus lento puede seguir revisando el archivo.
+fn programs(path: &Path, contents: bool) -> Vec<String> {
+    ask(path, contents)
+        .into_iter()
+        .filter(|user| !user.service)
+        .map(|user| user.name)
+        .collect()
+}
+
+/// Según la versión de Windows el nombre es «Windows PowerShell» o «Windows PowerShell 5.1».
+fn assert_only_powershell(names: &[String]) {
+    assert!(
+        matches!(names, [name] if name.starts_with("Windows PowerShell")),
+        "{names:?}"
+    );
 }
 
 #[test]
@@ -82,12 +92,12 @@ fn nombra_al_programa_que_tiene_el_archivo_o_algo_de_la_carpeta() {
         std::fs::remove_file(&held).unwrap_err().raw_os_error(),
         Some(32)
     );
-    assert_eq!(ask(&held, true), powershell_user());
+    assert_only_powershell(&programs(&held, true));
     let folder = tmp.path().join("proyecto");
-    assert_eq!(ask(&folder, true), powershell_user());
+    assert_only_powershell(&programs(&folder, true));
     // Sin pedir el contenido, una carpeta no se consulta.
     assert_eq!(ask(&folder, false), []);
-    assert_eq!(ask(&nested.join("libre.txt"), true), []);
+    assert!(programs(&nested.join("libre.txt"), true).is_empty());
 
     // Cancelar antes de empezar no consulta nada.
     let cancelled = CancellationToken::new();
@@ -100,7 +110,7 @@ fn nombra_al_programa_que_tiene_el_archivo_o_algo_de_la_carpeta() {
 
     // Al cerrarse el programa ya no se nombra a nadie.
     drop(helper);
-    assert_eq!(ask(&held, true), []);
+    assert!(programs(&held, true).is_empty());
     std::fs::remove_file(&held).unwrap();
 }
 

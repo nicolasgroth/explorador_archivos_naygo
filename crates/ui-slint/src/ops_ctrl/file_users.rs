@@ -410,17 +410,19 @@ mod tests {
             for (what, request) in requests {
                 let mut c = OpsCtrl::new(tmp.path().to_path_buf());
                 let id = run(&mut c, request);
-                assert_eq!(
-                    note_of(&c, id),
-                    "En uso por Windows PowerShell",
-                    "{what}: {:?}",
+                // Según la versión de Windows, el nombre sigue con « 5.1».
+                let note = note_of(&c, id);
+                assert!(
+                    note.starts_with("En uso por Windows PowerShell"),
+                    "{what}: {note:?} {:?}",
                     c.active_ops.last().unwrap().summary
                 );
                 assert_eq!(c.take_file_users_updated().first(), Some(&id), "{what}");
                 assert!(
-                    c.op_file_list(id)
-                        .iter()
-                        .any(|row| row.users == [program("Windows PowerShell")]),
+                    c.op_file_list(id).iter().any(|row| row
+                        .users
+                        .first()
+                        .is_some_and(|user| user.name.starts_with("Windows PowerShell"))),
                     "{what}"
                 );
             }
