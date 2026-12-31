@@ -182,7 +182,7 @@ unsafe fn symbol<T: Copy>(library: &Library, name: &[u8]) -> Result<T, String> {
 
 enum Command {
     SetVisible(bool),
-    SetLabels([String; 5]),
+    SetLabels(super::MenuLabels),
     Stop,
 }
 
@@ -225,7 +225,7 @@ impl LinuxTray {
         Ok(())
     }
 
-    pub fn set_labels(&self, labels: [String; 5]) {
+    pub fn set_labels(&self, labels: super::MenuLabels) {
         if let Err(error) = self.send(Command::SetLabels(labels)) {
             crate::logging::log_line(&format!(
                 "[tray] no se pudieron actualizar las etiquetas: {error}"
@@ -241,7 +241,7 @@ impl Drop for LinuxTray {
     }
 }
 
-pub fn create(labels: [String; 5], waker: Waker) -> Option<(LinuxTray, Receiver<TrayMsg>)> {
+pub fn create(labels: super::MenuLabels, waker: Waker) -> Option<(LinuxTray, Receiver<TrayMsg>)> {
     let (reader, writer) = UnixStream::pair().ok()?;
     reader.set_nonblocking(true).ok()?;
     writer.set_nonblocking(true).ok()?;
@@ -305,6 +305,7 @@ enum Action {
     NewPane,
     Config,
     Center,
+    About,
     Exit,
 }
 
@@ -315,6 +316,7 @@ impl Action {
             Self::NewPane => TrayMsg::NewPane,
             Self::Config => TrayMsg::OpenConfig,
             Self::Center => TrayMsg::CenterWindow,
+            Self::About => TrayMsg::OpenAbout,
             Self::Exit => TrayMsg::Exit,
         }
     }
@@ -438,7 +440,7 @@ struct LoopState {
     loop_ptr: usize,
     indicator: usize,
     menu: usize,
-    labels: [String; 5],
+    labels: super::MenuLabels,
 }
 
 unsafe extern "C" fn socket_ready(_fd: c_int, condition: c_int, data: *mut c_void) -> c_int {
@@ -529,13 +531,14 @@ unsafe extern "C" fn socket_ready(_fd: c_int, condition: c_int, data: *mut c_voi
     1
 }
 
-fn menu_actions(labels: &[String; 5]) -> [(&str, &'static str); 5] {
+fn menu_actions(labels: &super::MenuLabels) -> [(&str, &'static str); 6] {
     [
         (&labels[0], "open"),
         (&labels[1], "new-pane"),
         (&labels[2], "config"),
         (&labels[3], "center"),
-        (&labels[4], "exit"),
+        (&labels[4], "about"),
+        (&labels[5], "exit"),
     ]
 }
 
@@ -596,7 +599,7 @@ struct WorkerRuntime {
     connected: Arc<AtomicBool>,
 }
 
-fn run_worker(initial_labels: [String; 5], worker: WorkerRuntime) {
+fn run_worker(initial_labels: super::MenuLabels, worker: WorkerRuntime) {
     let WorkerRuntime {
         commands,
         reader,
@@ -728,7 +731,7 @@ unsafe extern "C" fn destroy_loop_state(data: *mut c_void) {
 fn initialize(
     api: &Api,
     icon_directory: &std::path::Path,
-    labels: &[String; 5],
+    labels: &super::MenuLabels,
     event_tx: &Sender<TrayMsg>,
     waker: &Waker,
     desired_visible: Arc<AtomicBool>,
@@ -781,7 +784,8 @@ fn initialize(
         ("new-pane", labels[1].as_str(), Action::NewPane),
         ("config", labels[2].as_str(), Action::Config),
         ("center", labels[3].as_str(), Action::Center),
-        ("exit", labels[4].as_str(), Action::Exit),
+        ("about", labels[4].as_str(), Action::About),
+        ("exit", labels[5].as_str(), Action::Exit),
     ]
     .into_iter()
     .try_for_each(|(name, label, action)| {

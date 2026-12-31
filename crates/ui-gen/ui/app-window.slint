@@ -930,6 +930,8 @@ export component AppWindow inherits Window {
     in property <SettingsVm> settings-vm;
     changed settings-vm => { root.update-toolbar-compact(); }
     callback open-config();
+    // Configuración, directo en la sección «Acerca de».
+    callback open-about();
     // Emitido cuando cambia el tamaño del área de contenido (resize de ventana) para que
     // Rust reparta los paneles aun en reposo (con el timer apagado).
     callback content-resized();

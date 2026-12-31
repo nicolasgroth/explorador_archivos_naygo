@@ -372,6 +372,56 @@ mod tests {
         }
     }
 
+    /// Una clave nueva con el texto inglés de relleno en los demás idiomas no debe pasar inadvertida.
+    #[test]
+    fn ningun_idioma_deja_frases_en_ingles() {
+        use std::collections::HashMap;
+        // Nombres propios y términos que se escriben igual.
+        const SAME: &[&str] = &[
+            "about.company",
+            "cli.help.title",
+            "lang.fr",
+            "template.dual_pane",
+            "template.power_user",
+            "text_transform.unix",
+            "text_transform.windows",
+        ];
+        fn is_phrase(text: &str) -> bool {
+            let outside_tokens = text
+                .split('{')
+                .map(|part| part.rsplit('}').next().unwrap_or(part));
+            outside_tokens
+                .flat_map(|part| part.split(|c: char| !c.is_ascii_alphabetic()))
+                .filter(|word| word.len() >= 3)
+                .count()
+                >= 2
+        }
+        let en: HashMap<String, String> = serde_json::from_str(EN_JSON).unwrap();
+        for (code, json) in [
+            ("pt", PT_JSON),
+            ("fr", FR_JSON),
+            ("de", DE_JSON),
+            ("it", IT_JSON),
+            ("zh", ZH_JSON),
+            ("ja", JA_JSON),
+            ("ko", KO_JSON),
+            ("hi", HI_JSON),
+        ] {
+            let texts: HashMap<String, String> = serde_json::from_str(json).unwrap();
+            let mut left: Vec<&String> = en
+                .iter()
+                .filter(|(key, text)| {
+                    is_phrase(text)
+                        && texts.get(*key) == Some(*text)
+                        && !SAME.contains(&key.as_str())
+                })
+                .map(|(key, _)| key)
+                .collect();
+            left.sort();
+            assert!(left.is_empty(), "{code}: siguen en inglés {left:?}");
+        }
+    }
+
     #[test]
     fn placeholders_consistentes_entre_idiomas() {
         use std::collections::{BTreeSet, HashMap};
