@@ -9,6 +9,10 @@ import { Theme } from "theme.slint";
 export component ThemeCombo {
     in property <[string]> model;
     in property <bool> enabled: true;
+    in property <string> label;          // nombre para lectores de pantalla
+    in property <color> field-bg: Theme.row-bg;
+    in property <color> field-border: Theme.border;
+    in property <color> focus-border: Theme.accent;
     in-out property <int> current-index: 0;
     // Igual que el ComboBox de std: si se setea current-value, manda ese; si no, deriva del índice.
     in-out property <string> current-value: root.current-index >= 0 && root.current-index < root.model.length
@@ -37,6 +41,11 @@ export component ThemeCombo {
 
     focus-scope := FocusScope {
         enabled: root.enabled;
+        accessible-role: combobox;
+        accessible-label: root.label;
+        accessible-value: root.current-value;
+        accessible-enabled: root.enabled;
+        accessible-action-default => { popup.show(); }
         key-pressed(event) => {
             if (event.text == Key.UpArrow && root.current-index > 0) {
                 root.pick(root.current-index - 1);
@@ -56,8 +65,8 @@ export component ThemeCombo {
         box := Rectangle {
             border-radius: 4px;
             border-width: 1px;
-            background: touch.has-hover ? Theme.selection-bg.with-alpha(0.35) : Theme.row-bg;
-            border-color: root.has-focus ? Theme.accent : Theme.border;
+            background: touch.has-hover ? Theme.selection-bg.with-alpha(0.35) : root.field-bg;
+            border-color: root.has-focus ? root.focus-border : root.field-border;
 
             HorizontalLayout {
                 padding-left: 10px;

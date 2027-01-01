@@ -43,6 +43,7 @@ mod callbacks_refresh;
 mod callbacks_rename;
 mod callbacks_task_spaces;
 mod config_ctrl;
+mod config_filter;
 mod devices;
 mod drive_tip;
 #[cfg(feature = "extensions")]
@@ -371,6 +372,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let cfg_win = Rc::new(ConfigWindow::new()?);
     i18n_keys::apply(&*cfg_win, &ctrl.borrow().config);
     theme_apply::apply(&*cfg_win, ctrl.borrow().config.active_theme());
+    config_filter::install(&cfg_win);
 
     // Aplicar los argumentos de CLI ahora que el controlador y ambas ventanas existen. Orden:
     // layout (dispone los paneles) → carpeta (navega el panel activo resultante) → tema (repinta

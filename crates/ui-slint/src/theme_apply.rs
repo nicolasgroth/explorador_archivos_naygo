@@ -8,6 +8,7 @@ use naygo_core::theme::contrast::{
     accent_text_marked_of, accent_text_of, control_border_of, error_text_of, icon_accent_of,
     icon_accent_text_of, is_dark, text_on,
 };
+use naygo_core::theme::settings_colors::settings_colors;
 use naygo_core::theme::{Theme as CoreTheme, ThemeColor};
 use slint::{Color, ComponentHandle, Global};
 
@@ -50,6 +51,18 @@ where
     theme.set_accent_text(col(accent_text_of(t)));
     theme.set_accent_text_marked(col(accent_text_marked_of(t)));
     theme.set_icon_accent_text(col(icon_accent_text_of(t)));
+    let cfg = settings_colors(t);
+    theme.set_cfg_page(col(cfg.page));
+    theme.set_cfg_group(col(cfg.group));
+    theme.set_cfg_menu(col(cfg.menu));
+    theme.set_cfg_menu_active(col(cfg.menu_active));
+    theme.set_cfg_menu_hover(col(cfg.menu_hover));
+    theme.set_cfg_hover(col(cfg.hover));
+    theme.set_cfg_hairline(col(cfg.hairline));
+    theme.set_cfg_control_border(col(cfg.control_border));
+    theme.set_cfg_dim(col(cfg.dim));
+    theme.set_cfg_accent_text(col(cfg.accent_text));
+    theme.set_cfg_error_text(col(cfg.error_text));
     theme.invoke_follow_theme(is_dark(t));
     theme.set_flat_inactive_panels(t.flat_inactive_panels);
     theme.set_use_inactive_row_color(t.use_inactive_row_color);

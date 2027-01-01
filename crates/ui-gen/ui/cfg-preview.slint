@@ -1,0 +1,222 @@
+// Naygo — Configuración → Previsualización: rendimiento y reglas por extensión.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Tr } from "i18n.slint";
+import { PreviewRuleVm } from "types.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
+import { Cfg, ConfigFilter } from "cfg-state.slint";
+import { CfgSection, CfgTitle, CfgBox, CfgRow, CfgSwitch, CfgCombo, CfgInput, CfgButton, CfgLink, CfgHairline } from "cfg-widgets.slint";
+
+// Quitar una regla.
+component RemoveButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: 28px;
+    height: 28px;
+    border-radius: 4px;
+    border-width: scope.has-focus ? 2px : 0px;
+    border-color: Theme.cfg-accent-text;
+    background: touch.has-hover ? Theme.cfg-hover : transparent;
+    Glyph {
+        kind: GlyphKind.close;
+        size: 11px;
+        tint: touch.has-hover ? Theme.cfg-error-text : Theme.cfg-dim;
+    }
+    scope := FocusScope {
+        accessible-role: button;
+        accessible-label: root.label;
+        accessible-action-default => { root.clicked(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") && !event.repeat {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component PreviewSection inherits CfgSection {
+    property <[string]> view-modes: [Tr.preview-view-auto, Tr.preview-view-text, Tr.preview-view-image, Tr.preview-view-code];
+    property <string> filter;
+    property <bool> adding;
+    property <string> new-ext;
+    property <int> new-view;
+    property <int> new-lang;
+    property <length> ext-w: root.narrow ? 126px : 150px;
+    property <length> switch-w: root.narrow ? 62px : 84px;
+
+    // Crea la regla y le aplica el modo elegido.
+    function add-rule() {
+        if root.new-ext != "" {
+            Cfg.preview-add(root.new-ext);
+            if root.new-view != 0 { Cfg.preview-set-view-mode(root.new-ext, root.new-view); }
+            if root.new-view == 3 { Cfg.preview-set-view-lang(root.new-ext, root.new-lang); }
+            root.new-ext = "";
+            root.new-view = 0;
+            root.new-lang = 0;
+            root.adding = false;
+        }
+    }
+
+    CfgTitle { text: Tr.cfg-grp-performance; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-preview-economical;
+            tip: Tr.cfg-tip-preview-economical;
+            CfgSwitch { label: Tr.cfg-preview-economical; checked: Cfg.preview-economical; toggled(v) => { Cfg.set-preview-economical(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-preview-text-limit;
+            tip: Tr.cfg-tip-preview-text-limit;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-preview-text-limit;
+                model: ["64 KiB", "256 KiB", "512 KiB", "1 MiB"];
+                current-index: Cfg.preview-text-limit-index;
+                selected => { Cfg.set-preview-text-limit(self.current-index); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-preview-image-limit;
+            tip: Tr.cfg-tip-preview-image-limit;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-preview-image-limit;
+                model: [Tr.cfg-image-limit-standard, Tr.cfg-image-limit-high, Tr.cfg-image-limit-maximum];
+                current-index: Cfg.preview-image-limit-index;
+                selected => { Cfg.set-preview-image-limit(self.current-index); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-auto-highlight;
+            tip: Tr.cfg-tip-auto-highlight;
+            CfgSwitch { label: Tr.cfg-auto-highlight; checked: Cfg.auto-highlight-code; toggled(v) => { Cfg.set-auto-highlight-code(v); } }
+        }
+    }
+
+    CfgTitle {
+        text: Tr.cfg-grp-by-extension;
+        tip: Tr.cfg-tip-preview-table;
+        CfgLink {
+            label: Tr.cfg-preview-add;
+            icon: "M5 12h14 M12 5v14";
+            clicked => { root.adding = !root.adding; }
+        }
+    }
+    if root.adding: VerticalLayout {
+        padding-bottom: 8px;
+        CfgBox {
+            HorizontalLayout {
+                padding: 6px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 6px;
+                CfgInput {
+                    width: root.ext-w - 12px;
+                    text <=> root.new-ext;
+                    placeholder-text: Tr.cfg-preview-add-ph;
+                    accessible-label: Tr.cfg-preview-add-title;
+                    accepted => { root.add-rule(); }
+                }
+                CfgCombo {
+                    horizontal-stretch: 1;
+                    label: Tr.cfg-preview-as;
+                    model: root.view-modes;
+                    current-index: root.new-view;
+                    selected => { root.new-view = self.current-index; }
+                }
+                if root.new-view == 3: CfgCombo {
+                    horizontal-stretch: 1;
+                    label: Tr.cfg-preview-as;
+                    model: Cfg.lang-names;
+                    current-index: root.new-lang;
+                    selected => { root.new-lang = self.current-index; }
+                }
+                CfgButton {
+                    label: Tr.cfg-preview-add;
+                    enabled: root.new-ext != "";
+                    clicked => { root.add-rule(); }
+                }
+            }
+        }
+    }
+    CfgBox {
+        HorizontalLayout {
+            height: 34px;
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            VerticalLayout {
+                width: root.ext-w;
+                alignment: center;
+                CfgInput {
+                    height: 26px;
+                    text <=> root.filter;
+                    placeholder-text: Tr.cfg-filter-ext;
+                    accessible-label: Tr.cfg-filter-ext;
+                }
+            }
+            Text { width: root.switch-w; text: Tr.cfg-preview-on; color: Theme.cfg-dim; font-size: 12px; vertical-alignment: center; overflow: elide; }
+            Text { horizontal-stretch: 1; text: Tr.cfg-preview-as; color: Theme.cfg-dim; font-size: 12px; vertical-alignment: center; overflow: elide; }
+        }
+        CfgHairline { }
+        Rectangle {
+            height: max(200px, root.view-height - 260px);
+            property <[PreviewRuleVm]> rows: ConfigFilter.rules(Cfg.preview-rules, root.filter);
+            if self.rows.length == 0: Text {
+                text: Tr.no-matches;
+                color: Theme.cfg-dim;
+            }
+            ListView {
+                for r[i] in parent.rows: Rectangle {
+                    height: 34px;
+                    if i > 0: CfgHairline { x: 0px; y: 0px; width: parent.width; }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        Text { width: root.ext-w; text: "." + r.ext; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                        VerticalLayout {
+                            width: root.switch-w;
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: start;
+                                CfgSwitch { label: Tr.cfg-preview-on + " ." + r.ext; checked: r.enabled; toggled => { Cfg.preview-toggle(r.ext); } }
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                CfgCombo {
+                                    horizontal-stretch: 1;
+                                    label: Tr.cfg-preview-as + " ." + r.ext;
+                                    model: root.view-modes;
+                                    current-index: r.view-index;
+                                    selected => { Cfg.preview-set-view-mode(r.ext, self.current-index); }
+                                }
+                                if r.view-index == 3: CfgCombo {
+                                    horizontal-stretch: 1;
+                                    label: Tr.cfg-preview-as + " ." + r.ext;
+                                    model: Cfg.lang-names;
+                                    current-index: r.lang-index;
+                                    selected => { Cfg.preview-set-view-lang(r.ext, self.current-index); }
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            RemoveButton { label: Tr.cfg-preview-remove + " ." + r.ext; clicked => { Cfg.preview-remove(r.ext); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

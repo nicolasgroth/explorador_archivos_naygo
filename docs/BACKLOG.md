@@ -71,6 +71,12 @@ versión siguiente.
   [BENCHMARKS.md](BENCHMARKS.md): tras 20 previews (medición solo indicativa) y con el panel de
   operaciones con historial (no medido).
 
+- **Ventana de Configuración nueva** (rama `feat/configuracion-nueva`), en la build de prueba:
+  1. Recorrer las secciones en un tema claro y en uno oscuro, y achicar la ventana hasta que el menú
+     quede solo con íconos.
+  2. Personalizar un tema de fábrica, cambiar un color, guardar y eliminar el tema creado.
+  3. Cambiar el atajo global y uno de los de dentro de Naygo.
+
 ## 2. Pendientes del lote 0.5.7
 
 Primero lo que nota el usuario:
@@ -241,8 +247,6 @@ Operaciones y barra de tareas:
   idiomas largos no hay render de prueba.
 
 Interfaz:
-- **La tarjeta de la galería de temas** todavía muestra la muestra del color de resaltado, que ya
-  no pinta nada (el campo salió del editor de temas).
 - **El tooltip de la insignia «nuevo»** requiere salir y volver a entrar con el mouse cuando cambia
   el texto sin cambiar la cantidad (reorden con el mismo conteo).
 - Propiedades: el tooltip puede parpadear si la información se actualiza sin parar (por ejemplo

@@ -579,7 +579,7 @@ fn check_config_search(system: ColorScheme, label: &str) {
     let catalog = catalog();
     theme_apply::apply(&cfg, catalog.get(&ThemeId::new("dark-blue")));
     Shot::take(&window);
-    let position = LogicalPosition::new(60.0, 34.0);
+    let position = LogicalPosition::new(560.0, 29.0);
     let button = PointerEventButton::Left;
     cfg.window()
         .dispatch_event(WindowEvent::PointerPressed { position, button });
@@ -602,7 +602,7 @@ fn check_config_search(system: ColorScheme, label: &str) {
         if SAVED_THEMES.contains(id) {
             shot.save(&format!("{id}--config-windows-{label}"));
         }
-        let ratio = shot.text_contrast(30..70, 25..43);
+        let ratio = shot.text_contrast(516..570, 20..40);
         if ratio < TEXT_MIN_CONTRAST {
             bad.push(format!("{id}: buscador {ratio:.2}"));
         }

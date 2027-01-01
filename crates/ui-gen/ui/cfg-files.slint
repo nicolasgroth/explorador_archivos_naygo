@@ -1,0 +1,155 @@
+// Naygo — Configuración → Operaciones y Pegado.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { Tr } from "i18n.slint";
+import { Cfg } from "cfg-state.slint";
+import { CfgSection, CfgTitle, CfgBox, CfgRow, CfgSwitch, CfgCombo, CfgInput, CfgNumber } from "cfg-widgets.slint";
+
+export component OpsSection inherits CfgSection {
+    CfgTitle { text: Tr.cfg-grp-copy; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-ops-mode;
+            tip: Tr.cfg-tip-ops-mode;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-ops-mode;
+                model: [Tr.cfg-ops-queue, Tr.cfg-ops-parallel];
+                current-index: Cfg.vm.ops-mode;
+                selected => { Cfg.set-ops-mode(self.current-index); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-verify-after-copy;
+            tip: Tr.cfg-tip-verify-after-copy;
+            CfgSwitch { label: Tr.cfg-verify-after-copy; checked: Cfg.vm.verify-after-copy; toggled(v) => { Cfg.set-verify-after-copy(v); } }
+        }
+    }
+    CfgTitle { text: Tr.cfg-grp-confirm; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-confirm-trash;
+            tip: Tr.cfg-tip-confirm-trash;
+            CfgSwitch { label: Tr.cfg-confirm-trash; checked: Cfg.vm.confirm-trash; toggled(v) => { Cfg.set-confirm-trash(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-confirm-drop;
+            tip: Tr.cfg-tip-confirm-drop;
+            CfgSwitch { label: Tr.cfg-confirm-drop; checked: Cfg.vm.confirm-drop-between-panes; toggled(v) => { Cfg.set-confirm-drop-between-panes(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-confirm-external-drop;
+            tip: Tr.cfg-tip-confirm-external-drop;
+            CfgSwitch { label: Tr.cfg-confirm-external-drop; checked: Cfg.vm.confirm-external-drops; toggled(v) => { Cfg.set-confirm-external-drops(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-skip-external-drop-session;
+            tip: Tr.cfg-tip-skip-external-drop-session;
+            enabled: Cfg.vm.confirm-external-drops;
+            CfgSwitch {
+                label: Tr.cfg-skip-external-drop-session;
+                enabled: Cfg.vm.confirm-external-drops;
+                checked: Cfg.vm.skip-external-drop-confirmation-session;
+                toggled(v) => { Cfg.set-skip-external-drop-confirmation-session(v); }
+            }
+        }
+    }
+    CfgTitle { text: Tr.cfg-grp-progress; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-ops-display;
+            tip: Tr.cfg-tip-ops-display;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-ops-display;
+                model: [Tr.cfg-ops-display-panel, Tr.cfg-ops-display-modal, Tr.cfg-ops-display-always];
+                current-index: Cfg.vm.ops-display;
+                selected => { Cfg.set-ops-display(self.current-index); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-show-op-summary;
+            tip: Tr.cfg-tip-show-op-summary;
+            CfgSwitch { label: Tr.cfg-show-op-summary; checked: Cfg.vm.show-op-summary; toggled(v) => { Cfg.set-show-op-summary(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-auto-hide-operations;
+            tip: Tr.cfg-tip-auto-hide-operations;
+            CfgSwitch { label: Tr.cfg-auto-hide-operations; checked: Cfg.vm.auto-hide-operations; toggled(v) => { Cfg.set-auto-hide-operations(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-animations;
+            tip: Tr.cfg-tip-animations;
+            CfgSwitch { label: Tr.cfg-animations; checked: Cfg.animations-enabled; toggled(v) => { Cfg.set-animations-enabled(v); } }
+        }
+    }
+}
+
+export component PasteSection inherits CfgSection {
+    CfgTitle { text: Tr.cfg-grp-text; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-paste-confirm;
+            tip: Tr.cfg-tip-paste-confirm;
+            CfgSwitch { label: Tr.cfg-paste-confirm; checked: Cfg.vm.paste-confirm; toggled(v) => { Cfg.set-paste-confirm(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-paste-name;
+            tip: Tr.cfg-tip-paste-name;
+            CfgInput {
+                width: root.ctl-w;
+                text: Cfg.vm.paste-text-name;
+                accessible-label: Tr.cfg-paste-name;
+                edited(t) => { Cfg.set-paste-text-name(t); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-paste-ext;
+            tip: Tr.cfg-tip-paste-ext;
+            CfgInput {
+                width: 90px;
+                text: Cfg.vm.paste-text-ext;
+                accessible-label: Tr.cfg-paste-ext;
+                edited(t) => { Cfg.set-paste-text-ext(t); }
+            }
+        }
+    }
+    CfgTitle { text: Tr.cfg-grp-image; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-paste-image-name;
+            tip: Tr.cfg-tip-paste-name;
+            CfgInput {
+                width: root.ctl-w;
+                text: Cfg.vm.paste-image-name;
+                accessible-label: Tr.cfg-paste-image-name;
+                edited(t) => { Cfg.set-paste-image-name(t); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-paste-image-fmt;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-paste-image-fmt;
+                model: [Tr.cfg-paste-fmt-png, Tr.cfg-paste-fmt-jpg];
+                current-index: Cfg.vm.paste-image-fmt;
+                selected => { Cfg.set-paste-image-fmt(self.current-index); }
+            }
+        }
+        // La calidad solo existe en JPG.
+        if Cfg.vm.paste-image-fmt == 1: CfgRow {
+            label: Tr.cfg-paste-jpg-quality;
+            CfgNumber {
+                label: Tr.cfg-paste-jpg-quality;
+                value: Cfg.vm.paste-jpg-quality;
+                maximum: 100;
+                changed-to(v) => { Cfg.set-paste-jpg-quality(v); }
+            }
+        }
+    }
+}

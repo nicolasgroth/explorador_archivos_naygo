@@ -357,8 +357,14 @@ Contratos:
   Arena, Salvia, Bruma y Grafito claro. `icon_accent` separa énfasis de primer plano de
   `highlight` (filas recientes); al faltar hereda el `highlight` antiguo. No fuerza tema
   ni modifica el esquema 4 de configuración. El editor conserva índices 0–14 y añade 15.
-- `config-window.slint`: catálogo de íconos único en categoría 9; Apariencia (3) sólo
-  enlaza a él, sin aplicar otro set. Previsualización conserva su categoría 7.
+- `config-window.slint` es solo el armazón: menú (`cfg-nav.slint`), encabezado y lo que cubre toda la
+  ventana. Cada sección es un archivo `cfg-*.slint` hecho con las piezas de `cfg-widgets.slint`; lee
+  y avisa por el global `Cfg` (`cfg-state.slint`), que la ventana expone a Rust con los mismos
+  nombres. Los índices de sección (`cat`) son estables: otras partes abren una en concreto.
+- `tests/config_options.rs` recorre a clics cada sección y falla si una opción desaparece o cambia
+  de lugar. Una acción nueva obliga a decir en qué sección está.
+- `core/theme/settings_colors.rs` deriva de cada tema los fondos y textos de esa ventana, con al
+  menos 4,5:1. `ui-slint/config_filter.rs` acota las listas largas.
 - `core/icon_set.rs`: diez sets, IDs persistentes; Outline/Tiles conservan `kenney-game`/
   `kenney-board`. No renombrar IDs al reorganizar etiquetas o pantallas.
 - `core/i18n/`: diez catálogos. Conservar placeholders; paridad no equivale a traducción completa.

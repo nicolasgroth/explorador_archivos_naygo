@@ -1,0 +1,174 @@
+// Naygo — Configuración → Importar / Exportar y Avanzado.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { Theme } from "theme.slint";
+import { Tr } from "i18n.slint";
+import { Cfg } from "cfg-state.slint";
+import { CfgSection, CfgTitle, CfgBox, CfgRow, CfgSwitch, CfgCombo, CfgInput, CfgNumber, CfgButton } from "cfg-widgets.slint";
+
+export component TransferSection inherits CfgSection {
+    CfgTitle { text: Tr.cfg-grp-transfer; tip: Tr.cfg-export-hint; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-ie-lang;
+            note: ".naygolang";
+            tip: Tr.cfg-tip-export-lang + "\n" + Tr.cfg-tip-import-lang;
+            CfgButton { label: Tr.cfg-export; description: Tr.cfg-export-lang; clicked => { Cfg.export-language(); } }
+            CfgButton { label: Tr.ext-import; description: Tr.cfg-import-lang; clicked => { Cfg.import-language(); } }
+        }
+        CfgRow {
+            label: Tr.cfg-ie-themes;
+            note: ".naygotheme";
+            tip: Tr.cfg-tip-export-theme + "\n" + Tr.cfg-tip-import-theme;
+            CfgButton { label: Tr.cfg-export; description: Tr.cfg-export-theme; clicked => { Cfg.export-theme(); } }
+            CfgButton { label: Tr.ext-import; description: Tr.cfg-import-theme; clicked => { Cfg.import-theme(); } }
+        }
+        CfgRow {
+            label: Tr.cfg-ie-icons;
+            note: ".naygoset";
+            tip: Tr.cfg-tip-export-icons + "\n" + Tr.cfg-tip-import-icons;
+            CfgButton { label: Tr.cfg-export; description: Tr.icons-export; clicked => { Cfg.export-icon-set(); } }
+            CfgButton { label: Tr.ext-import; description: Tr.icons-import; clicked => { Cfg.import-icon-set(); } }
+        }
+        CfgRow {
+            label: Tr.cfg-ie-config;
+            note: ".naygoconf";
+            tip: Tr.cfg-tip-export-config + "\n" + Tr.cfg-tip-import-config;
+            CfgButton { label: Tr.cfg-export; description: Tr.cfg-export-config; clicked => { Cfg.export-config(); } }
+            CfgButton { label: Tr.ext-import; description: Tr.cfg-import-config; clicked => { Cfg.import-config(); } }
+        }
+    }
+}
+
+export component AdvancedSection inherits CfgSection {
+    // Restablecer pide dos clics: el primero arma la pregunta.
+    property <bool> reset-armed;
+
+    CfgTitle { text: Tr.cfg-grp-power; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-low-power;
+            tip: Tr.cfg-tip-low-power;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-low-power;
+                model: [Tr.cfg-low-power-auto, Tr.cfg-low-power-always, Tr.cfg-low-power-never];
+                current-index: Cfg.vm.low-power-mode;
+                selected => { Cfg.set-low-power-mode(self.current-index); }
+            }
+        }
+    }
+
+    CfgTitle { text: Tr.cfg-grp-history; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-recent-limit;
+            tip: Tr.cfg-tip-recent-limit;
+            CfgNumber {
+                label: Tr.cfg-recent-limit;
+                value: Cfg.recent-limit;
+                maximum: 1000;
+                changed-to(v) => { Cfg.recent-limit-changed(v); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-frequent-dirs-limit;
+            tip: Tr.cfg-tip-frequent-dirs-limit;
+            CfgNumber {
+                label: Tr.cfg-frequent-dirs-limit;
+                value: Cfg.frequent-dirs-limit;
+                maximum: 50;
+                changed-to(v) => { Cfg.frequent-dirs-limit-changed(v); }
+            }
+        }
+    }
+
+    CfgTitle { text: Tr.cfg-footer-section; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-footer-enabled;
+            tip: Tr.cfg-tip-footer-enabled;
+            CfgSwitch { label: Tr.cfg-footer-enabled; checked: Cfg.footer-enabled; toggled(v) => { Cfg.set-footer-enabled(v); } }
+        }
+        CfgRow {
+            label: Tr.cfg-footer-template;
+            tip: Tr.cfg-tip-footer-template;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-footer-template;
+                model: [
+                    Tr.cfg-footer-preset-compact,
+                    Tr.cfg-footer-preset-full,
+                    Tr.cfg-footer-preset-disk,
+                    Tr.cfg-footer-preset-selection,
+                    Tr.cfg-footer-preset-custom,
+                ];
+                current-index: Cfg.footer-preset-index;
+                selected => { Cfg.set-footer-preset-index(self.current-index); }
+            }
+        }
+        if Cfg.footer-preset-index == 4: CfgRow {
+            label: Tr.cfg-footer-custom;
+            tip: Tr.cfg-tip-footer-custom;
+            CfgInput {
+                width: root.ctl-w;
+                text: Cfg.footer-custom-template;
+                placeholder-text: "{sel}/{total} · {marked}";
+                accessible-label: Tr.cfg-footer-custom;
+                edited(t) => { Cfg.set-footer-custom-template(t); }
+            }
+        }
+    }
+    VerticalLayout {
+        padding-top: 6px;
+        padding-left: 2px;
+        spacing: 3px;
+        if Cfg.footer-preset-index == 4: Text {
+            text: Tr.cfg-footer-tokens;
+            color: Theme.cfg-dim;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        Text {
+            text: Tr.cfg-footer-preview + ": " + Cfg.footer-preview;
+            color: Theme.cfg-dim;
+            font-size: 12px;
+            overflow: elide;
+        }
+    }
+
+    CfgTitle { text: Tr.cfg-grp-data; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-config-dir;
+            tip: Cfg.config-dir;
+            Text {
+                max-width: root.narrow ? 200px : 320px;
+                height: 28px;
+                text: Cfg.config-dir;
+                color: Theme.cfg-dim;
+                font-size: 12px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-factory-reset;
+            tip: Tr.cfg-tip-factory-reset;
+            CfgButton {
+                label: root.reset-armed ? Tr.cfg-factory-reset-confirm : Tr.cfg-factory-reset;
+                danger: true;
+                clicked => {
+                    if root.reset-armed { Cfg.factory-reset(); }
+                    root.reset-armed = !root.reset-armed;
+                }
+            }
+        }
+    }
+}
