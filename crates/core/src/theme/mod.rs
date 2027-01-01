@@ -10,6 +10,7 @@
 pub mod contrast;
 #[cfg(test)]
 mod rp3_tests;
+pub mod settings_colors;
 
 use serde::{Deserialize, Serialize};
 

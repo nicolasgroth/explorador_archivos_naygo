@@ -27,6 +27,7 @@ pub mod extension_process;
 pub mod file_users;
 pub mod global_hotkey;
 pub mod known_folders;
+pub mod links;
 pub mod locale;
 pub mod long_path;
 pub mod mountinfo;

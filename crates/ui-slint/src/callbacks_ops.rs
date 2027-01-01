@@ -458,12 +458,32 @@ pub(crate) fn wire_ops(ui: &AppWindow, ctx: &WireCtx) {
         let ctrl = ctrl.clone();
         let sync_rows = sync_rows.clone();
         let start_timer = start_timer.clone();
+        ui.on_links_decide(move |choice| {
+            // Enlaces de una copia: 0=recrear 1=omitir 2=copiar su contenido.
+            let op_id = match &ctrl.borrow().ops.pending_dialog {
+                Some(ops_ctrl::OpDialog::Links { op_id }) => Some(*op_id),
+                _ => None,
+            };
+            if let Some(op_id) = op_id {
+                ctrl.borrow_mut().ops.resolve_links(op_id, choice);
+                start_timer();
+            }
+            sync_rows();
+        });
+    }
+    {
+        let ctrl = ctrl.clone();
+        let sync_rows = sync_rows.clone();
+        let start_timer = start_timer.clone();
         ui.on_folder_conflict_cancel(move || {
-            // Cancelar TODA la operación desde el conflicto de carpeta (botón, Esc o velo).
+            // Cancelar TODA la operación desde el conflicto de carpeta o la pregunta por los enlaces
+            // (botón, Esc o velo).
             let op_id = {
                 let c = ctrl.borrow();
-                if let Some(ops_ctrl::OpDialog::FolderConflict { op_id, .. }) =
-                    &c.ops.pending_dialog
+                if let Some(
+                    ops_ctrl::OpDialog::FolderConflict { op_id, .. }
+                    | ops_ctrl::OpDialog::Links { op_id },
+                ) = &c.ops.pending_dialog
                 {
                     Some(*op_id)
                 } else {

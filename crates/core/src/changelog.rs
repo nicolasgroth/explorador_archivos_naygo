@@ -82,6 +82,11 @@ pub fn release_notes(changelog: &str, version: &str) -> Option<ReleaseNotes> {
         }
         // Texto suelto sin viñeta abierta se ignora.
     }
+    // Se muestra como texto plano: la negrita de Markdown se quita al final, porque puede abrir en una
+    // línea y cerrar en otra.
+    for item in sections.iter_mut().flat_map(|section| &mut section.items) {
+        *item = item.replace("**", "");
+    }
 
     Some(ReleaseNotes {
         version: version.to_string(),
@@ -157,6 +162,17 @@ mod tests {
         assert_eq!(
             n.sections[1].items,
             vec!["Fuga de z-order en el encabezado.".to_string()]
+        );
+    }
+
+    #[test]
+    fn la_negrita_de_markdown_no_llega_al_texto() {
+        let changelog =
+            "## [1.0.0]\n### Panel\n- **Un cambio que sigue\n  en otra línea**: detalle.\n";
+        let notes = release_notes(changelog, "1.0.0").unwrap();
+        assert_eq!(
+            notes.sections[0].items,
+            ["Un cambio que sigue en otra línea: detalle."]
         );
     }
 

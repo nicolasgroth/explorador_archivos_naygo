@@ -1,0 +1,188 @@
+// Naygo — editor de un tema del usuario: nombre, base y sus colores, con la app cambiando en vivo.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { Theme } from "theme.slint";
+import { Tr } from "i18n.slint";
+import { ColorPicker } from "color-picker.slint";
+import { Cfg } from "cfg-state.slint";
+import { CfgRow, CfgSwitch, CfgCombo, CfgInput, CfgButton, CfgHairline } from "cfg-widgets.slint";
+
+component EditorActions inherits HorizontalLayout {
+    callback closing();
+    padding: 10px;
+    padding-left: 12px;
+    padding-right: 12px;
+    spacing: 6px;
+    alignment: start;
+    CfgButton { label: Tr.theme-save; clicked => { root.closing(); Cfg.theme-save(); } }
+    CfgButton { label: Tr.theme-restore; clicked => { Cfg.theme-restore(); } }
+    CfgButton { label: Tr.theme-cancel; clicked => { root.closing(); Cfg.theme-cancel(); } }
+}
+
+// Un color: muestra, nombre y valor. Al abrirlo aparece el selector debajo.
+component TokenRow inherits Rectangle {
+    in property <int> token;
+    in property <string> name;
+    in property <bool> open;
+    callback clicked();
+    height: 30px;
+    background: touch.has-hover ? Theme.cfg-hover : transparent;
+    border-width: scope.has-focus ? 2px : 0px;
+    border-color: Theme.cfg-accent-text;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 24px;
+                height: 18px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: Theme.cfg-control-border;
+                background: root.token < Cfg.editing-token-r.length
+                    ? rgb(Cfg.editing-token-r[root.token], Cfg.editing-token-g[root.token], Cfg.editing-token-b[root.token])
+                    : black;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.name;
+            color: Theme.text;
+            font-size: 12.5px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.token < Cfg.editing-token-hex.length ? Cfg.editing-token-hex[root.token] : "";
+            color: Theme.cfg-dim;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+    scope := FocusScope {
+        accessible-role: button;
+        accessible-label: root.name;
+        accessible-expandable: true;
+        accessible-expanded: root.open;
+        accessible-action-default => { root.clicked(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") && !event.repeat {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component ThemeEditor inherits Rectangle {
+    in property <length> ctl-w;
+    // Color cuyo selector está abierto (-1 = ninguno).
+    property <int> open-token: -1;
+    // Nombres de los 16 colores, por su índice estable.
+    property <[string]> token-names: [
+        Tr.theme-tok-accent, Tr.theme-tok-panel-bg, Tr.theme-tok-row-bg, Tr.theme-tok-row-alt-bg,
+        Tr.theme-tok-text, Tr.theme-tok-text-dim, Tr.theme-tok-selection-bg, Tr.theme-tok-active-bar,
+        Tr.theme-tok-error, Tr.theme-tok-highlight, Tr.theme-tok-border, Tr.theme-tok-row-inactive-bg,
+        Tr.theme-tok-active-panel-bg, Tr.theme-tok-inactive-panel-bg, Tr.theme-tok-toolbar-bg,
+        Tr.theme-tok-icon-accent,
+    ];
+    // Orden a la vista, por grupos. Falta a propósito el 9 (`highlight`): ya no pinta nada, y solo
+    // sigue en los temas por compatibilidad.
+    property <[{title: string, tokens: [int]}]> groups: [
+        { title: Tr.theme-group-surfaces, tokens: [1, 14, 10, 12, 13] },
+        { title: Tr.theme-group-rows, tokens: [2, 3, 11] },
+        { title: Tr.theme-group-text, tokens: [4, 5, 15] },
+        { title: Tr.theme-group-interaction, tokens: [0, 6, 7] },
+        { title: Tr.theme-group-alerts, tokens: [8] },
+    ];
+    background: Theme.cfg-group;
+    border-width: 1px;
+    border-color: Theme.cfg-accent-text;
+    border-radius: 7px;
+    VerticalLayout {
+        padding: 1px;
+        // Las acciones van arriba y abajo: la lista de colores es larga.
+        EditorActions { closing => { root.open-token = -1; } }
+        CfgRow {
+            label: Tr.theme-name;
+            CfgInput {
+                width: root.ctl-w;
+                text: Cfg.editing-name;
+                accessible-label: Tr.theme-name;
+                edited(t) => { Cfg.theme-set-name(t); }
+            }
+        }
+        CfgRow {
+            label: Tr.theme-base;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.theme-base;
+                model: [Tr.theme-base-dark, Tr.theme-base-light];
+                current-index: Cfg.editing-base-index;
+                selected => { Cfg.theme-set-base(self.current-index); }
+            }
+        }
+        CfgHairline { }
+        for group in root.groups: VerticalLayout {
+            Text {
+                x: 12px;
+                height: 28px;
+                text: group.title;
+                color: Theme.cfg-accent-text;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            for token in group.tokens: VerticalLayout {
+                TokenRow {
+                    token: token;
+                    name: root.token-names[token];
+                    open: root.open-token == token;
+                    clicked => { root.open-token = root.open-token == token ? -1 : token; }
+                }
+                // Solo existe mientras está abierto; el color inicial entra por enlace.
+                if root.open-token == token: HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-bottom: 8px;
+                    ColorPicker {
+                        init-r: token < Cfg.editing-token-r.length ? Cfg.editing-token-r[token] : 0;
+                        init-g: token < Cfg.editing-token-g.length ? Cfg.editing-token-g[token] : 0;
+                        init-b: token < Cfg.editing-token-b.length ? Cfg.editing-token-b[token] : 0;
+                        standard-colors-label: Tr.theme-standard-colors;
+                        more-colors-label: Tr.theme-more-colors;
+                        changed(hex) => { Cfg.theme-set-token(token, hex); }
+                    }
+                }
+            }
+        }
+        CfgRow {
+            label: Tr.theme-use-inactive-row-color;
+            CfgSwitch {
+                label: Tr.theme-use-inactive-row-color;
+                checked: Cfg.editing-use-inactive-row-color;
+                toggled(v) => { Cfg.theme-set-use-inactive-row-color(v); }
+            }
+        }
+        CfgRow {
+            label: Tr.theme-flat-inactive;
+            CfgSwitch {
+                label: Tr.theme-flat-inactive;
+                checked: Cfg.editing-flat-inactive;
+                toggled(v) => { Cfg.theme-set-flat-inactive(v); }
+            }
+        }
+        CfgHairline { }
+        EditorActions { closing => { root.open-token = -1; } }
+    }
+}

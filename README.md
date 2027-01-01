@@ -97,9 +97,9 @@ Los cambios completos están en el [changelog](CHANGELOG.md) y el estado del pro
 
 - **Enlaces (junctions y symlinks).** Un junction a carpeta se lista como carpeta y se abre con
   doble clic o Enter. Al copiar, si seleccionas un enlace a carpeta, se copia su contenido una vez;
-  los enlaces a carpeta que hay *dentro* de lo copiado no se recorren y se informan como fallidos.
-  Al mover, el enlace se traslada como enlace dentro del mismo volumen; entre volúmenes queda en
-  el origen. Calcular el tamaño no entra en enlaces anidados.
+  si hay enlaces *dentro* de lo copiado, Naygo pregunta si los recrea, los omite o copia su contenido,
+  con el tamaño de cada opción. Al mover, el enlace se traslada como enlace, también a otra unidad.
+  Calcular el tamaño no entra en enlaces anidados.
 - **OneDrive y otros proveedores de nube.** Los archivos "solo en línea" no se tratan como
   enlaces. La búsqueda por contenido los omite y los puntos de comparación los marcan como
   cobertura incompleta, para no descargarlos.

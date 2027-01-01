@@ -185,6 +185,19 @@ fn op_dialog(kind: i32) -> OpDialogVm {
         paste_name: "pegado.txt".into(),
         folder_name: "Fotos".into(),
         folder_more: true,
+        links_count: 14,
+        links_samples:
+            "proyecto\\datos  →  E:\\Compartido\\datos
+proyecto\\web\\recursos  →  D:\\Proyectos\\proyecto\\recursos
+proyecto\\docs  →  D:\\Documentos\\Manuales\\Versión final de la guía completa\\Borradores antiguos"
+                .into(),
+        links_more: 11,
+        links_base_size: "1,2 GB".into(),
+        links_uncreatable: 2,
+        links_content_state: 1,
+        links_content_size: "5,6 GB".into(),
+        links_content_extra: "4,4 GB".into(),
+        links_content_refused: 1,
         ..Default::default()
     }
 }
@@ -324,6 +337,13 @@ fn show_scene(ui: &AppWindow, scene: &str) {
         "pegar" => ui.set_op_dialog(op_dialog(4)),
         "retomar" => ui.set_op_dialog(op_dialog(5)),
         "conflicto-carpeta" => ui.set_op_dialog(op_dialog(6)),
+        "enlaces" => ui.set_op_dialog(op_dialog(8)),
+        "enlaces-midiendo" => ui.set_op_dialog(OpDialogVm {
+            links_uncreatable: 0,
+            links_content_state: 0,
+            links_content_refused: 0,
+            ..op_dialog(8)
+        }),
         "portapapeles" => ui.set_op_dialog(op_dialog(7)),
         "mensaje" => ui.set_message(message(1, false)),
         "mensaje-peligro" => ui.set_message(message(1, true)),
@@ -335,7 +355,9 @@ fn show_scene(ui: &AppWindow, scene: &str) {
     }
 }
 
-const SCENES: [&str; 31] = [
+const SCENES: [&str; 33] = [
+    "enlaces",
+    "enlaces-midiendo",
     "borrar",
     "borrar-papelera",
     "conflicto",
@@ -557,7 +579,7 @@ fn check_config_search(system: ColorScheme, label: &str) {
     let catalog = catalog();
     theme_apply::apply(&cfg, catalog.get(&ThemeId::new("dark-blue")));
     Shot::take(&window);
-    let position = LogicalPosition::new(60.0, 34.0);
+    let position = LogicalPosition::new(560.0, 29.0);
     let button = PointerEventButton::Left;
     cfg.window()
         .dispatch_event(WindowEvent::PointerPressed { position, button });
@@ -580,7 +602,7 @@ fn check_config_search(system: ColorScheme, label: &str) {
         if SAVED_THEMES.contains(id) {
             shot.save(&format!("{id}--config-windows-{label}"));
         }
-        let ratio = shot.text_contrast(30..70, 25..43);
+        let ratio = shot.text_contrast(516..570, 20..40);
         if ratio < TEXT_MIN_CONTRAST {
             bad.push(format!("{id}: buscador {ratio:.2}"));
         }

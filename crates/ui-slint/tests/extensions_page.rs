@@ -984,9 +984,10 @@ fn the_focused_control_stays_in_view() {
 #[test]
 fn without_the_feature_the_category_does_not_exist() {
     let page = Page::new("es");
+    let size = page.ui.window().size();
     let reachable = |search: &str| {
-        // El buscador está arriba de la lista de categorías.
-        page.click(90., 34.);
+        // El buscador está en el encabezado, a la derecha.
+        page.click(size.width as f32 - 150., 29.);
         page.key(slint::platform::Key::End);
         for _ in 0..30 {
             page.key(Key::Backspace);
@@ -996,7 +997,7 @@ fn without_the_feature_the_category_does_not_exist() {
         }
         page.paint();
         let mut found = BTreeSet::new();
-        for y in (56..420).step_by(8) {
+        for y in (8..size.height).step_by(8) {
             page.ui.set_cat(-1);
             page.click(90., y as f32);
             if page.ui.get_cat() >= 0 {

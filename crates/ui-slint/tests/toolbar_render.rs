@@ -1,13 +1,12 @@
 // Naygo — toolbar real (cinco grupos, colores del set, umbral compacto) con renderer software.
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
-//! Pinta la `AppWindow` real a un ancho amplio y a uno compacto, en un tema oscuro y uno claro,
-//! con un set de íconos multicolor (`flat-color`) para ver los colores ajustados al fondo.
-//! Verifica que el umbral de `toolbar-compact` sale del contenido real: con 4 y con 6 unidades,
-//! en el umbral la barra amplia se ve completa y un píxel por debajo pasa a compacta. Además,
-//! que los glifos dibujados usan el color de toolbar fijado por el usuario.
+//! Pinta la `AppWindow` real en temas oscuros y claros con un set multicolor (`flat-color`).
+//! Verifica que en cada ancho cabe todo lo que se muestra y que Configurar queda siempre al borde
+//! derecho; que «+N» y «⋯» llevan a lo que no cabe; y que los glifos dibujados usan el color de
+//! toolbar fijado por el usuario.
 use naygo_core::icon_kind::{ActionIcon, DriveKind, IconKey};
-use naygo_ui_gen::{AppWindow, DriveRow, Theme, Tr};
+use naygo_ui_gen::{AppWindow, DriveRow, Theme, ToolbarFit, ToolbarFitVm, ToolbarMetrics, Tr};
 use slint::{
     platform::{
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
@@ -22,6 +21,8 @@ use std::rc::Rc;
 mod icons;
 #[path = "../src/theme_apply.rs"]
 mod theme_apply;
+#[path = "../src/toolbar_fit.rs"]
+mod toolbar_fit;
 
 struct Headless(Rc<MinimalSoftwareWindow>);
 impl Platform for Headless {
@@ -30,7 +31,7 @@ impl Platform for Headless {
     }
 }
 
-const H: usize = 200;
+const H: usize = 300;
 /// Unidades de muestra: las 4 primeras son un equipo típico (una extraíble, con su ▾); las 6
 /// simulan dos memorias USB más conectadas.
 const DRIVES: [(&str, bool); 6] = [
@@ -51,7 +52,7 @@ fn render(ui: &AppWindow, window: &MinimalSoftwareWindow, width: usize) -> Vec<s
         renderer.render(&mut pixels, width);
     });
     slint::platform::update_timers_and_animations();
-    // Un segundo cuadro: el cambio de `toolbar-compact` monta/desmonta grupos.
+    // Un segundo cuadro: el plegado se asienta con los anchos ya medidos.
     ui.window().request_redraw();
     window.draw_if_needed(|renderer| {
         renderer.render(&mut pixels, width);
@@ -284,11 +285,211 @@ fn drive_fill_and_eject(
     ui.global::<Theme>().set_error(error);
 }
 
+/// En cada ancho, los botones dibujados caben de verdad (`toolbar-slack` mide el layout real, no la
+/// cuenta con que se decidió) y se ve todo lo que cabría.
+fn every_width_fits(ui: &AppWindow, window: &MinimalSoftwareWindow, cache: &mut icons::IconCache) {
+    let long = |label: &str| DriveRow {
+        label: label.into(),
+        path: label.into(),
+        usage: -1.0,
+        ..Default::default()
+    };
+    for icon_only in [false, true] {
+        set_icon_only(ui, icon_only);
+        for count in [0, 1, 4, 6, 14] {
+            if count <= DRIVES.len() {
+                set_drives(ui, cache, count);
+            } else {
+                // Puntos de montaje largos mezclados con letras.
+                let rows: Vec<DriveRow> = (0..count)
+                    .map(|i| {
+                        long(if i % 3 == 0 {
+                            "/media/usuario/respaldo-2026"
+                        } else {
+                            "W:"
+                        })
+                    })
+                    .collect();
+                ui.set_drives(ModelRc::new(VecModel::from(rows)));
+            }
+            let mut before = None;
+            for width in (500..2400).step_by(37) {
+                window.set_size(slint::PhysicalSize::new(width, H as u32));
+                slint::platform::update_timers_and_animations();
+                let fit = ui.get_toolbar_fit();
+                let slack = ui.get_toolbar_slack();
+                assert!(
+                    slack >= -0.5,
+                    "{count} discos a {width}: faltan {slack} px ({fit:?})"
+                );
+                if before.as_ref() == Some(&fit) && fit.folded == 0 {
+                    continue;
+                }
+                before = Some(fit);
+            }
+            let fit = before.unwrap();
+            assert_eq!(
+                (fit.labels, fit.folded),
+                (!icon_only, 0),
+                "{count} discos a 2400"
+            );
+            assert_eq!(fit.drives, count as i32);
+        }
+    }
+}
+
+/// Clic en el centro de `(x, y)` lógicos.
+fn click(ui: &AppWindow, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+}
+
+/// «+N» lista los discos guardados (con navegar y expulsar), «⋯» las acciones guardadas, y ambos
+/// se cierran cuando su botón deja de existir.
+fn menus_reach_what_does_not_fit(
+    ui: &AppWindow,
+    window: &MinimalSoftwareWindow,
+    out: &std::path::Path,
+) {
+    use slint::Model;
+    use std::cell::RefCell;
+    set_icon_only(ui, true);
+    let model = ui.get_drives();
+    for (i, usage) in [0.72, 0.4, 0.55, 0.3, 0.95, 0.6].into_iter().enumerate() {
+        let mut row = model.row_data(i).unwrap();
+        row.usage = usage;
+        if i == 4 {
+            row.low = true;
+            row.warning = "Queda poco espacio libre".into();
+        }
+        model.set_row_data(i, row);
+    }
+    // El primer ancho donde quedan solo cuatro discos a la vista.
+    let width = (600..1500)
+        .rev()
+        .find(|w| {
+            render(ui, window, *w);
+            ui.get_toolbar_fit().drives == 4
+        })
+        .expect("algún ancho deja cuatro discos");
+    let fit = ui.get_toolbar_fit();
+    assert_eq!(fit.folded, 0, "los discos ceden antes que las acciones");
+    assert_eq!(
+        fit.warning, "Queda poco espacio libre",
+        "el aviso de G: se ve en «+2»"
+    );
+    // Barrer desde Configurar hacia la izquierda hasta abrir la lista.
+    let open = |ui: &AppWindow, width: usize| {
+        (40..120).step_by(4).any(|dx| {
+            click(ui, (width - dx) as f32, 17.0);
+            ui.get_drives_menu_open()
+        })
+    };
+    let visited = Rc::new(RefCell::new(Vec::<String>::new()));
+    let ejected = Rc::new(RefCell::new(Vec::<String>::new()));
+    ui.on_nav_drive({
+        let visited = visited.clone();
+        move |p| visited.borrow_mut().push(p.to_string())
+    });
+    ui.on_eject_drive({
+        let ejected = ejected.clone();
+        move |p| ejected.borrow_mut().push(p.to_string())
+    });
+    assert!(open(ui, width), "«+2» abre la lista");
+    save(
+        &out.join("discos-lista.png"),
+        &render(ui, window, width),
+        width,
+    );
+    // Filas G: y H: bajo la barra; el menú queda pegado al borde derecho.
+    click(ui, (width - 300) as f32, 34.0 + 2.0 + 4.0 + 29.0 + 14.0);
+    assert_eq!(visited.borrow().as_slice(), ["H:\\"]);
+    assert!(!ui.get_drives_menu_open(), "elegir cierra la lista");
+    assert!(open(ui, width));
+    render(ui, window, width);
+    click(ui, (width - 36) as f32, 34.0 + 2.0 + 4.0 + 14.0);
+    assert_eq!(
+        ejected.borrow().as_slice(),
+        ["G:\\"],
+        "G: se puede expulsar"
+    );
+    // Agrandar la ventana retira «+2» y su lista.
+    render(ui, window, width);
+    assert!(open(ui, width));
+    render(ui, window, 1500);
+    assert!(
+        !ui.get_drives_menu_open(),
+        "la lista no sobrevive a su botón"
+    );
+
+    // «⋯» aparece al guardar acciones y se cierra al recuperar el espacio.
+    render(ui, window, 520);
+    assert_eq!(ui.get_toolbar_fit().folded, 2);
+    let opened = (300..420).step_by(4).any(|x| {
+        click(ui, x as f32, 17.0);
+        ui.get_more_menu_open()
+    });
+    assert!(opened, "«⋯» abre su menú");
+    save(&out.join("mas-opciones.png"), &render(ui, window, 520), 520);
+    render(ui, window, 1500);
+    assert!(!ui.get_more_menu_open());
+
+    // Se desconectan los discos que sobraban con la lista abierta: se cierra sola.
+    render(ui, window, width);
+    assert!(open(ui, width));
+    ui.set_drives(ModelRc::new(VecModel::from(
+        model.iter().take(4).collect::<Vec<_>>(),
+    )));
+    render(ui, window, width);
+    assert!(
+        !ui.get_drives_menu_open(),
+        "sin discos guardados no hay lista"
+    );
+
+    // Catorce discos en una ventana baja: la lista se desplaza y se llega al último.
+    let many: Vec<DriveRow> = ('C'..='P')
+        .map(|letter| DriveRow {
+            label: format!("{letter}:").into(),
+            path: format!("{letter}:\\").into(),
+            usage: -1.0,
+            ..Default::default()
+        })
+        .collect();
+    ui.set_drives(ModelRc::new(VecModel::from(many)));
+    render(ui, window, 520);
+    assert_eq!(ui.get_toolbar_fit().drives, 0);
+    assert!(open(ui, 520));
+    render(ui, window, 520);
+    ui.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(260.0, 150.0),
+            delta_x: 0.0,
+            delta_y: -2000.0,
+        });
+    save(
+        &out.join("discos-catorce.png"),
+        &render(ui, window, 520),
+        520,
+    );
+    visited.borrow_mut().clear();
+    // El menú termina a 6 px del borde inferior; la última fila mide 29.
+    click(ui, 260.0, H as f32 - 6.0 - 4.0 - 15.0);
+    assert_eq!(visited.borrow().as_slice(), ["P:\\"]);
+}
+
 #[test]
-fn toolbar_groups_set_colors_and_compact_breakpoints() {
+fn toolbar_groups_colors_and_folding() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
     let ui = AppWindow::new().unwrap();
+    toolbar_fit::install(&ui);
     ui.show().unwrap();
     let stage = std::env::var("V3_STAGE").unwrap_or_else(|_| "after".into());
     // Claves sin valor por defecto en i18n.slint (las llena i18n_keys): texto real en español.
@@ -343,61 +544,30 @@ fn toolbar_groups_set_colors_and_compact_breakpoints() {
             let mode = if icon_only { "iconos" } else { "etiquetas" };
             for drives in [4, 6] {
                 set_drives(&ui, &mut cache, drives);
-                if drives == 4 {
-                    for width in [1500, 1000] {
-                        let pixels = render(&ui, &window, width);
-                        save(
-                            &out.join(format!("{stage}-{theme_id}-{mode}-{width}.png")),
-                            &pixels,
-                            width,
-                        );
-                    }
-                }
-                // Contenido completo de la barra amplia en una ventana muy ancha.
-                let pixels = render(&ui, &window, 2400);
-                assert!(!ui.get_toolbar_compact());
-                let right = content_right(&ui, &pixels, 2400);
-                let need = ui.get_toolbar_wide_need().ceil() as usize;
-                println!(
-                    "{stage} {theme_id} {mode} {drives} unidades: contenido amplio termina en \
-                     x={right}, umbral calculado {need} px"
-                );
-                // Nada pinta en el margen derecho de 6 px: el umbral cubre todo el contenido.
-                assert!(
-                    right + 1 + 6 <= need,
-                    "{theme_id} {mode} {drives}: la barra amplia ({right}) no cabe en {need}"
-                );
-                let pixels = render(&ui, &window, need);
-                assert!(
-                    !ui.get_toolbar_compact(),
-                    "{theme_id} {mode} {drives}: amplia en {need}"
-                );
-                assert_eq!(
-                    content_right(&ui, &pixels, need),
-                    right,
-                    "{theme_id} {mode} {drives}: nada se recorta en el umbral"
-                );
-                if drives == 6 {
-                    save(
-                        &out.join(format!("{stage}-{theme_id}-{mode}-6unidades-{need}.png")),
-                        &pixels,
-                        need,
+                for width in [1920, 1500, 1000, 700, 520, 300] {
+                    let pixels = render(&ui, &window, width);
+                    let name = format!("{stage}-{theme_id}-{mode}-{drives}unidades-{width}.png");
+                    save(&out.join(name), &pixels, width);
+                    let right = content_right(&ui, &pixels, width);
+                    // Configurar termina en el margen derecho de 6 px (el ícono va centrado en
+                    // un botón de 34; con texto, a 8 del borde).
+                    assert!(
+                        (width - 24..width - 6).contains(&right),
+                        "{theme_id} {mode} {drives} a {width}: el último botón termina en {right}"
                     );
                 }
-                render(&ui, &window, need - 1);
-                assert!(
-                    ui.get_toolbar_compact(),
-                    "{theme_id} {mode} {drives}: compacta bajo {need}"
-                );
             }
         }
     }
+    every_width_fits(&ui, &window, &mut cache);
+    set_drives(&ui, &mut cache, 6);
+    menus_reach_what_does_not_fit(&ui, &window, &out);
+    set_icon_only(&ui, true);
     drive_fill_and_eject(&ui, &window, &mut cache, &out);
     // Los glifos dibujados (Espacios, «Más opciones») siguen al color de toolbar del usuario.
     set_icon_only(&ui, false);
     let magenta = [255, 0, 255];
     let before = count_color(&render(&ui, &window, 1000), 1000, magenta, 60);
-    assert!(ui.get_toolbar_compact());
     ui.set_toolbar_glyph_rgb(slint::Color::from_rgb_u8(255, 0, 255));
     ui.set_toolbar_glyph_custom(true);
     let custom = render(&ui, &window, 1000);

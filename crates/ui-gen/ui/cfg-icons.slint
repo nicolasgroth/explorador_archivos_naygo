@@ -1,0 +1,251 @@
+// Naygo — Configuración → Íconos: set, íconos del sistema, íconos por objeto y su selector.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { ListView } from "std-widgets.slint";
+import { IconRowVm, IconSetCardVm } from "types.slint";
+import { Theme } from "theme.slint";
+import { Tr } from "i18n.slint";
+import { Cfg, ConfigFilter } from "cfg-state.slint";
+import { CfgSection, CfgTitle, CfgBox, CfgRow, CfgSwitch, CfgInput, CfgButton, CfgLink, CfgHairline } from "cfg-widgets.slint";
+
+component SetCard inherits Rectangle {
+    in property <IconSetCardVm> item;
+    callback clicked();
+    background: touch.has-hover && !root.item.selected ? Theme.cfg-hover : Theme.cfg-group;
+    border-radius: 7px;
+    border-width: root.item.selected || scope.has-focus ? 2px : 1px;
+    border-color: root.item.selected ? Theme.accent : (scope.has-focus ? Theme.cfg-accent-text : Theme.border);
+    VerticalLayout {
+        padding: 9px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 5px;
+            alignment: start;
+            for sample in root.item.samples: Image {
+                source: sample;
+                width: 18px;
+                height: 18px;
+                image-fit: contain;
+            }
+        }
+        Text {
+            text: root.item.label;
+            color: root.item.selected ? Theme.cfg-accent-text : Theme.text;
+            font-size: 12px;
+            font-weight: root.item.selected ? 600 : 400;
+            overflow: elide;
+        }
+    }
+    scope := FocusScope {
+        accessible-role: button;
+        accessible-label: root.item.label;
+        accessible-checkable: true;
+        accessible-checked: root.item.selected;
+        accessible-action-default => { root.clicked(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") && !event.repeat {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component IconsSection inherits CfgSection {
+    property <string> filter;
+
+    CfgTitle {
+        text: Tr.cfg-icon-set;
+        tip: Tr.cfg-tip-icon-set-base;
+        CfgLink { label: Tr.icons-import; clicked => { Cfg.import-icon-set(); } }
+        CfgLink { label: Tr.icons-export; clicked => { Cfg.export-icon-set(); } }
+    }
+    sets := Rectangle {
+        property <length> gap: 8px;
+        property <int> cols: max(1, floor((self.width + self.gap) / (128px + self.gap)));
+        property <int> rows: ceil(Cfg.vm.icon-set-cards.length / self.cols);
+        property <length> card-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+        height: max(0px, self.rows * (60px + self.gap) - self.gap);
+        for card[i] in Cfg.vm.icon-set-cards: SetCard {
+            x: mod(i, sets.cols) * (sets.card-w + sets.gap);
+            y: floor(i / sets.cols) * (60px + sets.gap);
+            width: sets.card-w;
+            height: 60px;
+            item: card;
+            clicked => { Cfg.set-icon-set(card.id); }
+        }
+    }
+
+    if Cfg.vm.system-file-icons-supported: VerticalLayout {
+        padding-top: 14px;
+        CfgBox {
+            CfgRow {
+                first: true;
+                label: Tr.cfg-system-file-icons;
+                tip: Tr.cfg-tip-system-file-icons;
+                CfgSwitch {
+                    label: Tr.cfg-system-file-icons;
+                    checked: Cfg.vm.use-system-file-icons;
+                    toggled(v) => { Cfg.set-system-file-icons(v); }
+                }
+            }
+        }
+    }
+
+    CfgTitle {
+        text: Tr.icons-section-objects;
+        tip: Tr.cfg-tip-icon-objects;
+        CfgLink { label: Tr.icons-reset; danger: true; clicked => { Cfg.reset-icon-overrides(); } }
+    }
+    CfgBox {
+        HorizontalLayout {
+            height: 34px;
+            padding-left: 12px;
+            padding-right: 12px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                CfgInput {
+                    width: 190px;
+                    height: 26px;
+                    text <=> root.filter;
+                    placeholder-text: Tr.cfg-filter-object;
+                    accessible-label: Tr.cfg-filter-object;
+                }
+            }
+        }
+        CfgHairline { }
+        Rectangle {
+            height: max(220px, root.view-height - 280px);
+            property <[IconRowVm]> rows: ConfigFilter.icons(Cfg.vm.icon-rows, root.filter);
+            if self.rows.length == 0: Text {
+                text: Tr.no-matches;
+                color: Theme.cfg-dim;
+            }
+            ListView {
+                for row[i] in parent.rows: Rectangle {
+                    height: 34px;
+                    if i > 0: CfgHairline { x: 0px; y: 0px; width: parent.width; }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        Image {
+                            source: row.icon;
+                            width: 20px;
+                            image-fit: contain;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: row.label;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            width: root.narrow ? 110px : 190px;
+                            text: row.origin;
+                            color: row.overridden ? Theme.cfg-accent-text : Theme.cfg-dim;
+                            font-size: 12px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            CfgButton {
+                                label: Tr.icons-change;
+                                description: Tr.icons-change + ": " + row.label;
+                                clicked => { Cfg.open-icon-picker(row.key); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component PickerTile inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> only-text;
+    callback clicked();
+    width: 68px;
+    height: 68px;
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.cfg-hover : Theme.cfg-group;
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        if !root.only-text: Image {
+            source: root.icon;
+            height: 26px;
+            image-fit: contain;
+        }
+        Text {
+            text: root.label;
+            font-size: root.only-text ? 11px : 10px;
+            color: root.only-text ? Theme.text : Theme.cfg-dim;
+            horizontal-alignment: center;
+            wrap: root.only-text ? word-wrap : no-wrap;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Encima de toda la ventana, mientras haya un objeto en edición.
+export component IconPicker inherits Rectangle {
+    background: #00000099;
+    // Clic fuera de la tarjeta: cerrar.
+    TouchArea { clicked => { Cfg.close-icon-picker(); } }
+    Rectangle {
+        property <int> cols: max(1, floor((self.width - 24px) / 76px));
+        property <int> count: Cfg.vm.icon-picker-choices.length + 1;
+        width: min(parent.width - 48px, 632px);
+        height: 60px + ceil(self.count / self.cols) * 76px;
+        background: Theme.cfg-page;
+        border-width: 1px;
+        border-color: Theme.border;
+        border-radius: 8px;
+        // Absorbe los clics entre las opciones: sin esto cerrarían el selector.
+        TouchArea { }
+        Text {
+            x: 16px;
+            y: 14px;
+            text: Tr.icons-change;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+        }
+        for choice[i] in Cfg.vm.icon-picker-choices: PickerTile {
+            x: 16px + mod(i, parent.cols) * 76px;
+            y: 46px + floor(i / parent.cols) * 76px;
+            icon: choice.icon;
+            label: choice.set-label;
+            clicked => {
+                Cfg.set-icon-override(Cfg.vm.icon-picker-key, choice.set-id);
+                Cfg.close-icon-picker();
+            }
+        }
+        PickerTile {
+            x: 16px + mod(parent.count - 1, parent.cols) * 76px;
+            y: 46px + floor((parent.count - 1) / parent.cols) * 76px;
+            only-text: true;
+            label: Tr.icons-user-png;
+            clicked => {
+                Cfg.set-icon-override-png(Cfg.vm.icon-picker-key);
+                Cfg.close-icon-picker();
+            }
+        }
+    }
+}

@@ -16,7 +16,7 @@ slint::slint! {
     import { Theme } from "../../ui-gen/ui/theme.slint";
     import { Tr } from "../../ui-gen/ui/i18n.slint";
     export { Theme, Tr }
-    // Réplica del `Field` de config-window.slint (etiqueta a la izquierda, combo de 240 px a la
+    // Réplica de una fila de Configuración (etiqueta a la izquierda, combo de 240 px a la
     // derecha) con el MISMO modelo de opciones que usa la ventana de Configuración.
     export component TitleModeProbe inherits Window {
         width: 560px; height: 220px;

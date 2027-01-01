@@ -185,14 +185,16 @@ fn all_factory_themes_render_real_panels_and_independent_icon_color() {
 
 #[test]
 fn appearance_keeps_one_icon_catalog_and_stable_category_and_token_ids() {
-    let source = include_str!("../../ui-gen/ui/config-window.slint");
-    assert_eq!(source.matches("in root.vm.icon-set-cards:").count(), 1);
-    assert!(source.contains("label: Tr.icons-open-settings;"));
-    assert!(source
-        .contains("clicked => { root.cat = 9; root.search-text = \"\"; root.capturing = \"\"; }"));
-    assert!(source.contains("4, 5, 15,"));
-    assert!(
-        source.contains("Tr.theme-tok-toolbar-bg,\n        Tr.theme-tok-icon-accent,")
-            || source.contains("Tr.theme-tok-toolbar-bg,\r\n        Tr.theme-tok-icon-accent,")
-    );
+    let window = include_str!("../../ui-gen/ui/config-window.slint");
+    let menu = include_str!("../../ui-gen/ui/cfg-nav.slint");
+    let appearance = include_str!("../../ui-gen/ui/cfg-appearance.slint");
+    let icons = include_str!("../../ui-gen/ui/cfg-icons.slint");
+    let editor = include_str!("../../ui-gen/ui/cfg-theme-editor.slint");
+    assert_eq!(icons.matches("in Cfg.vm.icon-set-cards:").count(), 1);
+    assert!(!appearance.contains("icon-set-cards"));
+    assert!(window.contains("if root.cat == 9: IconsSection"));
+    assert!(menu.contains("{ label: Tr.cfg-cat-icons, cat: 9,"));
+    assert!(editor.contains("tokens: [4, 5, 15]"));
+    let names = editor.replace("\r\n", "\n");
+    assert!(names.contains("Tr.theme-tok-toolbar-bg,\n        Tr.theme-tok-icon-accent,"));
 }

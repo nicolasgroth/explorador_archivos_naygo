@@ -20,8 +20,8 @@
 
 use super::journal::resume_plan_with;
 use super::plan::{
-    plan, plan_batch_rename_with, plan_delete_with, plan_duplicate_with, plan_transfer_with,
-    PlanError,
+    plan, plan_batch_rename_with, plan_delete_with, plan_duplicate_with, plan_following_links_with,
+    plan_transfer_with, PlanError,
 };
 use super::{
     folder_conflicts_with, ConflictPolicy, FolderConflict, OpJournal, OpKind, OpPlan, OpRequest,
@@ -63,6 +63,23 @@ pub enum PlanMsg {
 /// a `plan()` directo y emite `Done`/`Failed` de una; igual corre en el worker para que la UI
 /// tenga un único camino (siempre consume un `Receiver<PlanMsg>`), sin congelar nunca el hilo.
 pub fn spawn_plan(req: OpRequest, token: CancellationToken) -> (Receiver<PlanMsg>, JoinHandle<()>) {
+    spawn_plan_linked(req, token, false)
+}
+
+/// Como [`spawn_plan`] para una copia o un duplicado, con cada enlace anidado reemplazado por lo que
+/// contiene. La UI lo lanza mientras pregunta, para decir cuánto pesaría.
+pub fn spawn_plan_following_links(
+    req: OpRequest,
+    token: CancellationToken,
+) -> (Receiver<PlanMsg>, JoinHandle<()>) {
+    spawn_plan_linked(req, token, true)
+}
+
+fn spawn_plan_linked(
+    req: OpRequest,
+    token: CancellationToken,
+    follow_links: bool,
+) -> (Receiver<PlanMsg>, JoinHandle<()>) {
     let (tx, rx) = channel();
     let handle = thread::spawn(move || {
         // Copy/Move (también MoveAs) y Delete recorren árbol, y BatchRename consulta cada archivo; el
@@ -95,6 +112,8 @@ pub fn spawn_plan(req: OpRequest, token: CancellationToken) -> (Receiver<PlanMsg
         let cancelled = || token.is_cancelled();
         let result = if matches!(req.kind, OpKind::Delete { .. }) {
             plan_delete_with(&req, &mut sink, &cancelled)
+        } else if follow_links && matches!(req.kind, OpKind::Copy | OpKind::Duplicate) {
+            plan_following_links_with(&req, &mut sink, &cancelled)
         } else if matches!(req.kind, OpKind::Duplicate) {
             plan_duplicate_with(&req, &mut sink, &cancelled)
         } else if matches!(req.kind, OpKind::BatchRename { .. }) {

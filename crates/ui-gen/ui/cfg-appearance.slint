@@ -1,0 +1,295 @@
+// Naygo — Configuración → Apariencia: muestra en vivo, temas, fuentes y listado.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { ThemeCardVm } from "types.slint";
+import { Theme } from "theme.slint";
+import { Tr } from "i18n.slint";
+import { Glyph, GlyphKind } from "glyph.slint";
+import { FontChoice } from "font-choice.slint";
+import { Cfg } from "cfg-state.slint";
+import { ThemeEditor } from "cfg-theme-editor.slint";
+import { CfgSection, CfgTitle, CfgBox, CfgRow, CfgCombo, CfgSegments, CfgLink } from "cfg-widgets.slint";
+
+component SampleHead inherits Text {
+    color: Theme.text-dim;
+    font-size: 11.5px;
+    font-family: Theme.interface-font;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component CodeLine inherits HorizontalLayout {
+    in property <string> before;
+    in property <string> keyword;
+    in property <string> after;
+    alignment: start;
+    if root.before != "": Text { text: root.before; color: Theme.text; font-family: Theme.preview-font; font-size: 12px; }
+    if root.keyword != "": Text { text: root.keyword; color: Theme.accent-text; font-family: Theme.preview-font; font-size: 12px; }
+    Text { text: root.after; color: Theme.text; font-family: Theme.preview-font; font-size: 12px; }
+}
+
+// Un panel y una vista previa en miniatura, con el tema, las fuentes, la densidad y los formatos
+// elegidos. Los tamaños y las fechas los escribe Rust con las mismas funciones que los paneles.
+component Sample inherits Rectangle {
+    in property <bool> narrow;
+    height: 27px + Cfg.sample-rows.length * Cfg.vm.row-h;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.row-bg;
+    HorizontalLayout {
+        padding: 1px;
+        VerticalLayout {
+            horizontal-stretch: 3;
+            Rectangle {
+                height: 25px;
+                background: Theme.header-bg;
+                HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    spacing: 8px;
+                    SampleHead { horizontal-stretch: 1; text: Tr.col-name; }
+                    SampleHead { width: 74px; text: Tr.col-size; horizontal-alignment: right; }
+                    SampleHead { width: 118px; text: Tr.col-modified; horizontal-alignment: right; }
+                }
+            }
+            for row[i] in Cfg.sample-rows: line := Rectangle {
+                property <color> dim: i == Cfg.sample-rows.length - 1 ? Theme.text : Theme.text-dim;
+                height: Cfg.vm.row-h;
+                background: i == Cfg.sample-rows.length - 1 ? Theme.selection-bg
+                    : (mod(i, 2) == 0 ? Theme.row-bg : Theme.row-alt-bg);
+                HorizontalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    spacing: 8px;
+                    Image { width: 16px; source: row.icon; image-fit: contain; }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: row.name;
+                        color: Theme.text;
+                        font-family: Theme.listings-font;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        width: 74px;
+                        text: row.size;
+                        color: line.dim;
+                        font-family: Theme.listings-font;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        width: 118px;
+                        text: row.date;
+                        color: line.dim;
+                        font-family: Theme.listings-font;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+        if !root.narrow: Rectangle { width: 1px; background: Theme.border; }
+        if !root.narrow: Rectangle {
+            horizontal-stretch: 2;
+            min-width: 170px;
+            background: Theme.panel-bg;
+            clip: true;
+            VerticalLayout {
+                alignment: start;
+                padding-left: 10px;
+                SampleHead { height: 25px; text: Tr.cfg-preview-on; }
+                CodeLine { height: 18px; keyword: "fn "; after: "area(r: f64) -> f64 {"; }
+                CodeLine { height: 18px; before: "    "; keyword: "let "; after: "pi = 3.1416;"; }
+                CodeLine { height: 18px; before: "    pi * r * r"; }
+                CodeLine { height: 18px; before: "}"; }
+            }
+        }
+    }
+}
+
+component Thumb inherits Rectangle {
+    in property <ThemeCardVm> item;
+    callback clicked();
+    preview := Rectangle {
+        y: 0px;
+        height: 46px;
+        border-radius: 5px;
+        border-width: root.item.active || scope.has-focus ? 2px : 1px;
+        border-color: root.item.active ? Theme.accent
+            : (scope.has-focus || touch.has-hover ? Theme.cfg-accent-text : Theme.border);
+        background: root.item.sw-toolbar;
+        Rectangle {
+            x: parent.width * 0.27;
+            y: 10px;
+            width: parent.width - self.x - 2px;
+            height: parent.height - self.y - 2px;
+            background: root.item.sw-panel;
+        }
+        Rectangle { x: 5px; y: 15px; width: parent.width * 0.27 - 9px; height: 3px; background: root.item.sw-accent; }
+        Rectangle { x: 5px; y: 23px; width: parent.width * 0.27 - 9px; height: 3px; background: root.item.sw-dim; }
+        Rectangle { x: parent.width * 0.27 + 6px; y: 15px; width: parent.width * 0.58; height: 3px; background: root.item.sw-accent; }
+        Rectangle { x: parent.width * 0.27 + 6px; y: 24px; width: parent.width * 0.36; height: 3px; background: root.item.sw-icon; }
+        Rectangle { x: parent.width * 0.27 + 6px; y: 33px; width: parent.width * 0.48; height: 3px; background: root.item.sw-text; }
+        if root.item.active: Rectangle {
+            x: parent.width - self.width - 4px;
+            y: 4px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: Theme.accent;
+            Glyph { kind: GlyphKind.check; size: 9px; tint: Theme.on-accent; }
+        }
+    }
+    Text {
+        y: 49px;
+        width: 100%;
+        text: root.item.name;
+        color: root.item.active ? Theme.cfg-accent-text : Theme.cfg-dim;
+        font-size: 11.5px;
+        font-weight: root.item.active ? 600 : 400;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+    scope := FocusScope {
+        accessible-role: button;
+        accessible-label: root.item.name;
+        accessible-checkable: true;
+        accessible-checked: root.item.active;
+        accessible-action-default => { root.clicked(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") && !event.repeat {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component AppearanceSection inherits CfgSection {
+    // Eliminar pide dos clics: borra el archivo del tema.
+    property <string> delete-armed;
+
+    Rectangle { height: 6px; }
+    Sample { narrow: root.narrow; }
+
+    CfgTitle {
+        text: Tr.cfg-theme;
+        tip: Tr.cfg-tip-theme;
+        // Actúan sobre el tema activo: uno de fábrica se personaliza en una copia.
+        if Cfg.theme-is-builtin: CfgLink {
+            label: Tr.theme-customize;
+            icon: "M10 5H3 M12 19H3 M14 3v4 M16 17v4 M21 12h-9 M21 19h-5 M21 5h-7 M8 10v4 M8 12H3";
+            clicked => { Cfg.theme-customize(Cfg.vm.theme); }
+        }
+        if !Cfg.theme-is-builtin: CfgLink {
+            label: Tr.theme-edit;
+            clicked => { Cfg.theme-edit(Cfg.vm.theme); }
+        }
+        if !Cfg.theme-is-builtin: CfgLink {
+            label: root.delete-armed == Cfg.vm.theme ? Tr.theme-delete-confirm : Tr.theme-delete;
+            danger: true;
+            clicked => {
+                if root.delete-armed == Cfg.vm.theme {
+                    root.delete-armed = "";
+                    Cfg.theme-delete(Cfg.vm.theme);
+                } else {
+                    root.delete-armed = Cfg.vm.theme;
+                }
+            }
+        }
+    }
+    gallery := Rectangle {
+        property <length> gap: 10px;
+        property <length> card-h: 72px;
+        property <int> cols: max(3, min(8, floor((self.width + self.gap) / (86px + self.gap))));
+        property <int> rows: ceil(Cfg.theme-cards.length / self.cols);
+        property <length> card-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+        height: max(0px, self.rows * self.card-h);
+        for card[i] in Cfg.theme-cards: Thumb {
+            x: mod(i, gallery.cols) * (gallery.card-w + gallery.gap);
+            y: floor(i / gallery.cols) * gallery.card-h;
+            width: gallery.card-w;
+            height: 66px;
+            item: card;
+            clicked => { Cfg.set-theme(card.id); }
+        }
+    }
+    if Cfg.editing-active: VerticalLayout {
+        padding-top: 8px;
+        ThemeEditor { ctl-w: root.ctl-w; }
+    }
+
+    CfgTitle { text: Tr.fonts-title; tip: Tr.fonts-help; }
+    CfgBox {
+        FontChoice {
+            first: true;
+            ctl-w: root.ctl-w;
+            label: Tr.fonts-interface;
+            family: Cfg.vm.interface-font;
+            default-label: Tr.fonts-system;
+            apply(family) => { Cfg.set-font(0, family); }
+        }
+        FontChoice {
+            ctl-w: root.ctl-w;
+            label: Tr.fonts-listings;
+            family: Cfg.vm.listings-font;
+            default-label: Tr.fonts-inherit;
+            apply(family) => { Cfg.set-font(1, family); }
+        }
+        FontChoice {
+            ctl-w: root.ctl-w;
+            label: Tr.fonts-preview;
+            family: Cfg.vm.preview-font;
+            default-label: "Consolas";
+            apply(family) => { Cfg.set-font(2, family); }
+        }
+    }
+
+    CfgTitle { text: Tr.cfg-grp-listing; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-row-density;
+            tip: Tr.cfg-tip-row-density;
+            CfgSegments {
+                label: Tr.cfg-row-density;
+                options: [Tr.cfg-density-compact, Tr.cfg-density-comfortable];
+                current: Cfg.vm.row-density;
+                selected(i) => { Cfg.set-row-density(i); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-date-format;
+            tip: Tr.cfg-tip-date-format;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-date-format;
+                model: [Tr.cfg-date-iso-min, Tr.cfg-date-iso, Tr.cfg-date-dmy-min, Tr.cfg-date-dmy];
+                current-index: Cfg.vm.date-format;
+                selected => { Cfg.set-date-format(self.current-index); }
+            }
+        }
+        CfgRow {
+            label: Tr.cfg-size-format;
+            tip: Tr.cfg-tip-size-format;
+            CfgCombo {
+                width: root.ctl-w;
+                label: Tr.cfg-size-format;
+                model: [Tr.cfg-size-auto, Tr.cfg-size-bytes, Tr.cfg-size-kb, Tr.cfg-size-mb];
+                current-index: Cfg.vm.size-format;
+                selected => { Cfg.set-size-format(self.current-index); }
+            }
+        }
+    }
+}

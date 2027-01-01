@@ -4,9 +4,9 @@
 use slint::{
     platform::{
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-        Platform, WindowAdapter,
+        Key, Platform, WindowAdapter, WindowEvent,
     },
-    ComponentHandle,
+    ComponentHandle, SharedString,
 };
 use std::rc::Rc;
 
@@ -27,6 +27,14 @@ slint::slint! {
         FontChoice { x: 20px; y: 80px; width: 650px;
             label: "Interfaz"; default-label: "Sistema"; family: root.family;
             apply(family) => { root.font-chosen(family); }
+        }
+    }
+    export component FontProbe inherits Window {
+        width: 700px; height: 60px;
+        in-out property <string> family: "Segoe UI";
+        FontChoice { width: 650px;
+            label: "Interfaz"; default-label: "Sistema"; family: root.family;
+            apply(family) => { root.family = family; }
         }
     }
 }
@@ -90,4 +98,42 @@ fn icons_are_centered_in_full_height_buttons_and_fonts_render() {
         .unwrap();
     }
     ui.hide().unwrap();
+}
+
+/// «Aceptar» aplica lo que muestra el campo, no lo que se escribió la vez anterior.
+#[test]
+fn the_custom_font_starts_from_the_current_one_every_time() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
+    let ui = FontProbe::new().unwrap();
+    ui.show().unwrap();
+    window.set_size(slint::PhysicalSize::new(700, 60));
+    let key = |text: SharedString| {
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+        slint::platform::update_timers_and_animations();
+    };
+    // Baja por la lista hasta «Escribir otra…», que es la última fila y abre el campo.
+    let open_custom = || {
+        key(Key::Tab.into());
+        for _ in 0..9 {
+            key(Key::DownArrow.into());
+        }
+    };
+    let accept = || {
+        key(Key::Tab.into());
+        key(Key::Return.into());
+    };
+
+    open_custom();
+    key("X".into());
+    accept();
+    let typed = ui.get_family();
+    assert!(typed.contains('X'), "no se aplicó lo escrito: {typed}");
+
+    open_custom();
+    let shown = ui.get_family();
+    assert_ne!(shown, typed, "la lista no cambió la fuente");
+    accept();
+    assert_eq!(ui.get_family(), shown);
 }

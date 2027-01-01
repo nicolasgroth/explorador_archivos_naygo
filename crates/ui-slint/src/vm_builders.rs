@@ -647,6 +647,15 @@ pub(crate) fn to_op_dialog_vm(d: ops_ctrl::OpDialogVmData) -> OpDialogVm {
         paste_is_image: d.paste_is_image,
         folder_name: SharedString::from(d.folder_name.as_str()),
         folder_more: d.folder_more,
+        links_count: d.links.count,
+        links_samples: d.links.samples.join("\n").into(),
+        links_more: d.links.more,
+        links_base_size: d.links.base_size.into(),
+        links_uncreatable: d.links.uncreatable,
+        links_content_state: d.links.content_state,
+        links_content_size: d.links.content_size.into(),
+        links_content_extra: d.links.content_extra.into(),
+        links_content_refused: d.links.content_refused,
     }
 }
 
@@ -773,6 +782,12 @@ pub(crate) struct OpDetailTexts {
     pub link_not_copied: String,
     /// Plantilla con `{path}` y `{reason}`.
     pub link_not_moved: String,
+    /// Plantilla con `{path}` y `{reason}`.
+    pub link_not_recreated: String,
+    /// Plantilla con `{path}`.
+    pub link_not_followed: String,
+    /// Plantilla con `{path}`: el usuario eligió omitir los enlaces.
+    pub link_skipped: String,
     /// Plantilla con `{reason}`.
     pub publish_failed: String,
     /// Plantilla con `{reason}`.
@@ -862,6 +877,9 @@ impl OpDetailTexts {
             unreadable_folder: config.t("ops.failed.unreadable_folder"),
             link_not_copied: config.t("ops.failed.link_not_copied"),
             link_not_moved: config.t("ops.failed.link_not_moved"),
+            link_not_recreated: config.t("ops.failed.link_not_recreated"),
+            link_not_followed: config.t("ops.failed.link_not_followed"),
+            link_skipped: config.t("ops.skipped.link"),
             publish_failed: config.t("ops.failed.publish"),
             identity_unknown: config.t("ops.failed.identity_unknown"),
             source_kept_cancelled: config.t("ops.failed.source_kept_cancelled"),
@@ -921,6 +939,16 @@ impl OpDetailTexts {
                 .link_not_moved
                 .replace("{path}", path)
                 .replace("{reason}", reason),
+            Some(OpFailure::LinkNotRecreated { path, reason }) => {
+                naygo_core::i18n::fill_placeholders(
+                    &self.link_not_recreated,
+                    &[("path", path), ("reason", reason)],
+                )
+            }
+            Some(OpFailure::LinkNotFollowed { path }) => {
+                self.link_not_followed.replace("{path}", path)
+            }
+            Some(OpFailure::LinkSkipped { path }) => self.link_skipped.replace("{path}", path),
             Some(OpFailure::PublishFailed { reason }) => {
                 self.publish_failed.replace("{reason}", reason)
             }
@@ -1248,6 +1276,9 @@ mod tests {
             unreadable_folder: "T-UNREADABLE {reason}".into(),
             link_not_copied: "T-LINK {path}".into(),
             link_not_moved: "T-LINKMOVE {path} {reason}".into(),
+            link_not_recreated: "T-LINKNEW {path} {reason}".into(),
+            link_not_followed: "T-LINKFOLLOW {path}".into(),
+            link_skipped: "T-LINKSKIP {path}".into(),
             publish_failed: "T-PUBLISH {reason}".into(),
             identity_unknown: "T-IDENTITY {reason}".into(),
             source_kept_cancelled: "T-KEPT-CANCEL {path}".into(),
@@ -1316,6 +1347,22 @@ mod tests {
             naygo_core::ops::UNREADABLE_FOLDER_FAILURE
         );
         assert_eq!(detail_of(&unreadable), "T-UNREADABLE access denied");
+        let link = std::path::Path::new("C:\\e");
+        assert_eq!(
+            [
+                detail_of(&naygo_core::ops::link_not_recreated_failure(
+                    link,
+                    "sin permiso"
+                )),
+                detail_of(&naygo_core::ops::link_not_followed_failure(link)),
+                detail_of(&naygo_core::ops::link_skipped_reason(link)),
+            ],
+            [
+                "T-LINKNEW C:\\e sin permiso",
+                "T-LINKFOLLOW C:\\e",
+                "T-LINKSKIP C:\\e"
+            ]
+        );
         assert_eq!(
             detail_of(&naygo_core::ops::link_not_copied_failure(
                 std::path::Path::new("l")
@@ -1419,6 +1466,9 @@ mod tests {
             ),
             ("ops.failed.unreadable_folder", &texts.unreadable_folder),
             ("ops.failed.link_not_copied", &texts.link_not_copied),
+            ("ops.failed.link_not_recreated", &texts.link_not_recreated),
+            ("ops.failed.link_not_followed", &texts.link_not_followed),
+            ("ops.skipped.link", &texts.link_skipped),
             ("ops.failed.link_not_moved", &texts.link_not_moved),
             ("ops.failed.publish", &texts.publish_failed),
             ("ops.failed.identity_unknown", &texts.identity_unknown),

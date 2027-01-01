@@ -1,0 +1,125 @@
+// Naygo — Configuración → Atajos: el global y los de dentro de Naygo.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { ListView } from "std-widgets.slint";
+import { ShortcutRowVm } from "types.slint";
+import { Theme } from "theme.slint";
+import { Tr } from "i18n.slint";
+import { Cfg, ConfigFilter } from "cfg-state.slint";
+import { CfgSection, CfgTitle, CfgBox, CfgRow, CfgSwitch, CfgInput, CfgButton, CfgLink, CfgHairline } from "cfg-widgets.slint";
+
+export component ShortcutsSection inherits CfgSection {
+    property <string> filter;
+    property <length> chord-w: root.narrow ? 104px : 130px;
+
+    CfgTitle { text: Tr.cfg-grp-anywhere; }
+    CfgBox {
+        CfgRow {
+            first: true;
+            label: Tr.cfg-global-hotkey;
+            tip: Tr.cfg-tip-global-hotkey;
+            // Misma captura que los demás atajos; Rust distingue este por su clave.
+            CfgButton {
+                min-width: 120px;
+                label: Cfg.capturing == "__global_hotkey__" ? Tr.cfg-press : Cfg.vm.global-hotkey-text;
+                description: Tr.cfg-global-hotkey + ": " + Cfg.vm.global-hotkey-text;
+                marked: Cfg.capturing == "__global_hotkey__";
+                enabled: Cfg.vm.global-hotkey-enabled;
+                clicked => { Cfg.capture("__global_hotkey__"); }
+            }
+            CfgSwitch {
+                label: Tr.cfg-global-hotkey;
+                checked: Cfg.vm.global-hotkey-enabled;
+                toggled(v) => { Cfg.set-global-hotkey-enabled(v); }
+            }
+        }
+    }
+
+    CfgTitle {
+        text: Tr.cfg-grp-inside;
+        tip: Tr.cfg-tip-shortcuts;
+        CfgLink { label: Tr.cfg-reset-all; clicked => { Cfg.shortcuts-reset-all(); } }
+    }
+    CfgBox {
+        HorizontalLayout {
+            height: 34px;
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                CfgInput {
+                    width: root.narrow ? 140px : 190px;
+                    height: 26px;
+                    text <=> root.filter;
+                    placeholder-text: Tr.cfg-filter-action;
+                    accessible-label: Tr.cfg-filter-action;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: Cfg.capturing != "" ? Tr.cfg-capturing : "";
+                color: Theme.cfg-accent-text;
+                font-size: 12px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        CfgHairline { }
+        Rectangle {
+            height: max(200px, root.view-height - 190px);
+            property <[ShortcutRowVm]> rows: ConfigFilter.shortcuts(Cfg.shortcuts, root.filter);
+            if self.rows.length == 0: Text {
+                text: Tr.no-matches;
+                color: Theme.cfg-dim;
+            }
+            ListView {
+                for s[i] in parent.rows: Rectangle {
+                    height: 34px;
+                    if i > 0: CfgHairline { x: 0px; y: 0px; width: parent.width; }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: s.label;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            width: root.chord-w;
+                            text: Cfg.capturing == s.action-key ? Tr.cfg-press : (s.chord-text != "" ? s.chord-text : Tr.cfg-no-shortcut);
+                            color: Cfg.capturing == s.action-key ? Theme.cfg-accent-text
+                                : (s.chord-text != "" ? Theme.text : Theme.cfg-dim);
+                            font-size: 12px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Rectangle { width: 4px; }
+                        VerticalLayout {
+                            alignment: center;
+                            CfgButton {
+                                label: Tr.cfg-change;
+                                description: Tr.cfg-change + ": " + s.label;
+                                marked: Cfg.capturing == s.action-key;
+                                clicked => { Cfg.capture(s.action-key); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            CfgButton {
+                                label: Tr.cfg-reset;
+                                description: Tr.cfg-reset + ": " + s.label;
+                                clicked => { Cfg.shortcut-reset(s.action-key); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

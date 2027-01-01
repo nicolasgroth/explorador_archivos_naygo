@@ -53,6 +53,9 @@ un binding inicial no basta después de editar. Los pegados usan segundos y rese
   `file-panel.slint` implementan las rutas actuales. Desde 0.5.7 la toolbar no tiene campo
   de ruta: Ctrl+L, F4, «⋯ → Editar ruta» y el clic en el hueco de la ruta abren el único editor de la sesión dentro de la barra del
   panel. Los callbacks usan `edit-pane` capturado, nunca el panel activo al confirmar.
+- Barra de herramientas: `app-window.slint` suma los anchos de los botones, `core/toolbar_fit.rs`
+  elige el primer paso de plegado que cabe y `ui-slint/src/toolbar_fit.rs` los une. Al agregar un botón hay
+  que sumarlo en `toolbar-metrics`; la prueba `toolbar_render` falla si se olvida.
   `path-editor.slint` concentra la edición nativa y
   `path_window_events.rs` adapta AltGr únicamente si ese campo tiene el foco.
 - `core/path_input.rs` valida sintaxis sin I/O. `path_validation.rs` valida físicamente
@@ -121,16 +124,22 @@ Contratos del motor de copiar/mover (`core/ops/plan.rs`, `core/ops/engine.rs`):
 - **Enlaces.** `expand` usa `symlink_metadata` y nunca recorre un enlace anidado
   (`is_link_like` = `file_type().is_symlink()`, que en std incluye junctions; no se usa
   `FILE_ATTRIBUTE_REPARSE_POINT`, que también llevan los placeholders de nube). Solo el origen
-  seleccionado en Copiar/Duplicar se sigue una vez (`follow_root_link`). En el motor, un enlace en
-  Mover se renombra como enlace (`rename_noreplace`) y, si no se puede (entre volúmenes), el paso
-  es `Failed` (`naygo:link-not-moved`); en Copiar, un enlace a carpeta es `Failed`
-  (`naygo:link-not-copied`) y uno a archivo se copia por contenido. "Reintentar" excluye los
-  fallos de enlace (`ops::is_link_failure`, que también reconoce los textos previos sin código).
+  seleccionado en Copiar/Duplicar se sigue una vez (`follow_root_link`). El plan lleva
+  `OpPlan::links` (`ops/links.rs`): la decisión (`LinkMode`), los pares origen → destino y, para
+  preguntar, los enlaces encontrados. Una copia con enlaces espera al usuario antes de arrancar
+  (`ops_ctrl/links.rs`): `Recreate` crea uno equivalente (`NoReplaceRename::recreate_link`; en Windows
+  `platform/links.rs` conserva el tipo, porque una junction no pide permisos) y `target_for_copy` decide
+  a dónde apunta; `Skip` lo omite con `naygo:link-skipped`; «copiar su contenido» usa otro plan,
+  `spawn_plan_following_links`, que no entra en un enlace que contiene a la carpeta donde está o al
+  destino, y se rinde a los 300.000 elementos. Mover renombra el enlace y, entre volúmenes, lo recrea y
+  quita el original. Los planes que nadie consultó (`Unasked`: entregas, sincronizar) fallan con
+  `naygo:link-not-copied` en un enlace a carpeta y copian por contenido uno a archivo. "Reintentar"
+  excluye los fallos de enlace (`ops::is_link_failure`, que también reconoce los textos previos sin código).
   Un Replace cuyo árbol tiene un enlace que no se copiaría o un `planned_failure` copia a staging
   y no publica nada: origen y destino anterior quedan intactos (rechazarlo antes de copiar está
   en `BACKLOG.md`).
-  Nunca se borra nada a través de un enlace ni se recorre uno anidado; la única lectura a través
-  de un enlace es la copia por contenido de un enlace a archivo.
+  Nunca se borra nada a través de un enlace. Deshacer reconoce un enlace recreado por su propia huella
+  y manda a la Papelera el enlace, no lo enlazado.
 - **Identidad.** Antes de resolver conflictos, `ops::same_identity(from, to)` (sobre
   `same_file::is_same_file`) convierte el paso en `Skipped`; `plan_transfer_with` hace lo mismo con
   la raíz. Es fail-closed: si el destino existe y la identidad no se puede determinar, el paso (o
@@ -348,8 +357,14 @@ Contratos:
   Arena, Salvia, Bruma y Grafito claro. `icon_accent` separa énfasis de primer plano de
   `highlight` (filas recientes); al faltar hereda el `highlight` antiguo. No fuerza tema
   ni modifica el esquema 4 de configuración. El editor conserva índices 0–14 y añade 15.
-- `config-window.slint`: catálogo de íconos único en categoría 9; Apariencia (3) sólo
-  enlaza a él, sin aplicar otro set. Previsualización conserva su categoría 7.
+- `config-window.slint` es solo el armazón: menú (`cfg-nav.slint`), encabezado y lo que cubre toda la
+  ventana. Cada sección es un archivo `cfg-*.slint` hecho con las piezas de `cfg-widgets.slint`; lee
+  y avisa por el global `Cfg` (`cfg-state.slint`), que la ventana expone a Rust con los mismos
+  nombres. Los índices de sección (`cat`) son estables: otras partes abren una en concreto.
+- `tests/config_options.rs` recorre a clics cada sección y falla si una opción desaparece o cambia
+  de lugar. Una acción nueva obliga a decir en qué sección está.
+- `core/theme/settings_colors.rs` deriva de cada tema los fondos y textos de esa ventana, con al
+  menos 4,5:1. `ui-slint/config_filter.rs` acota las listas largas.
 - `core/icon_set.rs`: diez sets, IDs persistentes; Outline/Tiles conservan `kenney-game`/
   `kenney-board`. No renombrar IDs al reorganizar etiquetas o pantallas.
 - `core/i18n/`: diez catálogos. Conservar placeholders; paridad no equivale a traducción completa.

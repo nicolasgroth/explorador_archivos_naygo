@@ -14,6 +14,9 @@ mod failure_tests;
 pub mod fingerprint;
 pub mod in_use;
 pub mod journal;
+pub mod links;
+#[cfg(test)]
+mod links_tests;
 pub mod names;
 pub mod plan;
 pub mod plan_async;
@@ -36,9 +39,10 @@ pub use journal::{
     journal_path, remove, resume_plan, scan, FileFingerprint, JournalSeed, JournalWriter,
     OpJournal, ResumePlan,
 };
+pub use links::{LinkMode, LinkPlan};
 pub use names::{dedup_name, is_valid_name};
 pub use plan::{plan, PlanError};
-pub use plan_async::{spawn_plan, spawn_resume_plan, PlanMsg};
+pub use plan_async::{spawn_plan, spawn_plan_following_links, spawn_resume_plan, PlanMsg};
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -169,6 +173,17 @@ pub const LINK_NOT_COPIED_FAILURE: &str = "naygo:link-not-copied";
 /// Campos: ruta del origen y error del sistema.
 pub const LINK_NOT_MOVED_FAILURE: &str = "naygo:link-not-moved";
 
+/// Un enlace que no se pudo recrear en el destino (sin permiso, otro tipo de disco). Campos: ruta del
+/// origen y error del sistema.
+pub const LINK_NOT_RECREATED_FAILURE: &str = "naygo:link-not-recreated";
+
+/// Un enlace cuyo contenido no se puede copiar: apunta a algo que ya no existe o a una carpeta que lo
+/// contiene a él o al destino (la copia no terminaría nunca). Campo: ruta del origen.
+pub const LINK_NOT_FOLLOWED_FAILURE: &str = "naygo:link-not-followed";
+
+/// [`OpItem::skip_reason`] de un enlace que el usuario eligió no copiar. Campo: ruta del origen.
+pub const LINK_SKIPPED: &str = "naygo:link-skipped";
+
 /// La copia de un archivo terminó pero no se pudo publicar en su destino. Campo: error del sistema.
 pub const PUBLISH_FAILED_FAILURE: &str = "naygo:publish-failed";
 
@@ -246,6 +261,9 @@ pub enum OpFailure<'a> {
     UnreadableFolder { reason: &'a str },
     LinkNotCopied { path: &'a str },
     LinkNotMoved { path: &'a str, reason: &'a str },
+    LinkNotRecreated { path: &'a str, reason: &'a str },
+    LinkNotFollowed { path: &'a str },
+    LinkSkipped { path: &'a str },
     PublishFailed { reason: &'a str },
     IdentityUnknown { reason: &'a str },
     SourceKeptCancelled { path: &'a str },
@@ -262,10 +280,17 @@ pub enum OpFailure<'a> {
 }
 
 impl OpFailure<'_> {
-    /// `true` para los fallos de enlace: son el resultado previsto (los enlaces no se recorren
-    /// ni se recrean), no algo que un reintento pueda resolver.
+    /// `true` para los fallos de enlace: no se ofrecen en «Reintentar», que copia archivos y
+    /// convertiría el enlace en su contenido.
     pub fn is_link(&self) -> bool {
-        matches!(self, Self::LinkNotCopied { .. } | Self::LinkNotMoved { .. })
+        matches!(
+            self,
+            Self::LinkNotCopied { .. }
+                | Self::LinkNotMoved { .. }
+                | Self::LinkNotRecreated { .. }
+                | Self::LinkNotFollowed { .. }
+                | Self::LinkSkipped { .. }
+        )
     }
 }
 
@@ -289,6 +314,24 @@ pub fn link_not_moved_failure(path: &Path, reason: &str) -> String {
         LINK_NOT_MOVED_FAILURE,
         &[&path.display().to_string(), reason],
     )
+}
+
+/// Fallo estructurado de un enlace que no se pudo recrear en el destino.
+pub fn link_not_recreated_failure(path: &Path, reason: &str) -> String {
+    coded_failure(
+        LINK_NOT_RECREATED_FAILURE,
+        &[&path.display().to_string(), reason],
+    )
+}
+
+/// Fallo estructurado de un enlace cuyo contenido no se puede copiar.
+pub fn link_not_followed_failure(path: &Path) -> String {
+    coded_failure(LINK_NOT_FOLLOWED_FAILURE, &[&path.display().to_string()])
+}
+
+/// Motivo de omisión de un enlace que el usuario eligió no copiar.
+pub fn link_skipped_reason(path: &Path) -> String {
+    coded_failure(LINK_SKIPPED, &[&path.display().to_string()])
 }
 
 /// Fallo estructurado de una comprobación de mismo archivo que no se pudo hacer.
@@ -454,6 +497,12 @@ pub fn parse_failure(detail: &str) -> Option<OpFailure<'_>> {
             let (path, reason) = rest.split_once(PLANNED_FAILURE_SEPARATOR)?;
             Some(OpFailure::LinkNotMoved { path, reason })
         }
+        LINK_NOT_RECREATED_FAILURE => {
+            let (path, reason) = rest.split_once(PLANNED_FAILURE_SEPARATOR)?;
+            Some(OpFailure::LinkNotRecreated { path, reason })
+        }
+        LINK_NOT_FOLLOWED_FAILURE => Some(OpFailure::LinkNotFollowed { path: rest }),
+        LINK_SKIPPED => Some(OpFailure::LinkSkipped { path: rest }),
         PUBLISH_FAILED_FAILURE => Some(OpFailure::PublishFailed { reason: rest }),
         IDENTITY_UNKNOWN_FAILURE => Some(OpFailure::IdentityUnknown { reason: rest }),
         SOURCE_KEPT_CANCELLED_FAILURE => Some(OpFailure::SourceKeptCancelled { path: rest }),
@@ -514,8 +563,7 @@ pub fn is_dir_source_kept_failure(detail: &str) -> bool {
 /// ¿Tiene sentido ofrecer «Reintentar» (volver a copiar/mover el archivo) para este fallo?
 ///
 /// No se ofrecen:
-/// - Los enlaces no copiados/movidos: son el resultado previsto (no se recorren ni se recrean);
-///   reintentar daría lo mismo.
+/// - Los enlaces no copiados/movidos: el reintento copia archivos, no enlaces.
 /// - Lo ya publicado en el destino con el origen conservado (`SourceKept*` y sus equivalentes sin
 ///   código): el destino ya tiene esa copia, así que reintentar sólo chocaría con ella. Lo que
 ///   falta ahí es retirar el origen, no transferirlo de nuevo.
@@ -555,6 +603,13 @@ pub fn plain_failure_text(detail: &str) -> std::borrow::Cow<'_, str> {
         Some(OpFailure::LinkNotMoved { path, reason }) => {
             Cow::Owned(format!("enlace no movido: {path}: {reason}"))
         }
+        Some(OpFailure::LinkNotRecreated { path, reason }) => {
+            Cow::Owned(format!("enlace no recreado: {path}: {reason}"))
+        }
+        Some(OpFailure::LinkNotFollowed { path }) => Cow::Owned(format!(
+            "no se copió el contenido del enlace (no existe o lo contiene): {path}"
+        )),
+        Some(OpFailure::LinkSkipped { path }) => Cow::Owned(format!("enlace omitido: {path}")),
         Some(OpFailure::PublishFailed { reason }) => {
             Cow::Owned(format!("no se pudo publicar la copia: {reason}"))
         }
@@ -630,6 +685,9 @@ pub struct OpPlan {
     pub steps: Vec<OpStep>,
     pub total_bytes: u64,
     pub total_files: usize,
+    /// Qué hacer con los enlaces (symlinks y junctions) y a dónde deben apuntar los recreados.
+    #[serde(default)]
+    pub links: LinkPlan,
     /// Raíces destino elegidas para "Reemplazar" en un conflicto de carpeta. El motor prepara
     /// cada árbol completo en staging junto al destino y sólo entonces publica con rollback del
     /// destino anterior si falla el rename final. El campo mantiene su nombre serializado para
