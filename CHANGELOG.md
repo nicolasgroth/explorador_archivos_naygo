@@ -25,6 +25,24 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   de inicio, ícono en la bandeja y cerrar a la bandeja. De Avanzado a Operaciones: dónde se muestra el
   progreso. De Avanzado a Atajos: el atajo global. De Apariencia a Íconos: los íconos del sistema.
 
+### Barra de herramientas
+- **Las unidades y Configuración quedan siempre a la derecha**, junto a Refrescar; el resto sigue a la
+  izquierda y el espacio libre queda al medio.
+- **La barra se pliega de a poco al achicar la ventana.** Antes, bajo cierto ancho desaparecían de una vez
+  las acciones de paneles, las unidades y Configuración. Ahora ceden primero los textos, después las
+  unidades que sobran y al final las acciones menos usadas; Configuración no se esconde nunca.
+- **Nuevo botón «+N» para las unidades que no caben**: muestra su ocupación, permite entrar en ellas y
+  expulsar las extraíbles, y avisa con un punto rojo si a alguna le queda poco espacio.
+
+### Enlaces al copiar y mover
+- **Al copiar algo que tiene enlaces dentro, Naygo pregunta qué hacer con ellos**: recrearlos en la
+  copia, omitirlos o copiar su contenido. El cuadro muestra a dónde apuntan, cuánto se copia en cada
+  caso y cuántos no se podrán crear. Antes cada enlace a carpeta era un error.
+- Un enlace recreado que apunta a algo de adentro queda apuntando a la copia; los demás, al mismo lugar.
+- **Mover una carpeta a otra unidad ya se lleva sus enlaces**, sin tocar aquello a lo que apuntan. Antes
+  quedaban en el origen.
+- Si en el destino ya hay algo con el nombre de un enlace, se pregunta como con cualquier archivo.
+
 ### Idiomas
 - **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
   los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de

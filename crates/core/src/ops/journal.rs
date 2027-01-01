@@ -22,9 +22,12 @@ pub struct FileFingerprint {
 }
 
 impl FileFingerprint {
-    /// Lee la huella de `path`. `None` si no se puede leer la metadata (origen ausente).
+    /// Lee la huella de `path`; la de un enlace roto es la del enlace mismo. `None` si no se puede leer
+    /// la metadata (origen ausente).
     pub fn of(path: &Path) -> Option<FileFingerprint> {
-        let meta = std::fs::metadata(path).ok()?;
+        let meta = std::fs::metadata(path)
+            .or_else(|_| std::fs::symlink_metadata(path))
+            .ok()?;
         let len = meta.len();
         let mtime_secs = meta
             .modified()
@@ -443,6 +446,7 @@ pub(super) fn resume_plan_with(
             total_files,
             allow_directory_rename: false,
             verify_after_copy: journal.plan.verify_after_copy,
+            links: journal.plan.links.clone(),
             pre_delete: if restart_replacement {
                 journal
                     .plan
@@ -486,6 +490,7 @@ mod tests {
                 total_files: 1,
                 allow_directory_rename: false,
                 verify_after_copy: false,
+                links: Default::default(),
                 pre_delete: Vec::new(),
                 guards: Vec::new(),
             },
@@ -655,6 +660,7 @@ mod tests {
             total_files: 3,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: vec![tree_t.clone(), tree_u.clone()],
             guards: Vec::new(),
         };
@@ -825,6 +831,7 @@ mod tests {
             total_files: 3,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
@@ -875,6 +882,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: vec![destination_root.clone()],
             guards: Vec::new(),
         };
@@ -920,6 +928,7 @@ mod tests {
             total_files: 2,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
@@ -948,6 +957,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
@@ -983,6 +993,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
@@ -1024,6 +1035,7 @@ mod tests {
             total_files: 4,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: vec![tree_t.clone(), tree_u.clone()],
             guards: Vec::new(),
         };

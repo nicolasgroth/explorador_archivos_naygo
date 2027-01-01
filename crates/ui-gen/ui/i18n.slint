@@ -118,7 +118,8 @@ export global Tr {
     in property <string> drive-eject: "Expulsar";
     in property <string> drive-eject-confirm-title: "Expulsar unidad";
     in property <string> drive-eject-confirm: "¿Seguro que quieres expulsar {drive}? Asegúrate de que no haya archivos en uso.";
-    in property <string> toolbar-refresh-drives: "Refrescar unidades";
+    in property <string> drive-more: "Más discos";
+    in property <string> drive-all: "Discos";
     in property <string> drive-eject-ok: "Unidad expulsada, ya puedes quitarla";
     in property <string> drive-eject-in-use: "No se pudo expulsar: hay archivos en uso";
     in property <string> drive-eject-failed: "No se pudo expulsar la unidad";
@@ -347,6 +348,21 @@ export global Tr {
     in property <string> dlg-folder-replace: "Reemplazar";
     in property <string> dlg-folder-skip: "Saltar";
     in property <string> dlg-folder-apply-all: "Aplicar a todas las carpetas";
+    // Enlaces dentro de lo que se copia (kind 8).
+    in property <string> dlg-links-title: "Lo que vas a copiar tiene enlaces. ¿Qué hacer con ellos?";
+    in property <string> dlg-links-found: "Enlaces encontrados:";
+    in property <string> dlg-links-recreate: "Recrear los enlaces";
+    in property <string> dlg-links-recreate-info: "Los que apuntan a algo de adentro apuntarán a la copia; los demás, al mismo lugar que ahora.";
+    in property <string> dlg-links-uncreatable: "No se podrán crear (faltan permisos o el disco no los admite):";
+    in property <string> dlg-links-skip: "Omitir los enlaces";
+    in property <string> dlg-links-skip-info: "Se copia todo lo demás.";
+    in property <string> dlg-links-content: "Copiar su contenido";
+    in property <string> dlg-links-content-info: "En vez de cada enlace queda una copia de lo que hay detrás.";
+    in property <string> dlg-links-total: "Total:";
+    in property <string> dlg-links-measuring: "Calculando el tamaño…";
+    in property <string> dlg-links-too-large: "No se puede: los enlaces llevan a demasiados elementos.";
+    in property <string> dlg-links-unavailable: "No se pudo calcular el tamaño.";
+    in property <string> dlg-links-refused: "Quedarán fuera por estar rotos o contenerse a sí mismos:";
     in property <string> dlg-invalid-name: "Nombre no válido.";
     in property <string> dlg-name-taken: "Ya existe un elemento con ese nombre.";
     in property <string> dlg-accept: "Aceptar";

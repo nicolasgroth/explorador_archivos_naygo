@@ -7,7 +7,7 @@
 //! recorre el árbol de orígenes leyendo tamaños. Devuelve `Result<OpPlan, PlanError>`.
 
 use super::names::{is_valid_name, relative_components};
-use super::{OpKind, OpPlan, OpRequest, OpStep};
+use super::{LinkMode, LinkPlan, OpKind, OpPlan, OpRequest, OpStep};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -22,7 +22,13 @@ pub enum PlanError {
     MissingDest,
     /// Un origen no existe / no se pudo leer.
     SourceUnreadable(PathBuf),
+    /// Copiando el contenido de los enlaces aparecieron demasiados elementos: típico de carpetas
+    /// cuyos enlaces apuntan unos a otros, donde el mismo contenido se repite sin control.
+    LinkedContentTooLarge,
 }
+
+/// Tope de elementos alcanzados A TRAVÉS de enlaces en un solo plan.
+const MAX_LINKED_STEPS: usize = 300_000;
 
 /// Planifica una `OpRequest`: produce los pasos + totales, o un `PlanError`. Las huellas
 /// esperadas del pedido ([`OpRequest::guards`]) pasan al plan para que el motor las recompruebe.
@@ -72,6 +78,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 total_files: 1,
                 allow_directory_rename: false,
                 verify_after_copy: false,
+                links: Default::default(),
                 pre_delete: Vec::new(),
                 guards: Vec::new(),
             })
@@ -107,6 +114,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
                 total_files: if is_dir { 0 } else { 1 },
                 allow_directory_rename: false,
                 verify_after_copy: false,
+                links: Default::default(),
                 pre_delete: Vec::new(),
                 guards: Vec::new(),
             })
@@ -131,6 +139,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
             total_files: req.sources.len(),
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         }),
@@ -150,6 +159,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
             total_files: 0,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         }),
@@ -162,6 +172,7 @@ fn plan_unguarded(req: &OpRequest) -> Result<OpPlan, PlanError> {
             total_files: 0,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         }),
@@ -248,6 +259,7 @@ pub(super) fn plan_batch_rename_with(
         total_files: n,
         allow_directory_rename: false,
         verify_after_copy: false,
+        links: Default::default(),
         pre_delete: Vec::new(),
         guards: Vec::new(),
     })
@@ -270,7 +282,19 @@ pub(super) fn plan_duplicate_with(
     sink: &mut dyn FnMut(usize, u64),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<OpPlan, PlanError> {
+    plan_duplicate_linked(req, sink, cancelled, false)
+}
+
+fn plan_duplicate_linked(
+    req: &OpRequest,
+    sink: &mut dyn FnMut(usize, u64),
+    cancelled: &dyn Fn() -> bool,
+    follow_links: bool,
+) -> Result<OpPlan, PlanError> {
     let mut expansion = Expansion::new(sink, cancelled, false, &FsDirReader);
+    if follow_links {
+        expansion.follow_links(req.sources.iter().filter_map(|src| src.parent()));
+    }
     let mut reserved = std::collections::HashSet::<crate::path_identity::PathIdentityKey>::new();
     for src in &req.sources {
         if cancelled() {
@@ -284,12 +308,14 @@ pub(super) fn plan_duplicate_with(
         reserved.insert(crate::path_identity::key(&dest));
         expansion.expand_root(src, &dest, true)?;
     }
+    let links = expansion.link_plan()?;
     Ok(OpPlan {
         steps: expansion.steps,
         total_bytes: expansion.total_bytes,
         total_files: expansion.total_files,
         allow_directory_rename: false,
         verify_after_copy: false,
+        links,
         pre_delete: Vec::new(),
         guards: Vec::new(),
     })
@@ -341,6 +367,20 @@ pub(super) fn plan_transfer_with(
     plan_transfer_with_reader(req, sink, cancelled, &FsDirReader)
 }
 
+/// Plan de una copia o un duplicado que reemplaza cada enlace anidado por lo que contiene. Un enlace
+/// roto o que apunta a una carpeta que lo contiene queda como paso fallido
+/// ([`super::LINK_NOT_FOLLOWED_FAILURE`]) y el resto se copia igual.
+pub(super) fn plan_following_links_with(
+    req: &OpRequest,
+    sink: &mut dyn FnMut(usize, u64),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<OpPlan, PlanError> {
+    match &req.kind {
+        OpKind::Duplicate => plan_duplicate_linked(req, sink, cancelled, true),
+        _ => plan_transfer_linked(req, sink, cancelled, &FsDirReader, true),
+    }
+}
+
 /// `plan_transfer_with` con la lectura de directorios inyectada (las pruebas simulan una
 /// subcarpeta ilegible sin depender de ACLs del sistema).
 pub(super) fn plan_transfer_with_reader(
@@ -348,6 +388,17 @@ pub(super) fn plan_transfer_with_reader(
     sink: &mut dyn FnMut(usize, u64),
     cancelled: &dyn Fn() -> bool,
     reader: &dyn PlanDirReader,
+) -> Result<OpPlan, PlanError> {
+    plan_transfer_linked(req, sink, cancelled, reader, false)
+}
+
+/// `follow_links` sólo vale para copias: mover a través de un enlace borraría lo enlazado.
+fn plan_transfer_linked(
+    req: &OpRequest,
+    sink: &mut dyn FnMut(usize, u64),
+    cancelled: &dyn Fn() -> bool,
+    reader: &dyn PlanDirReader,
+    follow_links: bool,
 ) -> Result<OpPlan, PlanError> {
     let dest = req.dest_dir.clone().ok_or(PlanError::MissingDest)?;
     if let OpKind::MoveAs { new_name } = &req.kind {
@@ -372,6 +423,9 @@ pub(super) fn plan_transfer_with_reader(
     }
     let is_move = req.kind.is_move();
     let mut expansion = Expansion::new(sink, cancelled, is_move, reader);
+    if follow_links && !is_move {
+        expansion.follow_links(std::iter::once(dest.as_path()));
+    }
     for src in &req.sources {
         if cancelled() {
             break;
@@ -403,12 +457,18 @@ pub(super) fn plan_transfer_with_reader(
         }
         expansion.expand_root(src, &base_to, !is_move)?;
     }
+    let mut links = expansion.link_plan()?;
+    if is_move {
+        // Mover no pregunta: entre unidades recrea el enlace y quita el original.
+        links.mode = LinkMode::Recreate;
+    }
     Ok(OpPlan {
         steps: expansion.steps,
         total_bytes: expansion.total_bytes,
         total_files: expansion.total_files,
         allow_directory_rename: is_move && !cancelled(),
         verify_after_copy: false,
+        links,
         pre_delete: Vec::new(),
         guards: Vec::new(),
     })
@@ -442,6 +502,7 @@ pub fn plan_delete_with(
         total_files: total_items,
         allow_directory_rename: false,
         verify_after_copy: false,
+        links: Default::default(),
         pre_delete: Vec::new(),
         guards: Vec::new(),
     })
@@ -553,6 +614,20 @@ struct Expansion<'a> {
     /// quedó vacía; Copy la agrega antes, para crearla primero.
     directories_postorder: bool,
     reader: &'a dyn PlanDirReader,
+    links: LinkPlan,
+    follow: Option<FollowLinks>,
+}
+
+/// Estado de un recorrido que entra en los enlaces anidados.
+#[derive(Default)]
+struct FollowLinks {
+    /// Rutas reales del destino: entrar en una carpeta que lo contiene copiaría la copia.
+    destinations: Vec<PathBuf>,
+    /// Ruta real de la carpeta donde está cada enlace abierto, del primero al actual. Un enlace que
+    /// apunta a una de ellas (o a algo que las contiene) no terminaría nunca.
+    open: Vec<PathBuf>,
+    /// Pasos agregados a través de enlaces.
+    steps: usize,
 }
 
 impl<'a> Expansion<'a> {
@@ -570,7 +645,57 @@ impl<'a> Expansion<'a> {
             cancelled,
             directories_postorder,
             reader,
+            links: LinkPlan::default(),
+            follow: None,
         }
+    }
+
+    /// Desde aquí, los enlaces anidados se reemplazan por su contenido.
+    fn follow_links<'p>(&mut self, destinations: impl Iterator<Item = &'p Path>) {
+        self.follow = Some(FollowLinks {
+            destinations: destinations
+                .filter_map(|path| std::fs::canonicalize(path).ok())
+                .collect(),
+            ..Default::default()
+        });
+    }
+
+    /// Lo que el plan debe saber de sus enlaces, o el error si seguirlos se desbordó.
+    fn link_plan(&mut self) -> Result<LinkPlan, PlanError> {
+        if self.too_many_linked() {
+            return Err(PlanError::LinkedContentTooLarge);
+        }
+        Ok(std::mem::take(&mut self.links))
+    }
+
+    fn too_many_linked(&self) -> bool {
+        self.follow
+            .as_ref()
+            .is_some_and(|follow| follow.steps > MAX_LINKED_STEPS)
+    }
+
+    /// Intenta entrar en el enlace anidado `src`. `false`: está roto o su contenido lo incluye a él
+    /// o al destino.
+    fn enter_link(&mut self, src: &Path) -> bool {
+        let Some(follow) = self.follow.as_mut() else {
+            return false;
+        };
+        let (Ok(target), Some(Ok(container))) = (
+            std::fs::canonicalize(src),
+            src.parent().map(std::fs::canonicalize),
+        ) else {
+            return false;
+        };
+        let endless = follow
+            .open
+            .iter()
+            .chain(&follow.destinations)
+            .chain(std::iter::once(&container))
+            .any(|path| path_starts_with_ci(path, &target));
+        if !endless {
+            follow.open.push(container);
+        }
+        !endless
     }
 
     /// Expande un origen seleccionado por el usuario. `follow_root_link`: en Copy/Duplicate un
@@ -581,6 +706,13 @@ impl<'a> Expansion<'a> {
         to: &Path,
         follow_root_link: bool,
     ) -> Result<(), PlanError> {
+        self.links.roots.push((src.to_path_buf(), to.to_path_buf()));
+        if follow_root_link && std::fs::symlink_metadata(src).is_ok_and(|m| is_link_like(&m)) {
+            // Dentro de un origen que es un enlace, las rutas también se ven con su nombre real.
+            if let Ok(real) = std::fs::canonicalize(src) {
+                self.links.roots.push((real, to.to_path_buf()));
+            }
+        }
         self.expand(src, to, true, follow_root_link)
     }
 
@@ -592,8 +724,11 @@ impl<'a> Expansion<'a> {
         follow_root_link: bool,
     ) -> Result<(), PlanError> {
         // Cortar limpio si se canceló a mitad del recorrido (el worker emitirá `Cancelled`).
-        if (self.cancelled)() {
+        if (self.cancelled)() || self.too_many_linked() {
             return Ok(());
+        }
+        if let Some(follow) = self.follow.as_mut().filter(|f| !f.open.is_empty()) {
+            follow.steps += 1;
         }
         // Nunca se atraviesan enlaces (symlink o junction): recorrerlos haría que un Move entre
         // volúmenes borrara archivos reales del destino del enlace. Solo el origen seleccionado
@@ -610,7 +745,29 @@ impl<'a> Expansion<'a> {
             }
         };
         let is_link = is_link_like(&link_meta);
+        if is_link && !follow_root_link && self.follow.is_some() {
+            if !self.enter_link(src) {
+                self.steps.push(OpStep {
+                    from: Some(src.to_path_buf()),
+                    to: to.to_path_buf(),
+                    bytes: 0,
+                    is_dir: false,
+                    planned_failure: Some(super::link_not_followed_failure(src)),
+                });
+                self.total_files += 1;
+                (self.sink)(self.total_files, self.total_bytes);
+                return Ok(());
+            }
+            let result = self.expand_contents(src, to, is_root, link_meta);
+            if let Some(follow) = self.follow.as_mut() {
+                follow.open.pop();
+            }
+            return result;
+        }
         if is_link && !follow_root_link {
+            if !self.directories_postorder {
+                self.links.found.push(src.to_path_buf());
+            }
             // El enlace viaja como un paso de archivo sin bytes; el motor decide qué hacer con él.
             self.steps.push(OpStep {
                 from: Some(src.to_path_buf()),
@@ -623,9 +780,27 @@ impl<'a> Expansion<'a> {
             (self.sink)(self.total_files, self.total_bytes);
             return Ok(());
         }
-        let meta = if is_link {
-            // Sólo el origen raíz de un Copy llega aquí (`follow_root_link`).
-            std::fs::metadata(src).map_err(|_| PlanError::SourceUnreadable(src.to_path_buf()))?
+        self.expand_contents(src, to, is_root, link_meta)
+    }
+
+    /// Agrega `src` como archivo o carpeta, leyendo a través de él si es un enlace que se sigue.
+    fn expand_contents(
+        &mut self,
+        src: &Path,
+        to: &Path,
+        is_root: bool,
+        link_meta: std::fs::Metadata,
+    ) -> Result<(), PlanError> {
+        let meta = if is_link_like(&link_meta) {
+            // El origen raíz de un Copy (`follow_root_link`) o un enlace anidado que se sigue.
+            match std::fs::metadata(src) {
+                Ok(meta) => meta,
+                Err(_) if is_root => return Err(PlanError::SourceUnreadable(src.to_path_buf())),
+                Err(error) => {
+                    self.push_failure(src, to, false, &error);
+                    return Ok(());
+                }
+            }
         } else {
             link_meta
         };

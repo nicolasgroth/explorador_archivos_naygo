@@ -2026,6 +2026,7 @@ mod tests {
             total_files: 3,
             allow_directory_rename: true,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
@@ -2142,6 +2143,7 @@ mod tests {
             total_files: 3,
             allow_directory_rename: true,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };

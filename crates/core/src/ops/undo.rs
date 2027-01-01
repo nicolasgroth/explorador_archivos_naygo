@@ -230,10 +230,11 @@ pub fn tree_expectation(
 }
 
 /// ¿`root` contiene sólo lo que dejó la operación? Recorre con `symlink_metadata` (nunca sigue
-/// enlaces) y responde `false` ante cualquier duda: un enlace, symlink o junction (también la
-/// raíz; un marcador de nube no cuenta como enlace), una entrada que no esté en `expected`, un archivo con otra huella, una carpeta donde
-/// se esperaba un archivo (o al revés) o un error de lectura. Lo esperado que ya no está no
-/// impide (mandar a la Papelera menos no daña nada). Hace E/S: sólo desde un worker.
+/// enlaces) y responde `false` ante cualquier duda: un enlace, symlink o junction, que no sea uno de
+/// los que recreó la copia (la raíz nunca lo es; un marcador de nube no cuenta como enlace), una
+/// entrada que no esté en `expected`, un archivo con otra huella, una carpeta donde se esperaba un
+/// archivo (o al revés) o un error de lectura. Lo esperado que ya no está no impide (mandar a la
+/// Papelera menos no daña nada). Hace E/S: sólo desde un worker.
 pub fn tree_is_exclusively_ours(
     root: &Path,
     expected: &HashMap<PathIdentityKey, Option<DestFingerprint>>,
@@ -255,13 +256,11 @@ pub fn tree_is_exclusively_ours(
             let Ok(metadata) = std::fs::symlink_metadata(&path) else {
                 return false;
             };
-            if super::plan::is_link_like(&metadata) {
-                return false;
-            }
+            let is_link = super::plan::is_link_like(&metadata);
             match expected.get(&crate::path_identity::key(&path)) {
-                Some(None) if metadata.is_dir() => pending.push(path),
-                Some(Some(fingerprint))
-                    if DestFingerprint::from_metadata(&metadata).as_ref() == Some(fingerprint) => {}
+                Some(None) if metadata.is_dir() && !is_link => pending.push(path),
+                // Un enlace sólo vale si es el mismo que recreó la copia; no se entra en él.
+                Some(Some(fingerprint)) if fingerprint.matches(&metadata) => {}
                 _ => return false,
             }
         }
