@@ -185,14 +185,14 @@ fn all_factory_themes_render_real_panels_and_independent_icon_color() {
 
 #[test]
 fn appearance_keeps_one_icon_catalog_and_stable_category_and_token_ids() {
-    let window = include_str!("../../ui-gen/ui/config-window.slint");
+    let page = include_str!("../../ui-gen/ui/cfg-page.slint");
     let menu = include_str!("../../ui-gen/ui/cfg-nav.slint");
     let appearance = include_str!("../../ui-gen/ui/cfg-appearance.slint");
     let icons = include_str!("../../ui-gen/ui/cfg-icons.slint");
     let editor = include_str!("../../ui-gen/ui/cfg-theme-editor.slint");
     assert_eq!(icons.matches("in Cfg.vm.icon-set-cards:").count(), 1);
     assert!(!appearance.contains("icon-set-cards"));
-    assert!(window.contains("if root.cat == 9: IconsSection"));
+    assert!(page.contains("if root.cat == 9: IconsSection"));
     assert!(menu.contains("{ label: Tr.cfg-cat-icons, cat: 9,"));
     assert!(editor.contains("tokens: [4, 5, 15]"));
     let names = editor.replace("\r\n", "\n");
