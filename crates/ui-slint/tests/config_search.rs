@@ -333,7 +333,11 @@ fn restaurar_y_deshacer_son_el_mismo_boton() {
         let (calls, ui) = (calls.clone(), page.ui.as_weak());
         move |cat| {
             calls.set((cat, calls.get().1));
-            ui.unwrap().global::<Cfg>().set_restored(true);
+            // Como en la app, la sección se arma de nuevo.
+            let ui = ui.unwrap();
+            let cfg = ui.global::<Cfg>();
+            cfg.set_restored(true);
+            cfg.set_built(cfg.get_built() + 1);
         }
     });
     cfg.on_undo_restore({
@@ -347,8 +351,19 @@ fn restaurar_y_deshacer_son_el_mismo_boton() {
     page.ui.global::<Cfg>().set_vm(vm);
     for cat in [0, 1, 2, 3, 4, 6, 7, 9] {
         page.ui.global::<Cfg>().set_restored(false);
-        page.ui.invoke_open(cat);
+        // Con una opción destacada, que no debe quitarle el foco al botón.
+        let mut options = page.options().into_iter();
+        let option = options.find(|o| o.cat == cat && !o.key.is_empty());
+        let label = option.unwrap().label;
+        page.ui.invoke_open(8);
+        page.search(&label);
+        let at = page.found(&label).iter().position(|o| o.cat == cat);
+        for _ in 0..at.unwrap() {
+            page.key(SharedString::from(Key::DownArrow));
+        }
+        page.key(SharedString::from(Key::Return));
         page.paint();
+        assert_eq!(page.ui.get_cat(), cat);
         calls.set((-1, 0));
         let last = page.pixels.iter().rposition(is_accent).unwrap();
         page.click((last % W) as f32, (last / W - 4) as f32);

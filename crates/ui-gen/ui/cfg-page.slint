@@ -4,7 +4,7 @@
 import { Theme } from "theme.slint";
 import { Tr } from "i18n.slint";
 import { Cfg, ConfigFilter } from "cfg-state.slint";
-import { CfgLink, HelpIcon } from "cfg-widgets.slint";
+import { CfgGoto, CfgLink, HelpIcon } from "cfg-widgets.slint";
 import { CfgIndex } from "cfg-index.slint";
 import { GeneralSection } from "cfg-general.slint";
 import { OpsSection, PasteSection } from "cfg-files.slint";
@@ -66,6 +66,8 @@ export component RestoreBar inherits HorizontalLayout {
             label: Cfg.restored ? Tr.history-undo
                 : ConfigFilter.fill(Tr.cfg-restore-section, CfgIndex.title-of(root.cat));
             clicked => {
+                // La sección se arma de nuevo, y la fila destacada volvería a tomar el foco.
+                CfgGoto.target = "";
                 if Cfg.restored { Cfg.undo-restore(); } else { Cfg.restore-section(root.cat); }
             }
         }
