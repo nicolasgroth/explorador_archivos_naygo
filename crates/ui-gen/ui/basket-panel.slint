@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 import { Button, ListView } from "std-widgets.slint";
-import { BasketRowVm } from "types.slint";
+import { BasketRowVm, PaneKeys } from "types.slint";
 import { Tr } from "i18n.slint";
 import { Theme } from "theme.slint";
 
@@ -188,7 +188,7 @@ export component BasketPanel inherits Rectangle {
             }
             return accept;
         }
-        root.focus-pane();
+        if !PaneKeys.leaves-pane(ev) { root.focus-pane(); }
         root.key(ev.text, ev.modifiers.control, ev.modifiers.shift, ev.modifiers.alt);
         accept
     }

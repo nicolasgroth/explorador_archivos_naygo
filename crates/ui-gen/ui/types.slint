@@ -947,3 +947,16 @@ export struct ExtensionTypeVm {
     state: int,               // 0=se ve 1=desactivado o en pausa 2=no se ve
     note: string,
 }
+
+// Teclas con las que se sale de un panel: Ctrl+Tab, y las modificadoras solas, que pueden ser su
+// comienzo. No activan el panel que las recibe: si el activo no toma el teclado (Propiedades,
+// Historial…), las recibe el anterior, y activarlo haría que Ctrl+Tab no avanzara nunca.
+export global PaneKeys {
+    public pure function leaves-pane(event: KeyEvent) -> bool {
+        (event.modifiers.control && (event.text == Key.Tab || event.text == Key.Backtab))
+            || event.text == Key.Control || event.text == Key.ControlR
+            || event.text == Key.Shift || event.text == Key.ShiftR
+            || event.text == Key.Alt || event.text == Key.AltGr
+            || event.text == Key.Meta || event.text == Key.MetaR
+    }
+}

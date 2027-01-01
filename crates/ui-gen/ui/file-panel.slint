@@ -7,7 +7,7 @@
 // sobre cuál actuar; el panel activo lleva borde de acento.
 import { Button, ListView, LineEdit, ScrollView } from "std-widgets.slint";
 import { PathEditor } from "path-editor.slint";
-import { RowData, CrumbSeg, ColumnVm, ColumnToggleVm, DropViewport } from "types.slint";
+import { RowData, CrumbSeg, ColumnVm, ColumnToggleVm, DropViewport, PaneKeys } from "types.slint";
 import { Tr } from "i18n.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
 import { Theme } from "theme.slint";
@@ -815,7 +815,7 @@ export component FilePanel inherits FocusScope {
         if (root.rename-pos != -1 || root.editing) {
             return reject;
         }
-        root.activate(root.pane-id);
+        if !PaneKeys.leaves-pane(event) { root.activate(root.pane-id); }
         root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
         return accept;
     }
