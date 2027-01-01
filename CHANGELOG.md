@@ -7,6 +7,15 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Barra de herramientas
+- **Las unidades y Configuración quedan siempre a la derecha**, junto a Refrescar; el resto sigue a la
+  izquierda y el espacio libre queda al medio.
+- **La barra se pliega de a poco al achicar la ventana.** Antes, bajo cierto ancho desaparecían de una vez
+  las acciones de paneles, las unidades y Configuración. Ahora ceden primero los textos, después las
+  unidades que sobran y al final las acciones menos usadas; Configuración no se esconde nunca.
+- **Nuevo botón «+N» para las unidades que no caben**: muestra su ocupación, permite entrar en ellas y
+  expulsar las extraíbles, y avisa con un punto rojo si a alguna le queda poco espacio.
+
 ### Enlaces al copiar y mover
 - **Al copiar algo que tiene enlaces dentro, Naygo pregunta qué hacer con ellos**: recrearlos en la
   copia, omitirlos o copiar su contenido. El cuadro muestra a dónde apuntan, cuánto se copia en cada

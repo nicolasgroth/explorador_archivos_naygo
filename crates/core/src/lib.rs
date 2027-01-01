@@ -78,6 +78,7 @@ pub mod task_space;
 pub mod text_match;
 pub mod text_transform;
 pub mod theme;
+pub mod toolbar_fit;
 pub mod tree;
 pub mod window_title;
 pub mod workspace;

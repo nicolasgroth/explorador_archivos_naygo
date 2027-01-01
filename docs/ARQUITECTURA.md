@@ -53,6 +53,9 @@ un binding inicial no basta después de editar. Los pegados usan segundos y rese
   `file-panel.slint` implementan las rutas actuales. Desde 0.5.7 la toolbar no tiene campo
   de ruta: Ctrl+L, F4, «⋯ → Editar ruta» y el clic en el hueco de la ruta abren el único editor de la sesión dentro de la barra del
   panel. Los callbacks usan `edit-pane` capturado, nunca el panel activo al confirmar.
+- Barra de herramientas: `app-window.slint` suma los anchos de los botones, `core/toolbar_fit.rs`
+  elige el primer paso de plegado que cabe y `ui-slint/src/toolbar_fit.rs` los une. Al agregar un botón hay
+  que sumarlo en `toolbar-metrics`; la prueba `toolbar_render` falla si se olvida.
   `path-editor.slint` concentra la edición nativa y
   `path_window_events.rs` adapta AltGr únicamente si ese campo tiene el foco.
 - `core/path_input.rs` valida sintaxis sin I/O. `path_validation.rs` valida físicamente

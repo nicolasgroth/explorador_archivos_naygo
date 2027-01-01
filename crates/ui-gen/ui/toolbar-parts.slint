@@ -1,0 +1,183 @@
+// Naygo — barra de herramientas: plegado según el ancho, botón «+N» y fila del menú de discos.
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { DriveRow } from "types.slint";
+import { Theme } from "theme.slint";
+import { Tr } from "i18n.slint";
+
+// Anchos de la barra SOLO con íconos. Se suman a mano desde los botones, nunca desde el ancho
+// ya plegado: así el paso elegido no influye en su propia medida.
+export struct ToolbarMetrics {
+    fixed: length,          // lo que nunca se esconde, con márgenes y hueco mínimo
+    actions: length,        // paneles y crear
+    spaces: length,         // Layouts y Espacios
+    more: length,           // «⋯»
+    labels: length,         // lo que suma el texto de todos los botones
+    drive: length,          // botón de una unidad con letra
+    drive-long: length,     // botón de una unidad con nombre largo (punto de montaje)
+    drive-eject: length,    // lo que agrega el ▾ de una extraíble
+    more-drives: length,    // botón «+N»
+    all-drives: length,     // botón único con el total
+}
+
+// Qué se ve en la barra (lo decide `naygo_core::toolbar_fit`).
+export struct ToolbarFitVm {
+    labels: bool,
+    drives: int,            // discos a la vista; el resto va a «+N»
+    folded: int,            // 0 nada en «⋯», 1 paneles y crear, 2 además Layouts y Espacios
+    warning: string,        // aviso de poco espacio de algún disco guardado; vacío = ninguno
+}
+
+export global ToolbarFit {
+    pure callback fit(/* discos */ [DriveRow], ToolbarMetrics,
+        /* ancho disponible */ length, /* el usuario quiere texto */ bool) -> ToolbarFitVm;
+}
+
+// «+N»: abre la lista de discos que no caben. Con `icon` reemplaza a todos y muestra el total.
+export component MoreDrivesBtn inherits Rectangle {
+    in property <string> label;
+    in property <string> tip;
+    in property <string> warning;
+    in property <bool> show-icon: false;
+    in property <image> icon;
+    in property <bool> highlight: false;
+    callback clicked();
+    // Texto, advertencia, X del centro e Y del borde inferior (igual que `DriveBtn`).
+    callback hover-tip(string, string, length, length);
+    accessible-role: button;
+    accessible-label: root.tip + ": " + root.label + (root.warning == "" ? "" : "\n" + root.warning);
+    accessible-action-default => { root.clicked(); }
+    background: root.highlight ? Theme.pressed-bg : (touch.has-hover ? Theme.hover-bg : Theme.surface-raised);
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.active-pane-border : Theme.divider;
+    HorizontalLayout {
+        alignment: center;
+        spacing: 3px;
+        if root.show-icon: Image {
+            source: root.icon;
+            width: 15px;
+            image-fit: contain;
+            image-rendering: smooth;
+        }
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: Theme.font-md;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 8px;
+            Path {
+                width: 8px;
+                height: 8px;
+                y: (parent.height - self.height) / 2;
+                stroke: Theme.text-dim;
+                stroke-width: 1.3px;
+                fill: transparent;
+                viewbox-width: 8;
+                viewbox-height: 8;
+                MoveTo { x: 1.5; y: 3; }
+                LineTo { x: 4; y: 5.5; }
+                LineTo { x: 6.5; y: 3; }
+            }
+        }
+    }
+    // Alguno de los discos guardados tiene poco espacio.
+    if root.warning != "": Rectangle {
+        x: parent.width - self.width - 3px;
+        y: 3px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.error;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+        changed has-hover => {
+            root.hover-tip(self.has-hover ? root.tip : "", self.has-hover ? root.warning : "",
+                root.absolute-position.x + root.width / 2,
+                root.absolute-position.y + root.height);
+        }
+    }
+}
+
+// Una unidad en la lista de «+N»: ícono, letra, ocupación y «Expulsar» si es extraíble.
+export component DriveMenuRow inherits Rectangle {
+    in property <DriveRow> drive;
+    callback clicked();
+    callback eject();
+    height: 28px;
+    border-radius: Theme.radius-sm;
+    background: touch.has-hover ? Theme.hover-bg : transparent;
+    accessible-role: button;
+    accessible-label: root.drive.label + ": " + root.drive.tip
+        + (root.drive.warning == "" ? "" : "\n" + root.drive.warning);
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 8px;
+        Image {
+            source: root.drive.icon;
+            width: 16px;
+            image-fit: contain;
+            image-rendering: smooth;
+        }
+        Text {
+            text: root.drive.label;
+            color: Theme.text;
+            font-size: Theme.font-md;
+            vertical-alignment: center;
+            overflow: elide;
+            // Fijo, para que las barras de uso queden alineadas haya o no «Expulsar».
+            width: 84px;
+        }
+        if root.drive.usage >= 0: Rectangle {
+            width: 64px;
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.divider;
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * min(1, root.drive.usage);
+                    height: parent.height;
+                    border-radius: 3px;
+                    background: root.drive.low ? Theme.error : Theme.accent;
+                }
+            }
+        }
+        if root.drive.usage >= 0: Text {
+            width: 34px;
+            text: round(root.drive.usage * 100) + "%";
+            color: root.drive.low ? Theme.error-text : Theme.text-dim;
+            font-size: Theme.font-sm;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Rectangle { min-width: 0px; horizontal-stretch: 1; }
+        if root.drive.removable: Rectangle {
+            width: eject-label.preferred-width + 12px;
+            accessible-role: button;
+            accessible-label: Tr.drive-eject + " — " + root.drive.label;
+            accessible-action-default => { root.eject(); }
+            Rectangle {
+                height: 22px;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.divider;
+                background: eject-touch.has-hover ? Theme.pressed-bg : transparent;
+            }
+            eject-label := Text {
+                text: Tr.drive-eject;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            eject-touch := TouchArea { clicked => { root.eject(); } }
+        }
+    }
+}

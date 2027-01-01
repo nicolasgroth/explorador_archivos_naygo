@@ -250,7 +250,7 @@ Interfaz:
 - El tooltip de maximizar dice «Maximizar/restaurar panel» (clave compartida con el atajo) y no
   «Maximizar o restaurar».
 - Toolbar: las marcas ▾ de historial y de menús usan el color de texto general y no el de la
-  toolbar; con tres grupos plegados a ancho 0 el modo compacto suma ~3 px de espaciado.
+  toolbar.
 Tras el lote A de integridad (revisión externa del 2026-12-13):
 
 - Al bloquear un reemplazo interrumpido, lanzar la recuperación del destino apartado (hoy se
@@ -314,6 +314,12 @@ Las mediciones están en [VALIDACION-extensiones-etapa1](evidencia/VALIDACION-ex
 - Con el índice dañado, un paquete de otro autor con el mismo `id` que una extensión perdida puede ocupar
   su lugar, y el paquete original se borra.
 
+## Rediseño de la barra y de Configuración
+
+Diseño: [barra y Configuración](superpowers/specs/2026-12-30-barra-y-configuracion-design.md). La
+barra horizontal está hecha. Faltan, un PR cada uno: la ventana de Configuración, el buscador que
+lleva a la opción con restaurar por sección, y la barra vertical (`bar_position`).
+
 ## 5. Deuda estructural (lotes propios, después de 0.5.7)
 
 - Dividir `WorkspaceCtrl` (131 campos) en subcontroladores con un trait `poll() -> Changed`, para
@@ -338,8 +344,8 @@ Las etiquetas (T-4, RP-…, E-…, secciones A, B, D y E) son las del
 - **Visor STL/3MF:** aceptación manual del gesto de órbita.
 - **Arrastre real desde la ventana de 7-Zip (E-2)** y WinRAR: archivo y carpeta, contenido y hash,
   conflicto y cancelación. La fixture existe (`scripts/prepare-e2-7zip-fixture.ps1`).
-- **Aceptación visual pendiente:** selector de Espacios con rutas ausentes o remotas (E-4), orden de la toolbar (E-5) y toolbar adaptable en ancho
-  compacto/amplio, con UIA/Narrador (E-6).
+- **Aceptación visual pendiente:** selector de Espacios con rutas ausentes o remotas (E-4), orden de la toolbar (E-5) y sus menús «+N» y «⋯»,
+  con UIA/Narrador (E-6).
 
 ### Por confirmar con Nicolás
 

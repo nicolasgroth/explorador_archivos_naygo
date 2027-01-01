@@ -82,11 +82,11 @@ recuperación cubre la terminación del proceso; no se ha validado pérdida de e
 
 La ventana se divide en:
 
-- **Barra de herramientas** (arriba), organizada de izquierda a derecha en cinco grupos con
-  separadores finos: navegar (atrás, adelante, inicio, subir); buscar y ver (búsqueda,
+- **Barra de herramientas** (arriba), en dos partes con un hueco al medio. A la izquierda, cuatro
+  grupos con separadores finos: navegar (atrás, adelante, inicio, subir); buscar y ver (búsqueda,
   visibilidad, recientes y favoritos); paneles (dividir, intercambiar, clonar, apilar,
-  disposiciones y Espacios); crear (nueva carpeta, terminal); y sistema (refrescar, unidades y
-  Configuración, al extremo derecho). Los íconos de la barra usan los colores del set elegido;
+  disposiciones y Espacios); y crear (nueva carpeta, terminal). A la derecha, siempre a la vista:
+  refrescar, unidades y Configuración, al extremo. Los íconos de la barra usan los colores del set elegido;
   los que no se distinguirían del fondo se aclaran u oscurecen según el tema. La barra ya no tiene campo de ruta: la
   ruta se ve y se edita en la barra de cada panel (ver §3). En modo de solo iconos, los tooltips
   conservan el nombre y la función de cada botón.
@@ -420,14 +420,21 @@ Al pasar el mouse por una unidad se ven su etiqueta, tipo, sistema de archivos, 
 usado y espacio libre. El fondo del botón se rellena según el espacio ocupado y pasa a rojo cuando
 queda libre menos del 10 %; en ese caso los datos incluyen una franja roja de advertencia. En **Configuración → General** puedes apagar el relleno y elegir el
 porcentaje del aviso, o que nunca avise. Los discos ópticos no se rellenan: siempre están llenos.
-En una ventana angosta, abre **Más** para ver las unidades, refrescarlas o expulsar con seguridad
-las extraíbles.
+Si no caben todas, las que sobran quedan en un botón **«+N»**: ábrelo para ver su ocupación, entrar en
+ellas o expulsar las extraíbles. Un punto rojo en ese botón avisa que alguna tiene poco espacio.
 
-**Barra adaptable:** al reducir el ancho, la navegación, búsqueda, favoritos, **Espacios**
-y **Disposiciones** permanecen visibles en una sola fila. **Espacios** abre el selector de perfiles
-de trabajo y mantiene sus recientes; **Disposiciones** contiene las plantillas de paneles. Las
-acciones secundarias, unidades y Configuración quedan dentro de **Más** hasta que la ventana tenga
-espacio para mostrarlas directamente.
+**Barra adaptable:** al reducir el ancho, la barra se pliega de a poco, siempre en una sola fila:
+
+1. Los botones con texto quedan solo con su ícono. Tu preferencia no cambia: el texto vuelve al
+   agrandar la ventana.
+2. Las unidades pasan de a una a **«+N»**, hasta dejar cuatro a la vista.
+3. Las acciones de paneles, nueva carpeta y terminal pasan a **«⋯»** (Más opciones), y las unidades
+   siguen reduciéndose hasta quedar en un solo botón con el total.
+4. **Disposiciones** y **Espacios** también pasan a **«⋯»**.
+
+Navegación, búsqueda, visibilidad, recientes, favoritos, refrescar y Configuración nunca se esconden.
+**Espacios** abre el selector de perfiles de trabajo y mantiene sus recientes; **Disposiciones**
+contiene las plantillas de paneles.
 
 **Historial de carpetas:** el ícono de reloj en la barra de herramientas despliega un
 menú con las carpetas visitadas recientemente; al elegir una, el panel activo navega a
