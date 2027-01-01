@@ -573,7 +573,9 @@ fn check_config_search(system: ColorScheme, label: &str) {
     let cfg = ConfigWindow::new().unwrap();
     let window = last.borrow().clone().unwrap();
     // Dos resultados: el primero queda marcado.
-    cfg.global::<ConfigFilter>().on_options(|_, _| {
+    let filter = cfg.global::<ConfigFilter>();
+    filter.on_has_text(|text| !text.is_empty());
+    filter.on_options(|_, _| {
         let hit = OptionRow {
             cat: 3,
             key: "theme".into(),

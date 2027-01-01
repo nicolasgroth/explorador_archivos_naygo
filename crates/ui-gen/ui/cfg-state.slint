@@ -15,6 +15,8 @@ export global ConfigFilter {
     pure callback icons([IconRowVm], string) -> [IconRowVm];
     // Opciones que coinciden con el buscador, primero las que coinciden por su nombre.
     pure callback options([OptionRow], string) -> [OptionRow];
+    // ¿Hay algo que buscar? Solo espacios no cuenta.
+    pure callback has-text(string) -> bool;
     // Pone un texto en el `{text}` de una frase.
     pure callback fill(string, string) -> string;
 }

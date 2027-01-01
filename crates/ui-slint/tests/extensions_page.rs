@@ -27,6 +27,8 @@ use slint::{
 };
 use std::{cell::RefCell, collections::BTreeMap, collections::BTreeSet, io, rc::Rc};
 
+#[path = "../src/config_filter.rs"]
+mod config_filter;
 #[path = "../src/extensions_vm.rs"]
 mod extensions_vm;
 #[allow(dead_code)]
@@ -623,6 +625,7 @@ impl Page {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
         let ui = ConfigWindow::new().unwrap();
+        config_filter::install(&ui);
         let log = Rc::new(RefCell::new(Vec::new()));
         let page = Self { window, ui, log };
         page.language(language);
@@ -985,17 +988,7 @@ fn the_focused_control_stays_in_view() {
 fn without_the_feature_the_category_does_not_exist() {
     let page = Page::new("es");
     let size = page.ui.window().size();
-    let reachable = |search: &str| {
-        // El buscador está en el encabezado, a la derecha.
-        page.click(size.width as f32 - 150., 29.);
-        page.key(slint::platform::Key::End);
-        for _ in 0..30 {
-            page.key(Key::Backspace);
-        }
-        for letter in search.chars() {
-            page.key(letter.to_string().as_str());
-        }
-        page.paint();
+    let menu = || {
         let mut found = BTreeSet::new();
         for y in (8..size.height).step_by(8) {
             page.ui.set_cat(-1);
@@ -1006,11 +999,23 @@ fn without_the_feature_the_category_does_not_exist() {
         }
         found
     };
-    assert_eq!(reachable(""), (0..=10).collect());
-    assert_eq!(reachable("naygoext"), BTreeSet::from([10]));
+    // Busca algo que solo dice la sección, elige el primer resultado y dice qué sección abrió.
+    let searched = || {
+        page.ui.invoke_open(0);
+        // El buscador está en el encabezado, a la derecha.
+        page.click(size.width as f32 - 150., 29.);
+        for letter in "naygoext".chars() {
+            page.key(letter.to_string().as_str());
+        }
+        page.key(Key::Return);
+        page.ui.get_cat()
+    };
+    assert_eq!(menu(), (0..=10).collect());
+    assert_eq!(searched(), 10);
     page.ext().set_available(false);
-    assert_eq!(reachable(""), (0..=9).collect());
-    assert_eq!(reachable("naygoext"), BTreeSet::new());
+    assert_eq!(menu(), (0..=9).collect());
+    assert_eq!(searched(), 0);
+    page.ui.invoke_open(0);
     // Ni siquiera forzándola: la página queda vacía.
     page.ui.set_cat(10);
     page.paint();

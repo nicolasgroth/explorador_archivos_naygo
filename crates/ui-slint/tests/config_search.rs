@@ -265,6 +265,10 @@ fn el_teclado_recorre_los_resultados() {
     page.key(SharedString::from(Key::Escape));
     page.paint();
     assert_eq!(page.ui.get_cat(), cat);
+    // Un espacio no es una búsqueda.
+    page.search(" ");
+    page.key(SharedString::from(Key::Return));
+    assert_eq!(page.ui.get_cat(), cat);
     // Intro con el campo ya vacío no elige nada.
     page.key(SharedString::from(Key::Return));
     assert_eq!(page.ui.get_cat(), cat);

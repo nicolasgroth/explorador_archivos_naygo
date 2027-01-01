@@ -60,6 +60,7 @@ fn options(rows: &ModelRc<OptionRow>, search: &str) -> Vec<OptionRow> {
 pub fn install(ui: &ConfigWindow) {
     let filter = ui.global::<ConfigFilter>();
     filter.on_options(|rows, search| ModelRc::new(VecModel::from(options(&rows, &search))));
+    filter.on_has_text(|text| !text.trim().is_empty());
     filter.on_fill(|phrase, text| phrase.replace("{text}", &text).into());
     filter.on_shortcuts(|rows, search| {
         filtered(rows, &search, |row: &ShortcutRowVm| {

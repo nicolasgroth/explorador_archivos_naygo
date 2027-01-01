@@ -40,7 +40,7 @@ export component ConfigWindow inherits Window {
     property <bool> narrow: root.width < 720px;
 
     property <string> search;
-    property <bool> searching: root.search != "";
+    property <bool> searching: ConfigFilter.has-text(root.search);
     property <[OptionRow]> hits: root.searching ? ConfigFilter.options(CfgIndex.rows, root.search) : [];
     property <int> selected;                       // resultado marcado
     property <length> result-h: 37px;
