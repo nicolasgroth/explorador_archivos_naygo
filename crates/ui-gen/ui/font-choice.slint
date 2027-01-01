@@ -21,6 +21,8 @@ export component FontChoice inherits CfgRow {
         current-value: root.family == "" ? root.default-label : root.family;
         selected(value) => {
             if self.current-index == 8 {
+                // Sin esto, «Aceptar» aplicaría lo escrito la vez anterior.
+                root.draft = root.family;
                 root.writing = true;
             } else {
                 root.apply(self.current-index == 0 ? "" : value);
