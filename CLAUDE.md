@@ -69,7 +69,7 @@ gente le saque provecho dando a conocer el nombre de Nicolás Groth y de ISGroth
   (controladores), `packs`, `preview`, `devices`, `keys` (atajos), `icons`,
   `theme_apply`, `tray`, `watch`, `i18n_keys`, `logging`, `log_bridge`, `persistent_models`
   (modelos de ventana que no se recrean por tick), `rows_model` (`RowsModel`, filas
-  por tramos y claves), `shell_exec` (hilo único STA para las acciones del Shell),
+  por tramos y claves), `shell_exec` (acciones del Shell en hilos STA: uno local, uno de red),
   `extension_view` / `preview_extension` / `extensions_io` / `extensions_vm` /
   `callbacks_extensions` (extensiones; feature `extensions`).
 - **`extensions/`** (workspace aparte): visor `.obj` en WebAssembly y `naygo-ext`,

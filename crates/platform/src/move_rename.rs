@@ -36,6 +36,11 @@ impl naygo_core::ops::NoReplaceRename for PlatformNoReplaceRename {
         move_file_noreplace_windows(from, to, MOVEFILE_WRITE_THROUGH)
     }
 
+    /// Conserva el tipo de enlace: una junction se recrea como junction (no pide permisos).
+    fn recreate_link(&self, from: &Path, target: &Path, to: &Path) -> std::io::Result<()> {
+        crate::links::recreate(from, target, to)
+    }
+
     /// Windows: `CopyFile2` preserva fechas, atributos y flujos alternativos (incluida la marca
     /// de la web) y aprovecha el offload de copia en SMB. Fuera de Windows rige la copia por
     /// defecto de `core`.

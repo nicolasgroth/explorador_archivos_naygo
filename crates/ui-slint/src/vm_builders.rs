@@ -647,6 +647,15 @@ pub(crate) fn to_op_dialog_vm(d: ops_ctrl::OpDialogVmData) -> OpDialogVm {
         paste_is_image: d.paste_is_image,
         folder_name: SharedString::from(d.folder_name.as_str()),
         folder_more: d.folder_more,
+        links_count: d.links.count,
+        links_samples: d.links.samples.join("\n").into(),
+        links_more: d.links.more,
+        links_base_size: d.links.base_size.into(),
+        links_uncreatable: d.links.uncreatable,
+        links_content_state: d.links.content_state,
+        links_content_size: d.links.content_size.into(),
+        links_content_extra: d.links.content_extra.into(),
+        links_content_refused: d.links.content_refused,
     }
 }
 
@@ -772,6 +781,12 @@ pub(crate) struct OpDetailTexts {
     pub link_not_copied: String,
     /// Plantilla con `{path}` y `{reason}`.
     pub link_not_moved: String,
+    /// Plantilla con `{path}` y `{reason}`.
+    pub link_not_recreated: String,
+    /// Plantilla con `{path}`.
+    pub link_not_followed: String,
+    /// Plantilla con `{path}`: el usuario eligió omitir los enlaces.
+    pub link_skipped: String,
     /// Plantilla con `{reason}`.
     pub publish_failed: String,
     /// Plantilla con `{reason}`.
@@ -801,6 +816,52 @@ pub(crate) struct OpDetailTexts {
     pub displaced_not_restored: String,
     /// Texto fijo: el usuario pulsó «Saltar» mientras se copiaba.
     pub skipped_by_user: String,
+    /// Antecede a un motivo: la carpeta nueva ya está en el destino.
+    pub tree_published: String,
+    /// Motivos que el motor y la Papelera escriben en español: `(como lo escriben, traducido)`.
+    pub reasons: Vec<(String, String)>,
+}
+
+/// Claves de los motivos de fallo que se guardan como texto en español. Su valor en `es.json` es,
+/// letra por letra, el texto que escriben `core::ops` y `platform::trash`: así se reconocen también
+/// los de registros anteriores. Lo que sigue al motivo (`: detalle`) se conserva.
+pub(crate) const REASON_KEYS: [&str; 26] = [
+    "ops.reason.source_not_removed",
+    "ops.reason.dir_source_kept",
+    "ops.reason.attributes",
+    "ops.reason.rename_existing",
+    "ops.reason.folder_permissions",
+    "ops.reason.source_recheck",
+    "ops.reason.source_changed",
+    "ops.reason.source_kept",
+    "ops.reason.source_folder_kept",
+    "ops.reason.exists",
+    "ops.reason.appeared",
+    "ops.reason.destination_link",
+    "ops.reason.not_folder",
+    "ops.reason.replace_overlap",
+    "ops.reason.replace_busy",
+    "ops.reason.replace_backup",
+    "ops.reason.replace_staging",
+    "ops.reason.replace_set_aside",
+    "ops.reason.replace_publish",
+    "ops.reason.trash_still_there",
+    "ops.reason.trash_duplicate",
+    "ops.reason.trash_result",
+    "ops.reason.trash_occupied",
+    "ops.reason.trash_gone",
+    "ops.reason.trash_not_returned",
+    "ops.reason.trash_not_restored",
+];
+
+fn reason_texts(config: &crate::config_ctrl::ConfigCtrl) -> Vec<(String, String)> {
+    use naygo_core::i18n::{I18n, LangId};
+    static WRITTEN: std::sync::LazyLock<I18n> =
+        std::sync::LazyLock::new(|| I18n::embedded(&LangId::new("es")));
+    REASON_KEYS
+        .iter()
+        .map(|key| (WRITTEN.t(key).to_string(), config.t(key)))
+        .collect()
 }
 
 impl OpDetailTexts {
@@ -813,6 +874,9 @@ impl OpDetailTexts {
             unreadable_folder: config.t("ops.failed.unreadable_folder"),
             link_not_copied: config.t("ops.failed.link_not_copied"),
             link_not_moved: config.t("ops.failed.link_not_moved"),
+            link_not_recreated: config.t("ops.failed.link_not_recreated"),
+            link_not_followed: config.t("ops.failed.link_not_followed"),
+            link_skipped: config.t("ops.skipped.link"),
             publish_failed: config.t("ops.failed.publish"),
             identity_unknown: config.t("ops.failed.identity_unknown"),
             source_kept_cancelled: config.t("ops.failed.source_kept_cancelled"),
@@ -828,6 +892,8 @@ impl OpDetailTexts {
             verify_discard_failed: config.t("ops.failed.verify_discard_failed"),
             displaced_not_restored: config.t("ops.failed.displaced_not_restored"),
             skipped_by_user: config.t("ops.skipped.by_user"),
+            tree_published: config.t("ops.reason.tree_published"),
+            reasons: reason_texts(config),
         }
     }
 
@@ -869,6 +935,16 @@ impl OpDetailTexts {
                 .link_not_moved
                 .replace("{path}", path)
                 .replace("{reason}", reason),
+            Some(OpFailure::LinkNotRecreated { path, reason }) => {
+                naygo_core::i18n::fill_placeholders(
+                    &self.link_not_recreated,
+                    &[("path", path), ("reason", reason)],
+                )
+            }
+            Some(OpFailure::LinkNotFollowed { path }) => {
+                self.link_not_followed.replace("{path}", path)
+            }
+            Some(OpFailure::LinkSkipped { path }) => self.link_skipped.replace("{path}", path),
             Some(OpFailure::PublishFailed { reason }) => {
                 self.publish_failed.replace("{reason}", reason)
             }
@@ -916,8 +992,23 @@ impl OpDetailTexts {
             Some(OpFailure::DestinationOccupied { path }) => {
                 self.destination_occupied.replace("{path}", path)
             }
-            None => detail.to_string(),
+            None => self.localize_reason(detail),
         }
+    }
+
+    /// Traduce un motivo escrito en español por Naygo; un texto de Windows queda igual.
+    fn localize_reason(&self, detail: &str) -> String {
+        // «árbol publicado; » antecede a otro motivo.
+        if let Some(rest) = detail.strip_prefix("árbol publicado; ") {
+            return format!("{}. {}", self.tree_published, self.localize_reason(rest));
+        }
+        self.reasons
+            .iter()
+            .find_map(|(written, translated)| {
+                let rest = detail.strip_prefix(written.as_str())?;
+                (rest.is_empty() || rest.starts_with(':')).then(|| format!("{translated}{rest}"))
+            })
+            .unwrap_or_else(|| detail.to_string())
     }
 }
 
@@ -1179,6 +1270,9 @@ mod tests {
             unreadable_folder: "T-UNREADABLE {reason}".into(),
             link_not_copied: "T-LINK {path}".into(),
             link_not_moved: "T-LINKMOVE {path} {reason}".into(),
+            link_not_recreated: "T-LINKNEW {path} {reason}".into(),
+            link_not_followed: "T-LINKFOLLOW {path}".into(),
+            link_skipped: "T-LINKSKIP {path}".into(),
             publish_failed: "T-PUBLISH {reason}".into(),
             identity_unknown: "T-IDENTITY {reason}".into(),
             source_kept_cancelled: "T-KEPT-CANCEL {path}".into(),
@@ -1194,6 +1288,8 @@ mod tests {
             verify_discard_failed: "T-VERIFY-LEFT {path} {reason}".into(),
             displaced_not_restored: "T-DISPLACED {path} {reason}".into(),
             skipped_by_user: "T-USER-SKIP".into(),
+            tree_published: "T-TREE".into(),
+            reasons: Vec::new(),
         }
     }
 
@@ -1241,6 +1337,22 @@ mod tests {
             naygo_core::ops::UNREADABLE_FOLDER_FAILURE
         );
         assert_eq!(detail_of(&unreadable), "T-UNREADABLE access denied");
+        let link = std::path::Path::new("C:\\e");
+        assert_eq!(
+            [
+                detail_of(&naygo_core::ops::link_not_recreated_failure(
+                    link,
+                    "sin permiso"
+                )),
+                detail_of(&naygo_core::ops::link_not_followed_failure(link)),
+                detail_of(&naygo_core::ops::link_skipped_reason(link)),
+            ],
+            [
+                "T-LINKNEW C:\\e sin permiso",
+                "T-LINKFOLLOW C:\\e",
+                "T-LINKSKIP C:\\e"
+            ]
+        );
         assert_eq!(
             detail_of(&naygo_core::ops::link_not_copied_failure(
                 std::path::Path::new("l")
@@ -1344,6 +1456,9 @@ mod tests {
             ),
             ("ops.failed.unreadable_folder", &texts.unreadable_folder),
             ("ops.failed.link_not_copied", &texts.link_not_copied),
+            ("ops.failed.link_not_recreated", &texts.link_not_recreated),
+            ("ops.failed.link_not_followed", &texts.link_not_followed),
+            ("ops.skipped.link", &texts.link_skipped),
             ("ops.failed.link_not_moved", &texts.link_not_moved),
             ("ops.failed.publish", &texts.publish_failed),
             ("ops.failed.identity_unknown", &texts.identity_unknown),
@@ -1378,6 +1493,53 @@ mod tests {
         ] {
             assert_ne!(text, key, "falta la clave {key}");
         }
+    }
+
+    /// Los motivos se reconocen por su texto: si alguien cambia uno en el motor, esto avisa.
+    #[test]
+    fn los_motivos_en_espanol_siguen_escritos_igual_donde_nacen() {
+        use naygo_core::i18n::{I18n, LangId};
+        // El código parte los textos largos con `\\` al final de línea.
+        let sources = [
+            include_str!("../../core/src/ops/engine.rs"),
+            include_str!("../../core/src/ops/mod.rs"),
+            include_str!("../../platform/src/trash.rs"),
+        ]
+        .map(|source| {
+            let lines = source.lines().map(str::trim).collect::<Vec<_>>();
+            lines.join("\n").replace("\\\n", "")
+        });
+        let es = I18n::embedded(&LangId::new("es"));
+        for key in REASON_KEYS {
+            let written = es.t(key);
+            assert_ne!(written, key, "falta la clave {key}");
+            assert!(
+                sources.iter().any(|source| source.contains(written)),
+                "{key}: nadie escribe «{written}»"
+            );
+        }
+    }
+
+    #[test]
+    fn los_motivos_del_motor_se_traducen_y_conservan_el_detalle() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = crate::config_ctrl::ConfigCtrl::new(dir.path().to_path_buf());
+        config.set_language(naygo_core::i18n::LangId::new("en"));
+        let texts = OpDetailTexts::from_config(&config);
+        assert_eq!(
+            texts.localize("copiado pero no se borró el origen: os error 5"),
+            "copied, but the original was not deleted: os error 5"
+        );
+        assert_eq!(
+            texts.localize("árbol publicado; no se retiró el origen: os error 5"),
+            "The new folder is already at the destination. the original was not removed: os error 5"
+        );
+        assert_eq!(
+            texts.localize("el destino ya existe"),
+            "the destination already exists"
+        );
+        // Lo que no escribió Naygo queda igual.
+        assert_eq!(texts.localize("Access is denied."), "Access is denied.");
     }
 
     #[test]

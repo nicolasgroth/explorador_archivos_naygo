@@ -1313,26 +1313,50 @@ impl WorkspaceCtrl {
     /// Encola una acción Shell sin bloquear; el resultado (y el aviso de error) llegan por
     /// `pump_folder_shell` cuando el worker termina.
     pub(super) fn submit_shell(&mut self, job: naygo_platform::open::ShellJob) {
-        if let Err(error) = self.shell.submit(job, true) {
+        let remote = self.shell_job_is_remote(&job);
+        if let Err(error) = self.shell.submit(job, true, remote) {
             self.report_shell_result(Err(error));
         }
     }
 
     /// Como `submit_shell` pero el error no se muestra (botones que históricamente lo ignoraban).
     pub fn submit_shell_silent(&mut self, job: naygo_platform::open::ShellJob) {
-        if let Err(error) = self.shell.submit(job, false) {
-            crate::logging::log_line(&format!("operación Shell falló: {error}"));
+        let remote = self.shell_job_is_remote(&job);
+        if let Err(error) = self.shell.submit(job, false, remote) {
+            crate::logging::log_line(&format!("operación Shell falló: {error:?}"));
         }
+    }
+
+    /// Carril de la orden, con la tabla de unidades ya leída (sin tocar el disco).
+    fn shell_job_is_remote(&self, job: &naygo_platform::open::ShellJob) -> bool {
+        naygo_core::path_locality::is_remote_path(
+            crate::shell_exec::job_path(job),
+            &naygo_platform::drives::DriveTableLocality(&self.drive_snapshot),
+        )
     }
 
     pub(super) fn report_shell_result(
         &mut self,
-        result: Result<(), naygo_platform::open::ShellError>,
+        result: Result<(), crate::shell_exec::ShellFailure>,
     ) {
-        if let Err(error) = result {
-            crate::logging::log_line(&format!("operación Shell falló: {error}"));
-            self.pending_shell_error = Some(error.to_string());
-        }
+        use crate::shell_exec::ShellFailure;
+        use naygo_platform::open::ShellError;
+        let Err(error) = result else { return };
+        crate::logging::log_line(&format!("operación Shell falló: {error:?}"));
+        self.pending_shell_error = Some(match error {
+            ShellFailure::Stalled(path) => {
+                // Frase completa: va sin el «No se pudo completar la operación» de los demás.
+                let name = path.file_name().unwrap_or(path.as_os_str());
+                let notice = self
+                    .config
+                    .t_with("shell.stalled", &[("name", &name.to_string_lossy())]);
+                self.pending_listing_error = Some(notice);
+                return;
+            }
+            ShellFailure::Shell(ShellError::NotSupported) => self.config.t("shell.not_supported"),
+            ShellFailure::Shell(ShellError::NoAssociation) => self.config.t("shell.no_association"),
+            ShellFailure::Shell(ShellError::Failed(message)) => message,
+        });
     }
 
     pub fn take_shell_error(&mut self) -> Option<String> {

@@ -2347,6 +2347,19 @@ fn shell_job_submit_returns_immediately_even_with_slow_handler() {
 }
 
 #[test]
+fn el_aviso_de_una_accion_sin_empezar_nombra_el_archivo_y_va_solo() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut c, _cfg) = ctrl_en(root.path());
+    c.report_shell_result(Err(crate::shell_exec::ShellFailure::Stalled(
+        root.path().join("informe.txt"),
+    )));
+    assert!(c.pending_shell_error.is_none());
+    let notice = c.pending_listing_error.take().unwrap();
+    assert!(notice.contains("informe.txt"), "{notice}");
+    assert!(!notice.contains("{name}"), "{notice}");
+}
+
+#[test]
 fn deep_start_on_missing_dir_surfaces_incomplete_notice() {
     let root = tempfile::tempdir().unwrap();
     let (mut c, _cfg) = ctrl_en(root.path());

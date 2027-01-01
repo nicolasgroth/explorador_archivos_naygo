@@ -16,10 +16,34 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 - **Nuevo botón «+N» para las unidades que no caben**: muestra su ocupación, permite entrar en ellas y
   expulsar las extraíbles, y avisa con un punto rojo si a alguna le queda poco espacio.
 
+### Enlaces al copiar y mover
+- **Al copiar algo que tiene enlaces dentro, Naygo pregunta qué hacer con ellos**: recrearlos en la
+  copia, omitirlos o copiar su contenido. El cuadro muestra a dónde apuntan, cuánto se copia en cada
+  caso y cuántos no se podrán crear. Antes cada enlace a carpeta era un error.
+- Un enlace recreado que apunta a algo de adentro queda apuntando a la copia; los demás, al mismo lugar.
+- **Mover una carpeta a otra unidad ya se lleva sus enlaces**, sin tocar aquello a lo que apuntan. Antes
+  quedaban en el origen.
+- Si en el destino ya hay algo con el nombre de un enlace, se pregunta como con cualquier archivo.
+
 ### Idiomas
 - **«Restablecer todo» e importar una configuración cambian el idioma por completo**: al restablecer,
   los textos seguían en el idioma anterior hasta volver a abrir Naygo; al importar, seguían así los de
   la Vista previa y los nombres de las pestañas.
+- **Alemán, francés, italiano, portugués, japonés, coreano, chino e hindi quedan completos**: las
+  ayudas de Configuración, las recetas, los puntos de comparación y los espacios de trabajo, unos 140
+  textos por idioma, todavía aparecían en inglés.
+- También siguen al idioma elegido los motivos de error al copiar, mover y usar la Papelera, los tipos
+  de archivo de los cuadros Abrir y Guardar, la ayuda de `--help` y el aviso de cierre inesperado.
+- El menú del ícono junto al reloj cambia de idioma y de atajos al momento, sin volver a abrir Naygo.
+
+### Ícono junto al reloj
+- **El menú muestra la versión de Naygo**: «Acerca de Naygo X.Y.Z…» abre esa sección de Configuración.
+
+### Unidades de red
+- **Una unidad de red caída ya no impide abrir archivos de tus discos**: las acciones sobre la red van
+  por separado.
+- Si algo no responde en 10 segundos, lo que pediste después se descarta con un aviso. Antes quedaba en
+  espera y se abría todo junto cuando volvía la conexión.
 
 ## [0.5.16] - 2026-12-30
 

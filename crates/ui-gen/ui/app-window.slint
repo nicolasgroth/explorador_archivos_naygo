@@ -771,6 +771,7 @@ export component AppWindow inherits Window {
     callback conflict-cancel();            // cancelar toda la operación desde el conflicto
     callback conflict-rename();            // "Renombrar" pidiendo el nombre nuevo (BUG 1)
     callback folder-conflict-decide(int, bool); // (decision, apply-all) conflicto de carpeta (P3)
+    callback links-decide(int);                // enlaces de una copia: 0=recrear 1=omitir 2=copiar su contenido
     callback folder-conflict-cancel();          // cancelar toda la operación desde el conflicto de carpeta
     callback name-changed(string);
     callback name-confirm();
@@ -940,6 +941,8 @@ export component AppWindow inherits Window {
     // icon-only y el alto de fila) y emite `open-config` cuando se pulsa el engranaje.
     in property <SettingsVm> settings-vm;
     callback open-config();
+    // Configuración, directo en la sección «Acerca de».
+    callback open-about();
     // Emitido cuando cambia el tamaño del área de contenido (resize de ventana) para que
     // Rust reparta los paneles aun en reposo (con el timer apagado).
     callback content-resized();
@@ -2999,6 +3002,7 @@ export component AppWindow inherits Window {
         conflict-cancel() => { root.conflict-cancel(); }
         conflict-rename() => { root.conflict-rename(); }
         folder-conflict-decide(d, all) => { root.folder-conflict-decide(d, all); }
+        links-decide(choice) => { root.links-decide(choice); }
         folder-conflict-cancel() => { root.folder-conflict-cancel(); }
         name-changed(v) => { root.name-changed(v); }
         name-confirm() => { root.name-confirm(); }

@@ -349,6 +349,9 @@ mod failure_message_tests {
             unreadable_folder: "T-UNREADABLE {reason}".into(),
             link_not_copied: String::new(),
             link_not_moved: String::new(),
+            link_not_recreated: String::new(),
+            link_not_followed: String::new(),
+            link_skipped: String::new(),
             publish_failed: String::new(),
             identity_unknown: String::new(),
             source_kept_cancelled: String::new(),
@@ -364,6 +367,8 @@ mod failure_message_tests {
             verify_discard_failed: String::new(),
             displaced_not_restored: String::new(),
             skipped_by_user: String::new(),
+            tree_published: String::new(),
+            reasons: Vec::new(),
         };
         let summary = naygo_core::ops::OpSummary {
             items: vec![naygo_core::ops::OpItem::new(

@@ -26,6 +26,7 @@ mod chained;
 mod clipboard_io;
 mod current_file;
 mod delivery;
+mod links;
 mod resume;
 mod undo_run;
 
@@ -97,6 +98,9 @@ pub enum OpDialog {
         source: PathBuf,
         dest_root: PathBuf,
     },
+    /// Lo que se copia tiene enlaces: recrearlos, omitirlos o copiar su contenido. Sale tras el escaneo
+    /// y antes que los conflictos de carpeta (ver `links.rs`).
+    Links { op_id: u64 },
     /// Pedir un nombre (nuevo archivo/carpeta, renombrar). `dir` es dónde se crea.
     NameInput {
         purpose: NamePurpose,
@@ -124,6 +128,8 @@ pub struct PendingFolderPlan {
     pub undo_req: Option<OpRequest>,
     /// Carpetas en conflicto aún sin decidir (se consumen de a una, o todas con "aplicar a todas").
     pub conflicts: Vec<FolderConflict>,
+    /// Pregunta por los enlaces, si los hay y aún no se decide.
+    pub links: Option<links::LinkQuestion>,
 }
 
 /// De dónde viene una op ya planificada: de nada en particular o del reintento de un paso de un
@@ -1484,7 +1490,16 @@ impl OpsCtrl {
                 // Cancelar) ANTES de copiar. El escaneo ya terminó (sale de "Calculando…"), pero
                 // no arranca el motor todavía: queda en `awaiting_folders` y `pump_ops` abrirá el
                 // modal FolderConflict. Las detectó el worker del plan: aquí no se toca el disco.
-                if !undo_op && !folder_conflicts.is_empty() {
+                // Los enlaces de una copia se preguntan igual, antes que las carpetas.
+                let mut plan = plan;
+                let found_links = std::mem::take(&mut plan.links.found);
+                let links = match &req {
+                    Some(req) if !undo_op && !found_links.is_empty() => {
+                        Some(links::LinkQuestion::start(req, found_links))
+                    }
+                    _ => None,
+                };
+                if !undo_op && (links.is_some() || !folder_conflicts.is_empty()) {
                     let op = &mut self.active_ops[i];
                     op.plan_rx = None;
                     op.scan_files = 0;
@@ -1495,6 +1510,7 @@ impl OpsCtrl {
                         conflict,
                         undo_req,
                         conflicts: folder_conflicts,
+                        links,
                     });
                     continue;
                 }
@@ -1802,6 +1818,7 @@ impl OpsCtrl {
         // Deshacer: validez del historial, revalidación previa y fases siguientes.
         self.pump_undo();
 
+        self.pump_link_questions();
         // Abrir el modal de conflicto de CARPETA (P3) si alguna op está parada esperando esa
         // decisión y no hay otro modal abierto. Se prioriza sobre el conflicto por archivo porque
         // ocurre antes en el ciclo (tras el escaneo, antes de copiar): una op no puede tener ambos.
@@ -1815,7 +1832,9 @@ impl OpsCtrl {
                 // El `position` de arriba garantiza el Some; si el invariante se rompe, no
                 // abrir modal en vez de paniquear.
                 if let Some(pf) = self.active_ops[idx].awaiting_folders.as_ref() {
-                    if let Some(first) = pf.conflicts.first() {
+                    if pf.links.is_some() {
+                        self.pending_dialog = Some(OpDialog::Links { op_id });
+                    } else if let Some(first) = pf.conflicts.first() {
                         let name = first.name.clone();
                         // Carpetas de origen y destino para mostrar "de dónde a dónde". `source` es la
                         // carpeta de origen MISMA (la que se copia/mueve); `dest_root` es el destino
@@ -2235,7 +2254,7 @@ impl OpsCtrl {
     // --- Datos para la UI (modal activo + filas de progreso) ---
 
     /// Datos planos del modal activo para Slint. `kind`: 0=ninguno 1=borrado 2=conflicto
-    /// 3=nombre 4=pegar 5=retomar 6=conflicto de carpeta (P3).
+    /// 3=nombre 4=pegar 5=retomar 6=conflicto de carpeta (P3) 7=portapapeles 8=enlaces.
     pub fn dialog_vm(&self) -> OpDialogVmData {
         match &self.pending_dialog {
             Some(OpDialog::ConfirmDelete { sources, permanent }) => OpDialogVmData {
@@ -2346,6 +2365,11 @@ impl OpsCtrl {
                     } => naygo_core::new_file::stem_len(buf, &kind.ext),
                     _ => 0,
                 },
+                ..Default::default()
+            },
+            Some(OpDialog::Links { op_id }) => OpDialogVmData {
+                kind: 8,
+                links: self.links_dialog_data(*op_id),
                 ..Default::default()
             },
             Some(OpDialog::Resume { .. }) => OpDialogVmData {
@@ -3202,6 +3226,8 @@ pub struct OpDialogVmData {
     pub folder_name: String,
     /// `true` si hay MÁS de una carpeta en conflicto (muestra el checkbox "aplicar a todas").
     pub folder_more: bool,
+    /// Pregunta por los enlaces (kind==8).
+    pub links: links::LinkDialogData,
     // --- Conflicto de archivo (kind==2): comparación LADO A LADO "Existente" | "Nuevo" ---
     // Cada lado trae nombre + tamaño + fecha + tipo YA FORMATEADOS como String (listos para la UI).
     /// Nombre del archivo EXISTENTE (el del destino).
@@ -6308,6 +6334,7 @@ mod tests {
             total_files: 1,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };
@@ -6340,6 +6367,7 @@ mod tests {
             total_files: 2,
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards: Vec::new(),
         };

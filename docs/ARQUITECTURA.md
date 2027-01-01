@@ -124,16 +124,22 @@ Contratos del motor de copiar/mover (`core/ops/plan.rs`, `core/ops/engine.rs`):
 - **Enlaces.** `expand` usa `symlink_metadata` y nunca recorre un enlace anidado
   (`is_link_like` = `file_type().is_symlink()`, que en std incluye junctions; no se usa
   `FILE_ATTRIBUTE_REPARSE_POINT`, que también llevan los placeholders de nube). Solo el origen
-  seleccionado en Copiar/Duplicar se sigue una vez (`follow_root_link`). En el motor, un enlace en
-  Mover se renombra como enlace (`rename_noreplace`) y, si no se puede (entre volúmenes), el paso
-  es `Failed` (`naygo:link-not-moved`); en Copiar, un enlace a carpeta es `Failed`
-  (`naygo:link-not-copied`) y uno a archivo se copia por contenido. "Reintentar" excluye los
-  fallos de enlace (`ops::is_link_failure`, que también reconoce los textos previos sin código).
+  seleccionado en Copiar/Duplicar se sigue una vez (`follow_root_link`). El plan lleva
+  `OpPlan::links` (`ops/links.rs`): la decisión (`LinkMode`), los pares origen → destino y, para
+  preguntar, los enlaces encontrados. Una copia con enlaces espera al usuario antes de arrancar
+  (`ops_ctrl/links.rs`): `Recreate` crea uno equivalente (`NoReplaceRename::recreate_link`; en Windows
+  `platform/links.rs` conserva el tipo, porque una junction no pide permisos) y `target_for_copy` decide
+  a dónde apunta; `Skip` lo omite con `naygo:link-skipped`; «copiar su contenido» usa otro plan,
+  `spawn_plan_following_links`, que no entra en un enlace que contiene a la carpeta donde está o al
+  destino, y se rinde a los 300.000 elementos. Mover renombra el enlace y, entre volúmenes, lo recrea y
+  quita el original. Los planes que nadie consultó (`Unasked`: entregas, sincronizar) fallan con
+  `naygo:link-not-copied` en un enlace a carpeta y copian por contenido uno a archivo. "Reintentar"
+  excluye los fallos de enlace (`ops::is_link_failure`, que también reconoce los textos previos sin código).
   Un Replace cuyo árbol tiene un enlace que no se copiaría o un `planned_failure` copia a staging
   y no publica nada: origen y destino anterior quedan intactos (rechazarlo antes de copiar está
   en `BACKLOG.md`).
-  Nunca se borra nada a través de un enlace ni se recorre uno anidado; la única lectura a través
-  de un enlace es la copia por contenido de un enlace a archivo.
+  Nunca se borra nada a través de un enlace. Deshacer reconoce un enlace recreado por su propia huella
+  y manda a la Papelera el enlace, no lo enlazado.
 - **Identidad.** Antes de resolver conflictos, `ops::same_identity(from, to)` (sobre
   `same_file::is_same_file`) convierte el paso en `Skipped`; `plan_transfer_with` hace lo mismo con
   la raíz. Es fail-closed: si el destino existe y la identidad no se puede determinar, el paso (o
@@ -172,14 +178,20 @@ Contratos del motor de copiar/mover (`core/ops/plan.rs`, `core/ops/engine.rs`):
 
 ### Acciones del Shell fuera del hilo de UI
 
-`ui-slint/src/shell_exec.rs`: `ShellExecutor` con un único hilo `naygo-shell` que inicializa COM
-STA una vez (`platform::open::shell_job_runner`) y ejecuta `ShellJob` (Open, OpenWith,
-RunAsAdministrator, Folder). Ese hilo no bombea mensajes, así que `platform/open.rs` llama a
-`ShellExecuteExW` con `SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI`: las activaciones DDE o delegadas
-terminan antes de volver. `submit` nunca bloquea; los resultados vuelven por canal y despiertan
-la UI con un waker compartido. Cada orden corre en `catch_unwind` y una orden idéntica ya encolada
-se descarta. `WorkspaceCtrl::submit_shell` muestra el error por el toast existente. Un manejador
-colgado retrasa las órdenes siguientes, pero la UI no se congela.
+`ui-slint/src/shell_exec.rs`: `ShellExecutor` con dos carriles, disco local (`naygo-shell`) y red
+(`naygo-shell-net`). Cada uno tiene un hilo que inicializa COM STA una vez
+(`platform::open::shell_job_runner`) y ejecuta sus `ShellJob` (Open, OpenWith, RunAsAdministrator,
+Folder) de a uno. `WorkspaceCtrl::submit_shell` elige el carril con la tabla de unidades ya leída, así
+que una unidad de red caída no detiene lo local. Esos hilos no bombean mensajes, así que
+`platform/open.rs` llama a `ShellExecuteExW` con `SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI`: las
+activaciones DDE o delegadas terminan antes de volver. `submit` nunca bloquea; los resultados vuelven
+por canal y despiertan la UI con un waker compartido. Cada orden corre en `catch_unwind`, una orden
+idéntica ya encolada se descarta y los errores se muestran con el toast existente.
+
+Si la orden en curso lleva 10 s (`STALL_LIMIT`), las que esperan detrás se descartan con un aviso: si
+no, al volver la red se abriría todo junto. Lo vigila un hilo `naygo-shell-watch` que solo existe
+mientras hay algo en espera. «Abrir con…» y «Ejecutar como administrador» no cuentan como atasco,
+porque pueden estar esperando a la persona.
 
 Entregas, espacios, consultas, puntos y recetas ya tienen guías específicas. No sustituirlos
 por scripts automáticos ni modificar originales al importar un archivo de configuración.
