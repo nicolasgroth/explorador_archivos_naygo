@@ -45,7 +45,7 @@ zip.workspace = true
 # Metadata de audio (mp3/flac/ogg/m4a/wav): duración, bitrate, sample rate, tags. Pura-Rust, MIT/Apache.
 lofty = "0.22"
 # Parseo de XML (docProps de los Office modernos). Puro-Rust, MIT.
-quick-xml = "0.39"
+quick-xml = "0.41"
 # Metadata de PDF (páginas, autor, título). Puro-Rust, MIT. Versión unificada en el workspace.
 lopdf.workspace = true
 # Fold Unicode para el filtro por tipeo (NFD + marcas combinantes). Pura-Rust, MIT/Apache;

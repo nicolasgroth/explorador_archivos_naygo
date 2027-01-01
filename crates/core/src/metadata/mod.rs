@@ -27,6 +27,11 @@ pub struct MetadataField {
 pub trait MetadataProvider: Send + Sync {
     /// Extensiones (lowercase, sin punto) que este proveedor maneja.
     fn extensions(&self) -> &'static [&'static str];
+    /// `true` si su lector puede agotar la pila o la memoria con un archivo hostil. Eso cierra el
+    /// proceso sin que se pueda atrapar, así que la app lo corre en un proceso aparte.
+    fn isolated(&self) -> bool {
+        false
+    }
     /// Lee los campos del archivo. Vacío si no aplica o falla.
     fn read(&self, path: &Path) -> Vec<MetadataField>;
     /// Igual que `read`, para los que pueden demorar: abandona la lectura si se cancela.
@@ -60,6 +65,21 @@ fn ensure_core_providers() {
     });
 }
 
+/// `true` si los datos de `path` deben leerse en un proceso aparte (ver [`MetadataProvider::isolated`]).
+/// Solo mira la extensión.
+pub fn needs_isolation(path: &Path) -> bool {
+    ensure_core_providers();
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    let ext = ext.to_ascii_lowercase();
+    REGISTRY.read().is_ok_and(|providers| {
+        providers
+            .iter()
+            .any(|p| p.isolated() && p.extensions().contains(&ext.as_str()))
+    })
+}
+
 /// Devuelve los campos de metadata del archivo `path` buscando un proveedor por su extensión.
 /// Vacío si no hay proveedor, si falla o si se cancela. Es la entrada única que consume la UI.
 pub fn metadata_for(path: &Path, token: &CancellationToken) -> Vec<MetadataField> {
@@ -86,6 +106,16 @@ pub fn metadata_for(path: &Path, token: &CancellationToken) -> Vec<MetadataField
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pdf_y_office_se_leen_en_un_proceso_aparte() {
+        for name in ["a.pdf", "a.PDF", "a.docx", "a.xlsx", "a.pptx"] {
+            assert!(needs_isolation(Path::new(name)), "{name}");
+        }
+        for name in ["a.png", "a.mp3", "a.stl", "a.exe", "a.txt", "sin_extension"] {
+            assert!(!needs_isolation(Path::new(name)), "{name}");
+        }
+    }
 
     #[test]
     fn imagen_reporta_dimensiones() {
