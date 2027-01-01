@@ -15,6 +15,18 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   **deshacerlo** si te arrepientes. No cambia el idioma, el inicio con Windows ni el atajo global, y
   conserva tus temas, íconos por objeto, reglas de vista previa y la tabla guardada.
 
+### Operaciones
+- **Si un archivo está en uso, Naygo dice qué programa lo tiene**: cuando borrar, mover, renombrar o
+  copiar encima falla por eso, la fila del historial y «Elementos de la operación» muestran, por
+  ejemplo, «En uso por Microsoft Word. Ciérralo y vuelve a intentarlo.» en vez del código de Windows.
+  Con una carpeta, nombra a quien tiene abierto algo de adentro. Solo informa: no cierra programas ni
+  consulta en unidades de red.
+- Al borrar sin confirmación o sincronizar, la operación ahora se llama «Eliminar»; mostraba
+  «ops.file_kind_delete».
+
+### Teclado
+- **Ctrl+Tab recorre todos los paneles**: al llegar a Propiedades, Historial o Recientes se quedaba ahí.
+
 ## [0.5.17] - 2027-01-01
 
 ### Configuración

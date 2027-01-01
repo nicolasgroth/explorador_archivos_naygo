@@ -24,6 +24,7 @@ pub mod eject;
 pub mod exe_meta;
 #[cfg(feature = "extensions")]
 pub mod extension_process;
+pub mod file_users;
 pub mod global_hotkey;
 pub mod known_folders;
 pub mod links;

@@ -882,8 +882,7 @@ impl WorkspaceCtrl {
             if !permanent && !self.config.settings.confirm_trash {
                 self.ensure_ops_pane();
                 let req = naygo_core::ops::delete(paths, true);
-                self.ops
-                    .start_op(req, self.config.t("ops.file_kind_delete"), true);
+                self.ops.start_op(req, self.config.t("op.delete"), true);
             } else {
                 self.ensure_ops_pane();
                 self.ops.pending_dialog = Some(crate::ops_ctrl::OpDialog::ConfirmDelete {

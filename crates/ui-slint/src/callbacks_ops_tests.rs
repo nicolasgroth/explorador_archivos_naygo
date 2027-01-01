@@ -51,6 +51,30 @@ fn retomar_y_descartar_sueltan_el_controlador_antes_de_refrescar() {
         ctrl.borrow().ops.pending_dialog,
         Some(OpDialog::Resume { .. })
     ));
+    let ui = wired_window(&ctrl);
+
+    ui.invoke_resume_decide("descartada".into(), 1);
+    let left = ops::scan(&settings);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, "retomada");
+
+    ui.invoke_resume_decide("no existe".into(), 0);
+    ui.invoke_resume_decide("retomada".into(), 0);
+    assert!(ctrl.borrow().ops.pending_dialog.is_none());
+    for _ in 0..4000 {
+        ctrl.borrow_mut().ops.pump_ops();
+        if ctrl.borrow().ops.active_ops[0].summary.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(destination.join("retomada.txt").exists());
+    assert!(!destination.join("descartada.txt").exists());
+    assert!(ops::scan(&settings).is_empty());
+}
+
+/// Ventana con los callbacks de operaciones conectados a `ctrl`.
+fn wired_window(ctrl: &Rc<RefCell<WorkspaceCtrl>>) -> AppWindow {
     let ui = AppWindow::new().unwrap();
     let refresh: Rc<dyn Fn()> = {
         let ctrl = ctrl.clone();
@@ -74,23 +98,52 @@ fn retomar_y_descartar_sueltan_el_controlador_antes_de_refrescar() {
         pending_undo: Default::default(),
     };
     wire_ops(&ui, &ctx);
+    ui
+}
 
-    ui.invoke_resume_decide("descartada".into(), 1);
-    let left = ops::scan(&settings);
-    assert_eq!(left.len(), 1);
-    assert_eq!(left[0].id, "retomada");
-
-    ui.invoke_resume_decide("no existe".into(), 0);
-    ui.invoke_resume_decide("retomada".into(), 0);
-    assert!(ctrl.borrow().ops.pending_dialog.is_none());
-    for _ in 0..4000 {
-        ctrl.borrow_mut().ops.pump_ops();
-        if ctrl.borrow().ops.active_ops[0].summary.is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(1));
+/// El nombre del programa puede llegar con «Elementos de la operación» ya abierto: cambia esa fila
+/// en la misma lista (reemplazarla perdería la posición), y solo si es la operación que se muestra.
+#[cfg(windows)]
+#[test]
+fn el_nombre_que_llega_tarde_actualiza_la_lista_abierta() {
+    use naygo_core::ops::{in_use::FileUser, OpItem, OpOutcome, OpSummary};
+    slint::platform::set_platform(Box::new(Headless)).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let ctrl = Rc::new(RefCell::new(WorkspaceCtrl::new_in(
+        tmp.path().join("base"),
+        tmp.path().join("settings"),
+    )));
+    let in_use = std::io::Error::from_raw_os_error(32).to_string();
+    for id in [7, 8] {
+        let mut op = crate::ops_ctrl::test_active_op(id);
+        op.rx = None;
+        op.summary = Some(OpSummary {
+            items: ["a.docx", "b.docx"]
+                .map(|name| OpItem::new(name.into(), OpOutcome::Failed(in_use.clone()), None))
+                .to_vec(),
+            ..Default::default()
+        });
+        ctrl.borrow_mut().ops.active_ops.push(op);
     }
-    assert!(destination.join("retomada.txt").exists());
-    assert!(!destination.join("descartada.txt").exists());
-    assert!(ops::scan(&settings).is_empty());
+    let ui = wired_window(&ctrl);
+    let detail = |row: usize| ui.get_op_file_list().row_data(row).unwrap().detail;
+    let arrives = |op: u64| {
+        let word = FileUser {
+            name: "Word".into(),
+            service: false,
+        };
+        ctrl.borrow_mut().ops.answer_file_users(op, 1, vec![word]);
+        let updated = ctrl.borrow_mut().ops.take_file_users_updated();
+        assert_eq!(updated, [op]);
+        refresh_open_file_list(&ui, &ctrl.borrow(), &updated);
+    };
+    ui.invoke_op_show_files(7);
+    let shown = ui.get_op_file_list();
+    arrives(8);
+    assert_eq!(detail(1), in_use, "la lista abierta es de otra operación");
+    arrives(7);
+    assert_eq!(detail(0), in_use);
+    let expected = ctrl.borrow().config.t("ops.in_use.close");
+    assert_eq!(detail(1), expected.replace("{names}", "Word"));
+    assert_eq!(ui.get_op_file_list(), shown, "es la misma lista");
 }

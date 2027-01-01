@@ -294,7 +294,7 @@ impl WorkspaceCtrl {
             self.ensure_ops_pane();
             let deletes = ChainedOp {
                 req: naygo_core::ops::delete(delete_paths, true),
-                label: self.config.t("ops.file_kind_delete"),
+                label: self.config.t("op.delete"),
                 record_undo: true,
             };
             // INTEGRIDAD: los envíos a la Papelera esperan a que la copia de ESTA sincronización
