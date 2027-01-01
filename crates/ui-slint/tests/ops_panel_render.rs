@@ -251,6 +251,43 @@ fn el_historial_se_guarda_con_poco_alto_y_no_tapa_el_avance() {
     assert!(ui.get_history_shown());
 }
 
+/// «En uso por …» va a continuación de «Revisar fallidos…», sin mover las demás filas.
+#[test]
+fn el_programa_que_tiene_el_archivo_no_cambia_el_alto_de_la_fila() {
+    let (ui, window) = probe();
+    let history = |note: &str| {
+        let mut all = history_rows();
+        all[0] = OpRowVm {
+            index: 10,
+            label: "Eliminar 1 elemento".into(),
+            status: "hecho: 0 copiados, 0 saltados, 1 fallidos".into(),
+            kind: 2,
+            has_errors: true,
+            has_file_list: true,
+            in_use_note: note.into(),
+            ..Default::default()
+        };
+        rows(all)
+    };
+    ui.set_history(history(""));
+    let without = render(&ui, &window, 640, 300, "sin-programa");
+    ui.set_history(history("En uso por Microsoft Word"));
+    let with = render(&ui, &window, 640, 300, "con-programa");
+    let changed: Vec<usize> = without
+        .pixels
+        .chunks_exact(without.width)
+        .zip(with.pixels.chunks_exact(with.width))
+        .enumerate()
+        .filter(|(_, (before, after))| before != after)
+        .map(|(y, _)| y)
+        .collect();
+    let (first, last) = (changed[0], changed[changed.len() - 1]);
+    assert!(
+        last - first < 16,
+        "cambió más que una línea: {first}..{last}"
+    );
+}
+
 /// El texto y la X van encima del avance: deben leerse sobre él en todos los temas de fábrica.
 #[test]
 fn lo_escrito_sobre_el_avance_se_lee_en_todos_los_temas() {

@@ -321,8 +321,8 @@ Las mediciones están en [VALIDACION-extensiones-etapa1](evidencia/VALIDACION-ex
 ## Rediseño de la barra y de Configuración
 
 Diseño: [barra y Configuración](superpowers/specs/2026-12-30-barra-y-configuracion-design.md). La
-barra horizontal está hecha. Faltan, un PR cada uno: la ventana de Configuración, el buscador que
-lleva a la opción con restaurar por sección, y la barra vertical (`bar_position`).
+barra horizontal y la ventana de Configuración están hechas (0.5.17). Faltan, un PR cada uno: el buscador
+que lleva a la opción con restaurar por sección, y la barra vertical (`bar_position`).
 
 ## 5. Deuda estructural (lotes propios, después de 0.5.7)
 
