@@ -165,6 +165,44 @@ fn what_the_rows_show_changes_right_away() {
     assert_eq!(setup.rows.get(), 4);
 }
 
+/// Restaurar pone en uso los valores de fábrica de su sección, y deshacer los que había.
+#[test]
+fn restoring_a_section_applies_it_and_can_be_undone() {
+    let setup = Setup::new();
+    let actions = setup.cfg_win.global::<Cfg>();
+    let in_use = || {
+        let c = setup.ctrl.borrow();
+        let row = setup.cfg_win.global::<Theme>().get_row_bg();
+        (c.ops.verify_after_copy, c.ops.ops_mode, row)
+    };
+    actions.invoke_set_theme("dark-blue".into());
+    let factory = in_use();
+    actions.invoke_set_ops_mode(1);
+    setup.ctrl.borrow_mut().config.set_verify_after_copy(true);
+    setup.ctrl.borrow_mut().sync_ops_mode();
+    actions.invoke_set_theme("isgroth-nieve".into());
+    let changed = in_use();
+    assert!(factory.0 != changed.0 && factory.1 != changed.1 && factory.2 != changed.2);
+
+    let built = actions.get_built();
+    actions.invoke_restore_section(1);
+    assert_eq!(in_use(), (factory.0, factory.1, changed.2));
+    assert_ne!(actions.get_built(), built, "la sección se arma de nuevo");
+    actions.invoke_undo_restore();
+    assert_eq!(in_use(), changed);
+
+    actions.invoke_restore_section(3);
+    assert_eq!(in_use(), (changed.0, changed.1, factory.2));
+    actions.invoke_undo_restore();
+    assert_eq!(in_use(), changed);
+
+    // Cambiar de sección o cerrar la ventana lo olvida.
+    actions.invoke_restore_section(3);
+    hide_config(&setup.cfg_win);
+    actions.invoke_undo_restore();
+    assert_eq!(in_use(), (changed.0, changed.1, factory.2));
+}
+
 #[test]
 fn a_factory_reset_also_changes_the_language() {
     let setup = Setup::new();

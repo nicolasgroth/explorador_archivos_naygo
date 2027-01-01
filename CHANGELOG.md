@@ -7,6 +7,14 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+### Configuración
+- **El buscador lleva hasta la opción**: muestra cada opción que coincide y en qué sección está. Al
+  elegirla abre esa sección, baja hasta la opción y la destaca. Busca también en las ayudas y en los
+  valores: «Dracula» encuentra el tema. Se abre con **Ctrl+F** y se recorre con las flechas, Intro y Esc.
+- **Restaurar una sección**: al pie de cada una puedes volver solo esa a sus valores de fábrica, y
+  **deshacerlo** si te arrepientes. No cambia el idioma, el inicio con Windows ni el atajo global, y
+  conserva tus temas, íconos por objeto, reglas de vista previa y la tabla guardada.
+
 ## [0.5.17] - 2027-01-01
 
 ### Configuración

@@ -10,7 +10,7 @@ use naygo_ui_gen::*;
 use slint::{
     platform::{
         software_renderer::{MinimalSoftwareWindow, RepaintBufferType},
-        Platform, WindowAdapter,
+        Key, Platform, WindowAdapter, WindowEvent,
     },
     ComponentHandle, ModelRc, PhysicalSize, Rgb8Pixel, SharedString, VecModel,
 };
@@ -124,6 +124,8 @@ fn nada_se_sale_de_su_columna_en_ningun_idioma() {
     config_filter::install(&ui);
     fill(&ui);
     ui.show().unwrap();
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
     let themes = ThemeCatalog::embedded();
     let shots = std::env::var_os("NAYGO_CONFIG_SHOTS").map(std::path::PathBuf::from);
     let mut bad = Vec::new();
@@ -136,8 +138,14 @@ fn nada_se_sale_de_su_columna_en_ningun_idioma() {
         {
             theme_apply::apply(&ui, themes.get(&ThemeId::new(theme)));
             window.set_size(PhysicalSize::new(width, HEIGHT));
-            for cat in 0..10 {
-                ui.set_cat(cat);
+            // La última vuelta son los resultados del buscador.
+            for cat in 0..=10 {
+                if cat < 10 {
+                    ui.set_cat(cat);
+                } else {
+                    press(&ui, Key::Control.into(), &["f"]);
+                    press(&ui, "n".into(), &[]);
+                }
                 // Un cambio puede encadenar otros antes del dibujo.
                 for _ in 0..3 {
                     slint::platform::update_timers_and_animations();
@@ -166,9 +174,22 @@ fn nada_se_sale_de_su_columna_en_ningun_idioma() {
                     .unwrap();
                 }
             }
+            ui.invoke_leave();
         }
     }
     assert!(bad.is_empty(), "se salen:\n{}", bad.join("\n"));
+}
+
+/// Pulsa una tecla y, antes de soltarla, otras.
+fn press(ui: &ConfigWindow, held: SharedString, keys: &[&str]) {
+    let window = ui.window();
+    window.dispatch_event(WindowEvent::KeyPressed { text: held.clone() });
+    for key in keys {
+        let text = SharedString::from(*key);
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    window.dispatch_event(WindowEvent::KeyReleased { text: held });
 }
 
 /// Lo que ocupa la barra de desplazamiento contra el borde derecho.

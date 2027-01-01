@@ -44,7 +44,7 @@ import { BatchRenameVm, NewFolderVm, HelpRowVm, SearchVm, SyncVm, TextTransformV
 import { PaletteItemVm } from "types.slint";
 import { HistoryItemVm } from "types.slint";
 import { SettingsVm, ShortcutRowVm, PreviewRuleVm, ThemeCardVm } from "types.slint";
-import { Tr, TextUtil } from "i18n.slint";
+import { Tr } from "i18n.slint";
 import { Glyph, GlyphKind } from "glyph.slint";
 import { Theme } from "theme.slint";
 import { Splash } from "splash.slint";
@@ -52,10 +52,6 @@ import { Splash } from "splash.slint";
 // (i18n_keys / theme_apply). Splash se reexporta para tener su componente en Rust.
 export { Tr }
 export { Theme }
-// TextUtil expone a Rust el `contains` que respalda el buscador de opciones de la config. Se
-// reexporta desde el archivo de entrada (igual que Tr/Theme) para que `include_modules!` genere su
-// tipo en Rust y i18n_keys.rs pueda ligar su callback.
-export { TextUtil }
 // BreadcrumbFit: Rust decide cuántas carpetas finales caben en el breadcrumb de cada panel
 // (breadcrumb_fit.rs liga su callback).
 export { BreadcrumbFit } from "breadcrumb-bar.slint";
@@ -66,6 +62,7 @@ export { Splash }
 // genere su tipo en Rust (su wiring vive en main.rs contra esa instancia).
 export { ConfigWindow }
 export { Cfg, ConfigFilter } from "cfg-state.slint";
+export { CfgIndex } from "cfg-index.slint";
 export { ExtensionsUi } from "@extensions";
 
 // Botón de la barra de herramientas: etiqueta de texto (el renderizador por software no

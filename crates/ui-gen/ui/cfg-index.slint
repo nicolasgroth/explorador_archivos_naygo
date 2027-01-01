@@ -1,0 +1,111 @@
+// Naygo — índice del buscador de Configuración: cada opción con su sección, su grupo y lo que la
+// encuentra. `key` es la de su fila (`CfgRow.key` o `CfgTitle.key`); vacía, la sección entera.
+// Una prueba exige que toda fila esté aquí con el mismo nombre (`tests/config_search.rs`).
+// Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+// SPDX-License-Identifier: MIT
+import { OptionRow } from "types.slint";
+import { Tr } from "i18n.slint";
+import { Cfg } from "cfg-state.slint";
+import { ExtensionsUi } from "@extensions";
+
+export global CfgIndex {
+    public pure function title-of(cat: int) -> string {
+        return cat == 0 ? Tr.cfg-cat-general : cat == 1 ? Tr.cfg-cat-ops : cat == 2 ? Tr.cfg-cat-paste
+            : cat == 3 ? Tr.cfg-cat-appearance : cat == 4 ? Tr.cfg-cat-shortcuts : cat == 5 ? Tr.cfg-cat-import
+            : cat == 6 ? Tr.cfg-cat-advanced : cat == 7 ? Tr.cfg-cat-preview : cat == 8 ? Tr.cfg-cat-about
+            : cat == 9 ? Tr.cfg-cat-icons : Tr.ext-title;
+    }
+
+    // `more`: la ayuda y los valores. Una opción que no está en esta versión lleva `cat: -1`.
+    out property <[OptionRow]> rows: [
+        // General
+        { cat: 0, key: "", label: Tr.cfg-cat-general },
+        { cat: 0, key: "show-parent", group: Tr.cfg-grp-panels, label: Tr.cfg-show-parent, more: Tr.cfg-tip-show-parent },
+        { cat: 0, key: "size-no-subdirs", group: Tr.cfg-grp-panels, label: Tr.cfg-size-no-subdirs, more: Tr.cfg-tip-size-no-subdirs },
+        { cat: 0, key: "new-items-at-end", group: Tr.cfg-grp-panels, label: Tr.cfg-new-items-at-end, more: Tr.cfg-tip-new-items-at-end },
+        { cat: 0, key: "home-dir", group: Tr.cfg-grp-panels, label: Tr.cfg-home-dir, more: Tr.cfg-tip-home-dir },
+        { cat: 0, key: "default-table", group: Tr.cfg-grp-panels, label: Tr.cfg-default-table, more: Tr.cfg-tip-default-table + " " + Tr.cfg-default-table-save },
+        { cat: 0, key: "icon-only", group: Tr.cfg-grp-bar, label: Tr.cfg-icon-only, more: Tr.cfg-tip-icon-only },
+        { cat: 0, key: "bar-position", group: Tr.cfg-grp-bar, label: Tr.cfg-bar-position, more: Tr.cfg-tip-bar-position + " " + Tr.cfg-bar-top + " " + Tr.cfg-bar-side },
+        { cat: 0, key: "drive-usage", group: Tr.cfg-grp-bar, label: Tr.cfg-drive-usage, more: Tr.cfg-tip-drive-usage },
+        { cat: 0, key: "drive-low", group: Tr.cfg-grp-bar, label: Tr.cfg-drive-low, more: Tr.cfg-tip-drive-low },
+        { cat: 0, key: "window-title", group: Tr.cfg-grp-window, label: Tr.cfg-window-title, more: Tr.cfg-tip-window-title + " " + Tr.cfg-title-app + " " + Tr.cfg-title-app-path + " " + Tr.cfg-title-path + " " + Tr.cfg-title-folder-app },
+        { cat: 0, key: "autostart", group: Tr.cfg-grp-window, label: Tr.cfg-autostart, more: Tr.cfg-tip-autostart },
+        { cat: 0, key: "autostart-minimized", group: Tr.cfg-grp-window, label: Tr.cfg-autostart-minimized, more: Tr.cfg-tip-autostart-minimized },
+        { cat: 0, key: "tray-enabled", group: Tr.cfg-grp-window, label: Tr.cfg-tray-enabled, more: Tr.cfg-tip-tray-enabled },
+        { cat: 0, key: "close-to-tray", group: Tr.cfg-grp-window, label: Tr.cfg-close-to-tray, more: Tr.cfg-tip-close-to-tray },
+        { cat: 0, key: "language", label: Tr.cfg-language, more: Tr.cfg-tip-language + " " + Cfg.language-names },
+        // Apariencia
+        { cat: 3, key: "", label: Tr.cfg-cat-appearance },
+        { cat: 3, key: "theme", label: Tr.cfg-theme, more: Tr.cfg-tip-theme + " " + Tr.theme-base-dark + " " + Tr.theme-base-light + " " + Cfg.theme-names },
+        { cat: 3, key: "theme", group: Tr.cfg-theme, label: Tr.theme-customize, more: Tr.theme-edit + " " + Tr.theme-delete + " " + Tr.theme-name + " " + Tr.theme-base + " " + Tr.theme-group-surfaces + " " + Tr.theme-group-rows + " " + Tr.theme-group-text + " " + Tr.theme-group-interaction + " " + Tr.theme-group-alerts + " " + Tr.theme-tok-accent + " " + Tr.theme-tok-icon-accent + " " + Tr.theme-standard-colors + " " + Tr.theme-more-colors },
+        { cat: 3, key: "theme", group: Tr.cfg-theme, label: Tr.theme-use-inactive-row-color },
+        { cat: 3, key: "theme", group: Tr.cfg-theme, label: Tr.theme-flat-inactive },
+        { cat: 3, key: "font-interface", group: Tr.fonts-title, label: Tr.fonts-interface, more: Tr.fonts-help },
+        { cat: 3, key: "font-listings", group: Tr.fonts-title, label: Tr.fonts-listings, more: Tr.fonts-help },
+        { cat: 3, key: "font-preview", group: Tr.fonts-title, label: Tr.fonts-preview, more: Tr.fonts-help },
+        { cat: 3, key: "row-density", group: Tr.cfg-grp-listing, label: Tr.cfg-row-density, more: Tr.cfg-tip-row-density + " " + Tr.cfg-density-compact + " " + Tr.cfg-density-comfortable },
+        { cat: 3, key: "date-format", group: Tr.cfg-grp-listing, label: Tr.cfg-date-format, more: Tr.cfg-tip-date-format },
+        { cat: 3, key: "size-format", group: Tr.cfg-grp-listing, label: Tr.cfg-size-format, more: Tr.cfg-tip-size-format + " " + Tr.cfg-size-auto + " " + Tr.cfg-size-bytes + " " + Tr.cfg-size-kb + " " + Tr.cfg-size-mb },
+        // Íconos
+        { cat: 9, key: "", label: Tr.cfg-cat-icons },
+        { cat: 9, key: "icon-set", label: Tr.cfg-icon-set, more: Tr.cfg-tip-icon-set-base + " " + Tr.icons-import + " " + Tr.icons-export + " " + Cfg.icon-set-names },
+        { cat: Cfg.vm.system-file-icons-supported ? 9 : -1, key: "system-file-icons", label: Tr.cfg-system-file-icons, more: Tr.cfg-tip-system-file-icons },
+        { cat: 9, key: "icon-objects", label: Tr.icons-section-objects, more: Tr.cfg-tip-icon-objects + " " + Tr.icons-change + " " + Tr.icons-user-png + " " + Tr.icons-reset },
+        // Previsualización
+        { cat: 7, key: "", label: Tr.cfg-cat-preview },
+        { cat: 7, key: "preview-economical", group: Tr.cfg-grp-performance, label: Tr.cfg-preview-economical, more: Tr.cfg-tip-preview-economical },
+        { cat: 7, key: "preview-text-limit", group: Tr.cfg-grp-performance, label: Tr.cfg-preview-text-limit, more: Tr.cfg-tip-preview-text-limit },
+        { cat: 7, key: "preview-image-limit", group: Tr.cfg-grp-performance, label: Tr.cfg-preview-image-limit, more: Tr.cfg-tip-preview-image-limit + " " + Tr.cfg-image-limit-standard + " " + Tr.cfg-image-limit-high + " " + Tr.cfg-image-limit-maximum },
+        { cat: 7, key: "auto-highlight", group: Tr.cfg-grp-performance, label: Tr.cfg-auto-highlight, more: Tr.cfg-tip-auto-highlight },
+        { cat: 7, key: "by-extension", label: Tr.cfg-grp-by-extension, more: Tr.cfg-tip-preview-table + " " + Tr.cfg-preview-on + " " + Tr.cfg-preview-as + " " + Tr.cfg-preview-add-title + " " + Tr.preview-view-text + " " + Tr.preview-view-image + " " + Tr.preview-view-code },
+        // Operaciones
+        { cat: 1, key: "", label: Tr.cfg-cat-ops },
+        { cat: 1, key: "ops-mode", group: Tr.cfg-grp-copy, label: Tr.cfg-ops-mode, more: Tr.cfg-tip-ops-mode + " " + Tr.cfg-ops-queue + " " + Tr.cfg-ops-parallel },
+        { cat: 1, key: "verify-after-copy", group: Tr.cfg-grp-copy, label: Tr.cfg-verify-after-copy, more: Tr.cfg-tip-verify-after-copy },
+        { cat: 1, key: "confirm-trash", group: Tr.cfg-grp-confirm, label: Tr.cfg-confirm-trash, more: Tr.cfg-tip-confirm-trash },
+        { cat: 1, key: "confirm-drop", group: Tr.cfg-grp-confirm, label: Tr.cfg-confirm-drop, more: Tr.cfg-tip-confirm-drop },
+        { cat: 1, key: "confirm-external-drop", group: Tr.cfg-grp-confirm, label: Tr.cfg-confirm-external-drop, more: Tr.cfg-tip-confirm-external-drop },
+        { cat: 1, key: "skip-external-drop", group: Tr.cfg-grp-confirm, label: Tr.cfg-skip-external-drop-session, more: Tr.cfg-tip-skip-external-drop-session },
+        { cat: 1, key: "ops-display", group: Tr.cfg-grp-progress, label: Tr.cfg-ops-display, more: Tr.cfg-tip-ops-display + " " + Tr.cfg-ops-display-panel + " " + Tr.cfg-ops-display-modal + " " + Tr.cfg-ops-display-always },
+        { cat: 1, key: "op-summary", group: Tr.cfg-grp-progress, label: Tr.cfg-show-op-summary, more: Tr.cfg-tip-show-op-summary },
+        { cat: 1, key: "auto-hide-operations", group: Tr.cfg-grp-progress, label: Tr.cfg-auto-hide-operations, more: Tr.cfg-tip-auto-hide-operations },
+        { cat: 1, key: "animations", group: Tr.cfg-grp-progress, label: Tr.cfg-animations, more: Tr.cfg-tip-animations },
+        // Pegado
+        { cat: 2, key: "", label: Tr.cfg-cat-paste },
+        { cat: 2, key: "paste-confirm", group: Tr.cfg-grp-text, label: Tr.cfg-paste-confirm, more: Tr.cfg-tip-paste-confirm },
+        { cat: 2, key: "paste-name", group: Tr.cfg-grp-text, label: Tr.cfg-paste-name, more: Tr.cfg-tip-paste-name },
+        { cat: 2, key: "paste-ext", group: Tr.cfg-grp-text, label: Tr.cfg-paste-ext, more: Tr.cfg-tip-paste-ext },
+        { cat: 2, key: "paste-image-name", group: Tr.cfg-grp-image, label: Tr.cfg-paste-image-name, more: Tr.cfg-tip-paste-name },
+        { cat: 2, key: "paste-image-fmt", group: Tr.cfg-grp-image, label: Tr.cfg-paste-image-fmt, more: Tr.cfg-paste-fmt-png + " " + Tr.cfg-paste-fmt-jpg },
+        // Mientras no está a la vista, lleva a la opción que la muestra.
+        { cat: 2, key: Cfg.vm.paste-image-fmt == 1 ? "paste-jpg-quality" : "paste-image-fmt", group: Tr.cfg-grp-image, label: Tr.cfg-paste-jpg-quality },
+        // Atajos
+        { cat: 4, key: "", label: Tr.cfg-cat-shortcuts },
+        { cat: 4, key: "global-hotkey", group: Tr.cfg-grp-anywhere, label: Tr.cfg-global-hotkey, more: Tr.cfg-tip-global-hotkey },
+        { cat: 4, key: "shortcuts", label: Tr.cfg-grp-inside, more: Tr.cfg-tip-shortcuts + " " + Tr.cfg-change + " " + Tr.cfg-reset + " " + Tr.cfg-reset-all },
+        // Extensiones
+        { cat: ExtensionsUi.available ? 10 : -1, key: "", label: Tr.ext-title, more: Tr.ext-intro + " " + Tr.ext-import + " " + Tr.ext-uninstall + " " + Tr.ext-empty-body },
+        { cat: ExtensionsUi.available ? 10 : -1, key: "", label: Tr.ext-types },
+        // Importar y exportar
+        { cat: 5, key: "", label: Tr.cfg-cat-import },
+        { cat: 5, key: "transfer-language", group: Tr.cfg-grp-transfer, label: Tr.cfg-ie-lang, more: Tr.cfg-export-lang + " " + Tr.cfg-import-lang + " .naygolang" },
+        { cat: 5, key: "transfer-themes", group: Tr.cfg-grp-transfer, label: Tr.cfg-ie-themes, more: Tr.cfg-export-theme + " " + Tr.cfg-import-theme + " .naygotheme" },
+        { cat: 5, key: "transfer-icons", group: Tr.cfg-grp-transfer, label: Tr.cfg-ie-icons, more: Tr.icons-export + " " + Tr.icons-import + " .naygoset" },
+        { cat: 5, key: "transfer-config", group: Tr.cfg-grp-transfer, label: Tr.cfg-ie-config, more: Tr.cfg-export-config + " " + Tr.cfg-import-config + " .naygoconf" },
+        // Avanzado
+        { cat: 6, key: "", label: Tr.cfg-cat-advanced },
+        { cat: 6, key: "low-power", group: Tr.cfg-grp-power, label: Tr.cfg-low-power, more: Tr.cfg-tip-low-power + " " + Tr.cfg-low-power-auto + " " + Tr.cfg-low-power-always + " " + Tr.cfg-low-power-never },
+        { cat: 6, key: "recent-limit", group: Tr.cfg-grp-history, label: Tr.cfg-recent-limit, more: Tr.cfg-tip-recent-limit },
+        { cat: 6, key: "frequent-dirs-limit", group: Tr.cfg-grp-history, label: Tr.cfg-frequent-dirs-limit, more: Tr.cfg-tip-frequent-dirs-limit },
+        { cat: 6, key: "footer-enabled", group: Tr.cfg-footer-section, label: Tr.cfg-footer-enabled, more: Tr.cfg-tip-footer-enabled },
+        { cat: 6, key: "footer-template", group: Tr.cfg-footer-section, label: Tr.cfg-footer-template, more: Tr.cfg-tip-footer-template + " " + Tr.cfg-footer-preview + " " + Tr.cfg-footer-preset-compact + " " + Tr.cfg-footer-preset-full + " " + Tr.cfg-footer-preset-disk + " " + Tr.cfg-footer-preset-selection + " " + Tr.cfg-footer-preset-custom },
+        { cat: 6, key: Cfg.footer-preset-index == 4 ? "footer-custom" : "footer-template", group: Tr.cfg-footer-section, label: Tr.cfg-footer-custom, more: Tr.cfg-tip-footer-custom + " " + Tr.cfg-footer-tokens },
+        { cat: 6, key: "config-dir", group: Tr.cfg-grp-data, label: Tr.cfg-config-dir, more: Cfg.config-dir },
+        { cat: 6, key: "factory-reset", group: Tr.cfg-grp-data, label: Tr.cfg-factory-reset, more: Tr.cfg-tip-factory-reset },
+        // Acerca de
+        { cat: 8, key: "", label: Tr.cfg-cat-about, more: Tr.about-version + " " + Tr.about-author + " " + Tr.about-company + " " + Tr.about-stack + " " + Tr.about-repo },
+        { cat: 8, key: "news", label: Tr.about-news-title },
+        { cat: 8, key: "license", label: Tr.about-license, more: Tr.about-notices },
+    ];
+}

@@ -600,8 +600,14 @@ export global Tr {
     in property <string> cfg-cat-about: "Acerca de";
     in property <string> cfg-cat-advanced: "Avanzado";
     in property <string> cfg-cat-preview: "Previsualización";
-    // Placeholder del buscador de opciones del sidebar de configuración.
+    // Buscador de Configuración. `{text}` lo reemplaza `ConfigFilter.fill`.
     in property <string> cfg-search: "Buscar opción…";
+    in property <string> cfg-results: "Resultados";
+    in property <string> cfg-no-results: "Ninguna opción coincide con «{text}».";
+    in property <string> cfg-section: "Sección";
+    in property <string> cfg-restore-section: "Restaurar los valores de {text}";
+    in property <string> cfg-restored: "Valores restaurados.";
+    in property <string> cfg-tip-restore-section: "Vuelve a los valores de fábrica solo lo de esta sección. No cambia el idioma, el inicio con Windows ni el atajo global, y conserva lo que creaste: temas, íconos por objeto, reglas de vista previa y la tabla guardada.";
     in property <string> cfg-nav-interface;
     in property <string> cfg-nav-files;
     in property <string> cfg-nav-system;
@@ -941,13 +947,4 @@ export global Tr {
     // Íconos (cat 9).
     in property <string> cfg-tip-icon-set-base: "El set de íconos base de la app. Un clic lo aplica en caliente a todos los objetos.";
     in property <string> cfg-tip-icon-objects: "Cambia el ícono de un objeto concreto. «Cambiar» elige otro set o un PNG propio solo para ese objeto.";
-}
-
-// Utilidades de texto que Slint no expone como builtin. `contains` lo respalda Rust (ver
-// i18n_keys.rs): devuelve true si `needle` está contenido en `haystack`. Se usa para el buscador
-// de opciones del sidebar de configuración (Slint 1.16 no tiene substring/contains en sus
-// expresiones, así que la búsqueda case-insensitive se delega a Rust). Es `pure` para poder usarla
-// dentro de bindings de propiedad.
-export global TextUtil {
-    pure callback contains(string /* haystack */, string /* needle */) -> bool;
 }

@@ -16,6 +16,7 @@ export component ShortcutsSection inherits CfgSection {
     CfgBox {
         CfgRow {
             first: true;
+            key: "global-hotkey";
             label: Tr.cfg-global-hotkey;
             tip: Tr.cfg-tip-global-hotkey;
             // Misma captura que los demás atajos; Rust distingue este por su clave.
@@ -36,6 +37,7 @@ export component ShortcutsSection inherits CfgSection {
     }
 
     CfgTitle {
+        key: "shortcuts";
         text: Tr.cfg-grp-inside;
         tip: Tr.cfg-tip-shortcuts;
         CfgLink { label: Tr.cfg-reset-all; clicked => { Cfg.shortcuts-reset-all(); } }

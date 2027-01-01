@@ -12,6 +12,7 @@
 use crate::vm_builders::*;
 use crate::wire::WireCtx;
 use crate::*;
+use naygo_core::config::section::Section;
 use slint::{ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -37,6 +38,7 @@ pub(crate) fn wire_config(
     pack_io: &Rc<RefCell<crate::packs::PackIo>>,
     pack_result: &crate::packs::PackOutcomeCallback,
 ) {
+    wire_restore(ui, cfg_win, ctx, &refresh);
     let ConfigRefreshCallbacks {
         refresh_config_vm,
         refresh_toolbar_icons,
@@ -1461,7 +1463,7 @@ pub(crate) fn wire_config(
             ctrl.borrow_mut().clear_modifiers();
             if let Some(cfg) = cfg_weak.upgrade() {
                 if let Some(section) = section {
-                    cfg.set_cat(section);
+                    cfg.invoke_open(section);
                 }
                 let _ = cfg.show();
             }
@@ -1469,6 +1471,118 @@ pub(crate) fn wire_config(
         let open_section = open.clone();
         ui.on_open_config(move || open(None));
         ui.on_open_about(move || open_section(Some(ABOUT_SECTION)));
+    }
+}
+
+/// Restaurar una sección, deshacerlo y olvidarlo.
+fn wire_restore(
+    ui: &AppWindow,
+    cfg_win: &Rc<ConfigWindow>,
+    ctx: &WireCtx,
+    refresh: &ConfigRefreshCallbacks<'_>,
+) {
+    let actions = cfg_win.global::<Cfg>();
+    // Pone en uso los valores recién cambiados de una sección, guardados por el controlador.
+    let apply: Rc<dyn Fn(Section)> = {
+        let ctrl = ctx.ctrl.clone();
+        let refresh_vm = refresh.refresh_config_vm.clone();
+        let refresh_icons = refresh.refresh_toolbar_icons.clone();
+        let refresh_drives = refresh.refresh_drives.clone();
+        let sync_rows = ctx.sync_rows.clone();
+        let sync_layout = ctx.sync_layout.clone();
+        let start = ctx.start_timer.clone();
+        let ui_weak = ui.as_weak();
+        let cfg_weak = cfg_win.as_weak();
+        Rc::new(move |section| {
+            {
+                let c = &mut *ctrl.borrow_mut();
+                let settings = &c.config.settings;
+                match section {
+                    Section::General => {
+                        for pane in c.ws.panes_mut() {
+                            if let Some(files) = pane.files.as_mut() {
+                                files.set_group_new_at_end(settings.new_items_at_end);
+                            }
+                        }
+                    }
+                    Section::Operations => {
+                        if let Some(ui) = ui_weak.upgrade() {
+                            ui.set_op_animations_enabled(settings.animations_enabled);
+                        }
+                        c.sync_ops_mode();
+                    }
+                    Section::Preview => {
+                        let now = std::time::Instant::now();
+                        c.preview.set_economical(settings.preview_economical, now);
+                        c.preview
+                            .set_text_max_bytes(settings.preview_text_max_bytes);
+                        c.preview.set_image_limit(settings.preview_image_limit, now);
+                    }
+                    Section::Appearance | Section::Icons => {
+                        // El set pudo desaparecer del catálogo desde que se eligió.
+                        let set = c.config.icon_sets.resolve(&settings.icon_set);
+                        c.icons.set_active(set.clone());
+                        c.icons.set_overrides(settings.icon_overrides.clone());
+                        c.icons.set_tint(
+                            c.config.icon_sets.is_tintable(&set),
+                            theme_text_rgb(settings, &c.config.themes),
+                        );
+                        c.icons
+                            .set_system_file_icons(settings.use_system_file_icons);
+                        if let Some(ui) = ui_weak.upgrade() {
+                            theme_apply::apply(&ui, c.config.active_theme());
+                        }
+                        if let Some(cfg) = cfg_weak.upgrade() {
+                            theme_apply::apply(&cfg, c.config.active_theme());
+                        }
+                    }
+                    // Se leen al usarlos. El historial no se recorta al bajar su límite: se ajusta
+                    // en la próxima visita, y antes de eso deshacer no pierde ninguna carpeta.
+                    Section::Paste | Section::Shortcuts | Section::Advanced => {}
+                }
+            }
+            sync_rows();
+            if matches!(section, Section::Appearance | Section::Icons) {
+                refresh_icons();
+                refresh_drives();
+            }
+            refresh_vm();
+            if let Some(cfg) = cfg_weak.upgrade() {
+                let state = cfg.global::<Cfg>();
+                state.set_built(state.get_built().wrapping_add(1));
+            }
+            sync_layout();
+            start();
+        })
+    };
+    {
+        let ctrl = ctx.ctrl.clone();
+        let apply = apply.clone();
+        actions.on_restore_section(move |index| {
+            if let Some(section) = Section::from_index(index) {
+                ctrl.borrow_mut().config.restore_section(section);
+                apply(section);
+            }
+        });
+    }
+    {
+        let ctrl = ctx.ctrl.clone();
+        actions.on_undo_restore(move || {
+            let section = ctrl.borrow_mut().config.undo_restore();
+            if let Some(section) = section {
+                apply(section);
+            }
+        });
+    }
+    {
+        let ctrl = ctx.ctrl.clone();
+        let cfg_weak = cfg_win.as_weak();
+        actions.on_forget_restore(move || {
+            ctrl.borrow_mut().config.restored = None;
+            if let Some(cfg) = cfg_weak.upgrade() {
+                cfg.global::<Cfg>().set_restored(false);
+            }
+        });
     }
 }
 
@@ -1480,5 +1594,6 @@ const ABOUT_SECTION: i32 = 8;
 pub(crate) fn hide_config(window: &ConfigWindow) {
     #[cfg(feature = "extensions")]
     window.global::<crate::ExtensionsUi>().invoke_leave();
+    window.invoke_leave();
     let _ = window.hide();
 }

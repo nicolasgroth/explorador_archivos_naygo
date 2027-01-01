@@ -11,21 +11,25 @@ export component GeneralSection inherits CfgSection {
     CfgBox {
         CfgRow {
             first: true;
+            key: "show-parent";
             label: Tr.cfg-show-parent;
             tip: Tr.cfg-tip-show-parent;
             CfgSwitch { label: Tr.cfg-show-parent; checked: Cfg.vm.show-parent; toggled(v) => { Cfg.set-show-parent(v); } }
         }
         CfgRow {
+            key: "size-no-subdirs";
             label: Tr.cfg-size-no-subdirs;
             tip: Tr.cfg-tip-size-no-subdirs;
             CfgSwitch { label: Tr.cfg-size-no-subdirs; checked: Cfg.vm.size-no-subdirs; toggled(v) => { Cfg.set-size-no-subdirs(v); } }
         }
         CfgRow {
+            key: "new-items-at-end";
             label: Tr.cfg-new-items-at-end;
             tip: Tr.cfg-tip-new-items-at-end;
             CfgSwitch { label: Tr.cfg-new-items-at-end; checked: Cfg.vm.new-items-at-end; toggled(v) => { Cfg.set-new-items-at-end(v); } }
         }
         CfgRow {
+            key: "home-dir";
             label: Tr.cfg-home-dir;
             tip: Tr.cfg-tip-home-dir;
             CfgInput {
@@ -38,6 +42,7 @@ export component GeneralSection inherits CfgSection {
             CfgButton { label: Tr.cfg-home-dir-browse; clicked => { Cfg.browse-home(); } }
         }
         CfgRow {
+            key: "default-table";
             label: Tr.cfg-default-table;
             note: Cfg.vm.default-table-on ? Tr.cfg-default-table-on : Tr.cfg-default-table-off;
             tip: Tr.cfg-tip-default-table;
@@ -54,11 +59,13 @@ export component GeneralSection inherits CfgSection {
     CfgBox {
         CfgRow {
             first: true;
+            key: "icon-only";
             label: Tr.cfg-icon-only;
             tip: Tr.cfg-tip-icon-only;
             CfgSwitch { label: Tr.cfg-icon-only; checked: Cfg.vm.icon-only; toggled(v) => { Cfg.set-icon-only(v); } }
         }
         CfgRow {
+            key: "bar-position";
             label: Tr.cfg-bar-position;
             tip: Tr.cfg-tip-bar-position;
             CfgCombo {
@@ -70,11 +77,13 @@ export component GeneralSection inherits CfgSection {
             }
         }
         CfgRow {
+            key: "drive-usage";
             label: Tr.cfg-drive-usage;
             tip: Tr.cfg-tip-drive-usage;
             CfgSwitch { label: Tr.cfg-drive-usage; checked: Cfg.vm.show-drive-usage; toggled(v) => { Cfg.set-show-drive-usage(v); } }
         }
         CfgRow {
+            key: "drive-low";
             label: Tr.cfg-drive-low;
             tip: Tr.cfg-tip-drive-low;
             CfgCombo {
@@ -92,6 +101,7 @@ export component GeneralSection inherits CfgSection {
     CfgBox {
         CfgRow {
             first: true;
+            key: "window-title";
             label: Tr.cfg-window-title;
             tip: Tr.cfg-tip-window-title;
             CfgCombo {
@@ -103,11 +113,13 @@ export component GeneralSection inherits CfgSection {
             }
         }
         CfgRow {
+            key: "autostart";
             label: Tr.cfg-autostart;
             tip: Tr.cfg-tip-autostart;
             CfgSwitch { label: Tr.cfg-autostart; checked: Cfg.vm.autostart; toggled(v) => { Cfg.set-autostart(v); } }
         }
         CfgRow {
+            key: "autostart-minimized";
             label: Tr.cfg-autostart-minimized;
             tip: Tr.cfg-tip-autostart-minimized;
             enabled: Cfg.vm.autostart;
@@ -119,11 +131,13 @@ export component GeneralSection inherits CfgSection {
             }
         }
         CfgRow {
+            key: "tray-enabled";
             label: Tr.cfg-tray-enabled;
             tip: Tr.cfg-tip-tray-enabled;
             CfgSwitch { label: Tr.cfg-tray-enabled; checked: Cfg.vm.tray-enabled; toggled(v) => { Cfg.set-tray-enabled(v); } }
         }
         CfgRow {
+            key: "close-to-tray";
             label: Tr.cfg-close-to-tray;
             tip: Tr.cfg-tip-close-to-tray;
             CfgSwitch { label: Tr.cfg-close-to-tray; checked: Cfg.vm.close-to-tray; toggled(v) => { Cfg.set-close-to-tray(v); } }
@@ -134,6 +148,7 @@ export component GeneralSection inherits CfgSection {
     CfgBox {
         CfgRow {
             first: true;
+            key: "language";
             label: Tr.cfg-language;
             tip: Tr.cfg-tip-language;
             CfgCombo {

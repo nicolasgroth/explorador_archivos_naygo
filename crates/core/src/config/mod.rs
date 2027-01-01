@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub mod fonts;
+pub mod section;
 mod settings_writer;
 pub mod user_dirs;
 pub use settings_writer::SaveTicket;

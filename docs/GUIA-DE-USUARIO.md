@@ -999,8 +999,21 @@ agrandarla y dejarla abierta mientras usas Naygo. Los cambios se aplican al mome
 
 A la izquierda está el **menú**, con las secciones en tres grupos (Interfaz, Archivos y Sistema) y
 **Acerca de** abajo, junto a la versión. En una ventana angosta quedan solo los íconos y su nombre
-aparece al pasar el mouse. Arriba, el **buscador** deja en el menú las secciones que tienen lo que
-escribes, sin distinguir mayúsculas ni tildes. El **?** junto a una opción explica qué hace.
+aparece al pasar el mouse. El **?** junto a una opción explica qué hace.
+
+**Buscar una opción:** escribe en el campo de arriba, o pulsa **Ctrl+F**. Aparecen las opciones que
+coinciden por su nombre, su ayuda, su grupo o sus valores, sin distinguir mayúsculas ni tildes; puedes
+escribir varias palabras en cualquier orden. Cada resultado dice en qué sección está. Con un clic, o con
+las flechas e **Intro**, se abre esa sección con la opción a la vista y destacada; **Tab** pasa a su
+control. **Esc** borra la búsqueda. Si la opción depende de otra que está apagada (por ejemplo, la
+calidad JPG cuando el formato es PNG), te lleva a la que la muestra.
+
+**Restaurar una sección:** al final de cada sección con valores propios, **Restaurar los valores de…**
+vuelve solo esa sección a sus valores de fábrica. **Deshacer** queda disponible hasta que cambies otra
+opción, pases a otra sección o cierres la ventana. No cambia el idioma, «Iniciar con Windows» (ni si
+parte minimizado) ni el atajo global, y conserva lo que creaste: temas, íconos por objeto, reglas de
+vista previa y la tabla guardada. Con el editor de temas abierto no aparece, para no perder lo que
+estás editando.
 
 Todo se puede usar con el teclado: **Tab** pasa al siguiente control, **Espacio** o **Intro** lo
 activa, y las flechas cambian el valor de las listas.

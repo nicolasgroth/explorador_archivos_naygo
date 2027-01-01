@@ -6,19 +6,16 @@
 import { ScrollView, LineEdit } from "std-widgets.slint";
 import { Tr } from "i18n.slint";
 import { Theme } from "theme.slint";
-import { Cfg } from "cfg-state.slint";
-import { CfgTip, LineIcon } from "cfg-widgets.slint";
+import { OptionRow } from "types.slint";
+import { Cfg, ConfigFilter } from "cfg-state.slint";
+import { CfgTip, CfgGoto, LineIcon } from "cfg-widgets.slint";
 import { CfgNav } from "cfg-nav.slint";
-import { GeneralSection } from "cfg-general.slint";
-import { OpsSection, PasteSection } from "cfg-files.slint";
-import { AppearanceSection } from "cfg-appearance.slint";
-import { ShortcutsSection } from "cfg-shortcuts.slint";
-import { TransferSection, AdvancedSection } from "cfg-system.slint";
-import { PreviewSection } from "cfg-preview.slint";
-import { AboutSection } from "cfg-about.slint";
-import { IconsSection, IconPicker } from "cfg-icons.slint";
+import { CfgIndex } from "cfg-index.slint";
+import { SearchResults } from "cfg-search.slint";
+import { IconPicker } from "cfg-icons.slint";
+import { SectionPage, RestoreBar } from "cfg-page.slint";
 // El build.rs decide qué archivo es: las pantallas, o nada en las versiones sin extensiones.
-import { ExtensionsUi, ExtensionsPage, ExtensionsDialog } from "@extensions";
+import { ExtensionsUi, ExtensionsDialog } from "@extensions";
 
 export component ConfigWindow inherits Window {
     title: Tr.cfg-title;
@@ -36,37 +33,113 @@ export component ConfigWindow inherits Window {
 
     // Sección abierta (0 a 10). Los índices no cambian: otras partes de Naygo abren una en concreto.
     in-out property <int> cat: 3;
-    changed cat => { if root.cat == 10 { ExtensionsUi.enter(); } }
-    property <string> search;
+    changed cat => {
+        Cfg.forget-restore();
+        if root.cat == 10 { ExtensionsUi.enter(); }
+    }
     property <bool> narrow: root.width < 720px;
+
+    property <string> search;
+    property <bool> searching: root.search != "";
+    property <[OptionRow]> hits: root.searching ? ConfigFilter.options(CfgIndex.rows, root.search) : [];
+    property <int> selected;                       // resultado marcado
+    property <length> result-h: 37px;
+    property <[int]> built: root.searching ? [] : [Cfg.built];
+    // Secciones 5, 8 y 10: sin valores propios. Con el editor de temas abierto se perdería lo editado.
+    property <bool> restorable: root.cat != 5 && root.cat != 8 && root.cat != 10
+        && !(root.cat == 3 && Cfg.editing-active);
 
     callback close();
     // Tecla pulsada mientras se captura un atajo: (tecla, ctrl, shift, alt).
     callback capture-key(string, bool, bool, bool);
 
-    function open(cat: int) {
+    public function open(cat: int) {
+        root.show(cat, "");
+        // Lo que tenía el foco pudo desaparecer con la sección anterior, y sin foco no hay Ctrl+F.
+        keys.focus();
+    }
+    // Abre una sección y, con una clave, baja hasta esa opción y la destaca.
+    function show(cat: int, key: string) {
+        root.search = "";
+        root.selected = 0;
         root.cat = cat;
+        scroll.viewport-y = 0px;
+        CfgGoto.target = key;
         Cfg.capturing = "";
         CfgTip.text = "";
     }
+    function choose(i: int) {
+        if i >= 0 && i < root.hits.length {
+            root.show(root.hits[i].cat, root.hits[i].key);
+        }
+    }
+    function select(i: int) {
+        root.selected = max(0, min(root.hits.length - 1, i));
+        // 16 px antes del primero, dentro del contenido.
+        root.reveal(16px + root.selected * root.result-h, root.result-h);
+    }
+    // Mueve el contenido lo justo para que se vea ese tramo.
+    function reveal(top: length, height: length) {
+        if top + scroll.viewport-y < 0px {
+            scroll.viewport-y = min(0px, 12px - top);
+        } else if top + height + scroll.viewport-y > scroll.visible-height {
+            scroll.viewport-y = scroll.visible-height - top - height - 12px;
+        }
+    }
+    // Al ocultar la ventana: lo que estaba a medias no debe reaparecer.
+    public function leave() {
+        root.search = "";
+        CfgGoto.target = "";
+        Cfg.forget-restore();
+    }
+    forward-focus: keys;
 
+    // La opción elegida ya sabe dónde está: un título queda arriba, con su grupo a la vista; una fila,
+    // al medio.
+    property <int> goto-serial: CfgGoto.serial;
+    changed goto-serial => {
+        scroll.viewport-y = max(
+            min(0px, scroll.visible-height - scroll.viewport-height),
+            min(0px, scroll.viewport-y - (CfgGoto.y - scroll.absolute-position.y)
+                + (CfgGoto.heading ? 12px : (scroll.visible-height - CfgGoto.height) / 2)));
+    }
+
+    // Teclado de la ventana y del buscador. El foco sigue en el campo mientras se eligen resultados.
     // Tamaños explícitos y no un layout: el ancho decide si el menú se angosta, y en un layout de la
     // ventana eso sería un bucle.
-    body := Rectangle {
+    keys := FocusScope {
         x: 0px;
         y: 0px;
         width: 100%;
         height: 100%;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        enabled: Cfg.capturing == "" && Cfg.vm.icon-picker-key == "" && !root.extension-dialog;
+        capture-key-pressed(event) => {
+            if event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift
+                && (event.text == "f" || event.text == "F") {
+                find.focus();
+                find.select-all();
+                return accept;
+            }
+            if root.searching && find.has-focus {
+                if event.text == Key.DownArrow { root.select(root.selected + 1); return accept; }
+                if event.text == Key.UpArrow { root.select(root.selected - 1); return accept; }
+                if event.text == Key.Return { root.choose(root.selected); return accept; }
+                if event.text == Key.Escape { root.search = ""; return accept; }
+            }
+            reject
+        }
 
         nav := CfgNav {
             x: 0px;
             y: 0px;
             height: parent.height;
-            cat: root.cat;
+            cat: root.searching ? -1 : root.cat;
             narrow: root.narrow;
-            search: root.search;
             version: Cfg.version-short;
-            go(cat) => { root.open(cat); }
+            // El foco se queda en el menú.
+            go(cat) => { root.show(cat, ""); }
         }
 
         page := Rectangle {
@@ -82,7 +155,7 @@ export component ConfigWindow inherits Window {
                 y: 0px;
                 width: find.x - self.x - 10px;
                 height: page.head-h;
-                text: nav.current-title;
+                text: root.searching ? Tr.cfg-results : CfgIndex.title-of(root.cat);
                 color: Theme.text;
                 font-size: 20px;
                 font-weight: 600;
@@ -97,9 +170,13 @@ export component ConfigWindow inherits Window {
                 placeholder-text: Tr.cfg-search;
                 accessible-label: Tr.cfg-search;
                 text <=> root.search;
+                edited => {
+                    root.selected = 0;
+                    scroll.viewport-y = 0px;
+                }
             }
-            // Sobre el borde derecho del campo: lupa, o borrar lo escrito. Con el foco puesto, el campo
-            // ya dibuja su propia ✕.
+            // Sobre el borde derecho del campo: lupa (con su atajo), o borrar lo escrito. Con el foco
+            // puesto, el campo ya dibuja su propia ✕.
             Rectangle {
                 visible: root.search == "" || !find.has-focus;
                 x: find.x + find.width - 28px;
@@ -116,16 +193,20 @@ export component ConfigWindow inherits Window {
                         : "M5 5l14 14 M19 5l-14 14";
                 }
                 clear := TouchArea {
-                    enabled: root.search != "";
                     clicked => {
                         root.search = "";
                         find.focus();
+                    }
+                    changed has-hover => {
+                        CfgTip.text = self.has-hover && !root.searching ? "Ctrl+F" : "";
+                        CfgTip.x = self.absolute-position.x + self.width / 2;
+                        CfgTip.y = self.absolute-position.y + self.height;
                     }
                 }
             }
             Rectangle { x: 0px; y: page.head-h - 1px; width: 100%; height: 1px; background: Theme.border; }
 
-            ScrollView {
+            scroll := ScrollView {
                 x: 0px;
                 y: page.head-h;
                 width: parent.width;
@@ -138,25 +219,22 @@ export component ConfigWindow inherits Window {
                     padding-right: page.margin;
                     padding-top: 6px;
                     padding-bottom: 22px;
-                    property <length> list-h: page.height - page.head-h;
-                    if root.cat == 0: GeneralSection { narrow: root.narrow; view-height: parent.list-h; }
-                    if root.cat == 1: OpsSection { narrow: root.narrow; view-height: parent.list-h; }
-                    if root.cat == 2: PasteSection { narrow: root.narrow; view-height: parent.list-h; }
-                    if root.cat == 3: AppearanceSection { narrow: root.narrow; view-height: parent.list-h; }
-                    if root.cat == 4: ShortcutsSection { narrow: root.narrow; view-height: parent.list-h; }
-                    if root.cat == 5: TransferSection { narrow: root.narrow; view-height: parent.list-h; }
-                    if root.cat == 6: AdvancedSection { narrow: root.narrow; view-height: parent.list-h; }
-                    if root.cat == 7: PreviewSection { narrow: root.narrow; view-height: parent.list-h; }
-                    if root.cat == 8: AboutSection {
+                    if root.searching: SearchResults {
+                        hits: root.hits;
+                        selected: root.selected;
+                        search: root.search;
                         narrow: root.narrow;
-                        view-height: parent.list-h;
+                        row-height: root.result-h;
+                        chosen(i) => { root.choose(i); }
+                    }
+                    // Una sola: se arma de nuevo cuando cambia `Cfg.built`.
+                    for built in root.built: SectionPage {
+                        cat: root.cat;
+                        narrow: root.narrow;
+                        view-height: page.height - page.head-h - (root.restorable ? 38px : 0px);
                         logo-clicked => { root.logo-clicked(); }
                     }
-                    if root.cat == 9: IconsSection { narrow: root.narrow; view-height: parent.list-h; }
-                    if root.cat == 10 && ExtensionsUi.available: VerticalLayout {
-                        padding-top: 10px;
-                        ExtensionsPage { narrow: root.narrow; }
-                    }
+                    if !root.searching && root.restorable: RestoreBar { cat: root.cat; }
                 }
             }
         }

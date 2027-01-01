@@ -15,6 +15,44 @@ export global CfgTip {
     in-out property <length> y;
 }
 
+// La opción elegida en el buscador. Su fila o título la destaca y avisa dónde está; ConfigWindow baja
+// hasta ahí.
+export global CfgGoto {
+    in-out property <string> target;
+    // Dónde está, en coordenadas de la ventana.
+    in-out property <length> y;
+    in-out property <length> height;
+    in-out property <bool> heading;      // es el título de un grupo
+    in-out property <int> serial;        // cambia con cada aviso
+}
+
+component Highlight inherits FocusScope {
+    in property <bool> heading;
+    // El foco queda en la fila: con Tab se llega a su control.
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    accessible-role: groupbox;
+    Rectangle {
+        background: root.heading ? transparent : Theme.cfg-hover;
+        border-width: 2px;
+        border-color: Theme.cfg-accent-text;
+        border-radius: 5px;
+    }
+    // Espera a que la sección recién abierta tenga sus medidas.
+    wait := Timer {
+        interval: 1ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            CfgGoto.y = root.absolute-position.y;
+            CfgGoto.height = root.height;
+            CfgGoto.heading = root.heading;
+            CfgGoto.serial += 1;
+            root.focus();
+        }
+    }
+}
+
 // Dibujo de línea en una caja de 24 × 24 (íconos Lucide y propios).
 export component LineIcon inherits Rectangle {
     in property <string> commands;
@@ -66,6 +104,7 @@ export component HelpIcon inherits Rectangle {
 
 // Título de un grupo. Lo que se ponga dentro queda a la derecha (acciones del grupo).
 export component CfgTitle inherits HorizontalLayout {
+    in property <string> key;            // para llegar desde el buscador
     in property <string> text;
     in property <string> tip;
     padding-top: 13px;
@@ -84,7 +123,15 @@ export component CfgTitle inherits HorizontalLayout {
         alignment: center;
         HelpIcon { tip: root.tip; }
     }
-    Rectangle { horizontal-stretch: 1; }
+    Rectangle {
+        horizontal-stretch: 1;
+        if root.key != "" && CfgGoto.target == root.key: Highlight {
+            heading: true;
+            x: title.x - parent.x - 7px;
+            width: title.width + 14px;
+            accessible-label: root.text;
+        }
+    }
     @children
 }
 
@@ -107,6 +154,7 @@ export component CfgHairline inherits Rectangle {
 
 // Etiqueta y «?» a la izquierda, control a la derecha.
 export component CfgRow inherits Rectangle {
+    in property <string> key;            // para llegar desde el buscador
     in property <string> label;
     in property <string> note;
     in property <string> tip;
@@ -115,6 +163,11 @@ export component CfgRow inherits Rectangle {
     // La etiqueta cortada se lee completa en su ayuda.
     property <string> full-tip: name.width < name.preferred-width ? root.label + "\n" + root.tip : root.tip;
     min-height: 37px;
+    if root.key != "" && CfgGoto.target == root.key: Highlight {
+        width: 100%;
+        height: 100%;
+        accessible-label: root.label;
+    }
     if !root.first: CfgHairline {
         x: 0px;
         y: 0px;

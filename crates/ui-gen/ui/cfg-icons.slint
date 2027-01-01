@@ -63,6 +63,7 @@ export component IconsSection inherits CfgSection {
     property <string> filter;
 
     CfgTitle {
+        key: "icon-set";
         text: Tr.cfg-icon-set;
         tip: Tr.cfg-tip-icon-set-base;
         CfgLink { label: Tr.icons-import; clicked => { Cfg.import-icon-set(); } }
@@ -89,6 +90,7 @@ export component IconsSection inherits CfgSection {
         CfgBox {
             CfgRow {
                 first: true;
+                key: "system-file-icons";
                 label: Tr.cfg-system-file-icons;
                 tip: Tr.cfg-tip-system-file-icons;
                 CfgSwitch {
@@ -101,6 +103,7 @@ export component IconsSection inherits CfgSection {
     }
 
     CfgTitle {
+        key: "icon-objects";
         text: Tr.icons-section-objects;
         tip: Tr.cfg-tip-icon-objects;
         CfgLink { label: Tr.icons-reset; danger: true; clicked => { Cfg.reset-icon-overrides(); } }
