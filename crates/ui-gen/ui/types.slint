@@ -246,6 +246,20 @@ export struct OpDialogVm {
     // Conflicto de carpeta (P3):
     folder-name: string,
     folder-more: bool,
+    // Enlaces dentro de lo que se copia (kind 8). Los tamaños ya vienen formateados.
+    links-count: int,
+    // Un ejemplo por línea. Es texto y no un modelo: así no se repinta en cada refresco.
+    links-samples: string,
+    links-more: int,
+    links-base-size: string,
+    // Cuántos no se pueden crear en el destino (sin permiso, o el disco no admite enlaces).
+    links-uncreatable: int,
+    // 0=midiendo 1=listo 2=demasiados elementos 3=no se pudo medir.
+    links-content-state: int,
+    links-content-size: string,
+    links-content-extra: string,
+    // Cuántos no se pueden seguir (rotos o circulares).
+    links-content-refused: int,
 }
 
 // Estado del modal de mensajes simple (avisos/confirmaciones temáticos, reemplazo de

@@ -118,6 +118,7 @@ impl RetryReview {
             total_files: self.files.len(),
             allow_directory_rename: false,
             verify_after_copy: false,
+            links: Default::default(),
             pre_delete: Vec::new(),
             guards,
         }

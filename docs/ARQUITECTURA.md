@@ -121,16 +121,22 @@ Contratos del motor de copiar/mover (`core/ops/plan.rs`, `core/ops/engine.rs`):
 - **Enlaces.** `expand` usa `symlink_metadata` y nunca recorre un enlace anidado
   (`is_link_like` = `file_type().is_symlink()`, que en std incluye junctions; no se usa
   `FILE_ATTRIBUTE_REPARSE_POINT`, que también llevan los placeholders de nube). Solo el origen
-  seleccionado en Copiar/Duplicar se sigue una vez (`follow_root_link`). En el motor, un enlace en
-  Mover se renombra como enlace (`rename_noreplace`) y, si no se puede (entre volúmenes), el paso
-  es `Failed` (`naygo:link-not-moved`); en Copiar, un enlace a carpeta es `Failed`
-  (`naygo:link-not-copied`) y uno a archivo se copia por contenido. "Reintentar" excluye los
-  fallos de enlace (`ops::is_link_failure`, que también reconoce los textos previos sin código).
+  seleccionado en Copiar/Duplicar se sigue una vez (`follow_root_link`). El plan lleva
+  `OpPlan::links` (`ops/links.rs`): la decisión (`LinkMode`), los pares origen → destino y, para
+  preguntar, los enlaces encontrados. Una copia con enlaces espera al usuario antes de arrancar
+  (`ops_ctrl/links.rs`): `Recreate` crea uno equivalente (`NoReplaceRename::recreate_link`; en Windows
+  `platform/links.rs` conserva el tipo, porque una junction no pide permisos) y `target_for_copy` decide
+  a dónde apunta; `Skip` lo omite con `naygo:link-skipped`; «copiar su contenido» usa otro plan,
+  `spawn_plan_following_links`, que no entra en un enlace que contiene a la carpeta donde está o al
+  destino, y se rinde a los 300.000 elementos. Mover renombra el enlace y, entre volúmenes, lo recrea y
+  quita el original. Los planes que nadie consultó (`Unasked`: entregas, sincronizar) fallan con
+  `naygo:link-not-copied` en un enlace a carpeta y copian por contenido uno a archivo. "Reintentar"
+  excluye los fallos de enlace (`ops::is_link_failure`, que también reconoce los textos previos sin código).
   Un Replace cuyo árbol tiene un enlace que no se copiaría o un `planned_failure` copia a staging
   y no publica nada: origen y destino anterior quedan intactos (rechazarlo antes de copiar está
   en `BACKLOG.md`).
-  Nunca se borra nada a través de un enlace ni se recorre uno anidado; la única lectura a través
-  de un enlace es la copia por contenido de un enlace a archivo.
+  Nunca se borra nada a través de un enlace. Deshacer reconoce un enlace recreado por su propia huella
+  y manda a la Papelera el enlace, no lo enlazado.
 - **Identidad.** Antes de resolver conflictos, `ops::same_identity(from, to)` (sobre
   `same_file::is_same_file`) convierte el paso en `Skipped`; `plan_transfer_with` hace lo mismo con
   la raíz. Es fail-closed: si el destino existe y la identidad no se puede determinar, el paso (o

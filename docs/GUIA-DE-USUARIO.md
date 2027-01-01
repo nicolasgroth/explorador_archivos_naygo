@@ -687,10 +687,20 @@ sigue oculto. Al copiar o mover, Naygo no recorre los enlaces que hay dentro de 
 para no entrar en bucles ni borrar el contenido al que apuntan:
 
 - Si seleccionas un enlace a carpeta y lo copias, se copia el contenido de la carpeta apuntada
-  una vez. Los enlaces a carpeta que hay *dentro* de lo copiado se informan como fallidos
-  («enlace no copiado»); un enlace a archivo se copia con su contenido.
-- Al mover, el enlace se traslada como enlace dentro del mismo volumen. Entre volúmenes no se
-  puede: el enlace queda en el origen y el paso figura como fallido.
+  una vez.
+- Si hay enlaces *dentro* de lo que copias, Naygo muestra cuántos son y a dónde apuntan los primeros, y
+  pregunta antes de copiar:
+  - **Recrear los enlaces** (R): la copia tiene sus propios enlaces. Los que apuntan a algo de adentro
+    apuntan a la copia; los demás, al mismo lugar que el original. Los symlinks exigen ser administrador
+    o tener el Modo de desarrollador de Windows: el cuadro dice cuántos no se podrán crear. Las junctions
+    no piden permisos, pero solo pueden apuntar a discos locales. Un pendrive en FAT32 o exFAT no
+    admite ninguno.
+  - **Omitir los enlaces** (O): se copia todo lo demás.
+  - **Copiar su contenido** (C): en vez de cada enlace queda una copia de lo que hay detrás. Se puede
+    elegir cuando termina de calcularse el tamaño total. Los enlaces rotos o que se contienen a sí
+    mismos quedan fuera y figuran como fallidos.
+- Al mover no se pregunta: el enlace se traslada como enlace. A otra unidad, Naygo lo recrea allá y quita
+  el original; si no se puede crear, queda en el origen y figura como fallido.
 - Calcular el tamaño de una carpeta no entra en los enlaces anidados; sobre un junction
   seleccionado, mide la carpeta a la que apunta.
 
