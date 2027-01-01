@@ -7,6 +7,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.5.17] - 2027-01-01
+
 ### Configuración
 - **Ventana de Configuración renovada**: menú con íconos en tres grupos, buscador siempre a la vista
   y opciones ordenadas en grupos. Sigue los colores del tema activo y se puede usar completa con el

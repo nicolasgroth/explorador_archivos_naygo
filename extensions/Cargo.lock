@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "naygo-core"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "ed25519-compact",
  "flate2",
