@@ -44,6 +44,7 @@ mod callbacks_rename;
 mod callbacks_task_spaces;
 mod config_ctrl;
 mod config_filter;
+mod config_restore;
 mod devices;
 mod drive_tip;
 #[cfg(feature = "extensions")]

@@ -42,7 +42,7 @@ export component AboutSection inherits CfgSection {
         }
     }
 
-    CfgTitle { text: Tr.about-news-title; }
+    CfgTitle { key: "news"; text: Tr.about-news-title; }
     CfgBox {
         VerticalLayout {
             padding: 12px;
@@ -56,7 +56,7 @@ export component AboutSection inherits CfgSection {
         }
     }
 
-    CfgTitle { text: Tr.about-license; }
+    CfgTitle { key: "license"; text: Tr.about-license; }
     TextEdit {
         height: 230px;
         text: Cfg.license-text;

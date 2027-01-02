@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
 // SPDX-License-Identifier: MIT
 import { Theme } from "theme.slint";
-import { Tr, TextUtil } from "i18n.slint";
+import { Tr } from "i18n.slint";
 import { CfgTip, LineIcon } from "cfg-widgets.slint";
 import { ExtensionsUi } from "@extensions";
 
@@ -15,7 +15,7 @@ component NavRow inherits Rectangle {
     in property <bool> narrow;
     in property <string> note;
     callback clicked();
-    // Oculta por el buscador o por no estar en esta versión: no deja hueco.
+    // Oculta por no estar en esta versión: no deja hueco.
     in property <bool> shown: true;
     visible: root.shown;
     height: root.shown ? 32px : 0px;
@@ -90,12 +90,10 @@ component NavRow inherits Rectangle {
 }
 
 export component CfgNav inherits Rectangle {
-    in property <int> cat;
+    in property <int> cat;               // sección abierta; -1, ninguna
     in property <bool> narrow;
-    in property <string> search;
     in property <string> version;
     callback go(int);
-    out property <string> current-title: root.title-of(root.cat);
 
     property <[NavGroup]> groups: [
         { title: Tr.cfg-nav-interface, items: [
@@ -117,37 +115,6 @@ export component CfgNav inherits Rectangle {
     ];
     property <NavItem> about: { label: Tr.cfg-cat-about, cat: 8, icon: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 16v-4 M11.6 8h0.9" };
 
-    pure function title-of(cat: int) -> string {
-        return cat == 0 ? Tr.cfg-cat-general : cat == 1 ? Tr.cfg-cat-ops : cat == 2 ? Tr.cfg-cat-paste
-            : cat == 3 ? Tr.cfg-cat-appearance : cat == 4 ? Tr.cfg-cat-shortcuts : cat == 5 ? Tr.cfg-cat-import
-            : cat == 6 ? Tr.cfg-cat-advanced : cat == 7 ? Tr.cfg-cat-preview : cat == 8 ? Tr.cfg-cat-about
-            : cat == 9 ? Tr.cfg-cat-icons : Tr.ext-title;
-    }
-
-    // Lo que el buscador encuentra de cada sección, por su índice: las etiquetas de sus opciones.
-    property <[string]> terms: [
-        Tr.cfg-show-parent + " " + Tr.cfg-size-no-subdirs + " " + Tr.cfg-new-items-at-end + " " + Tr.cfg-home-dir + " " + Tr.cfg-default-table + " " + Tr.cfg-icon-only + " " + Tr.cfg-bar-position + " " + Tr.cfg-drive-usage + " " + Tr.cfg-drive-low + " " + Tr.cfg-window-title + " " + Tr.cfg-autostart + " " + Tr.cfg-autostart-minimized + " " + Tr.cfg-tray-enabled + " " + Tr.cfg-close-to-tray + " " + Tr.cfg-language,
-        Tr.cfg-ops-mode + " " + Tr.cfg-verify-after-copy + " " + Tr.cfg-confirm-trash + " " + Tr.cfg-confirm-drop + " " + Tr.cfg-confirm-external-drop + " " + Tr.cfg-skip-external-drop-session + " " + Tr.cfg-ops-display + " " + Tr.cfg-show-op-summary + " " + Tr.cfg-auto-hide-operations + " " + Tr.cfg-animations,
-        Tr.cfg-paste-confirm + " " + Tr.cfg-paste-name + " " + Tr.cfg-paste-ext + " " + Tr.cfg-paste-image-name + " " + Tr.cfg-paste-image-fmt + " " + Tr.cfg-paste-jpg-quality,
-        Tr.cfg-theme + " " + Tr.theme-customize + " " + Tr.theme-name + " " + Tr.theme-base + " " + Tr.theme-group-surfaces + " " + Tr.theme-group-rows + " " + Tr.theme-group-text + " " + Tr.theme-group-interaction + " " + Tr.theme-group-alerts + " " + Tr.theme-tok-icon-accent + " " + Tr.theme-standard-colors + " " + Tr.theme-more-colors + " " + Tr.theme-use-inactive-row-color + " " + Tr.theme-flat-inactive + " " + Tr.fonts-title + " " + Tr.fonts-interface + " " + Tr.fonts-listings + " " + Tr.fonts-preview + " " + Tr.cfg-row-density + " " + Tr.cfg-date-format + " " + Tr.cfg-size-format,
-        Tr.cfg-global-hotkey + " " + Tr.cfg-grp-inside + " " + Tr.cfg-change + " " + Tr.cfg-reset + " " + Tr.cfg-reset-all,
-        Tr.cfg-ie-lang + " " + Tr.cfg-export-lang + " " + Tr.cfg-import-lang + " " + Tr.cfg-ie-themes + " " + Tr.cfg-export-theme + " " + Tr.cfg-import-theme + " " + Tr.cfg-ie-icons + " " + Tr.icons-export + " " + Tr.icons-import + " " + Tr.cfg-ie-config + " " + Tr.cfg-export-config + " " + Tr.cfg-import-config,
-        Tr.cfg-low-power + " " + Tr.cfg-recent-limit + " " + Tr.cfg-frequent-dirs-limit + " " + Tr.cfg-footer-section + " " + Tr.cfg-footer-enabled + " " + Tr.cfg-footer-template + " " + Tr.cfg-footer-tokens + " " + Tr.cfg-footer-preview + " " + Tr.cfg-config-dir + " " + Tr.cfg-factory-reset,
-        Tr.cfg-preview-economical + " " + Tr.cfg-preview-text-limit + " " + Tr.cfg-preview-image-limit + " " + Tr.cfg-auto-highlight + " " + Tr.cfg-grp-by-extension + " " + Tr.cfg-preview-on + " " + Tr.cfg-preview-as + " " + Tr.cfg-preview-add-title,
-        Tr.about-version + " " + Tr.about-author + " " + Tr.about-company + " " + Tr.about-license + " " + Tr.about-stack + " " + Tr.about-notices + " " + Tr.about-repo + " " + Tr.about-news-title,
-        Tr.cfg-icon-set + " " + Tr.cfg-system-file-icons + " " + Tr.icons-section-objects + " " + Tr.icons-change + " " + Tr.icons-import + " " + Tr.icons-export + " " + Tr.icons-reset + " " + Tr.icons-user-png,
-        Tr.ext-intro + " " + Tr.ext-import + " " + Tr.ext-types + " " + Tr.ext-uninstall + " " + Tr.ext-empty-body,
-    ];
-    pure function matches(cat: int) -> bool {
-        return (cat != 10 || ExtensionsUi.available)
-            && (root.search == "" || TextUtil.contains(root.title-of(cat) + " " + root.terms[cat], root.search));
-    }
-    pure function group-matches(group: int) -> bool {
-        return group == 0 ? root.matches(0) || root.matches(3) || root.matches(9) || root.matches(7)
-            : group == 1 ? root.matches(1) || root.matches(2)
-            : root.matches(4) || root.matches(10) || root.matches(5) || root.matches(6);
-    }
-
     width: root.narrow ? 48px : 186px;
     background: Theme.cfg-menu;
     Rectangle {
@@ -160,7 +127,7 @@ export component CfgNav inherits Rectangle {
         padding-top: 6px;
         padding-bottom: 6px;
         for group[g] in root.groups: VerticalLayout {
-            if root.group-matches(g) && !root.narrow: Text {
+            if !root.narrow: Text {
                 x: 9px;
                 height: 25px;
                 text: group.title;
@@ -169,7 +136,7 @@ export component CfgNav inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if g > 0 && root.group-matches(g) && root.narrow: Rectangle {
+            if g > 0 && root.narrow: Rectangle {
                 height: 11px;
                 Rectangle { y: 5px; height: 1px; background: Theme.border; }
             }
@@ -177,14 +144,9 @@ export component CfgNav inherits Rectangle {
                 item: item;
                 narrow: root.narrow;
                 active: root.cat == item.cat;
-                shown: root.matches(item.cat);
+                shown: item.cat != 10 || ExtensionsUi.available;
                 clicked => { root.go(item.cat); }
             }
-        }
-        if !root.group-matches(0) && !root.group-matches(1) && !root.group-matches(2) && !root.matches(8) && !root.narrow: Text {
-            text: Tr.no-matches;
-            color: Theme.cfg-dim;
-            wrap: word-wrap;
         }
         Rectangle { vertical-stretch: 1; }
         Rectangle { height: 1px; background: Theme.border; }
@@ -194,7 +156,6 @@ export component CfgNav inherits Rectangle {
             narrow: root.narrow;
             note: root.version;
             active: root.cat == 8;
-            shown: root.matches(8);
             clicked => { root.go(8); }
         }
     }

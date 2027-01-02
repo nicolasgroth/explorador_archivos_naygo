@@ -668,6 +668,15 @@ export struct IconChoiceVm {
 }
 
 // Una fila de la grilla "íconos por objeto" en Configuración.
+// Una opción de Configuración para el buscador (`cfg-index.slint`).
+export struct OptionRow {
+    cat: int,           // sección
+    key: string,        // fila a la que lleva; vacía, la sección entera
+    group: string,
+    label: string,
+    more: string,       // ayuda y valores: también la encuentran
+}
+
 export struct IconRowVm {
     key: string,        // clave estable ("action_back", "file_image", …)
     label: string,      // nombre traducido del objeto ("Atrás", "Imagen")

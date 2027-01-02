@@ -11,9 +11,15 @@
 use crate::vm_builders::*;
 use crate::workspace_ctrl::WorkspaceCtrl;
 use crate::*;
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{Model, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
+
+/// Los nombres seguidos, para que el buscador de Configuración encuentre una opción por su valor.
+fn joined(names: impl Iterator<Item = SharedString>) -> SharedString {
+    let names: Vec<SharedString> = names.collect();
+    names.join(" ").into()
+}
 
 /// Construye el closure que reconstruye el SettingsVm + filas de atajos desde ConfigCtrl
 /// y los vuelca a la ventana de Configuración (y el SettingsVm de la toolbar).
@@ -334,6 +340,9 @@ pub(crate) fn build_refresh_config_vm(
             ui.global::<Theme>()
                 .set_preview_font(fonts.preview_family().into());
         }
+        let icon_set_names = joined(icon_set_cards_vm.iter().map(|card| card.label));
+        let language_names = joined(settings_vm.languages.iter());
+        let theme_names = joined(theme_cards.iter().map(|card| card.name.clone()));
         settings_vm.icon_rows = icon_rows_vm;
         settings_vm.icon_set_labels = icon_set_labels_vm;
         settings_vm.icon_set_tintable = icon_tintable;
@@ -349,6 +358,10 @@ pub(crate) fn build_refresh_config_vm(
         };
         let state = cfg.global::<Cfg>();
         state.set_vm(settings_vm);
+        state.set_icon_set_names(icon_set_names);
+        state.set_language_names(language_names);
+        state.set_theme_names(theme_names);
+        state.set_restored(ctrl.borrow_mut().config.can_undo_restore());
         cfg.global::<Theme>()
             .set_interface_font(fonts.interface.as_str().into());
         cfg.global::<Theme>()

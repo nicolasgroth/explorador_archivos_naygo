@@ -74,6 +74,8 @@ pub struct ConfigCtrl {
     last_keymap_save: Mutex<Option<config::SaveTicket>>,
     /// Tema en edición (editor de temas). `None` mientras no haya un editor abierto.
     editing: Option<ThemeEditState>,
+    /// Sección recién restaurada, mientras se pueda deshacer (ver `config_restore.rs`).
+    pub(crate) restored: Option<crate::config_restore::Restored>,
 }
 
 impl ConfigCtrl {
@@ -110,6 +112,7 @@ impl ConfigCtrl {
             last_settings_save: Mutex::new(None),
             last_keymap_save: Mutex::new(None),
             editing: None,
+            restored: None,
         }
     }
 
@@ -164,6 +167,7 @@ impl ConfigCtrl {
             last_settings_save: Mutex::new(None),
             last_keymap_save: Mutex::new(None),
             editing: None,
+            restored: None,
         }
     }
 
@@ -235,7 +239,7 @@ impl ConfigCtrl {
             .unwrap_or(Ok(()))
     }
 
-    fn save_keymap(&self) {
+    pub(crate) fn save_keymap(&self) {
         *self
             .startup_keymap_dirty
             .lock()

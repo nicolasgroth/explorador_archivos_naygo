@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: MIT
 import {
     SettingsVm, ShortcutRowVm, PreviewRuleVm, ThemeCardVm, NewsSection, IconRowVm, SampleRowVm,
+    OptionRow,
 } from "types.slint";
 
 // Listas acotadas por un texto (sin mayúsculas ni tildes). Lo resuelve Rust: `config_filter.rs`.
@@ -12,6 +13,12 @@ export global ConfigFilter {
     pure callback shortcuts([ShortcutRowVm], string) -> [ShortcutRowVm];
     pure callback rules([PreviewRuleVm], string) -> [PreviewRuleVm];
     pure callback icons([IconRowVm], string) -> [IconRowVm];
+    // Opciones que coinciden con el buscador, primero las que coinciden por su nombre.
+    pure callback options([OptionRow], string) -> [OptionRow];
+    // ¿Hay algo que buscar? Solo espacios no cuenta.
+    pure callback has-text(string) -> bool;
+    // Pone un texto en el `{text}` de una frase.
+    pure callback fill(string, string) -> string;
 }
 
 export global Cfg {
@@ -24,6 +31,19 @@ export global Cfg {
     in-out property <string> version-short;        // la del menú lateral, sin la compilación
     in-out property <string> license-text;
     in-out property <[NewsSection]> release-notes;
+    // Nombres de los temas, idiomas y sets, seguidos: el buscador encuentra la opción por su valor.
+    in-out property <string> theme-names;
+    in-out property <string> language-names;
+    in-out property <string> icon-set-names;
+
+    // Restaurar la sección abierta. `restored`: se acaba de hacer y todavía se puede deshacer.
+    in-out property <bool> restored;
+    // Cambia al restaurar: la sección se arma de nuevo, porque un campo o una lista ya usados no
+    // siguen al valor guardado.
+    in-out property <int> built;
+    callback restore-section(int);
+    callback undo-restore();
+    callback forget-restore();
 
     // Acción cuyo atajo se está capturando («» = ninguna). ConfigWindow toma el teclado.
     in-out property <string> capturing;

@@ -366,7 +366,14 @@ Contratos:
 - `tests/config_options.rs` recorre a clics cada sección y falla si una opción desaparece o cambia
   de lugar. Una acción nueva obliga a decir en qué sección está.
 - `core/theme/settings_colors.rs` deriva de cada tema los fondos y textos de esa ventana, con al
-  menos 4,5:1. `ui-slint/config_filter.rs` acota las listas largas.
+  menos 4,5:1. `ui-slint/config_filter.rs` acota las listas largas y resuelve el buscador.
+- `cfg-index.slint` es lo que el buscador encuentra: una fila por opción, con su sección y la `key` de su
+  `CfgRow`. Elegir un resultado pone esa clave en `CfgGoto`; la fila se destaca, avisa dónde está y la
+  ventana baja hasta ahí. `tests/config_search.rs` falla si una fila no está en el índice.
+- `core/config/section.rs` dice qué campos de `Settings` restaura cada sección; un campo nuevo obliga a
+  decidirlo. `ui-slint/config_restore.rs` restaura y deshace, y `wire_restore` (`callbacks_config.rs`)
+  pone en uso los valores. Al restaurar, la sección se arma de nuevo (`Cfg.built`), porque un campo ya
+  usado deja de seguir al valor guardado.
 - `core/icon_set.rs`: diez sets, IDs persistentes; Outline/Tiles conservan `kenney-game`/
   `kenney-board`. No renombrar IDs al reorganizar etiquetas o pantallas.
 - `core/i18n/`: diez catálogos. Conservar placeholders; paridad no equivale a traducción completa.

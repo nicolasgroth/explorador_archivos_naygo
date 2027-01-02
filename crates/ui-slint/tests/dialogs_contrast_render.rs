@@ -572,8 +572,19 @@ fn check_config_search(system: ColorScheme, label: &str) {
     let last = install_platform(system);
     let cfg = ConfigWindow::new().unwrap();
     let window = last.borrow().clone().unwrap();
-    cfg.global::<TextUtil>()
-        .on_contains(|haystack, needle| haystack.contains(needle.as_str()));
+    // Dos resultados: el primero queda marcado.
+    let filter = cfg.global::<ConfigFilter>();
+    filter.on_has_text(|text| !text.is_empty());
+    filter.on_options(|_, _| {
+        let hit = OptionRow {
+            cat: 3,
+            key: "theme".into(),
+            label: "Tema".into(),
+            group: "Tema".into(),
+            ..Default::default()
+        };
+        model(vec![hit.clone(), hit])
+    });
     cfg.show().unwrap();
     cfg.window().set_size(PhysicalSize::new(W as u32, H as u32));
     let catalog = catalog();
@@ -602,9 +613,17 @@ fn check_config_search(system: ColorScheme, label: &str) {
         if SAVED_THEMES.contains(id) {
             shot.save(&format!("{id}--config-windows-{label}"));
         }
-        let ratio = shot.text_contrast(516..570, 20..40);
-        if ratio < TEXT_MIN_CONTRAST {
-            bad.push(format!("{id}: buscador {ratio:.2}"));
+        for (part, x, y) in [
+            ("buscador", 516..570, 20..40),
+            ("resultado marcado", 215..400, 78..108),
+            ("su sección", 560..720, 78..108),
+            ("otro resultado", 215..400, 115..145),
+            ("la sección del otro", 560..720, 115..145),
+        ] {
+            let ratio = shot.text_contrast(x, y);
+            if ratio < TEXT_MIN_CONTRAST {
+                bad.push(format!("{id}: {part} {ratio:.2}"));
+            }
         }
     }
     assert!(

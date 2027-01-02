@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: MIT
 
 use crate::config_ctrl::ConfigCtrl;
-use crate::{TextUtil, Tr};
+use crate::Tr;
 use slint::{ComponentHandle, Global};
 
 /// Aplica todos los textos del idioma activo al global `Tr` de la ventana `ui`.
@@ -16,16 +16,8 @@ pub fn apply<'a, W>(ui: &'a W, c: &ConfigCtrl)
 where
     W: ComponentHandle,
     Tr<'a>: Global<'a, W>,
-    TextUtil<'a>: Global<'a, W>,
 {
-    use naygo_core::{
-        keymap::Action,
-        text_match::{contains_folded, fold_for_match},
-    };
-    // Respaldo del `contains` que Slint no expone, para el buscador de Configuración: sin distinguir
-    // mayúsculas ni tildes. Se (re)liga en cada apply.
-    ui.global::<TextUtil>()
-        .on_contains(|haystack, needle| contains_folded(&haystack, &fold_for_match(needle.trim())));
+    use naygo_core::keymap::Action;
     let tr = ui.global::<Tr>();
     tr.set_fonts_title(c.t("fonts.title").into());
     tr.set_fonts_help(c.t("fonts.help").into());
@@ -580,6 +572,12 @@ where
     tr.set_cfg_cat_advanced(c.t("slint.cfg.cat_advanced").into());
     tr.set_cfg_cat_preview(c.t("slint.cfg.cat_preview").into());
     tr.set_cfg_search(c.t("slint.cfg.search").into());
+    tr.set_cfg_results(c.t("slint.cfg.results").into());
+    tr.set_cfg_no_results(c.t("slint.cfg.no_results").into());
+    tr.set_cfg_section(c.t("slint.cfg.section").into());
+    tr.set_cfg_restore_section(c.t("slint.cfg.restore_section").into());
+    tr.set_cfg_restored(c.t("slint.cfg.restored").into());
+    tr.set_cfg_tip_restore_section(c.t("slint.cfg.tip.restore_section").into());
     tr.set_cfg_nav_interface(c.t("slint.cfg.nav.interface").into());
     tr.set_cfg_nav_files(c.t("slint.cfg.nav.files").into());
     tr.set_cfg_nav_system(c.t("slint.cfg.nav.system").into());

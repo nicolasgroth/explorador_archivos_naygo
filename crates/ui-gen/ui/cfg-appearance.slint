@@ -184,6 +184,7 @@ export component AppearanceSection inherits CfgSection {
     Sample { narrow: root.narrow; }
 
     CfgTitle {
+        key: "theme";
         text: Tr.cfg-theme;
         tip: Tr.cfg-tip-theme;
         // Actúan sobre el tema activo: uno de fábrica se personaliza en una copia.
@@ -235,6 +236,7 @@ export component AppearanceSection inherits CfgSection {
         FontChoice {
             first: true;
             ctl-w: root.ctl-w;
+            key: "font-interface";
             label: Tr.fonts-interface;
             family: Cfg.vm.interface-font;
             default-label: Tr.fonts-system;
@@ -242,6 +244,7 @@ export component AppearanceSection inherits CfgSection {
         }
         FontChoice {
             ctl-w: root.ctl-w;
+            key: "font-listings";
             label: Tr.fonts-listings;
             family: Cfg.vm.listings-font;
             default-label: Tr.fonts-inherit;
@@ -249,6 +252,7 @@ export component AppearanceSection inherits CfgSection {
         }
         FontChoice {
             ctl-w: root.ctl-w;
+            key: "font-preview";
             label: Tr.fonts-preview;
             family: Cfg.vm.preview-font;
             default-label: "Consolas";
@@ -260,6 +264,7 @@ export component AppearanceSection inherits CfgSection {
     CfgBox {
         CfgRow {
             first: true;
+            key: "row-density";
             label: Tr.cfg-row-density;
             tip: Tr.cfg-tip-row-density;
             CfgSegments {
@@ -270,6 +275,7 @@ export component AppearanceSection inherits CfgSection {
             }
         }
         CfgRow {
+            key: "date-format";
             label: Tr.cfg-date-format;
             tip: Tr.cfg-tip-date-format;
             CfgCombo {
@@ -281,6 +287,7 @@ export component AppearanceSection inherits CfgSection {
             }
         }
         CfgRow {
+            key: "size-format";
             label: Tr.cfg-size-format;
             tip: Tr.cfg-tip-size-format;
             CfgCombo {

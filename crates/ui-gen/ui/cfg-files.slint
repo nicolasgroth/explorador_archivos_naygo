@@ -10,6 +10,7 @@ export component OpsSection inherits CfgSection {
     CfgBox {
         CfgRow {
             first: true;
+            key: "ops-mode";
             label: Tr.cfg-ops-mode;
             tip: Tr.cfg-tip-ops-mode;
             CfgCombo {
@@ -21,6 +22,7 @@ export component OpsSection inherits CfgSection {
             }
         }
         CfgRow {
+            key: "verify-after-copy";
             label: Tr.cfg-verify-after-copy;
             tip: Tr.cfg-tip-verify-after-copy;
             CfgSwitch { label: Tr.cfg-verify-after-copy; checked: Cfg.vm.verify-after-copy; toggled(v) => { Cfg.set-verify-after-copy(v); } }
@@ -30,21 +32,25 @@ export component OpsSection inherits CfgSection {
     CfgBox {
         CfgRow {
             first: true;
+            key: "confirm-trash";
             label: Tr.cfg-confirm-trash;
             tip: Tr.cfg-tip-confirm-trash;
             CfgSwitch { label: Tr.cfg-confirm-trash; checked: Cfg.vm.confirm-trash; toggled(v) => { Cfg.set-confirm-trash(v); } }
         }
         CfgRow {
+            key: "confirm-drop";
             label: Tr.cfg-confirm-drop;
             tip: Tr.cfg-tip-confirm-drop;
             CfgSwitch { label: Tr.cfg-confirm-drop; checked: Cfg.vm.confirm-drop-between-panes; toggled(v) => { Cfg.set-confirm-drop-between-panes(v); } }
         }
         CfgRow {
+            key: "confirm-external-drop";
             label: Tr.cfg-confirm-external-drop;
             tip: Tr.cfg-tip-confirm-external-drop;
             CfgSwitch { label: Tr.cfg-confirm-external-drop; checked: Cfg.vm.confirm-external-drops; toggled(v) => { Cfg.set-confirm-external-drops(v); } }
         }
         CfgRow {
+            key: "skip-external-drop";
             label: Tr.cfg-skip-external-drop-session;
             tip: Tr.cfg-tip-skip-external-drop-session;
             enabled: Cfg.vm.confirm-external-drops;
@@ -60,6 +66,7 @@ export component OpsSection inherits CfgSection {
     CfgBox {
         CfgRow {
             first: true;
+            key: "ops-display";
             label: Tr.cfg-ops-display;
             tip: Tr.cfg-tip-ops-display;
             CfgCombo {
@@ -71,16 +78,19 @@ export component OpsSection inherits CfgSection {
             }
         }
         CfgRow {
+            key: "op-summary";
             label: Tr.cfg-show-op-summary;
             tip: Tr.cfg-tip-show-op-summary;
             CfgSwitch { label: Tr.cfg-show-op-summary; checked: Cfg.vm.show-op-summary; toggled(v) => { Cfg.set-show-op-summary(v); } }
         }
         CfgRow {
+            key: "auto-hide-operations";
             label: Tr.cfg-auto-hide-operations;
             tip: Tr.cfg-tip-auto-hide-operations;
             CfgSwitch { label: Tr.cfg-auto-hide-operations; checked: Cfg.vm.auto-hide-operations; toggled(v) => { Cfg.set-auto-hide-operations(v); } }
         }
         CfgRow {
+            key: "animations";
             label: Tr.cfg-animations;
             tip: Tr.cfg-tip-animations;
             CfgSwitch { label: Tr.cfg-animations; checked: Cfg.animations-enabled; toggled(v) => { Cfg.set-animations-enabled(v); } }
@@ -93,11 +103,13 @@ export component PasteSection inherits CfgSection {
     CfgBox {
         CfgRow {
             first: true;
+            key: "paste-confirm";
             label: Tr.cfg-paste-confirm;
             tip: Tr.cfg-tip-paste-confirm;
             CfgSwitch { label: Tr.cfg-paste-confirm; checked: Cfg.vm.paste-confirm; toggled(v) => { Cfg.set-paste-confirm(v); } }
         }
         CfgRow {
+            key: "paste-name";
             label: Tr.cfg-paste-name;
             tip: Tr.cfg-tip-paste-name;
             CfgInput {
@@ -108,6 +120,7 @@ export component PasteSection inherits CfgSection {
             }
         }
         CfgRow {
+            key: "paste-ext";
             label: Tr.cfg-paste-ext;
             tip: Tr.cfg-tip-paste-ext;
             CfgInput {
@@ -122,6 +135,7 @@ export component PasteSection inherits CfgSection {
     CfgBox {
         CfgRow {
             first: true;
+            key: "paste-image-name";
             label: Tr.cfg-paste-image-name;
             tip: Tr.cfg-tip-paste-name;
             CfgInput {
@@ -132,6 +146,7 @@ export component PasteSection inherits CfgSection {
             }
         }
         CfgRow {
+            key: "paste-image-fmt";
             label: Tr.cfg-paste-image-fmt;
             CfgCombo {
                 width: root.ctl-w;
@@ -143,6 +158,7 @@ export component PasteSection inherits CfgSection {
         }
         // La calidad solo existe en JPG.
         if Cfg.vm.paste-image-fmt == 1: CfgRow {
+            key: "paste-jpg-quality";
             label: Tr.cfg-paste-jpg-quality;
             CfgNumber {
                 label: Tr.cfg-paste-jpg-quality;

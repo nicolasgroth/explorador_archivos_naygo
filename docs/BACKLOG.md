@@ -71,11 +71,10 @@ versión siguiente.
   [BENCHMARKS.md](BENCHMARKS.md): tras 20 previews (medición solo indicativa) y con el panel de
   operaciones con historial (no medido).
 
-- **Ventana de Configuración nueva** (rama `feat/configuracion-nueva`), en la build de prueba:
-  1. Recorrer las secciones en un tema claro y en uno oscuro, y achicar la ventana hasta que el menú
-     quede solo con íconos.
-  2. Personalizar un tema de fábrica, cambiar un color, guardar y eliminar el tema creado.
-  3. Cambiar el atajo global y uno de los de dentro de Naygo.
+- **Buscador y restaurar en Configuración** (rama `feat/buscador-configuracion`), en la build de prueba:
+  1. Ctrl+F, escribir algo y elegir un resultado con las flechas e Intro, y otro con el mouse.
+  2. Cambiar varias opciones de una sección, restaurarla y deshacer.
+  3. Lo mismo con Windows al 125 % o 150 % y con un lector de pantalla.
 
 ## 2. Pendientes del lote 0.5.7
 
@@ -320,9 +319,9 @@ Las mediciones están en [VALIDACION-extensiones-etapa1](evidencia/VALIDACION-ex
 
 ## Rediseño de la barra y de Configuración
 
-Diseño: [barra y Configuración](superpowers/specs/2026-12-30-barra-y-configuracion-design.md). La
-barra horizontal y la ventana de Configuración están hechas (0.5.17). Faltan, un PR cada uno: el buscador
-que lleva a la opción con restaurar por sección, y la barra vertical (`bar_position`).
+Diseño: [barra y Configuración](superpowers/specs/2026-12-30-barra-y-configuracion-design.md). Están
+hechos la barra horizontal, la ventana de Configuración, el buscador que lleva a la opción y restaurar
+por sección. Falta la barra vertical (`bar_position`).
 
 ## 5. Deuda estructural (lotes propios, después de 0.5.7)
 

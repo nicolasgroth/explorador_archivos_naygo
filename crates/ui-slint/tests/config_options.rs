@@ -35,6 +35,7 @@ const OPTIONS: &[(i32, &str)] = &[
     (0, "set-autostart"),
     (0, "set-autostart-minimized"),
     (0, "set-language"),
+    (0, "restore-section"),
     // Operaciones
     (1, "set-ops-mode"),
     (1, "set-verify-after-copy"),
@@ -46,6 +47,7 @@ const OPTIONS: &[(i32, &str)] = &[
     (1, "set-show-op-summary"),
     (1, "set-auto-hide-operations"),
     (1, "set-animations-enabled"),
+    (1, "restore-section"),
     // Pegado
     (2, "set-paste-confirm"),
     (2, "set-paste-text-name"),
@@ -53,6 +55,7 @@ const OPTIONS: &[(i32, &str)] = &[
     (2, "set-paste-image-name"),
     (2, "set-paste-image-fmt"),
     (2, "set-paste-jpg-quality"),
+    (2, "restore-section"),
     // Apariencia
     (3, "set-theme"),
     (3, "theme-customize"),
@@ -77,6 +80,7 @@ const OPTIONS: &[(i32, &str)] = &[
     (4, "capture-key"),
     (4, "shortcut-reset"),
     (4, "shortcuts-reset-all"),
+    (4, "restore-section"),
     // Importar / Exportar
     (5, "export-language"),
     (5, "import-language"),
@@ -94,6 +98,7 @@ const OPTIONS: &[(i32, &str)] = &[
     (6, "set-footer-preset-index"),
     (6, "set-footer-custom-template"),
     (6, "factory-reset"),
+    (6, "restore-section"),
     // Previsualización
     (7, "set-preview-economical"),
     (7, "set-preview-text-limit"),
@@ -104,6 +109,7 @@ const OPTIONS: &[(i32, &str)] = &[
     (7, "preview-set-view-lang"),
     (7, "preview-remove"),
     (7, "preview-add"),
+    (7, "restore-section"),
     // Acerca de
     (8, "open-repo"),
     // Íconos
@@ -113,14 +119,17 @@ const OPTIONS: &[(i32, &str)] = &[
     (9, "import-icon-set"),
     (9, "export-icon-set"),
     (9, "reset-icon-overrides"),
+    (9, "restore-section"),
 ];
 
-/// Cerrar la ventana y las acciones del selector de ícono, que tiene su propia prueba.
+/// Cerrar la ventana, las acciones del selector de ícono y deshacer una restauración: tienen su prueba.
 const WITHOUT_CONTROL: &[&str] = &[
     "close",
     "set-icon-override",
     "set-icon-override-png",
     "close-icon-picker",
+    "undo-restore",
+    "forget-restore",
 ];
 
 struct Headless(Rc<MinimalSoftwareWindow>);
@@ -194,8 +203,6 @@ impl Page {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
         slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
         let ui = ConfigWindow::new().unwrap();
-        ui.global::<TextUtil>()
-            .on_contains(|haystack, needle| haystack.contains(needle.as_str()));
         config_filter::install(&ui);
         let cfg = ui.global::<Cfg>();
         cfg.set_vm(vm());
@@ -315,6 +322,7 @@ impl Page {
                 on_set_close_to_tray(a) = "set-close-to-tray",
                 on_set_global_hotkey_enabled(a) = "set-global-hotkey-enabled",
                 on_factory_reset() = "factory-reset",
+                on_restore_section(a) = "restore-section",
                 on_recent_limit_changed(a) = "recent-limit-changed",
                 on_frequent_dirs_limit_changed(a) = "frequent-dirs-limit-changed",
                 on_set_auto_highlight_code(a) = "set-auto-highlight-code",
@@ -398,7 +406,7 @@ impl Page {
     /// Toca toda la zona de contenido de la sección, siguiendo la lista de los desplegables que se
     /// abran y escribiendo en los campos.
     fn sweep(&mut self, cat: i32) -> BTreeSet<String> {
-        self.sweep_rows(cat, (8..H - 40).step_by(12))
+        self.sweep_rows(cat, (8..H - 28).step_by(12))
     }
 
     fn sweep_rows(&mut self, cat: i32, rows: impl Iterator<Item = usize>) -> BTreeSet<String> {
@@ -456,6 +464,10 @@ fn check(cat: i32) {
         found.extend(page.sweep_rows(cat, (8..H - 40).step_by(12).rev()));
     }
     if cat == 7 {
+        // El formulario de agregar, que el recorrido deja abierto, empuja el pie fuera de la vista.
+        page.ui.set_cat(6);
+        page.paint();
+        found.extend(page.sweep_rows(cat, (H - 60..H - 28).step_by(12)));
         found.extend(add_a_preview_rule(&mut page));
     }
     let expected: BTreeSet<String> = OPTIONS
