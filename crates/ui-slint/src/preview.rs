@@ -18,6 +18,7 @@ mod animation_reader;
 mod extension;
 #[path = "preview_isolated.rs"]
 mod isolated;
+pub(crate) use isolated::read_metadata;
 #[cfg(test)]
 #[path = "preview_lifecycle_tests.rs"]
 mod lifecycle_tests;

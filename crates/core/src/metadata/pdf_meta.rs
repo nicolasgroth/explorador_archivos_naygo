@@ -17,6 +17,10 @@ impl MetadataProvider for PdfMeta {
         &["pdf"]
     }
 
+    fn isolated(&self) -> bool {
+        true
+    }
+
     fn read(&self, path: &Path) -> Vec<MetadataField> {
         // `load` abre y parsea la estructura del PDF (xref + objetos), sin renderizar nada.
         // Si el archivo no existe, no es un PDF válido o está corrupto → vacío.
@@ -80,6 +84,36 @@ fn info_text(doc: &Document, key: &[u8]) -> Option<String> {
 mod tests {
     use super::*;
     use lopdf::{Dictionary, Object};
+
+    /// Un PDF de 4 KB con listas dentro de listas agotaba la pila y cerraba la app completa. Si vuelve a
+    /// pasar, esta prueba no falla: se cae el ejecutable de pruebas entero.
+    #[test]
+    fn listas_muy_anidadas_no_agotan_la_pila() {
+        let dir = tempfile::tempdir().unwrap();
+        for depth in [2_000, 200_000] {
+            let objects = [
+                "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+                "<< /Type /Pages /Kids [] /Count 0 >>".to_string(),
+                "[".repeat(depth) + &"]".repeat(depth),
+            ];
+            let mut pdf = String::from("%PDF-1.4\n");
+            let mut xref = String::from("xref\n0 4\n0000000000 65535 f \n");
+            for (i, object) in objects.iter().enumerate() {
+                xref += &format!("{:010} 00000 n \n", pdf.len());
+                pdf += &format!("{} 0 obj\n{object}\nendobj\n", i + 1);
+            }
+            let start = pdf.len();
+            pdf += &format!(
+                "{xref}trailer << /Size 4 /Root 1 0 R /Info 3 0 R >>\nstartxref\n{start}\n%%EOF\n"
+            );
+            let path = dir.path().join(format!("anidado-{depth}.pdf"));
+            std::fs::write(&path, pdf).unwrap();
+            // En un hilo con la pila normal de Rust, como el lector de la app.
+            std::thread::spawn(move || PdfMeta.read(&path))
+                .join()
+                .unwrap();
+        }
+    }
 
     /// Construye un PDF mínimo con `n_pages` páginas (sin diccionario /Info) y lo guarda.
     fn build_pdf(path: &std::path::Path, n_pages: usize) -> Document {

@@ -104,6 +104,19 @@ fn make_pdf(path: &Path) {
     doc.save(path).unwrap();
 }
 
+/// Propiedades pide los datos de PDF y Office por esta vía: un archivo hostil bota este proceso, no Naygo.
+#[test]
+fn metadata_de_pdf_se_lee_en_el_proceso_aislado() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("informe.pdf");
+    make_pdf(&pdf);
+    let Response::Text { text, .. } = decode(&pdf, "Metadata") else {
+        panic!("se esperaba texto");
+    };
+    let fields: Vec<(String, String)> = serde_json::from_str(&text).unwrap();
+    assert_eq!(fields, [("meta.pages".to_string(), "1".to_string())]);
+}
+
 #[test]
 fn isolated_text_highlighting_and_cached_mesh_rotation() {
     let dir = tempfile::tempdir().unwrap();

@@ -13,7 +13,7 @@ use super::*;
 /// Windows puede crear un Zone.Identifier sin ZoneId/URLs legibles y aun así debe poder quitarse.
 pub(crate) struct MetaResult {
     basic: Result<std::fs::Metadata, String>,
-    fields: Vec<naygo_core::metadata::MetadataField>,
+    fields: Vec<(String, String)>,
     has_zone_identifier: bool,
 }
 
@@ -35,7 +35,41 @@ pub struct MetaJob {
     pub done: bool,
 }
 
+/// Espera antes de abrir un proceso lector: al recorrer la lista con las flechas, cada archivo que se
+/// deja atrás cancela el suyo sin haberlo abierto.
+const ISOLATED_READER_DELAY: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// Los datos propios del tipo de archivo. Corre en el worker; los formatos riesgosos, en otro proceso.
+fn read_fields(
+    path: &std::path::Path,
+    token: &naygo_core::CancellationToken,
+) -> Vec<(String, String)> {
+    if naygo_core::metadata::needs_isolation(path) {
+        std::thread::sleep(ISOLATED_READER_DELAY);
+        if token.is_cancelled() {
+            return Vec::new();
+        }
+        return crate::preview::read_metadata(path, token);
+    }
+    naygo_core::metadata::metadata_for(path, token)
+        .into_iter()
+        .map(|field| (field.label_key.to_string(), field.value))
+        .collect()
+}
+
 impl WorkspaceCtrl {
+    /// Pide o suelta los datos del archivo enfocado. Sin un panel Propiedades que los muestre no se
+    /// leen: sería abrir cada archivo que se recorre para nada.
+    pub fn refresh_metadata(&mut self) {
+        match self
+            .metadata_target()
+            .filter(|_| self.has_purpose(PanePurpose::Inspector))
+        {
+            Some(path) => self.request_metadata(path),
+            None => self.clear_metadata(),
+        }
+    }
+
     /// Copia al portapapeles los campos de procedencia ya resueltos. No relee ADS ni toca disco:
     /// si todavía no existe un resultado, el botón simplemente no hace nada.
     pub fn copy_provenance(&mut self) -> bool {
@@ -130,35 +164,23 @@ impl WorkspaceCtrl {
             if worker_token.is_cancelled() {
                 return;
             }
-            let mut fields = naygo_core::metadata::metadata_for(&worker_path, &worker_token);
+            let mut fields = read_fields(&worker_path, &worker_token);
             let mut has_zone_identifier = false;
             match naygo_platform::zone_identifier::read(&worker_path) {
                 Ok(Some(zone)) => {
                     has_zone_identifier = true;
                     if let Some(id) = zone.zone_id {
-                        fields.push(naygo_core::metadata::MetadataField {
-                            label_key: "meta.zone",
-                            value: id.to_string(),
-                        });
+                        fields.push(("meta.zone".into(), id.to_string()));
                     }
                     if let Some(url) = zone.host_url {
-                        fields.push(naygo_core::metadata::MetadataField {
-                            label_key: "meta.host_url",
-                            value: url,
-                        });
+                        fields.push(("meta.host_url".into(), url));
                     }
                     if let Some(url) = zone.referrer_url {
-                        fields.push(naygo_core::metadata::MetadataField {
-                            label_key: "meta.referrer_url",
-                            value: url,
-                        });
+                        fields.push(("meta.referrer_url".into(), url));
                     }
                 }
                 Ok(None) => {}
-                Err(error) => fields.push(naygo_core::metadata::MetadataField {
-                    label_key: "meta.zone_status",
-                    value: error.to_string(),
-                }),
+                Err(error) => fields.push(("meta.zone_status".into(), error.to_string())),
             }
             // Si ya se enfocó otro archivo, el receptor descarta el mensaje; no importa si el
             // send falla (canal cerrado porque el job fue reemplazado).
@@ -202,11 +224,7 @@ impl WorkspaceCtrl {
         // El worker envía una sola vez; `try_recv` no bloquea el hilo de UI.
         if let Ok(result) = job.rx.try_recv() {
             job.basic = Some(result.basic);
-            job.fields = result
-                .fields
-                .into_iter()
-                .map(|f| (f.label_key.to_string(), f.value))
-                .collect();
+            job.fields = result.fields;
             job.has_zone_identifier = result.has_zone_identifier;
             job.done = true;
         }

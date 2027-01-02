@@ -56,7 +56,7 @@ usvg = "0.47"
 tiny-skia = "0.12"
 # Extracción de TEXTO y metadatos de PDF (puro Rust, sin DLLs). Preview liviano: NO renderiza
 # la página, solo muestra el texto y el nº de páginas. Mantiene la app portable.
-pdf-extract = "0.10"
+pdf-extract = "0.12"
 lopdf.workspace = true
 tempfile.workspace = true
 

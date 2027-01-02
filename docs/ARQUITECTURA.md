@@ -238,7 +238,9 @@ el relleno de triángulos consulta cancelación por bloques de scanlines.
 
 RP-4B1: `core/preview_wire.rs` valida el protocolo NGP1 (petición 256 KiB, texto 1 MiB,
 RGBA hasta 2048 × 2048, aritmética comprobada antes de reservar). `platform/preview_process.rs`
-supervisa el modo interno del mismo EXE para imágenes, SVG, PDF y comprimidos. El dispatcher
+supervisa el modo interno del mismo EXE para imágenes, SVG, PDF, comprimidos y los datos de PDF y
+Office que muestra Propiedades (`MetadataProvider::isolated`): agotar la pila o la memoria no se puede
+atrapar, así que ahí bota al hijo y no a Naygo. El dispatcher
 `ui-slint/preview_isolated.rs` corre antes de logging, UI, preferencias e instancia única.
 Por eso el hijo no tiene suscriptor de `tracing`: su stdout es el canal de respuesta y nada más
 debe escribir ahí. En el proceso principal, `logging::init` instala `ui-slint/log_bridge.rs`, que

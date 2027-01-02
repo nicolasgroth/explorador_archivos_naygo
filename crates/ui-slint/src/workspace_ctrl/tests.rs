@@ -2353,6 +2353,36 @@ fn metadata_de_imagen_reporta_dimensiones() {
     assert!(!c.meta_loading());
 }
 
+/// Sin Propiedades abierto no se abre el archivo enfocado; al abrir el panel, sí.
+#[test]
+fn metadata_solo_se_lee_con_propiedades_abierto() {
+    let cfg = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let png = work.path().join("pic.png");
+    image::RgbaImage::new(4, 2).save(&png).unwrap();
+    let mut c = WorkspaceCtrl::new_in(work.path().to_path_buf(), cfg.path().to_path_buf());
+    assert!(drain(&mut c));
+    let inspectors: Vec<_> =
+        c.ws.panes()
+            .iter()
+            .filter(|p| p.purpose == PanePurpose::Inspector)
+            .map(|p| p.id)
+            .collect();
+    for id in inspectors {
+        c.close_pane(id);
+    }
+    if let Some(files) = c.ws.active_files_mut() {
+        files.select_single(0);
+    }
+    assert_eq!(c.metadata_target(), Some(png.clone()));
+    c.refresh_metadata();
+    assert!(c.meta_job.is_none(), "leyó un archivo para no mostrar nada");
+
+    c.add_pane_of(PanePurpose::Inspector, area());
+    c.refresh_metadata();
+    assert!(c.meta_job.as_ref().is_some_and(|job| job.path == png));
+}
+
 /// Navegación por teclado del árbol: ↓ mueve el cursor, → expande, Enter navega el panel
 /// Files a la carpeta del cursor.
 #[test]

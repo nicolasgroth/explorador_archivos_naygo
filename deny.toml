@@ -1,0 +1,26 @@
+# Naygo — chequeo de fallas de seguridad conocidas en las dependencias (cargo-deny, trabajo `advisories`
+# de ci.yml).
+# Copyright (c) 2026 Nicolás Groth <ngroth@gmail.com>. ISGroth.
+# SPDX-License-Identifier: MIT
+#
+# Cada excepción lleva su motivo y se borra cuando deja de hacer falta.
+
+[graph]
+# Lo que llega al programa que se publica.
+targets = ["x86_64-pc-windows-msvc"]
+
+[advisories]
+# «Sin mantención» solo importa en las que elegimos nosotros; las demás las trae Slint o syntect.
+unmaintained = "workspace"
+ignore = [
+    # Solo da la hora local en `platform`. Falta decidir el reemplazo.
+    { id = "RUSTSEC-2026-0543", reason = "chrono sin mantención; no es una falla" },
+    # `zip` 2: Naygo extrae con su propio código (`archive_ops.rs`), sin estas funciones. Se van al subir a
+    # la versión 9.
+    { id = "RUSTSEC-2026-0367", reason = "permisos SUID/SGID de ZipArchive::extract: no se usa y es de Unix" },
+    { id = "RUSTSEC-2026-0368", reason = "enlaces creados por ZipArchive::extract: no se usa" },
+    { id = "RUSTSEC-2026-0369", reason = "permisos Unix de ZipArchive::extract: no se usa y es de Unix" },
+    { id = "RUSTSEC-2026-0429", reason = "enlaces leídos por ZipArchive::extract: no se usa" },
+    { id = "RUSTSEC-2026-0545", reason = "entradas AES: compilado sin esa función" },
+    { id = "RUSTSEC-2026-0548", reason = "ZipStreamReader: no se usa" },
+]
