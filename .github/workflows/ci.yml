@@ -32,6 +32,25 @@ env:
   CARGO_BUILD_JOBS: "1"
 
 jobs:
+  # Avisa si una dependencia tiene una falla de seguridad conocida. Va aparte del gate: puede fallar sin
+  # que nadie haya cambiado código, y por eso también corre cada semana. Excepciones, en deny.toml.
+  advisories:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        manifest: [Cargo.toml, extensions/Cargo.toml]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24; firma del commit verificada por GitHub API el 2026-11-08
+
+      - name: Fallas conocidas en dependencias
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5, commit del tag según la API de GitHub el 2027-01-01
+        with:
+          manifest-path: ${{ matrix.manifest }}
+          arguments: --all-features --locked
+          command: check advisories
+
   gate:
     runs-on: windows-2025
     steps:

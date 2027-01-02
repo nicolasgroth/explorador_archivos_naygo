@@ -329,6 +329,10 @@ por sección. Falta la barra vertical (`bar_position`).
   que el tick en reposo sea `all(idle)`. Uno por lote: ops, portapapeles, preview, árbol.
 - Mover a `core` el parseo de ZIP/TAR de `preview.rs` y la máquina de deshacer/journal de
   `ops_ctrl`.
+- **Subir `zip` de la 2 a la 9.** Tiene fallas publicadas en funciones que Naygo no usa (motivos en
+  `deny.toml`). Toca leer, extraer y crear comprimidos, así que va con su propia prueba. Al hacerlo se borran
+  esas excepciones.
+- **Reemplazar `chrono`**, que quedó sin mantención: solo da la hora local en `platform/time.rs`.
 - Separar preview/metadata (3D, syntect, PDF) en un crate `naygo-preview` usado solo por el
   proceso de preview.
 - Tests: módulo `test_support` compartido y `recv_timeout` en vez de sleeps.

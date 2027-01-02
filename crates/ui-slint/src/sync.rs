@@ -387,10 +387,7 @@ pub(crate) fn build_sync(
             // Preview/Inspector no la vacía. Si es carpeta o no hay nada, se limpia el job. El
             // worker no relanza si ya es la del mismo archivo. Las etiquetas se traducen con
             // `config.t` en `meta_fields_model`.
-            match c.metadata_target() {
-                Some(path) => c.request_metadata(path),
-                None => c.clear_metadata(),
-            }
+            c.refresh_metadata();
             let mut wm = window_models.borrow_mut();
             update_rows(&wm.inspector_meta, meta_fields(&c));
             inspector.meta = model_rc(&wm.inspector_meta);

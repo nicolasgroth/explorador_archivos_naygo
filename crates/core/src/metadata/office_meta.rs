@@ -19,6 +19,10 @@ impl MetadataProvider for OfficeMeta {
         &["docx", "xlsx", "pptx"]
     }
 
+    fn isolated(&self) -> bool {
+        true
+    }
+
     fn read(&self, path: &Path) -> Vec<MetadataField> {
         let ext = match path.extension().and_then(|e| e.to_str()) {
             Some(e) => e.to_ascii_lowercase(),
@@ -101,13 +105,21 @@ impl MetadataProvider for OfficeMeta {
     }
 }
 
+/// Tope de cada XML de `docProps`, ya descomprimido. Los reales pesan unos pocos KB; un archivo armado
+/// para eso puede descomprimirse hasta agotar la memoria.
+const MAX_ENTRY_BYTES: u64 = 1024 * 1024;
+
 /// Lee una entrada del zip por su nombre interno y devuelve su contenido como texto UTF-8. Devuelve
-/// `None` si la entrada no existe o no se puede leer (tolerante; nunca panic).
+/// `None` si la entrada no existe, no se puede leer o pasa el tope (tolerante; nunca panic).
 fn read_entry(archive: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<String> {
-    let mut entry = archive.by_name(name).ok()?;
+    let entry = archive.by_name(name).ok()?;
     let mut buf = String::new();
-    entry.read_to_string(&mut buf).ok()?;
-    Some(buf)
+    // El tamaño que declara el zip puede mentir: se corta por lo leído de verdad.
+    entry
+        .take(MAX_ENTRY_BYTES + 1)
+        .read_to_string(&mut buf)
+        .ok()?;
+    (buf.len() as u64 <= MAX_ENTRY_BYTES).then_some(buf)
 }
 
 /// Busca el primer elemento cuyo nombre local sea `local` (ignorando el prefijo de namespace) y
@@ -190,6 +202,30 @@ mod tests {
         }
         zip.finish().unwrap();
         p
+    }
+
+    /// Un `docProps` gigante se ignora en vez de cargarse entero; el otro XML se lee igual.
+    #[test]
+    fn un_docprops_gigante_se_ignora() {
+        let dir = tempfile::tempdir().unwrap();
+        let huge = format!(
+            "<p><creator>Nadie</creator>{}</p>",
+            " ".repeat(MAX_ENTRY_BYTES as usize)
+        );
+        let p = write_zip(
+            dir.path(),
+            "bomba.docx",
+            &[
+                ("docProps/core.xml", &huge),
+                (
+                    "docProps/app.xml",
+                    "<Properties><Words>7</Words></Properties>",
+                ),
+            ],
+        );
+        let fields = OfficeMeta.read(&p);
+        assert_eq!(fields.len(), 1, "{fields:?}");
+        assert_eq!(fields[0].value, "7");
     }
 
     #[test]

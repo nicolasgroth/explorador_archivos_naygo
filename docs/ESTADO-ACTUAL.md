@@ -9,13 +9,13 @@ Solo lo vigente. El historial de entregas, gates y hashes anteriores está en el
 
 ## Versión
 
-- **Publicada:** 0.5.17 (tag `v0.5.17`, 2027-01-01), en GitHub Releases. Las versiones 0.4.0 a 0.5.6
+- **Publicada:** 0.5.18 (tag `v0.5.18`, 2027-01-01), en GitHub Releases. Las versiones 0.4.0 a 0.5.6
   fueron builds locales; sus novedades están en el [CHANGELOG](../CHANGELOG.md).
 - **En desarrollo:** lo nuevo va a `## [Sin publicar]` del CHANGELOG. La versión siguiente se crea
   con `scripts\bump.ps1 -Level patch` (sin `-Level`, el script infiere el nivel desde el último
   tag). Después se suben solo `main` y el tag nuevo (`git push origin main v<versión>`): `-Push`
   también subiría los tags locales `archive/*`.
-- Rama única: `main`. Los PR #2 a #35 y #37 están fusionados.
+- Rama única: `main`. Los PR #2 a #37 y #39 están fusionados.
 - **Extensiones, etapa 1 (PR #25):** hechos el paquete firmado, el proceso aislado, el
   visor `.obj`, la Vista previa y Configuración → Extensiones. Solo van en la
   [versión interna](BUILD.md#versión-interna-con-extensiones); las públicas no las traen. Está

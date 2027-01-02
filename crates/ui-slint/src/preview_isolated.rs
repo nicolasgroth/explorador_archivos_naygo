@@ -36,6 +36,7 @@ enum Kind {
     Mesh,
     Scene,
     Thumbnail,
+    Metadata,
 }
 
 /// Limits and rendering policy captured when a preview worker is dispatched.
@@ -173,6 +174,28 @@ pub(super) fn load_scene(
     }
 }
 
+/// Lee los datos de Propiedades de `path` en el proceso aislado: un archivo que lo bote deja el panel sin
+/// esos datos, no cierra la app. Cada par es la clave del texto y su valor.
+pub(crate) fn read_metadata(path: &Path, token: &CancellationToken) -> Vec<(String, String)> {
+    let request = Request {
+        economical: false,
+        image_limit: Default::default(),
+        text_max_bytes: default_text_max_bytes(),
+        lang: None,
+        path: path.to_owned(),
+        kind: Kind::Metadata,
+        messages: PreviewMessages::default(),
+        labels: Default::default(),
+    };
+    match run(&request, token) {
+        Some(Ok(output)) => match output.response {
+            Response::Text { text, .. } => serde_json::from_str(&text).unwrap_or_default(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
 pub(super) fn from_wire(response: Response) -> Result<Payload, preview_process::Error> {
     Ok(match response {
         Response::Image {
@@ -227,6 +250,18 @@ fn serve() -> std::io::Result<()> {
         };
         return preview_wire::write_response(&mut output, &response);
     }
+    if matches!(request.kind, Kind::Metadata) {
+        let fields: Vec<_> = naygo_core::metadata::metadata_for(&request.path, &token)
+            .into_iter()
+            .map(|field| (field.label_key, field.value))
+            .collect();
+        let response = Response::Text {
+            text: serde_json::to_string(&fields).map_err(std::io::Error::other)?,
+            truncated: false,
+            bytes_read: None,
+        };
+        return preview_wire::write_response(&mut output, &response);
+    }
     let payload = match request.kind {
         Kind::Image => read_image_with_quality(
             &request.path,
@@ -277,7 +312,7 @@ fn serve() -> std::io::Result<()> {
                 Err(error) => mesh_error_payload(error, &request.messages),
             }
         }
-        Kind::Scene => unreachable!(),
+        Kind::Scene | Kind::Metadata => unreachable!(),
         Kind::Archive => {
             let [files, folders, uncompressed, more_entries, and_more] = request.labels;
             let labels = ArchiveLabels {

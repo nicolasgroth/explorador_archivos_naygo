@@ -15,6 +15,16 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
   **deshacerlo** si te arrepientes. No cambia el idioma, el inicio con Windows ni el atajo global, y
   conserva tus temas, íconos por objeto, reglas de vista previa y la tabla guardada.
 
+## [0.5.18] - 2027-01-01
+
+### Seguridad
+- **Un PDF dañado a propósito ya no cierra Naygo.** Bastaba abrir la carpeta donde estaba.
+- Los datos de PDF y Office que muestra Propiedades se leen en un proceso aparte, con tope de memoria y de
+  tiempo: un archivo hostil deja el panel sin esos datos y Naygo sigue. Un PDF de cientos de MB puede quedar
+  sin número de páginas ni autor.
+- Naygo ya no abre cada archivo que recorres si Propiedades está cerrado.
+- Se actualizaron las librerías que leen PDF, Office y configuraciones, por fallas conocidas.
+
 ### Operaciones
 - **Si un archivo está en uso, Naygo dice qué programa lo tiene**: cuando borrar, mover, renombrar o
   copiar encima falla por eso, la fila del historial y «Elementos de la operación» muestran, por

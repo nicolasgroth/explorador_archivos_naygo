@@ -5,7 +5,7 @@ members = ["crates/core", "crates/platform", "crates/ui-gen", "crates/ui-slint"]
 exclude = ["extensions"]
 
 [workspace.package]
-version = "0.5.17"
+version = "0.5.18"
 edition = "2021"
 authors = ["Nicolás Groth <ngroth@gmail.com>"]
 license = "MIT"
@@ -16,10 +16,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
 windows = "0.62"
-# Metadata/preview de PDF. Versión única para core y ui-slint. OJO: `pdf-extract 0.10`
-# arrastra su propio lopdf 0.38 de forma transitiva; no se puede unificar sin cambiar
-# pdf-extract, así que esa segunda versión queda (aceptado).
-lopdf = "0.41"
+# Metadata/preview de PDF. La MISMA versión que usa `pdf-extract`, para no llevar dos copias: al subir
+# una hay que subir la otra. Desde la 0.42 limita el anidamiento (GHSA-6fj4-rcr3-r7rr).
+lopdf = "0.42"
 # Decodificación de imágenes (íconos y vista previa). Puras-Rust, MIT/Apache.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp", "ico"] }
 # Empaquetado .naygoset / import-export de packs.
