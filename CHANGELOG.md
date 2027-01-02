@@ -7,6 +7,8 @@ y el proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.5.18] - 2027-01-01
+
 ### Seguridad
 - **Un PDF dañado a propósito ya no cierra Naygo.** Bastaba abrir la carpeta donde estaba.
 - Los datos de PDF y Office que muestra Propiedades se leen en un proceso aparte, con tope de memoria y de

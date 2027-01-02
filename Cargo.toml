@@ -5,7 +5,7 @@ members = ["crates/core", "crates/platform", "crates/ui-gen", "crates/ui-slint"]
 exclude = ["extensions"]
 
 [workspace.package]
-version = "0.5.17"
+version = "0.5.18"
 edition = "2021"
 authors = ["Nicolás Groth <ngroth@gmail.com>"]
 license = "MIT"
